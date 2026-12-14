@@ -16247,6 +16247,7 @@ static bool multires_symmetry_publish_fixture(
   const auto object_uid = object.id.session_uid;
   auto *const mesh_id = &mesh.id;
   const auto old_ccg = initial.sculpt_lifetime_witness.observe().lock();
+  const auto *old_pbvh = bke::object::pbvh_get(object);
   bke::subdiv::MultiresReaderObservation old_reader;
   std::vector<unsigned char> companion, baseline;
   std::vector<std::pair<uint64_t, int>> corners;
@@ -16360,7 +16361,10 @@ static bool multires_symmetry_publish_fixture(
   const bool inject_validation = fault && std::strcmp(fault, "VALIDATION") == 0;
   const bool inject_install = fault && std::strcmp(fault, "INSTALLED") == 0;
   const bool inject_rebuild = fault && std::strcmp(fault, "REBUILD") == 0;
-  if (fault && !inject_validation && !inject_install && !inject_rebuild) return false;
+  const bool inject_before_store = fault && std::strcmp(fault, "BEFORE_STORE") == 0;
+  if (fault && !inject_validation && !inject_install && !inject_rebuild && !inject_before_store) {
+    return false;
+  }
   int alternate_axis = exchange.next_axis_count;
   int alternate_low = exchange.next_low_count;
 
@@ -16376,6 +16380,27 @@ static bool multires_symmetry_publish_fixture(
     }
     return true;
   };
+  if (inject_before_store) {
+    /* The payload and its rollback are ready. Refuse before publishing a
+     * master write token or retiring any view, then certify the refusal. */
+    bke::subdiv::MultiresReaderObservation still_bound;
+    if (view() != &initial || bke::object::pbvh_get(object) != old_pbvh ||
+        !old_ccg->alive.load(std::memory_order_acquire) ||
+        !exchange.ready_for(*layer, exchange.old_axis_count, exchange.old_low_count) ||
+        !surface_matches(initial, baseline_positions, baseline_normals) ||
+        !multires_symmetry_master_bytes(mesh, mmd, initial, baseline, true) ||
+        !bke::subdiv::displacement_observe_multires_readers_rc2(
+            *initial.subdiv, mesh, mmd, *layer, still_bound, true) ||
+        !disjoint(still_bound) || still_bound.generation != old_reader.generation ||
+        writes.correction_observations() != prior_writes)
+    {
+      return false;
+    }
+    exchange.release_binding();
+    std::printf("[BSE_SYMMETRY_PUBLICATION_FIXTURE] result=REFUSED_BEFORE_STORE authority=0\n");
+    std::fflush(stdout);
+    return false;
+  }
   writes.before_layer_payload_write();
   const auto installed_writes = writes.correction_observations();
   if (!matches_publication(prior_writes, installed_writes)) return false;

@@ -2353,22 +2353,28 @@ class Contract(unittest.TestCase):
         path = str(Path("doc/sculpt_extended/tests").resolve())
         sys.path.insert(0, path)
         try:
-            from run_full_bse_sym01_corrected_native import validate, ORIGINAL_PLAN, SEED
+            from run_full_bse_sym01_corrected_native import validate, ORIGINAL_PLAN, PUBLICATION_PREPARED, SEED
             prefix = "[BSE_SYMMETRY_PUBLICATION_FIXTURE] result="
             commit = prefix + "COMMITTED authority=0"
             rollback = prefix + "ROLLED_BACK validation_fault=1 install_fault=0 rebuild_fault=0 authority=0"
-            self.assertEqual(validate("publish", [SEED, ORIGINAL_PLAN, commit])["fixture_result"],
+            refusal = prefix + "REFUSED_BEFORE_STORE authority=0"
+            self.assertEqual(validate("publish_before_store", [SEED, PUBLICATION_PREPARED, refusal])["fixture_result"],
+                             "REFUSED_BEFORE_STORE")
+            self.assertEqual(validate("publish", [SEED, PUBLICATION_PREPARED, commit])["fixture_result"],
                              "COMMITTED")
-            self.assertEqual(validate("publish_rollback", [SEED, ORIGINAL_PLAN, rollback])["fixture_result"],
+            self.assertEqual(validate("publish_rollback", [SEED, PUBLICATION_PREPARED, rollback])["fixture_result"],
                              "ROLLED_BACK validation_fault=1 install_fault=0 rebuild_fault=0")
             for phase, lines in (
-                ("publish", [SEED, commit, ORIGINAL_PLAN]),
-                ("publish", [SEED, ORIGINAL_PLAN, commit, commit]),
-                ("publish_rollback", [SEED, ORIGINAL_PLAN, rollback.replace("fault=1", "fault=0")]),
-                ("publish_install_fault", [SEED, ORIGINAL_PLAN, rollback]),
-                ("publish_rebuild_fault", [SEED, ORIGINAL_PLAN, rollback]),
-                ("publish", [SEED, ORIGINAL_PLAN, commit, "[BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL]"]),
-                ("original", [SEED, ORIGINAL_PLAN, commit]),
+                ("publish", [SEED, commit, PUBLICATION_PREPARED]),
+                ("publish", [SEED, PUBLICATION_PREPARED, commit, commit]),
+                ("publish", [SEED, PUBLICATION_PREPARED, ORIGINAL_PLAN, commit]),
+                ("publish_rollback", [SEED, PUBLICATION_PREPARED, rollback.replace("fault=1", "fault=0")]),
+                ("publish_install_fault", [SEED, PUBLICATION_PREPARED, rollback]),
+                ("publish_rebuild_fault", [SEED, PUBLICATION_PREPARED, rollback]),
+                ("publish_before_store", [SEED, PUBLICATION_PREPARED, rollback]),
+                ("publish", [SEED, PUBLICATION_PREPARED, refusal]),
+                ("publish", [SEED, PUBLICATION_PREPARED, commit, "[BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL]"]),
+                ("original", [SEED, PUBLICATION_PREPARED, commit]),
             ):
                 with self.assertRaises(RuntimeError):
                     validate(phase, lines)

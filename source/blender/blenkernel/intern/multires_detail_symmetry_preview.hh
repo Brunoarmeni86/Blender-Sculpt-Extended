@@ -2344,6 +2344,20 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   };
   if (!multires_owner::master_generation_probe_enabled() || !usable(prior_channels))
     return false;
+  if (publish) {
+    if (!live || !restored() || !disjoint() || observe_channels()!=prior_channels) return false;
+    exchange.old_axis_count = original.axis_stage_num;
+    exchange.old_low_count = original.residual_stage_num;
+    exchange.next_axis_count = proposed.axis_stage_num;
+    exchange.next_low_count = proposed.residual_stage_num;
+    std::printf("[BSE_SYMMETRY_PUBLICATION_PREPARED] master_stores=0 authority=0\n");
+    std::fflush(stdout);
+    /* Publication starts from the original owner without executing any of
+     * the reversible diagnostic stores below. The callback may retire the
+     * view. Do not inspect borrowed CCG or master slots after it returns. */
+    return (*publish)(exchange, baseline.positions, baseline.normals,
+                      expected.positions, expected.normals);
+  }
   /* Revoke observations before any real writable acquisition. Cache
    * invalidation is deliberately conservative; no rollback of epochs. */
   if (live) {
@@ -2527,17 +2541,6 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
               static_cast<unsigned long long>(snapshots.size()),
               original.axis_stage_num,original.residual_stage_num,int(live!=nullptr));
   std::fflush(stdout);
-  if (publish) {
-    if (!live || !disjoint() || observe_channels()!=admitted_channels) return false;
-    exchange.old_axis_count = original.axis_stage_num;
-    exchange.old_low_count = original.residual_stage_num;
-    exchange.next_axis_count = proposed.axis_stage_num;
-    exchange.next_low_count = proposed.residual_stage_num;
-    /* The callback may retire the view. Do not inspect any borrowed CCG or
-     * master slots after it returns. */
-    return (*publish)(exchange, baseline.positions, baseline.normals,
-                      expected.positions, expected.normals);
-  }
   exchange.release_binding();
   size_t implicit_pages=0;
   for (const auto &page : candidate.high.pages) implicit_pages+=page.original==nullptr;
