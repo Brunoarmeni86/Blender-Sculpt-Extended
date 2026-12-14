@@ -18,6 +18,7 @@ SEED = "[BSE_SYM01_SEED] result=SEEDED active_pages=40 other_pages=1 axis=1 low=
 SPARSE_SEED = SEED.replace("active_pages=40", "active_pages=1")
 SPARSE = re.compile(r"\[BSE_SYMMETRY_SPARSE_EXCHANGE\] result=RESTORED implicit=(\d+) null_restored=1 master_stores=([01]) authority=0")
 RESTORE_BYTES = re.compile(r"\[BSE_SYMMETRY_RESTORE_BYTES\] result=EXACT bytes=(\d+) pages=(\d+) axis=(\d+) low=(\d+) original=([01]) authority=0")
+MASTER = re.compile(r"\[BSE_SYMMETRY_MASTER_BYTES\] result=EXACT bytes=(\d+) original=([01]) authority=0")
 VIEW = re.compile(r"\[BSE_SYMMETRY_VIEW_WITNESS\] result=UNCHANGED ccg=(\d+) partition=(\d+) owner=(\d+) view=(\d+) pending=0 authority=0")
 PENDING = "[BSE_SYMMETRY_PENDING_CONTROL] result=REFUSED synthetic=1 master_stores=0 authority=0"
 EPOCHS = re.compile(r"\[BSE_SYMMETRY_CHANNEL_EPOCHS\] result=UNCHANGED protected=(\d+) layer_revoked=([01]) original=([01]) authority=0")
@@ -54,13 +55,13 @@ def validate(phase, lines):
     if phase == "pending":
         if lines.count(PENDING) != 1 or not any("synthetic pending control refused" in x for x in lines):
             raise RuntimeError("missing synthetic pending refusal")
-        if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME, EPOCHS, VIEW)):
+        if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME, EPOCHS, VIEW, MASTER)):
             raise RuntimeError("unexpected admitted exchange on pending control")
         return {"expected_refusal": True, "synthetic_pending": True}
     if PENDING in lines:
         raise RuntimeError("unexpected pending control")
     if phase == "refused":
-        if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME, EPOCHS, VIEW)):
+        if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME, EPOCHS, VIEW, MASTER)):
             raise RuntimeError("unexpected admitted exchange on refused control")
         if not any("native diagnostic gate required" in x for x in lines):
             raise RuntimeError("wrong refusal reason")
@@ -76,7 +77,7 @@ def validate(phase, lines):
             seeds, closure, raw, visits, rounds = one(BOUNDARY)
             if boundary < 1 or seeds != boundary or closure < seeds or raw < 1 or visits < 1 or not 1 <= rounds <= 8:
                 raise RuntimeError("incomplete boundary closure")
-            if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME, EPOCHS, VIEW)):
+            if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME, EPOCHS, VIEW, MASTER)):
                 raise RuntimeError("boundary solver must remain refused")
             if not any("shared boundary solver required" in x for x in lines):
                 raise RuntimeError("wrong boundary refusal reason")
@@ -133,6 +134,10 @@ def validate(phase, lines):
         raise RuntimeError("invalid view identity witness")
     support_receipt.update(ccg_generation=ccg, pbvh_partition=partition,
                            owner_epoch=owner, owner_view=view)
+    master_bytes, master_original = one(MASTER)
+    if not (0 < master_bytes <= 32 * 1024 * 1024 and master_original == int(phase == "original")):
+        raise RuntimeError("invalid original master byte witness")
+    support_receipt["master_bytes"] = master_bytes
     support_receipt["protected_epochs"] = protected
     support_receipt["retired_captures"] = captures
     support_receipt["restore_bytes"] = byte_count

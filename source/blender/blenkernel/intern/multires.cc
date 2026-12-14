@@ -12707,6 +12707,14 @@ static bool multires_native_ccg_witness_valid(Object *object)
   return true;
 }
 
+/* Shared bounded byte oracle; implementation lives beside STABLE01's
+ * original-master witness. This is diagnostic only. */
+static bool multires_symmetry_master_bytes(const Mesh &mesh,
+                                           const MultiresModifierData &mmd,
+                                           const SubdivCCG &ccg,
+                                           std::vector<unsigned char> &bytes,
+                                           bool compare);
+
 bool multires_symmetry_private_exchange_probe(Object &object,
                                                const MultiresModifierData &mmd,
                                                const float3 &origin,
@@ -12815,6 +12823,13 @@ bool multires_symmetry_private_exchange_probe(Object &object,
     return fail("Symmetry exchange: reader observation refused");
   const char *mode=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_EXCHANGE");
   const bool original=mode && std::strcmp(mode,"ORIGINAL_RESTORE")==0;
+  /* Capture independent bytes, not just pointer or epoch equality.
+   * Do this before candidate preparation and compare even on refusal. */
+  std::vector<unsigned char> master_bytes;
+  if (!multires_symmetry_master_bytes(*mesh,mmd,*ccg,master_bytes,false) ||
+      master_bytes.empty())
+    return fail("Symmetry exchange: master byte witness refused");
+  bool admitted=false;
   if (original) {
     /* Match the STABLE01 disposable-only original-store policy. No actual
      * store on an artist's normal Sculpt session or a dirty view. */
@@ -12829,13 +12844,17 @@ bool multires_symmetry_private_exchange_probe(Object &object,
         before.bindings!=1 || !before.matching.empty() ||
         before.same_mesh || before.same_modifier || before.self_matches)
       return fail("Symmetry exchange: original rehearsal scope refused");
-    if (!bke::multires_layers::symmetry_correction_original_rehearsal(
-            object,*mesh,*mutable_mmd,*ccg,origin,normal,tolerance,source_sign,respect_mask,error))
-      return false;
+    admitted=bke::multires_layers::symmetry_correction_original_rehearsal(
+            object,*mesh,*mutable_mmd,*ccg,origin,normal,tolerance,source_sign,respect_mask,error);
   }
-  else if (!bke::multires_layers::symmetry_correction_preflight(
-               object,*mesh,mmd,origin,normal,tolerance,source_sign,respect_mask,false,error))
-    return false;
+  else {
+    admitted=bke::multires_layers::symmetry_correction_preflight(
+               object,*mesh,mmd,origin,normal,tolerance,source_sign,respect_mask,false,error);
+  }
+  if (!same_view() ||
+      !multires_symmetry_master_bytes(*mesh,mmd,*ccg,master_bytes,true))
+    return fail("Symmetry exchange: original master or view bytes changed");
+  if (!admitted) return false;
   if (!same_view() ||
       !bke::subdiv::displacement_observe_multires_readers_rc2(
           *ccg->subdiv,*mesh,mmd,*layer,after,true) ||
@@ -12844,6 +12863,9 @@ bool multires_symmetry_private_exchange_probe(Object &object,
       after.self_matches!=before.self_matches || after.same_mesh!=before.same_mesh ||
       after.same_modifier!=before.same_modifier)
     return fail("Symmetry exchange: live reader observation changed");
+  std::printf("[BSE_SYMMETRY_MASTER_BYTES] result=EXACT bytes=%llu "
+              "original=%d authority=0\n",
+              static_cast<unsigned long long>(master_bytes.size()),int(original));
   std::printf("[BSE_SYMMETRY_VIEW_WITNESS] result=UNCHANGED ccg=%llu partition=%llu "
               "owner=%llu view=%llu pending=0 authority=0\n",
               static_cast<unsigned long long>(ccg_state->generation),
@@ -15822,7 +15844,8 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
                                                 size_t *r_payload_offset = nullptr,
                                                 RC2MasterAllocationCensus *r_allocations = nullptr,
                                                 const bool channels_only = false,
-                                                const bool omit_positions = false)
+                                                const bool omit_positions = false,
+                                                const bool include_normals = false)
 {
   if (r_payload_offset) *r_payload_offset = 0;
   if (r_allocations) *r_allocations = {};
@@ -15914,7 +15937,8 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
   if (!block(mmd.sculpt_corner_ids,size_t(mesh.corners_num)*sizeof(int)) ||
       !span(mesh.vert_positions()) || !span(mesh.edges()) ||
       !span(mesh.corner_edges()) || !span(mesh.corner_verts()) ||
-      (!omit_positions && !span(ccg.positions)) || !span(ccg.masks))
+      (!omit_positions && !span(ccg.positions)) || !span(ccg.masks) ||
+      (include_normals && (ccg.normals.size()!=ccg.positions.size() || !span(ccg.normals))))
     return false;
   const auto faces = mesh.faces();
   if (!value(faces.size())) return false;
@@ -16036,6 +16060,20 @@ static bool multires_rc2_carry_geometry_witness(const Mesh &mesh,
       r_allocations->duplicates+=allocation_keys[j]==allocation_keys[j-1];
   }
   return !compare || cursor == bytes.size();
+}
+
+/* Symmetry reverses all stores, so include all layer High/Axis/Low
+ * bytes, base geometry and covered channels with pointer identity.
+ * The existing oracle rejects unsupported L0 layer data and caps the
+ * snapshot at 32 MiB. Never enable on the production sculpt path. */
+static bool multires_symmetry_master_bytes(const Mesh &mesh,
+                                           const MultiresModifierData &mmd,
+                                           const SubdivCCG &ccg,
+                                           std::vector<unsigned char> &bytes,
+                                           bool compare)
+{
+  return multires_rc2_carry_geometry_witness(
+      mesh,mmd,ccg,bytes,compare,nullptr,nullptr,false,false,true);
 }
 
 /* Only the verified original install may switch the disposable modifier
