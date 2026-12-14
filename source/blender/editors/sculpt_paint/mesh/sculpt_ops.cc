@@ -3319,14 +3319,15 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
     return OPERATOR_CANCELLED;
   }
   if (bke::multires_layers::correction_stage_present(*mmd)) {
-    /* Optional read-only native witness. Always cancel before Undo, pending
-     * commit or transfer: successful planning is not publication authority. */
+    /* Optional native witness (private or disposable reversible original).
+     * Always cancel before Undo or pending flush; no permanent publication. */
     const char *probe = std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_PREFLIGHT");
     if (probe && std::strcmp(probe, "1") == 0) {
       std::string error;
       const Mesh *mesh = id_cast<const Mesh *>(ob->data);
       const char *exchange=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_EXCHANGE");
-      const bool rehearse=exchange && std::strcmp(exchange,"1")==0;
+      const bool rehearse=exchange && (std::strcmp(exchange,"1")==0 ||
+                                      std::strcmp(exchange,"ORIGINAL_RESTORE")==0);
       const float sign=RNA_boolean_get(op->ptr,"positive_source") ? 1.0f : -1.0f;
       const bool respect_mask=RNA_boolean_get(op->ptr,"respect_mask");
       const bool base_surface=RNA_boolean_get(op->ptr,"base_surface");

@@ -1982,6 +1982,27 @@ class Contract(unittest.TestCase):
         self.assertLess(sym.index("if (sculpt_symmetrize_has_multires_payload(ob))"),
                         sym.index("BKE_mesh_mirror_apply_mirror_on_axis("))
 
+    def test_sym01d7b_original_rehearsal_is_disposable_and_reversible(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        block=src.split("static bool symmetry_private_exchange_rehearsal(",1)[1].split(
+            "bool symmetry_correction_preflight(",1)[0]
+        self.assertIn("MultiresSculptLayer &target=live ? *live : slots.layer",block)
+        self.assertIn("!now.matching.empty()",block)
+        self.assertIn("now.bindings!=1",block)
+        self.assertIn("target.disps[page.grid].disps!=page.original",block)
+        self.assertIn("target.axis_stage!=original.axis_stage",block)
+        self.assertIn("target.residual_stage!=original.residual_stage",block)
+        self.assertIn("before_layer_payload_write()",block)
+        self.assertIn("original_slots_restored=1 master_stores=1 live_commit=0 authority=0",block)
+        core=Path("source/blender/blenkernel/intern/multires.cc").read_text()
+        gate=core.split("bool multires_symmetry_private_exchange_probe(",1)[1].split(
+            "static bool multires_flush_visibility_for_extract_impl(",1)[0]
+        self.assertIn("!G.background",gate)
+        self.assertIn("SYM01_CORRECTED_DISPOSABLE",gate)
+        self.assertIn("!before.matching.empty()",gate)
+        self.assertIn("symmetry_correction_original_rehearsal(",gate)
+        self.assertNotIn("DEG_id_tag_update(",gate)
+
     def test_sym01d6d7_private_exchange_and_reader_boundary(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
         block=src.split("static bool symmetry_private_exchange_rehearsal(",1)[1].split(
@@ -1998,14 +2019,14 @@ class Contract(unittest.TestCase):
         self.assertIn("equal_surface(reverse,baseline)",block)
         self.assertIn("exact(a.normals,b.normals)",block)
         self.assertIn("master_stores=0 authority=0",block)
-        self.assertNotIn("before_layer_payload_write",block)
+        self.assertIn("if (live) {",block)
         core=Path("source/blender/blenkernel/intern/multires.cc").read_text()
         gate=core.split("bool multires_symmetry_private_exchange_probe(",1)[1].split(
             "static bool multires_flush_visibility_for_extract_impl(",1)[0]
         self.assertIn("UnboundNativeBoundary boundary(gate)",gate)
         self.assertIn("ccg->dirty.coords || ccg->dirty.masks || ccg->dirty.hidden",gate)
         self.assertIn("after.generation!=before.generation",gate)
-        self.assertIn("retired=0 master_stores=0 authority=0",gate)
+        self.assertIn("retired=0 master_stores=%d authority=0",gate)
         self.assertNotIn("multires_force_sculpt_rebuild(",gate)
         self.assertNotIn("multires_flush_sculpt_updates(",gate)
         ops=Path("source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()

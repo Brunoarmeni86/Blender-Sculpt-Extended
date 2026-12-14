@@ -61,6 +61,19 @@ bool symmetry_correction_preflight(const Object &object,
                                    bool base_surface,
                                    std::string &error);
 
+/** Reversible original-slot diagnostic. The native disposable adapter owns
+ * the clean session and diagnostic boundary; never a permanent commit. */
+bool symmetry_correction_original_rehearsal(Object &object,
+                                            Mesh &mesh,
+                                            MultiresModifierData &mmd,
+                                            const SubdivCCG &ccg,
+                                            const float3 &origin,
+                                            const float3 &normal,
+                                            float tolerance,
+                                            float source_sign,
+                                            bool respect_mask,
+                                            std::string &error);
+
 bool symmetrize_active_detail(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error);
 bool symmetrize_multires_base(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error);
 

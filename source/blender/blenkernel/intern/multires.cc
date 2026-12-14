@@ -12728,7 +12728,7 @@ bool multires_symmetry_private_exchange_probe(Object &object,
   if (!boundary || !multires_native_ccg_witness_valid(&object))
     return fail("Symmetry exchange: native boundary refused");
   const auto *ss=object.runtime->sculpt_session;
-  const auto *mesh=BKE_mesh_from_object(&object);
+  auto *mesh=BKE_mesh_from_object(&object);
   const auto *layer=bke::multires_layers::active(mmd);
   if (!mesh || !layer || !ss || !ss->pbvh || !ss->subdiv_ccg ||
       ss->pbvh->type()!=bke::pbvh::Type::Grids ||
@@ -12744,8 +12744,28 @@ bool multires_symmetry_private_exchange_probe(Object &object,
           *ccg->subdiv,*mesh,mmd,*layer,before,true) ||
       !before.registered || !before.generation || !before.complete)
     return fail("Symmetry exchange: reader observation refused");
-  if (!bke::multires_layers::symmetry_correction_preflight(
-          object,*mesh,mmd,origin,normal,tolerance,source_sign,respect_mask,false,error))
+  const char *mode=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_EXCHANGE");
+  const bool original=mode && std::strcmp(mode,"ORIGINAL_RESTORE")==0;
+  if (original) {
+    /* Match the STABLE01 disposable-only original-store policy. No actual
+     * store on an artist's normal Sculpt session or a dirty view. */
+    const char *fixture=std::getenv("T1539_AUDIT11_FIXTURE");
+    auto *mutable_mmd=reinterpret_cast<MultiresModifierData *>(
+        BKE_modifiers_findby_type(&object,eModifierType_Multires));
+    if (!G.background || !fixture || std::strcmp(fixture,"1")!=0 ||
+        std::strcmp(object.id.name+2,"SYM01_CORRECTED_DISPOSABLE")!=0 ||
+        !object.modifiers.is_single() || mutable_mmd!=&mmd ||
+        ID_REAL_USERS(&mesh->id)!=1 ||
+        CustomData_external_test(&mesh->corner_data,CD_MDISPS) ||
+        before.bindings!=1 || !before.matching.empty() ||
+        before.same_mesh || before.same_modifier || before.self_matches)
+      return fail("Symmetry exchange: original rehearsal scope refused");
+    if (!bke::multires_layers::symmetry_correction_original_rehearsal(
+            object,*mesh,*mutable_mmd,*ccg,origin,normal,tolerance,source_sign,respect_mask,error))
+      return false;
+  }
+  else if (!bke::multires_layers::symmetry_correction_preflight(
+               object,*mesh,mmd,origin,normal,tolerance,source_sign,respect_mask,false,error))
     return false;
   if (object.runtime->sculpt_session!=ss || ss->subdiv_ccg!=ccg ||
       !ss->pbvh || !ss->multires_ccg_view_valid() ||
@@ -12755,10 +12775,10 @@ bool multires_symmetry_private_exchange_probe(Object &object,
       after.bindings!=before.bindings || after.matching!=before.matching)
     return fail("Symmetry exchange: live reader observation changed");
   std::printf("[BSE_SYMMETRY_LIVE_READER] result=UNCHANGED generation=%llu "
-              "bindings=%llu overlap=%llu retired=0 master_stores=0 authority=0\n",
+              "bindings=%llu overlap=%llu retired=0 master_stores=%d authority=0\n",
               static_cast<unsigned long long>(after.generation),
               static_cast<unsigned long long>(after.bindings),
-              static_cast<unsigned long long>(after.matching.size()));
+              static_cast<unsigned long long>(after.matching.size()),int(original));
   std::fflush(stdout);
   return true;
 }

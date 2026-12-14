@@ -1186,7 +1186,9 @@ static bool symmetry_correction_prepare(const Object &object,
 static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candidate,
                                                 const Object &object,
                                                 const Mesh &mesh,
-                                                const MultiresModifierData &mmd)
+                                                const MultiresModifierData &mmd,
+                                                MultiresSculptLayer *live=nullptr,
+                                                const SubdivCCG *live_ccg=nullptr)
 {
   if (!candidate.binding_matches(object,mesh,mmd)) return false;
   using Grid=float[3];
@@ -1196,7 +1198,24 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   using PageSwap=multires_transaction::SparseOwnedExchange<Grid,PageRelease>;
   using AxisSwap=multires_transaction::SparseOwnedExchange<MultiresLayerAxisStage,AxisRelease>;
   using LowSwap=multires_transaction::SparseOwnedExchange<MultiresLayerResidualStage,LowRelease>;
-  const auto &original=*candidate.source_layer;
+  const MultiresSculptLayer original=*candidate.source_layer;
+  if (bool(live)!=bool(live_ccg) ||
+      (live && (live!=candidate.source_layer || !live_ccg->subdiv))) return false;
+  /* This census is a diagnostic revocation witness, not a read lease. */
+  subdiv::MultiresReaderObservation observed;
+  const auto disjoint=[&]() {
+    if (!live) return true;
+    subdiv::MultiresReaderObservation now;
+    if (!subdiv::displacement_observe_multires_readers_rc2(
+            *live_ccg->subdiv,mesh,mmd,*live,now,true) ||
+        !now.registered || !now.complete || !now.generation || now.bindings!=1 ||
+        !now.matching.empty() || now.same_mesh || now.same_modifier || now.self_matches)
+      return false;
+    if (observed.generation && observed.generation!=now.generation) return false;
+    observed=std::move(now);
+    return true;
+  };
+  if (!disjoint()) return false;
   const int side=subdiv::grid_size_from_level(candidate.level), area=side*side;
   if (int64_t(candidate.grids)*area>131072 ||
       bool(original.axis_stage)!=bool(original.axis_stage_num) ||
@@ -1223,8 +1242,8 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     int index=0, matched=0;
     for (const auto &entry : mmd.sculpt_layers) {
       auto &dst=stack[index++];
-      dst=&entry==&original ? replacement : entry;
-      matched+=&entry==&original;
+      dst=&entry==candidate.source_layer ? replacement : entry;
+      matched+=&entry==candidate.source_layer;
     }
     if (matched!=1 || index!=stack.size()) return false;
     for (int j=0;j<stack.size();++j) {
@@ -1274,6 +1293,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   proposed.residual_stage_num=candidate.next_low_count;
   if (!capture(original,baseline) || !capture(proposed,expected)) return false;
 
+  if (!live) {
   slots.directory.assign(original.disps,original.disps+candidate.grids);
   slots.owned.reserve(candidate.high.pages.size());
   slots.layer=original;
@@ -1301,23 +1321,30 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     if (!slots.layer.residual_stage) return false;
     std::copy_n(original.residual_stage,original.residual_stage_num,slots.layer.residual_stage);
   }
+  }
+  /* All real original slots remain installed until admission and sealing.
+   * In original rehearsal, the exchange owns the old allocations only
+   * during the reversible interval; they are never destroyed there. */
+  MultiresSculptLayer &target=live ? *live : slots.layer;
   PageSwap pages;
   AxisSwap axis;
   LowSwap low;
   for (auto &page : candidate.high.pages) {
+    if (!page.original || !page.replacement || page.grid<0 ||
+        page.grid>=candidate.grids) return false;
     PageSwap::Pointer next(page.replacement);
     page.replacement=nullptr;
-    if (!pages.add(uint64_t(page.corner_id),slots.directory[page.grid].disps,next)) return false;
+    if (!pages.add(uint64_t(page.corner_id),target.disps[page.grid].disps,next)) return false;
   }
   AxisSwap::Pointer next_axis(candidate.high.axis);
   candidate.high.axis=nullptr;
   LowSwap::Pointer next_low(candidate.terms.data);
   candidate.terms.data=nullptr;
-  const bool use_axis=slots.layer.axis_stage || next_axis;
-  const bool use_low=slots.layer.residual_stage || next_low;
+  const bool use_axis=target.axis_stage || next_axis;
+  const bool use_low=target.residual_stage || next_low;
   if ((pages.size() && !pages.seal()) ||
-      (use_axis && (!axis.add(slots.layer.axis_stage,next_axis) || !axis.seal())) ||
-      (use_low && (!low.add(slots.layer.residual_stage,next_low) || !low.seal())))
+      (use_axis && (!axis.add(target.axis_stage,next_axis) || !axis.seal())) ||
+      (use_low && (!low.add(target.residual_stage,next_low) || !low.seal())))
     return false;
   const auto ready=[&]() noexcept {
     return (!pages.size() || pages.ready()) && (!use_axis || axis.ready()) &&
@@ -1328,30 +1355,42 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     if (stage==1 && pages.size()) pages.exchange_unchecked();
     if (stage==2) {
       if (use_axis) axis.exchange_unchecked();
-      std::swap(slots.layer.axis_stage_num,axis_count);
+      std::swap(target.axis_stage_num,axis_count);
     }
     if (stage==3) {
       if (use_low) low.exchange_unchecked();
-      std::swap(slots.layer.residual_stage_num,low_count);
+      std::swap(target.residual_stage_num,low_count);
     }
   };
   const auto restored=[&]() {
-    if (!ready() || slots.layer.axis_stage_num!=original.axis_stage_num ||
-        slots.layer.residual_stage_num!=original.residual_stage_num) return false;
-    for (const auto &page : candidate.high.pages)
-      if (std::memcmp(slots.directory[page.grid].disps,page.original,
+    if (!ready() || target.axis_stage_num!=original.axis_stage_num ||
+        target.residual_stage_num!=original.residual_stage_num) return false;
+    for (const auto &page : candidate.high.pages) {
+      if (live && target.disps[page.grid].disps!=page.original) return false;
+      if (std::memcmp(target.disps[page.grid].disps,page.original,
                       size_t(area)*sizeof(Grid))!=0) return false;
+    }
+    if (live && (target.axis_stage!=original.axis_stage ||
+                 target.residual_stage!=original.residual_stage ||
+                 target.disps!=original.disps)) return false;
     if (original.axis_stage_num &&
-        std::memcmp(slots.layer.axis_stage,original.axis_stage,
+        std::memcmp(target.axis_stage,original.axis_stage,
                     size_t(original.axis_stage_num)*sizeof(MultiresLayerAxisStage))!=0)
       return false;
     if (original.residual_stage_num &&
-        std::memcmp(slots.layer.residual_stage,original.residual_stage,
+        std::memcmp(target.residual_stage,original.residual_stage,
                     size_t(original.residual_stage_num)*sizeof(MultiresLayerResidualStage))!=0)
       return false;
     return true;
   };
-  if (!restored()) return false;
+  if (!restored() || !candidate.source_witness.matches(mesh) || !disjoint()) return false;
+  /* Revoke observations before any real writable acquisition. Cache
+   * invalidation is deliberately conservative; no rollback of epochs. */
+  if (live) {
+    mesh.runtime->multires_master_writes.before_layer_payload_write();
+    payload_index_invalidate(live);
+    weight_hot_delta_cache_invalidate(live);
+  }
   /* Simulated fault after each group; never evaluate an intermediate state. */
   for (int stop=1;stop<=3;++stop) {
     for (int stage=1;stage<=stop;++stage) step(stage);
@@ -1362,22 +1401,34 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   bool forward=false;
   try {
     Surface actual;
-    forward=ready() && axis_stage_valid(slots.layer) && residual_stage_valid(slots.layer) &&
-            capture(slots.layer,actual) && equal_surface(actual,expected);
+    forward=ready() && axis_stage_valid(target) && residual_stage_valid(target) &&
+            capture(target,actual) && equal_surface(actual,expected);
   }
   catch (...) { forward=false; }
   /* Reversal also runs after a failed/throwing forward evaluation. */
   for (int stage=3;stage>=1;--stage) step(stage);
   if (!restored()) return false;
   Surface reverse;
-  if (!forward || !capture(slots.layer,reverse) || !equal_surface(reverse,baseline) ||
-      !candidate.source_witness.matches(mesh)) return false;
+  if (live) {
+    payload_index_invalidate(live);
+    weight_hot_delta_cache_invalidate(live);
+  }
+  if (!forward || !capture(target,reverse) || !equal_surface(reverse,baseline) ||
+      (!live && !candidate.source_witness.matches(mesh)) || !disjoint()) return false;
   pages.release_binding();
   axis.release_binding();
   low.release_binding();
-  std::printf("[BSE_SYMMETRY_PRIVATE_EXCHANGE] result=RESTORED faults=3 "
-              "pages=%llu forward_exact=1 reverse_exact=1 normals_exact=1 "
-              "master_stores=0 authority=0\n",static_cast<unsigned long long>(pages.size()));
+  if (live) {
+    std::printf("[BSE_SYMMETRY_ORIGINAL_EXCHANGE] result=RESTORED faults=3 "
+                "pages=%llu forward_exact=1 reverse_exact=1 normals_exact=1 "
+                "original_slots_restored=1 master_stores=1 live_commit=0 authority=0\n",
+                static_cast<unsigned long long>(pages.size()));
+  }
+  else {
+    std::printf("[BSE_SYMMETRY_PRIVATE_EXCHANGE] result=RESTORED faults=3 "
+                "pages=%llu forward_exact=1 reverse_exact=1 normals_exact=1 "
+                "master_stores=0 authority=0\n",static_cast<unsigned long long>(pages.size()));
+  }
   std::fflush(stdout);
   return true;
 }
@@ -1427,6 +1478,38 @@ bool symmetry_correction_preflight(const Object &object,
   }
   /* The candidate is never installed on the original master. */
   return true;
+}
+
+/* Called only by the disposable background adapter with a held diagnostic
+ * boundary. No permanent publication and no graph or Undo operations. */
+bool symmetry_correction_original_rehearsal(Object &object,
+                                            Mesh &mesh,
+                                            MultiresModifierData &mmd,
+                                            const SubdivCCG &ccg,
+                                            const float3 &origin,
+                                            const float3 &normal,
+                                            float tolerance,
+                                            float source_sign,
+                                            bool respect_mask,
+                                            std::string &error)
+{
+  try {
+    std::unique_ptr<SymmetryPreparedCandidate> candidate;
+    if (!symmetry_correction_prepare(object,mesh,mmd,origin,normal,tolerance,
+                                      source_sign,respect_mask,false,error,candidate))
+      return false;
+    auto *layer=active(mmd);
+    if (!candidate || !layer ||
+        !symmetry_private_exchange_rehearsal(*candidate,object,mesh,mmd,layer,&ccg)) {
+      error="Correction symmetry original rehearsal refused";
+      return false;
+    }
+    return true;
+  }
+  catch (...) {
+    error="Correction symmetry original rehearsal failed";
+    return false;
+  }
 }
 
 /* SYM01D: Both legacy routes read the original mask directory. A valid
