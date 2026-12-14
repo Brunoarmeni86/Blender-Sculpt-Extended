@@ -1982,6 +1982,29 @@ class Contract(unittest.TestCase):
         self.assertLess(sym.index("if (sculpt_symmetrize_has_multires_payload(ob))"),
                         sym.index("BKE_mesh_mirror_apply_mirror_on_axis("))
 
+    def test_sym01d3_detached_candidate_handoff_is_not_publication(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        owner,rest=src.split("struct SymmetryPreparedCandidate {",1)[1].split(
+            "static bool symmetry_correction_prepare(",1)
+        prepare,wrapper=rest.split("bool symmetry_correction_preflight(",1)
+        wrapper=wrapper.split("/* SYM01D:",1)[0]
+        self.assertIn("SymmetryPreparedCandidate(const SymmetryPreparedCandidate &) = delete",owner)
+        self.assertIn("MEM_SAFE_DELETE(page.replacement)",owner)
+        self.assertNotIn("MEM_SAFE_DELETE(page.original)",owner)
+        self.assertIn("source_corner_ids[page.grid]!=page.corner_id",owner)
+        self.assertIn("source_directory[page.grid].disps!=page.original",owner)
+        self.assertIn("high.pages.push_back({g,p.key.first,old.disps,page})",prepare)
+        self.assertIn("symmetry_mask_storage_valid(masks, mesh.corners_num)",prepare)
+        self.assertLess(prepare.index("if (changed_whole!=changed)"),
+                        prepare.index("staged->changed_samples=changed_whole"))
+        self.assertLess(prepare.index("staged->binding_matches(object,mesh,mmd)"),
+                        prepare.index("prepared=std::move(staged)"))
+        self.assertIn("out=std::move(prepared)",prepare)
+        self.assertIn("candidate->binding_matches(object,mesh,mmd)",wrapper)
+        self.assertIn("result=DETACHED_READY",wrapper)
+        self.assertIn("master_stores=0 authority=0",wrapper)
+        self.assertNotIn("before_layer_payload_write",wrapper)
+
     def test_sym01d2_legacy_symmetry_numeric_admission(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
         frame,detail=src.split("static bool symmetry_tangent_frame_valid(",1)[1].split(

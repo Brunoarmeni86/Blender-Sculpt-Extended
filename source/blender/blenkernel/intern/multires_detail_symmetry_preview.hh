@@ -261,7 +261,80 @@ static bool build_topological_mirror_map(const Mesh &mesh,
   return true;
 }
 
-bool symmetry_correction_preflight(const Object &object,
+/* D3: this owner may leave the numeric solver only after the full detached
+ * oracle passes. Unchanged directory pages and hidden bitmaps are borrowed.
+ * The sparse page ledger, Axis and Low arrays are the only owned payloads.
+ * This is a synchronous diagnostic handoff, NOT a writer lease. */
+struct SymmetryPreparedCandidate {
+  struct Page {
+    int grid;
+    int corner_id;
+    const float (*original)[3];
+    float (*replacement)[3];
+  };
+  struct HighOwner {
+    MDisps *directory=nullptr;
+    std::vector<Page> pages;
+    MultiresLayerAxisStage *axis=nullptr;
+    int axis_count=-1;
+    ~HighOwner() {
+      for (auto &page : pages) MEM_SAFE_DELETE(page.replacement);
+      MEM_SAFE_DELETE(axis);
+      MEM_SAFE_DELETE(directory);
+    }
+  } high;
+  struct TermOwner {
+    MultiresLayerResidualStage *data=nullptr;
+    ~TermOwner() { MEM_SAFE_DELETE(data); }
+  } terms;
+  const Object *source_object=nullptr;
+  const Mesh *source_mesh=nullptr;
+  const MultiresModifierData *source_modifier=nullptr;
+  const MultiresSculptLayer *source_layer=nullptr;
+  const MDisps *source_directory=nullptr;
+  const MultiresLayerAxisStage *source_axis=nullptr;
+  const MultiresLayerResidualStage *source_low=nullptr;
+  const int *source_corner_ids=nullptr;
+  int uid=0, level=0, grids=0, axis_count=0, low_count=0, next_low_count=0;
+  size_t changed_samples=0;
+
+  SymmetryPreparedCandidate() = default;
+  SymmetryPreparedCandidate(const SymmetryPreparedCandidate &) = delete;
+  SymmetryPreparedCandidate &operator=(const SymmetryPreparedCandidate &) = delete;
+
+  /* Pointer/descriptor checks across the synchronous handoff only. This
+   * cannot establish freshness across Undo, depsgraph evaluation or a writer. */
+  bool binding_matches(const Object &object, const Mesh &mesh,
+                       const MultiresModifierData &mmd) const
+  {
+    if (&object!=source_object || &mesh!=source_mesh || &mmd!=source_modifier ||
+        object.data!=&mesh.id || mmd.sculpt_corner_ids!=source_corner_ids ||
+        mmd.sculpt_corner_ids_num!=grids || mesh.corners_num!=grids ||
+        mmd.totlvl!=level || active(mmd)!=source_layer || !source_layer ||
+        source_layer->sculpt_uid!=uid || source_layer->level!=level ||
+        source_layer->grids_num!=grids || source_layer->disps!=source_directory ||
+        source_layer->axis_stage!=source_axis || source_layer->axis_stage_num!=axis_count ||
+        source_layer->residual_stage!=source_low ||
+        source_layer->residual_stage_num!=low_count || !high.directory ||
+        !source_directory || !source_corner_ids || high.axis_count<0 ||
+        next_low_count<0 || (high.axis_count>0 && !high.axis) ||
+        (next_low_count>0 && !terms.data) || !changed_samples)
+      return false;
+    for (const Page &page : high.pages) {
+      if (page.grid<0 || page.grid>=grids ||
+          source_corner_ids[page.grid]!=page.corner_id ||
+          source_directory[page.grid].disps!=page.original ||
+          high.directory[page.grid].disps!=page.replacement ||
+          !page.replacement || page.original==page.replacement)
+        return false;
+    }
+    return true;
+  }
+};
+
+static bool symmetry_mask_storage_valid(const GridPaintMask *masks, int grids);
+
+static bool symmetry_correction_prepare(const Object &object,
                                    const Mesh &mesh,
                                    const MultiresModifierData &mmd,
                                    const float3 &origin,
@@ -270,8 +343,11 @@ bool symmetry_correction_preflight(const Object &object,
                                    const float source_sign,
                                    const bool respect_mask,
                                    const bool base_surface,
-                                   std::string &error)
+                                   std::string &error,
+                                   std::unique_ptr<SymmetryPreparedCandidate> &out)
 {
+  out.reset();
+  std::unique_ptr<SymmetryPreparedCandidate> prepared;
   namespace storage = multires_layer_residual;
   const auto fail = [&](const char *message) { error = message; return false; };
   const auto finite = [](const float3 &v) {
@@ -644,8 +720,8 @@ bool symmetry_correction_preflight(const Object &object,
               CustomData_get_layer(&mesh.corner_data,CD_GRID_PAINT_MASK)) : nullptr;
           if (!native || MEM_allocN_len(native)<size_t(mesh.corners_num)*sizeof(MDisps))
             return fail("Correction symmetry target: invalid base directory");
-          if (masks && MEM_allocN_len(masks)<size_t(mesh.corners_num)*sizeof(GridPaintMask))
-            return fail("Correction symmetry target: invalid mask directory");
+          if (!symmetry_mask_storage_valid(masks, mesh.corners_num))
+            return fail("Correction symmetry target: invalid mask storage");
           if (respect_mask) {
             /* Point-mask projection has not been certified in this pilot. */
             const auto point=mesh.attributes().lookup_or_default<float>(
@@ -747,19 +823,9 @@ bool symmetry_correction_preflight(const Object &object,
             };
             const char *high_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_SOLVE_HIGH");
             const bool high_trial=high_probe && std::strcmp(high_probe,"1")==0;
-            /* Own only the detached directory and changed pages. The rest
-             * are immutable borrowed master pages; never free them here. */
-            struct HighOwner {
-              MDisps *directory=nullptr;
-              std::vector<float (*)[3]> pages;
-              MultiresLayerAxisStage *axis=nullptr;
-              int axis_count=-1;
-              ~HighOwner() {
-                for (auto *page:pages) MEM_SAFE_DELETE(page);
-                MEM_SAFE_DELETE(axis);
-                MEM_SAFE_DELETE(directory);
-              }
-            } high;
+            auto staged=std::make_unique<SymmetryPreparedCandidate>();
+            auto &high=staged->high;
+            auto &terms=staged->terms;
             std::vector<LaneSample> candidate_plain;
             if (high_trial) {
               constexpr size_t budget=32ULL*1024*1024;
@@ -795,7 +861,7 @@ bool symmetry_correction_preflight(const Object &object,
                     return fail("Correction symmetry High trial: page budget exceeded");
                   auto *page=MEM_new_array<float[3]>(area,"symmetry candidate High page");
                   if (!page) return fail("Correction symmetry High trial: allocation failed");
-                  high.pages.push_back(page);
+                  high.pages.push_back({g,p.key.first,old.disps,page});
                   std::memcpy(page,old.disps,page_bytes);
                   dst.disps=page;
                 }
@@ -897,10 +963,6 @@ bool symmetry_correction_preflight(const Object &object,
             if (!storage::reconcile_records(prior,edited,edits,selected->sculpt_uid,
                     selected->level,uint32_t(area),resolve_high,resolve_candidate_high,candidate))
               return fail("Correction symmetry Low trial: stale High or record budget");
-            struct TermOwner {
-              MultiresLayerResidualStage *data=nullptr;
-              ~TermOwner(){MEM_SAFE_DELETE(data);}
-            } terms;
             if (!candidate.empty()) {
               terms.data=MEM_new_array<MultiresLayerResidualStage>(candidate.size(),
                                                                  "symmetry Low trial");
@@ -964,6 +1026,25 @@ bool symmetry_correction_preflight(const Object &object,
                   return fail("Correction symmetry whole trial: other-only surface mismatch");
               if (changed_whole!=changed)
                 return fail("Correction symmetry whole trial: unexpected change count");
+              if (high_trial) {
+                staged->source_object=&object;
+                staged->source_mesh=&mesh;
+                staged->source_modifier=&mmd;
+                staged->source_layer=selected;
+                staged->source_directory=selected->disps;
+                staged->source_axis=selected->axis_stage;
+                staged->source_low=selected->residual_stage;
+                staged->source_corner_ids=mmd.sculpt_corner_ids;
+                staged->uid=selected->sculpt_uid;
+                staged->level=selected->level;
+                staged->grids=mesh.corners_num;
+                staged->axis_count=selected->axis_stage_num;
+                staged->low_count=selected->residual_stage_num;
+                staged->next_low_count=int(candidate.size());
+                staged->changed_samples=changed_whole;
+                if (!staged->binding_matches(object,mesh,mmd))
+                  return fail("Correction symmetry whole trial: handoff binding mismatch");
+              }
               std::printf("[BSE_SYMMETRY_CORRECTION_WHOLE] result=FOOTPRINT_EXACT "
                           "samples=%lld changed=%llu outside=%llu other_exact=%lld "
                           "master_stores=0 authority=0\n",
@@ -988,6 +1069,9 @@ bool symmetry_correction_preflight(const Object &object,
                         static_cast<unsigned long long>(prior.size()),
                         static_cast<unsigned long long>(candidate.size()));
             std::fflush(stdout);
+            /* Only whole-oracle verified High/Axis/Low can leave this scope.
+             * All detached native readers have already been destroyed. */
+            if (staged->changed_samples) prepared=std::move(staged);
           }
           std::printf("[BSE_SYMMETRY_CORRECTION_TARGET] result=PLANNED samples=%llu "
                       "changed=%llu protected=%llu source=%llu master_stores=0 authority=0\n",
@@ -1023,11 +1107,46 @@ bool symmetry_correction_preflight(const Object &object,
                 static_cast<unsigned long long>(lows),static_cast<unsigned long long>(affected),
                 static_cast<unsigned long long>(retained),int(base_surface));
     std::fflush(stdout);
+    out=std::move(prepared);
     return true;
   }
   catch (...) {
     return fail("Correction symmetry preflight: detached planning failed");
   }
+}
+
+bool symmetry_correction_preflight(const Object &object,
+                                   const Mesh &mesh,
+                                   const MultiresModifierData &mmd,
+                                   const float3 &origin,
+                                   const float3 &normal,
+                                   const float tolerance,
+                                   const float source_sign,
+                                   const bool respect_mask,
+                                   const bool base_surface,
+                                   std::string &error)
+{
+  std::unique_ptr<SymmetryPreparedCandidate> candidate;
+  if (!symmetry_correction_prepare(object,mesh,mmd,origin,normal,tolerance,
+                                    source_sign,respect_mask,base_surface,error,candidate))
+    return false;
+  if (candidate) {
+    if (!candidate->binding_matches(object,mesh,mmd)) {
+      error="Correction symmetry handoff: source binding changed";
+      return false;
+    }
+    std::printf("[BSE_SYMMETRY_CORRECTION_HANDOFF] result=DETACHED_READY "
+                "uid=%d level=%d pages=%llu axis=%d low=%d samples=%llu "
+                "master_stores=0 authority=0\n",
+                candidate->uid,candidate->level,
+                static_cast<unsigned long long>(candidate->high.pages.size()),
+                candidate->high.axis_count,candidate->next_low_count,
+                static_cast<unsigned long long>(candidate->changed_samples));
+    std::fflush(stdout);
+  }
+  /* Until an exclusive owner boundary and rollback are implemented, the
+   * candidate is deliberately destroyed here, not installed on the master. */
+  return true;
 }
 
 /* SYM01D: Both legacy routes read the original mask directory. A valid
