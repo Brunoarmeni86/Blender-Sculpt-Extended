@@ -228,3 +228,9 @@ D4D8 already exercises rebuilt reverse/forward states with a retained exchange i
 Branch `fix/sym01-native-allocator-ownership`, parent `1c5e3712c44e94a70ff32c62f04a560d0a8b70a7`, checkout `/workspace/bse-head`. SYM01 and the STABLE01 original exchange now reserve High, Axis and Low binding entries through the same SparseOwnedExchange before moving proposal allocations. Capacity refusal leaves both original and proposal ownership intact. This reserves descriptor bookkeeping only.
 
 All 164 contract checks and the ASan/UBSan standalone test passed, including impossible capacity and sealed-boundary cases. Local LeakSanitizer was disabled. No native build, install or executable was produced and no timing was measured. The next publication dependency remains reader exclusion through install, rebuild and rollback. The build workflow change is outside this increment.
+
+## SYMFINAL01 — grouped rebind after view retirement
+
+Branch `fix/sym01-native-allocator-ownership`, parent `b0faab903ee330319fa33634bb6597632462aba9`, checkout `/workspace/bse-head`. D4D8 now rebinds the retained High, Axis and Low exchanges through the existing sparse ownership implementation as a group. If any resolver fails, release all slot addresses and retain all alternate allocations. The reusable rebind performs zero payload stores. It still requires a caller with a verified current owner and a native exclusion boundary.
+
+The 164 source and runner checks passed. The ASan/UBSan standalone test verifies that Low refusal clears already resolved High and Axis bindings, then retries successfully without changing allocation identities or deleter counts. Local LeakSanitizer was disabled. No native build, install or executable was produced and no timing was measured. The SYM01 path still needs to retain its exchange through native view retirement and complete transactional rebuild and rollback.

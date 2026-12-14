@@ -166,6 +166,33 @@ template<typename T, typename Release> class SparseOwnedExchange {
   }
 };
 
+/* Rebind one heterogeneous transaction as a unit. A later group can
+ * fail after an earlier group has resolved, so discard every borrowed
+ * address on refusal while retaining the alternate allocations. */
+template<typename Pages, typename Axis, typename Low,
+         typename ResolvePage, typename ResolveAxis, typename ResolveLow>
+bool rebind_owned_exchange_groups(Pages &pages,
+                                  Axis &axis,
+                                  Low &low,
+                                  const ResolvePage &resolve_page,
+                                  const ResolveAxis &resolve_axis,
+                                  const ResolveLow &resolve_low)
+{
+  if ((!pages.size() || pages.rebind(resolve_page)) &&
+      (!axis.size() || axis.rebind(resolve_axis)) &&
+      (!low.size() || low.rebind(resolve_low)) &&
+      (!pages.size() || pages.ready()) &&
+      (!axis.size() || axis.ready()) &&
+      (!low.size() || low.ready()))
+  {
+    return true;
+  }
+  pages.release_binding();
+  axis.release_binding();
+  low.release_binding();
+  return false;
+}
+
 /* A reversible, heterogeneous store sequence, not a publication authority.
  * The caller owns all slot lifetimes and holds exclusion across the entire
  * call. Each step is its own inverse, does not allocate and cannot throw.

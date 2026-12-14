@@ -219,6 +219,21 @@ int main()
                 stores == 2 * stop && !high && axis == original_axis && *axis == 2 && !low &&
                 released == initial_releases,
             "rollback restores owned allocation identities before cleanup");
+      high_exchange.release_binding();
+      axis_exchange.release_binding();
+      low_exchange.release_binding();
+      const auto resolve_high = [&](uint64_t) { return &high; };
+      const auto resolve_axis = [&](uint64_t) { return &axis; };
+      const auto resolve_low = [&](uint64_t) { return &low; };
+      check(!rebind_owned_exchange_groups(high_exchange, axis_exchange, low_exchange,
+                                          resolve_high, resolve_axis,
+                                          [](uint64_t) -> int ** { return nullptr; }) &&
+                !high_exchange.ready() && !axis_exchange.ready() && !low_exchange.ready(),
+            "late Low refusal clears earlier High and Axis bindings");
+      check(rebind_owned_exchange_groups(high_exchange, axis_exchange, low_exchange,
+                                         resolve_high, resolve_axis, resolve_low) &&
+                !high && axis == original_axis && !low && released == initial_releases,
+            "retry binds all groups without touching payloads");
     }
     check(released == initial_releases + 2 && axis == original_axis && *axis == 2,
           "escrow frees only proposal allocations");

@@ -16519,11 +16519,8 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
         const auto low_slot=[&](uint64_t key) -> MultiresLayerResidualStage ** {
           return key==0 ? &current_layer->residual_stage : nullptr;
         };
-        if (!retained.pages.rebind(page_slot) ||
-            (retained.axis.size() && !retained.axis.rebind(axis_slot)) ||
-            (retained.low.size() && !retained.low.rebind(low_slot)) ||
-            !retained.pages.ready() || (retained.axis.size() && !retained.axis.ready()) ||
-            (retained.low.size() && !retained.low.ready()))
+        if (!bke::multires_transaction::rebind_owned_exchange_groups(
+                retained.pages, retained.axis, retained.low, page_slot, axis_slot, low_slot))
           fatal("reverse_bind");
         const auto prior_writes=mesh->runtime->multires_master_writes.correction_observations();
         mesh->runtime->multires_master_writes.before_layer_payload_write();
