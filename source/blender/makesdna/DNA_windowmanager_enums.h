@@ -72,6 +72,8 @@ enum eOperator_Flag : short {
   OP_IS_MODAL_CURSOR_REGION = (1 << 4),
   /** Runtime-only: this completed layered Separate needs a global MemFile undo step. */
   OP_BSE_SEPARATE_MEMFILE = (1 << 5),
+  /** Runtime-only: corrected Separate has already encoded its post-state. */
+  OP_BSE_SEPARATE_COMMITTED = (1 << 6),
 };
 ENUM_OPERATORS(eOperator_Flag)
 

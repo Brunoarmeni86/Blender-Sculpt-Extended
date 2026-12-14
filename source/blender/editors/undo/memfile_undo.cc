@@ -137,6 +137,12 @@ static bool memfile_undosys_step_preflight(Main *bmain)
   return true;
 }
 
+/* Scoped, validated identity for the pending corrected Separate step. */
+struct SeparatePendingEditMark {
+  unsigned int object_uid = 0, mesh_uid = 0;
+};
+static thread_local SeparatePendingEditMark separate_pending_edit_mark;
+
 static bool memfile_undosys_step_encode(bContext * /*C*/, Main *bmain, UndoStep *us_p)
 {
   MemFileUndoStep *us = reinterpret_cast<MemFileUndoStep *>(us_p);
@@ -166,6 +172,12 @@ static bool memfile_undosys_step_encode(bContext * /*C*/, Main *bmain, UndoStep 
     return false;
   }
   us->step.data_size = us->data->undo_size;
+  /* Set the Edit restoration identity before this step is linked into
+   * history. No fallible post-mark after the redo tail is retired. */
+  if (separate_pending_edit_mark.object_uid) {
+    us->separate_edit_object_uid = separate_pending_edit_mark.object_uid;
+    us->separate_edit_mesh_uid = separate_pending_edit_mark.mesh_uid;
+  }
 
   /* Store the fact that we should not re-use old data with that undo step, and reset the Main
    * flag. */
@@ -627,6 +639,62 @@ struct SeparatePostHistoryWitness {
     return !bytes.empty();
   }
 };
+
+/* SEP13E5E: caller retains the old owners until this actual writer returns.
+ * A successful push is terminal; a rejected push permits scene rollback. */
+bool ED_memfile_separate_commit(bContext *C, const char *name, bool inject_late_failure)
+{
+  UndoStack *stack = ED_undo_stack_get();
+  Main *main = CTX_data_main(C);
+  const Object *ob = CTX_data_active_object(C);
+  if (!stack || !main || !stack->step_active ||
+      stack->step_active->type != BKE_UNDOSYS_TYPE_MEMFILE ||
+      stack->step_active->skip || stack->step_init || stack->group_level ||
+      !ob || ob->mode != OB_MODE_EDIT || ob->type != OB_MESH || !ob->data ||
+      !ob->id.session_uid || !ob->data->session_uid || !BKE_object_is_in_editmode(ob) ||
+      separate_pending_edit_mark.object_uid) return false;
+  SeparatePostHistoryWitness before, after;
+  if (inject_late_failure && !before.capture(*stack)) return false;
+  struct ScopedMark {
+    ~ScopedMark() { separate_pending_edit_mark = {}; }
+  } mark;
+  separate_pending_edit_mark = {ob->id.session_uid, ob->data->session_uid};
+  const bool old_barrier = main->use_memfile_full_barrier;
+  main->use_memfile_full_barrier = true;
+  main->is_memfile_undo_flush_needed = true;
+  struct ScopedFault {
+    bool armed;
+    ~ScopedFault() { if (armed) BLO_memfile_late_failure_probe_end(); }
+  } fault{inject_late_failure};
+  if (fault.armed) BLO_memfile_late_failure_probe_begin();
+  const eUndoPushReturn result = BKE_undosys_step_push_with_type(
+      stack, C, name, BKE_UNDOSYS_TYPE_MEMFILE);
+  const size_t matches = fault.armed ? BLO_memfile_late_failure_probe_end() : 0;
+  fault.armed = false;
+  if (!(result & UNDO_PUSH_RET_SUCCESS)) {
+    main->use_memfile_full_barrier = old_barrier;
+    main->is_memfile_undo_flush_needed = true;
+    bool exact = false;
+    if (inject_late_failure) {
+      try {
+        exact = after.capture(*stack) && before.fields == after.fields &&
+                before.bytes == after.bytes;
+      }
+      catch (...) {
+        exact = false;
+      }
+    }
+    std::fprintf(stderr,
+        "[BSE_SEPARATE_POST_DECISION] committed=0 late_matches=%zu history_exact=%d\n",
+        matches, int(exact));
+    return false;
+  }
+  /* A successful writer must not be followed by scene rollback, even if a
+   * requested fault failed to arm. The runner rejects that latter outcome. */
+  std::fprintf(stderr,
+      "[BSE_SEPARATE_POST_DECISION] committed=1 late_matches=%zu history_exact=0\n", matches);
+  return true;
+}
 
 eUndoPushReturn ED_memfile_separate_post_retry_probe(bContext *C, const char *name)
 {

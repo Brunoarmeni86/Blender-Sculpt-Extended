@@ -8071,7 +8071,10 @@ catch (...) {
  * rollback. The optional status-bearing cache eviction is not a general
  * reader lease; admission is restricted to the verified background case.
  * The old edit wrapper is kept alive even if a COW Mesh still references it. */
-static bool mesh_separate_main_rehearsal(bContext *C, Object &object, SeparatePreparedPair &pair)
+static bool mesh_separate_main_rehearsal(bContext *C, Object &object, SeparatePreparedPair &pair,
+                                         const bool terminal = false,
+                                         const bool inject_late_failure = false,
+                                         bool *committed = nullptr)
 try
 {
   using namespace bke::multires_layers;
@@ -8115,6 +8118,7 @@ try
     if (flag[0] < '1' || flag[0] > '6' || flag[1] != '\0') return false;
     fault = flag[0] - '0';
   }
+  if (terminal && (!committed || *committed || fault)) return false;
   std::vector<unsigned char> original_bytes, first_bytes, second_bytes;
   if (!mesh_separate_checkpoint_words(*mesh, *mmd, original_bytes) ||
       !mesh_separate_checkpoint_words(*pair.first, pair.first_payload, first_bytes) ||
@@ -8174,6 +8178,38 @@ try
   Object *evaluated = DEG_get_evaluated(graph, &object);
   if (!evaluated || evaluated == &object || DEG_is_evaluating(graph) ||
       !BKE_object_try_free_derived_caches(evaluated)) return false;
+  /* The COW Mesh also shares the Edit wrapper. Detach that specific
+   * borrower after the evaluated Object cache retirement. Refuse all
+   * other unexpected shared owners before modifying the original. */
+  Mesh *cow_mesh = terminal ? DEG_get_evaluated(graph, mesh) : nullptr;
+  struct CowEditRetirement {
+    Mesh *mesh = nullptr;
+    const std::shared_ptr<BMEditMesh> &old_edit;
+    bool committed = false;
+    ~CowEditRetirement()
+    {
+      if (mesh && !committed) mesh->runtime->edit_mesh = old_edit;
+    }
+  } cow_retirement{nullptr, old_edit};
+  if (terminal) {
+    if (!cow_mesh || cow_mesh == mesh || !cow_mesh->runtime ||
+        cow_mesh->runtime->subdiv_ccg || cow_mesh->runtime->batch_cache ||
+        cow_mesh->runtime->mesh_eval ||
+        (cow_mesh->runtime->edit_mesh && cow_mesh->runtime->edit_mesh != old_edit)) {
+      DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
+      return false;
+    }
+    if (cow_mesh->runtime->edit_mesh == old_edit) {
+      cow_retirement.mesh = cow_mesh;
+      cow_mesh->runtime->edit_mesh.reset();
+    }
+    if (old_edit.use_count() != 2) {
+      DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
+      std::fprintf(stderr, "[BSE_SEPARATE_TERMINAL] refused=borrowers refs=%ld\n",
+                   long(old_edit.use_count()));
+      return false;
+    }
+  }
   /* Eviction can change derived caches even on rollback. Re-tag the actual
    * original after restoration; never claim identical runtime cache pointers. */
   struct Transaction {
@@ -8296,7 +8332,33 @@ try
   if (fault == 6) return finish(6);
   std::fprintf(stderr,
       "[BSE_SEPARATE_LIVE_MAIN] pending=1 objects=2 meshes=2 payload_exact=1 collection_link=1 publish=0\n");
-  return finish(0);
+  if (!terminal) return finish(0);
+  /* No old BMesh borrowers other than our two explicit owners. Encode
+   * the pending state while rollback still owns the original data. */
+  if (old_edit.use_count() != 2) return finish(-7) && false;
+  DEG_id_tag_update(&mesh->id, ID_RECALC_GEOMETRY);
+  DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
+  DEG_id_tag_update(&pair.second->id, ID_RECALC_GEOMETRY);
+  DEG_id_tag_update(&child->id, ID_RECALC_GEOMETRY);
+  DEG_relations_tag_update(main);
+  if (!ED_undo_layered_separate_commit(C, "Separate", inject_late_failure)) {
+    const bool restored = finish(7);
+    return restored;
+  }
+  /* Terminal point. No fallible admission, allocation or scene rollback
+   * after the post-state has entered history. The prepared pair will
+   * destroy the parked original geometry and companion payloads. */
+  tx.finished = true;
+  cow_retirement.committed = true;
+  pair.remaining.release();
+  pair.second.release();
+  child.release();
+  BKE_editmesh_free_data(old_edit.get());
+  old_edit->bm = nullptr;
+  *committed = true;
+  std::fprintf(stderr,
+      "[BSE_SEPARATE_TERMINAL] committed=1 old_edit_retired=1 owners_transferred=1 publish=1\n");
+  return true;
 }
 catch (...) {
   return false;
@@ -8310,7 +8372,7 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
   const int type = RNA_enum_get(op->ptr, "type");
   bool changed_multi = false;
   bool layered_memfile = false;
-  op->flag &= ~OP_BSE_SEPARATE_MEMFILE;
+  op->flag &= ~(OP_BSE_SEPARATE_MEMFILE | OP_BSE_SEPARATE_COMMITTED);
 
   if (ED_operator_editmesh(C)) {
     uint empty_selection_len = 0;
@@ -8327,6 +8389,15 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
                             checkpoint_flag[1] == '\0';
     const char *live_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_LIVE_MAIN_V01");
     const bool live_rehearsal = live_flag && live_flag[0] == '1' && live_flag[1] == '\0';
+    const char *terminal_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_TERMINAL_V01");
+    const bool terminal = terminal_flag && terminal_flag[0] == '1' && terminal_flag[1] == '\0';
+    const char *post_fault = BLI_getenv("BLENDER_MULTIRES_SEPARATE_POST_FAIL_V01");
+    const bool inject_post = post_fault && post_fault[0] == '1' && post_fault[1] == '\0';
+    if ((terminal && (!live_rehearsal || !checkpoint || !handoff)) ||
+        (inject_post && !terminal)) {
+      BKE_report(op->reports, RPT_ERROR, "Separate terminal requires corrected checkpoint and live preparation");
+      return OPERATOR_CANCELLED;
+    }
     if (live_rehearsal && !checkpoint) {
       BKE_report(op->reports, RPT_ERROR, "Separate live rehearsal requires corrected checkpoint");
       return OPERATOR_CANCELLED;
@@ -8358,11 +8429,24 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
               return OPERATOR_CANCELLED;
             }
             if (live_rehearsal) {
-              if (!mesh_separate_main_rehearsal(C, *base->object, *prepared)) {
+              bool committed = false;
+              if (!mesh_separate_main_rehearsal(C, *base->object, *prepared,
+                                                 terminal, inject_post, &committed)) {
                 BKE_report(op->reports, RPT_ERROR, "Separate live Main rehearsal failed");
                 return OPERATOR_CANCELLED;
               }
               prepared.reset();
+              if (committed) {
+                op->flag |= OP_BSE_SEPARATE_COMMITTED;
+                DEG_relations_tag_update(bmain);
+                WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, nullptr);
+                ED_outliner_select_sync_from_object_tag(C);
+                return OPERATOR_FINISHED;
+              }
+              if (terminal) {
+                BKE_report(op->reports, RPT_ERROR, "Separate post-MemFile refused; scene restored");
+                return OPERATOR_CANCELLED;
+              }
               BKE_report(op->reports, RPT_ERROR,
                          "Separate live Main rehearsal rolled back; publication is not yet available");
               return OPERATOR_CANCELLED;

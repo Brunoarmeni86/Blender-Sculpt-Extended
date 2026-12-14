@@ -1996,6 +1996,40 @@ class Contract(unittest.TestCase):
         script = Path("doc/sculpt_extended/tests/full_bse_separate_corrected_mesh_eval.py")
         compile(script.read_text(), str(script), "exec")
 
+    def test_sep13e5e_terminal_after_writer(self):
+        src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
+        block = src.split("static bool mesh_separate_main_rehearsal(", 1)[1].split(
+            "static wmOperatorStatus edbm_separate_exec(", 1)[0]
+        self.assertLess(block.index("cow_mesh->runtime->edit_mesh.reset()"),
+                        block.index("mesh->runtime->edit_mesh.reset();"))
+        self.assertIn("old_edit.use_count() != 2", block)
+        terminal = block.split("if (!terminal) return finish(0);", 1)[1]
+        tokens = ("ED_undo_layered_separate_commit(C,", "finish(7)",
+                  "tx.finished = true", "pair.remaining.release()",
+                  "pair.second.release()", "child.release()",
+                  "BKE_editmesh_free_data(old_edit.get())", "old_edit->bm = nullptr",
+                  "*committed = true")
+        self.assertEqual(sorted(terminal.index(x) for x in tokens),
+                         [terminal.index(x) for x in tokens])
+        editor = Path("source/blender/editors/undo/ed_undo.cc").read_text()
+        push = editor.split("void ED_undo_push_op(", 1)[1].split("void ED_undo_grouped_push_op", 1)[0]
+        self.assertLess(push.index("OP_BSE_SEPARATE_COMMITTED"),
+                        push.index("OP_BSE_SEPARATE_MEMFILE"))
+        mem = Path("source/blender/editors/undo/memfile_undo.cc").read_text()
+        encode = mem.split("static bool memfile_undosys_step_encode(", 1)[1].split(
+            "static int memfile_undosys_step_id_reused_cb", 1)[0]
+        self.assertLess(encode.index("BKE_memfile_undo_encode"),
+                        encode.index("us->separate_edit_object_uid = separate_pending_edit_mark.object_uid"))
+        decision = mem.split("bool ED_memfile_separate_commit(", 1)[1].split(
+            "eUndoPushReturn ED_memfile_separate_post_retry_probe", 1)[0]
+        for marker in ("BLO_memfile_late_failure_probe_begin()", "before.capture(*stack)",
+                       "BKE_undosys_step_push_with_type", "before.bytes == after.bytes",
+                       "result & UNDO_PUSH_RET_SUCCESS"):
+            self.assertIn(marker, decision)
+        for name in ("full_bse_separate_commit_native.py", "run_full_bse_separate_commit.py"):
+            script = Path("doc/sculpt_extended/tests") / name
+            compile(script.read_text(), str(script), "exec")
+
     def test_sep13e5cd_real_main_rollback(self):
         src = Path("source/blender/editors/mesh/editmesh_tools.cc").read_text()
         block = src.split("static bool mesh_separate_main_rehearsal(", 1)[1].split(

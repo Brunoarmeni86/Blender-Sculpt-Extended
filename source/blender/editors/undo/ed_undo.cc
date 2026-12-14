@@ -164,6 +164,18 @@ bool ED_undo_layered_separate_begin(bContext *C)
   return true;
 }
 
+bool ED_undo_layered_separate_commit(bContext *C, const char *name, bool inject_late_failure)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  if (!G.background || !wm || !wm->runtime || wm->op_undo_depth != 1 ||
+      U.undosteps < 2 || U.undomemory != 0 || !(U.uiflag & USER_GLOBALUNDO))
+    return false;
+  UndoStack *stack = wm->runtime->undo_stack;
+  /* Do not trim history on this bounded path; require room for the post step. */
+  if (!stack || stack->steps.count() >= U.undosteps) return false;
+  return ED_memfile_separate_commit(C, name, inject_late_failure);
+}
+
 static void ed_undo_push_typed(bContext *C, const char *str, const UndoType *forced_type,
                                ReportList *reports)
 {
@@ -735,6 +747,12 @@ void ED_undo_redo(bContext *C)
 void ED_undo_push_op(bContext *C, wmOperator *op)
 {
   /* in future, get undo string info? */
+  if (op->flag & OP_BSE_SEPARATE_COMMITTED) {
+    op->flag &= ~OP_BSE_SEPARATE_COMMITTED;
+    WM_file_tag_modified();
+    std::fprintf(stderr, "[BSE_SEPARATE_TERMINAL] duplicate_wm_push_skipped=1\n");
+    return;
+  }
   if (op->flag & OP_BSE_SEPARATE_MEMFILE) {
     op->flag &= ~OP_BSE_SEPARATE_MEMFILE;
     Main *bmain = CTX_data_main(C);

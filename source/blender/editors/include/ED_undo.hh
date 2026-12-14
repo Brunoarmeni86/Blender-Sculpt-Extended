@@ -41,6 +41,8 @@ bool ED_undo_sculpt_controls_begin(bContext *C);
 /* Opt-in native layered Separate pre-mutation checkpoint. Only top-level
  * Edit Mesh actions with a valid active native step are admitted. */
 bool ED_undo_layered_separate_begin(bContext *C);
+/** Bounded background terminal Separate: encode while rollback owns old data. */
+bool ED_undo_layered_separate_commit(bContext *C, const char *name, bool inject_late_failure);
 void ED_undo_push_op(bContext *C, wmOperator *op);
 void ED_undo_grouped_push(bContext *C, const char *str);
 void ED_undo_grouped_push_op(bContext *C, wmOperator *op);
