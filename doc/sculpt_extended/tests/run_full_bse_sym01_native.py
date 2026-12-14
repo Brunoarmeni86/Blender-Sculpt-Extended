@@ -294,8 +294,8 @@ def native(argv):
     # Blender --python does not guarantee the script directory on sys.path.
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     ap = argparse.ArgumentParser()
-    from full_bse_sym01_mask_native import MASK_CASES
-    ap.add_argument("--native-case", required=True, choices=("inventory", "standard") + MASK_CASES)
+    from full_bse_sym01_mask_native import MASK_CASES, MATRIX_MASK_CASES
+    ap.add_argument("--native-case", required=True, choices=("inventory", "standard") + MASK_CASES + MATRIX_MASK_CASES)
     ap.add_argument("--context", required=True, choices=CONTEXTS)
     ap.add_argument("--direction", choices=DIRECTIONS, default="NEGATIVE_X")
     ap.add_argument("--scope", required=True, choices=("bse", "stock"))
@@ -310,9 +310,9 @@ def native(argv):
     try:
         axis = "XYZ".index(args.direction[-1])
         obj, points, faces = create_fixture(axis)
-        if args.native_case in MASK_CASES:
+        if args.native_case in MASK_CASES or args.native_case in MATRIX_MASK_CASES:
             from full_bse_sym01_mask_native import run
-            row.update(run(obj,args.native_case,args.context))
+            row.update(run(obj,args.native_case,args.context,args.direction))
         elif args.native_case == "inventory":
             configure(obj, args.context)
             row.update(inventory(obj, args.scope))
@@ -340,6 +340,16 @@ def native(argv):
     require(row["result"] == "PASS", row.get("error", "native case"))
 
 
+def operator_matrix_cases():
+    from full_bse_sym01_mask_native import MASK_CASES, MASK_OPERATOR_CASES, MATRIX_OPERATOR_CASES
+    cases = [("inventory", c, "NEGATIVE_X") for c in CONTEXTS]
+    cases += [("standard", c, d) for c in ("EDIT", "SCULPT", "DYNTOPO") for d in DIRECTIONS]
+    cases += [(k, "OBJECT", "NEGATIVE_X") for k in MASK_CASES if k not in MASK_OPERATOR_CASES]
+    cases += [(k, c, d) for k in MATRIX_OPERATOR_CASES for c in ("EDIT", "SCULPT")
+              for d in DIRECTIONS]
+    return cases
+
+
 def runner(argv):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--blender", type=Path, required=True)
@@ -352,7 +362,12 @@ def runner(argv):
     ap.add_argument("--masked-only", action="store_true")
     ap.add_argument("--retry-standard", action="store_true",
                     help="run seven inventory and twelve Sculpt/Dyntopo cases only")
+    ap.add_argument("--opmatrix", action="store_true",
+                    help="all signed axes for installed masked operators, with full mask and source mask controls")
     args = ap.parse_args(argv)
+    if args.opmatrix and (args.scope != "bse" or args.masked or args.masked_only or
+                          args.inventory_only or args.retry_standard):
+        ap.error("opmatrix is a separate BSE profile")
     if args.retry_standard and (args.masked or args.masked_only or args.inventory_only):
         ap.error("retry-standard is a separate profile")
     if (args.masked or args.masked_only) and (args.scope != "bse" or args.inventory_only):
@@ -388,7 +403,12 @@ def runner(argv):
         manifest["mask_probe_sha256"] = digest(Path(__file__).with_name("full_bse_sym01_mask_native.py"))
         cases += [(kind,c,"NEGATIVE_X") for kind in MASK_CASES
                   for c in (("EDIT","SCULPT") if kind in MASK_OPERATOR_CASES else ("OBJECT",))]
+    if args.opmatrix:
+        cases = operator_matrix_cases()
+        manifest["mask_probe_sha256"] = digest(Path(__file__).with_name("full_bse_sym01_mask_native.py"))
+    manifest["opmatrix"] = args.opmatrix
     manifest["planned_cases"] = len(cases)
+    require(len(set(cases)) == len(cases), "duplicate case identity")
     for kind, context, direction in cases:
         label = kind + "_" + context + "_" + direction
         receipt, log = out / (label+".json"), out / (label+".log")
@@ -422,6 +442,14 @@ def runner(argv):
                             and row.get("source_exact") is True and row.get("changed") == 4,
                             "missing exact masked Undo/Redo evidence")
                     stage["masked_undo_redo_exact"] = True
+                if kind.endswith("_operator_full"):
+                    require(row.get("full_mask_noop") is True and row.get("changed") == 0
+                            and row.get("topology_mask_channels_exact") is True
+                            and row.get("mode_preserved") is True, "missing full mask no-op evidence")
+                if kind.endswith("_operator_source_half") or kind.endswith("_operator_half"):
+                    require(row.get("changed") == 4 and row.get("source_exact") is True
+                            and row.get("topology_mask_channels_exact") is True,
+                            "missing weighted transfer evidence")
             else:
                 raise RuntimeError("native receipt missing")
             require(proc.returncode == 0, "native exit " + str(proc.returncode))
@@ -443,12 +471,12 @@ def runner(argv):
     undo_stages = [s for s in manifest["stages"] if "_operator_undo_" in s["id"]]
     manifest["masked_operator_undo_certified"] = (
         manifest["binary_unchanged"] and manifest["consistent_build_hash"] and
-        len(undo_stages) == 4 and all(s["result"] == "PASS" and
+        len(undo_stages) == (24 if args.opmatrix else 4) and all(s["result"] == "PASS" and
             s.get("masked_undo_redo_exact") is True and not s["crash_files"]
             for s in undo_stages))
     manifest["result"] = "PASS" if (manifest["binary_unchanged"] and
         manifest["consistent_build_hash"] and len(manifest["stages"]) == len(cases)
-        and all(s["result"] == "PASS" for s in manifest["stages"])) else "FAIL"
+        and all(s["result"] == "PASS" and not s["crash_files"] for s in manifest["stages"])) else "FAIL"
     write(out / "results.json", manifest)
     return 0 if manifest["result"] == "PASS" else 1
 

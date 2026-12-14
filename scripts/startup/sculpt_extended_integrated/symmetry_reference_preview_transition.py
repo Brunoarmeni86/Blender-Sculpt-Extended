@@ -695,10 +695,18 @@ class MESH_OT_symmetrize_reference_preview(bpy.types.Operator):
                 replacement,details=transition.assemble(working,frame.inverted()@ob.matrix_world,'XYZ'.index(s.edit_direction[-1]),-1 if s.edit_direction.startswith('-') else 1,self.transition_width)
                 working.free();working=replacement;count=details['fixed_faces'];method='topology-band'
 
+            # A zero-change shape transfer (e.g. full mask) must not roundtrip
+            # CustomData or publish an identical mesh as a successful Undo step.
+            if method=='shape' and count==0:
+                return {'CANCELLED'}
             if sculpt:working.to_mesh(ob.data);ob.data.update()
             else:
                 # Publish only after all checks; leave Edit Mode to replace topology safely.
-                bpy.ops.object.mode_set(mode='OBJECT');working.to_mesh(ob.data);ob.data.update();bpy.ops.object.mode_set(mode='EDIT')
+                if bpy.ops.object.mode_set(mode='OBJECT')!={'FINISHED'}:
+                    raise RuntimeError('Cannot leave Edit Mode for symmetry publication')
+                working.to_mesh(ob.data);ob.data.update()
+                if bpy.ops.object.mode_set(mode='EDIT')!={'FINISHED'}:
+                    raise RuntimeError('Cannot restore Edit Mode after symmetry publication')
             description=('transferred vertices (topology unchanged)' if method=='shape' else
                          'protected faces during stitching' if method=='topology-band' else
                          'protected faces during topology copying')
@@ -708,6 +716,7 @@ class MESH_OT_symmetrize_reference_preview(bpy.types.Operator):
         finally:
             if working:working.free()
             if sculpt and ob.mode!='SCULPT':bpy.ops.object.mode_set(mode='SCULPT')
+            elif not sculpt and ob.mode=='OBJECT':bpy.ops.object.mode_set(mode='EDIT')
 
 class VIEW3D_PT_edit_symmetry_reference_preview(bpy.types.Panel):
     bl_label='Symmetry Reference'

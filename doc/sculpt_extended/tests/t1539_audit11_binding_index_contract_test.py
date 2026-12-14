@@ -2986,7 +2986,7 @@ class Contract(unittest.TestCase):
         path = Path("doc/sculpt_extended/tests")
         sys.path.insert(0,str(path.resolve()))
         try:
-            from run_full_bse_sym01_native import axis_fixture, oracle, DIRECTIONS, cycle
+            from run_full_bse_sym01_native import axis_fixture, oracle, DIRECTIONS, cycle, operator_matrix_cases
             from full_bse_sym01_mask_native import MASK_CASES, MASK_OPERATOR_CASES, MASK_UNDO_CASES, expected_positions
             self.assertEqual(len(DIRECTIONS),6)
             self.assertEqual(len(MASK_CASES),14)
@@ -3003,6 +3003,20 @@ class Contract(unittest.TestCase):
                     self.assertEqual(max(abs(x[axis]) for x in p),1.0 if sign<0 else 1.5)
                     self.assertNotEqual(cycle(list(next(iter(f)))),
                                         cycle(list(reversed(next(iter(f))))))
+            matrix = operator_matrix_cases()
+            self.assertEqual(len(matrix), 131)
+            self.assertEqual(len(set(matrix)), len(matrix))
+            self.assertEqual(sum(k.endswith("_operator_undo") for k,_,_ in matrix),24)
+            self.assertEqual(sum(k.endswith("_operator_full") for k,_,_ in matrix),24)
+            for d in DIRECTIONS:
+                a = "XYZ".index(d[-1])
+                sign = -1 if d.startswith("NEGATIVE") else 1
+                pts,_ = axis_fixture(a)
+                q = expected_positions(pts,.5,axis=a,sign=sign)
+                self.assertEqual(sum(p!=v for p,v in zip(pts,q)),4)
+                for p,v in zip(pts,q):
+                    self.assertEqual(v[a], p[a] if p[a]*sign>=0 else (1.25 if sign<0 else -1.25))
+                    self.assertTrue(all(p[j]==v[j] for j in range(3) if j!=a))
             points,_ = axis_fixture(0)
             q = expected_positions(points,.5)
             self.assertEqual(q[:8],tuple(points[:8]))

@@ -13,6 +13,9 @@ MASK_CASES = ("mask_source_half", "mask_destination_half", "mask_full",
               "shape_operator_undo", "topology_operator_undo")
 MASK_OPERATOR_CASES = frozenset(k for k in MASK_CASES if "_operator_" in k)
 MASK_UNDO_CASES = frozenset(k for k in MASK_OPERATOR_CASES if k.endswith("_undo"))
+MATRIX_MASK_CASES = ("shape_operator_full", "topology_operator_full",
+                     "shape_operator_source_half", "topology_operator_source_half")
+MATRIX_OPERATOR_CASES = tuple(sorted(MASK_OPERATOR_CASES)) + MATRIX_MASK_CASES
 
 
 def require(ok, label):
@@ -37,7 +40,7 @@ def script_provenance():
     for name in ("__init__.py", "symmetry_reference_preview_transition.py",
                  "symmetry_shape_v2.py", "symmetry_topology_mask.py",
                  "symmetry_surface.py", "symmetry_transition_uv.py",
-                 "symmetry_transition_build.py"):
+                 "symmetry_transition_build.py", "symmetry_multires.py"):
         a, b = expected/name, installed/name
         # Compare normalized UTF-8 bytes to tolerate Git's Windows line endings.
         # Also retain the raw installed digest for reproducibility.
@@ -69,10 +72,12 @@ def bm_state(bm):
             tuple((f.hide, f.select) for f in bm.faces))
 
 
-def expected_positions(before, weight, frozen=()):
-    # Test fixture source is X=-1, destination X=1.5, seam X=0.
-    return tuple((p[0] + (1.-p[0])*weight, p[1], p[2])
-                 if p[0]>0 and i not in frozen else p
+def expected_positions(before, weight, frozen=(), axis=0, sign=-1):
+    # The donor cap lies at -1 or +1.5 along the selected axis.
+    donor = min(p[axis] for p in before) if sign < 0 else max(p[axis] for p in before)
+    return tuple(tuple(v + (-donor-v)*weight if j == axis else v
+                       for j,v in enumerate(p))
+                 if p[axis]*sign < 0 and i not in frozen else p
                  for i,p in enumerate(before))
 
 
@@ -209,10 +214,14 @@ def persistent_state(obj):
             tuple(tuple(x.uv) for x in uv.data), tuple(x.value for x in face.data))
 
 
-def operator_case(obj, name, context):
+def operator_case(obj, name, context, direction="NEGATIVE_X"):
     import bpy
     from run_full_bse_sym01_native import configure, initialize_background_undo, phase
     undo = name in MASK_UNDO_CASES
+    full = name.endswith("_full")
+    source_half = name.endswith("_source_half")
+    axis = "XYZ".index(direction[-1])
+    sign = -1 if direction.startswith("NEGATIVE") else 1
     m = obj.data
     mask = m.attributes.new(".sculpt_mask","FLOAT","POINT")
     mark = m.attributes.new("sym01_point","FLOAT","POINT")
@@ -227,7 +236,8 @@ def operator_case(obj, name, context):
     uv = m.uv_layers["sym01_uv"]
     face = m.attributes["sym01_face"]
     for v in m.vertices:
-        mask.data[v.index].value = .5 if v.co.x > 0 else 0.
+        mask.data[v.index].value = (1. if full else .5 if
+            v.co[axis]*sign*(1 if source_half else -1) > 0 else 0.)
         mark.data[v.index].value = v.index / 16.
         color.data[v.index].color = (v.index/16., .25, .75, 1.)
     for i, item in enumerate(uv.data):
@@ -236,9 +246,9 @@ def operator_case(obj, name, context):
         item.value = i+1
     before = persistent_state(obj)
     settings = obj.sculpt_symref_preview
-    settings.edit_direction = "-X"
+    settings.edit_direction = ("-" if sign < 0 else "") + direction[-1]
     settings.edit_selected_only = False
-    if undo:
+    if undo or full:
         initialize_background_undo()
     configure(obj, context)
     mode = "EDIT" if context=="EDIT" else "SCULPT"
@@ -253,7 +263,7 @@ def operator_case(obj, name, context):
             require(current.update_from_editmode(), "read current edit mesh")
         return persistent_state(current)
 
-    if undo:
+    if undo or full:
         require(current_state() == before, "initial mode entry altered fixture")
         require(bpy.ops.ed.undo_push(message="SYM01 masked operator baseline") == {"FINISHED"},
                 "record explicit pre-operation baseline")
@@ -264,13 +274,19 @@ def operator_case(obj, name, context):
         op = bpy.ops.mesh.symmetrize_reference_preview
         kwargs = dict(space="LOCAL",respect_mask=True)
     require(op.poll(), "operator poll")
-    require(op("EXEC_DEFAULT", **kwargs) == {"FINISHED"}, "operator result")
+    result = op("EXEC_DEFAULT", **kwargs)
+    if full:
+        require(result == {"CANCELLED"}, "fully masked no-op must not publish")
+        require(current_state() == before, "fully masked no-op changed geometry or channels")
+        return {"changed": 0, "source_exact": True, "topology_mask_channels_exact": True,
+                "full_mask_noop": True, "mode_preserved": True, "space": "LOCAL"}
+    require(result == {"FINISHED"}, "operator result")
     if undo:
         # Keep the original mode throughout Undo/Redo; leaving Sculpt or
         # Edit first could insert a different Undo step. No post-op push:
         # the registered operator itself must supply the actual step.
         after = current_state()
-        require(after[0] == expected_positions(before[0], .5) and after != before,
+        require(after[0] == expected_positions(before[0], .5, axis=axis, sign=sign) and after != before,
                 "non-vacuous weighted forward geometry")
         require(after[1:] == before[1:], "forward channels changed")
         phase("MASK_UNDO_BEGIN")
@@ -289,20 +305,20 @@ def operator_case(obj, name, context):
     require(bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}, "flush Object")
     bpy.context.view_layer.update()
     after = persistent_state(obj)
-    require(after[0] == expected_positions(before[0], .5), "weighted geometry")
+    require(after[0] == expected_positions(before[0], .5, axis=axis, sign=sign), "weighted geometry")
     require(after[1:] == before[1:], "persistent topology or channel changed")
     return {"changed":4, "source_exact":True, "topology_mask_channels_exact":True,
             "channels":["mask","point_float","point_color","corner_uv","face_int"],
             "undo_certified":False, "space":"LOCAL"}
 
 
-def run(obj, name, context):
-    require(name in MASK_CASES, "unknown mask case")
+def run(obj, name, context, direction="NEGATIVE_X"):
+    require(name in MASK_CASES or name in MATRIX_MASK_CASES, "unknown mask case")
     provenance = script_provenance()
     if name.startswith("surface_"):
         row=surface_case(obj,name)
     else:
-        row = (operator_case(obj,name,context) if name in MASK_OPERATOR_CASES
+        row = (operator_case(obj,name,context,direction) if name in MATRIX_OPERATOR_CASES
                else kernel_case(obj,name))
     row["installed_script_provenance"] = provenance
     return row
