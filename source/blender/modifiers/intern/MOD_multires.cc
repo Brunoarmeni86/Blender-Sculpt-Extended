@@ -1505,13 +1505,20 @@ try
 {
   using namespace bke::subdiv;
   using namespace bke::multires_layers;
+  const char *child_flag = std::getenv("BLENDER_MULTIRES_SEPARATE_CHILD_SESSION_V01");
+  const bool child = child_flag && std::strcmp(child_flag, "1") == 0 &&
+                     mesh.faces_num == 4 && mesh.corners_num == 16;
+  const int corners = child ? 16 : 32;
+  const int samples = corners * 25;
+  const int records = child ? 1 : 2;
   if (!G.background || !q09_corrected_fixture(mmd) ||
       region < 1 || region > 4 || mmd.totlvl != 3 || mmd.sculptlvl != 3 ||
-      mesh.verts_num != 18 || mesh.faces_num != 8 || mesh.corners_num != 32 ||
+      mesh.verts_num != (child ? 9 : 18) || mesh.faces_num != (child ? 4 : 8) ||
+      mesh.corners_num != corners ||
       !mmd.sculpt_layers.is_single() || mmd.sculpt_displacement_enabled ||
       mmd.sculpt_shrinkwrap_enabled || ccg_settings.resolution != 9 ||
-      !ccg_settings.need_normal || ccg.positions.size() != 800 ||
-      ccg.normals.size() != 800 || ccg.level != 3)
+      !ccg_settings.need_normal || ccg.positions.size() != samples ||
+      ccg.normals.size() != samples || ccg.level != 3)
     return false;
   const auto faces = mesh.faces();
   for (const int f : faces.index_range()) {
@@ -1522,8 +1529,8 @@ try
   if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
       !is_effective(layer) || layer.base_deltas || layer.base_verts_num ||
       !axis_stage_valid(layer) || !residual_stage_valid(layer) ||
-      layer.residual_stage_num != 2 || (layer.axis_stage_num != 0 && layer.axis_stage_num != 2) ||
-      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != 32)
+      layer.residual_stage_num != records || (layer.axis_stage_num != 0 && layer.axis_stage_num != records) ||
+      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != corners)
     return false;
 
   constexpr int side = 5, area = 25;
@@ -1538,7 +1545,7 @@ try
     const bool vertex = x == 4 && y == 4;
     if (!(axis || region == 1 ? interior : region == 2 ? seam : region == 3 ? edge : vertex))
       return -1;
-    for (int g = 0; g < 32; ++g)
+    for (int g = 0; g < corners; ++g)
       if (mmd.sculpt_corner_ids[g] == record.corner_id) return g * area + record.sample;
     return -1;
   };
@@ -1597,12 +1604,12 @@ try
   auto high = reference(0);
   auto axis = explicit_axis.empty() ? std::unique_ptr<SubdivCCG>{} : reference(1);
   if (!full || !high || (!explicit_axis.empty() && !axis) ||
-      full->positions.size() != 800 || full->normals.size() != 800 ||
-      high->positions.size() != 800 || (axis && axis->positions.size() != 800)) return false;
+      full->positions.size() != samples || full->normals.size() != samples ||
+      high->positions.size() != samples || (axis && axis->positions.size() != samples)) return false;
   const auto &axis_positions = axis ? axis->positions : high->positions;
   int mismatch = 0, normal_mismatch = 0, axis_changed = 0, low_changed = 0, axis_outside = 0;
   bool targets_changed = true;
-  for (int i = 0; i < 800; ++i) {
+  for (int i = 0; i < samples; ++i) {
     mismatch += !equal(ccg.positions[i], full->positions[i]);
     normal_mismatch += !equal(ccg.normals[i], full->normals[i]);
     const bool a = !equal(axis_positions[i], high->positions[i]);
@@ -1617,9 +1624,9 @@ try
   const int aliases = region == 1 ? 1 : region == 4 ? 4 : 2;
   const bool valid = mismatch == 0 && normal_mismatch == 0 &&
                      axis_changed == layer.axis_stage_num && axis_outside == 0 &&
-                     low_changed == 2 * aliases && targets_changed;
-  std::printf("[BSE_SEPARATE_SESSION_ORACLE] result=%s region=%d samples=800 positions_diff=%d normals_diff=%d axis_changed=%d low_changed=%d axis_outside=%d targets=%d publish=0\n",
-              valid ? "MATCH" : "FAIL", region, mismatch, normal_mismatch,
+                     low_changed == records * aliases && targets_changed;
+  std::printf("[BSE_SEPARATE_SESSION_ORACLE] result=%s region=%d samples=%d positions_diff=%d normals_diff=%d axis_changed=%d low_changed=%d axis_outside=%d targets=%d publish=0\n",
+              valid ? "MATCH" : "FAIL", region, samples, mismatch, normal_mismatch,
               axis_changed, low_changed, axis_outside, int(targets_changed));
   std::fflush(stdout);
   return valid;

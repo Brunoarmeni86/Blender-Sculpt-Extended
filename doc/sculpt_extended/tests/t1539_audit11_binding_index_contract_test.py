@@ -1954,6 +1954,23 @@ class Contract(unittest.TestCase):
         self.assertIn('not fully_guarded_memory_witness(log)', source)
         self.assertIn('scope="isolated_memory_success_only"', source)
 
+    def test_sep13e5f2b_child_session(self):
+        src = Path("source/blender/modifiers/intern/MOD_multires.cc").read_text()
+        block = src.split("static bool separate_session_ccg_oracle(", 1)[1].split(
+            "static Mesh *multires_as_ccg(", 1)[0]
+        for marker in ("BLENDER_MULTIRES_SEPARATE_CHILD_SESSION_V01", "child ? 16 : 32",
+                       "child ? 1 : 2", "records * aliases", "samples = corners * 25",
+                       "layer.residual_stage_num != records", "normal_mismatch == 0"):
+            self.assertIn(marker, block)
+        paint = Path("source/blender/blenkernel/intern/paint.cc").read_text()
+        self.assertIn("BLENDER_MULTIRES_SEPARATE_CHILD_SESSION_V01", paint)
+        self.assertIn("ccg->positions.size() == samples && ccg->normals.size() == samples", paint)
+        for name in ("full_bse_separate_child_session_native.py",
+                     "run_full_bse_separate_child_session.py",
+                     "run_full_bse_separate_session_lifetime.py"):
+            script = Path("doc/sculpt_extended/tests") / name
+            compile(script.read_text(), str(script), "exec")
+
     def test_sep13e5f2a_child_object_eval(self):
         src = Path("source/blender/modifiers/intern/MOD_multires.cc").read_text()
         block = src.split("static Mesh *separate_corrected_mesh_eval_probe(", 1)[1].split(

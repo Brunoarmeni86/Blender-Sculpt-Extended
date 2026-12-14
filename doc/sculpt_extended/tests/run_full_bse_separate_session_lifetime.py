@@ -21,18 +21,18 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def verify(log, region, axis):
+def verify(log, region, axis, samples=800, records=2):
     lines = log.splitlines()
     require(not any(l.startswith("[BSE_SEPARATE_SESSION] phase=REFUSED") for l in lines),
             "native session refusal")
-    ready = re.compile(r"\[BSE_SEPARATE_SESSION\] phase=READY ccg=([1-9]\d*) pbvh=([1-9]\d*) samples=800 publish=0")
+    ready = re.compile(r"\[BSE_SEPARATE_SESSION\] phase=READY ccg=([1-9]\d*) pbvh=([1-9]\d*) samples=" + str(samples) + r" publish=0")
     retired = re.compile(r"\[BSE_SEPARATE_SESSION\] phase=PBVH_RETIRED ccg=([1-9]\d*) pbvh=([1-9]\d*) publish=0")
     words_prefix = "[BSE_SEPARATE_SESSION_WORDS] "
     oracle_prefix = "[BSE_SEPARATE_SESSION_ORACLE]"
     aliases = 1 if region == 1 else 4 if region == 4 else 2
-    oracle = (f"{oracle_prefix} result=MATCH region={region} samples=800 "
+    oracle = (f"{oracle_prefix} result=MATCH region={region} samples={samples} "
               f"positions_diff=0 normals_diff=0 axis_changed={axis} "
-              f"low_changed={2*aliases} axis_outside=0 targets=1 publish=0")
+              f"low_changed={records*aliases} axis_outside=0 targets=1 publish=0")
     oracle_rows = [line for line in lines if line.startswith(oracle_prefix)]
     require(oracle_rows and all(line == oracle for line in oracle_rows),
             "independent corrected CCG oracle failed")
@@ -56,7 +56,7 @@ def verify(log, region, axis):
             pair = tuple(map(int, match.groups()))
             require(i+1 < len(block) and block[i+1].startswith(words_prefix), "missing native words")
             words = block[i+1][len(words_prefix):]
-            require(re.fullmatch(r"[0-9a-f]{38400}", words) is not None, "invalid native words")
+            require(re.fullmatch(rf"[0-9a-f]{{{samples*6*8}}}", words) is not None, "invalid native words")
             if reference is None:
                 reference = words
             require(words == reference, "positions or normals differ")
@@ -80,7 +80,7 @@ def verify(log, region, axis):
         require(not (set(final) & ids), "repeated final generation")
         ids.update(final)
         last = final
-    return dict(ready=count, cycles=3, exact_words=4800,
+    return dict(ready=count, cycles=3, exact_words=samples*6,
                 geometry_sha256=hashlib.sha256(bytes.fromhex(reference)).hexdigest())
 
 

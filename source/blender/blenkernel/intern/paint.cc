@@ -2579,7 +2579,11 @@ static bool separate_session_lifetime_probe(const Object &object)
       !corrected || std::strcmp(corrected, "1") != 0 ||
       !(object.mode & OB_MODE_SCULPT) || object.type != OB_MESH) return false;
   const auto *mesh = id_cast<const Mesh *>(object.data);
-  if (!mesh || mesh->corners_num != 32 || mesh->faces_num != 8) return false;
+  if (!mesh) return false;
+  const char *child_flag = std::getenv("BLENDER_MULTIRES_SEPARATE_CHILD_SESSION_V01");
+  const bool child = child_flag && std::strcmp(child_flag, "1") == 0 &&
+                     mesh->corners_num == 16 && mesh->faces_num == 4 && mesh->verts_num == 9;
+  if (!child && (mesh->corners_num != 32 || mesh->faces_num != 8)) return false;
   for (const ModifierData &md : object.modifiers) {
     if (md.type != eModifierType_Multires) continue;
     const auto &mmd = reinterpret_cast<const MultiresModifierData &>(md);
@@ -2641,6 +2645,8 @@ static void separate_session_lifetime_ready(Object &original, Object &evaluated)
 {
   if (!separate_session_lifetime_probe(original)) return;
   const auto *ss = original.runtime->sculpt_session;
+  const auto *base = id_cast<const Mesh *>(original.data);
+  const int samples = base->corners_num * 25;
   const auto *mesh = id_cast<const Mesh *>(evaluated.data);
   const auto *ccg = mesh && mesh->runtime ? mesh->runtime->subdiv_ccg.get() : nullptr;
   const bool valid = ss && ccg && ss->subdiv_ccg == ccg &&
@@ -2648,7 +2654,7 @@ static void separate_session_lifetime_ready(Object &original, Object &evaluated)
       ss->multires_pbvh_ccg_lifetime.same_instance(ccg, ccg->sculpt_lifetime_witness) &&
       ss->pbvh && ss->pbvh->type() == bke::pbvh::Type::Grids &&
       ss->pbvh->partition_generation() != 0 &&
-      ccg->positions.size() == 800 && ccg->normals.size() == 800 &&
+      ccg->positions.size() == samples && ccg->normals.size() == samples &&
       !ss->cache && !ss->filter_cache && !ss->expand_cache &&
       !ss->multires_mutation_probe.batch_active() &&
       !ss->multires_mutation_probe.exclusive_active();
@@ -2670,9 +2676,9 @@ static void separate_session_lifetime_ready(Object &original, Object &evaluated)
       }
     }
   }
-  std::printf("[BSE_SEPARATE_SESSION] phase=READY ccg=%llu pbvh=%llu samples=800 publish=0\n",
+  std::printf("[BSE_SEPARATE_SESSION] phase=READY ccg=%llu pbvh=%llu samples=%d publish=0\n",
       static_cast<unsigned long long>(ss->multires_ccg_lifetime.generation()),
-      static_cast<unsigned long long>(ss->pbvh->partition_generation()));
+      static_cast<unsigned long long>(ss->pbvh->partition_generation()), samples);
   std::printf("[BSE_SEPARATE_SESSION_WORDS] ");
   for (const auto *values : {&ccg->positions, &ccg->normals}) {
     for (const float3 &v : *values) {
