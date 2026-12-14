@@ -6003,6 +6003,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
                       const Span<bool> retained_corners = {},
                       SeparateCopyJournal *journal = nullptr)
 {
+  const auto fixture_read = subdiv::displacement_lock_multires_fixture_read();
   static const bool trace = [] {
     const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
     const bool disposable = fixture && std::strcmp(fixture, "1") == 0;

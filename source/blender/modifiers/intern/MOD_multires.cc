@@ -152,6 +152,7 @@ static void trace_modifier_payload_copy(const MultiresModifierData &dst,
 
 static void copy_data(const ModifierData *md_src, ModifierData *md_dst, const int flag)
 {
+  const auto fixture_read = bke::subdiv::displacement_lock_multires_fixture_read();
   blender::bke::sculpt_cold_v01::Scope cold_trace("multires.copy_modifier_payload", md_src);
   const bool trace_copy=bke::multires_journal::native_lifetime_probe_enabled();
   const double copy_start=trace_copy?BLI_time_now_seconds():0.0;
@@ -1002,6 +1003,7 @@ static void separate_fixture_corrections(MultiresModifierData &mmd)
 
 static void blend_write(BlendWriter *writer, const ID * /*id_owner*/, const ModifierData *md)
 {
+  const auto fixture_read = bke::subdiv::displacement_lock_multires_fixture_read();
   const MultiresModifierData *mmd = reinterpret_cast<const MultiresModifierData *>(md);
   residual_io_trace(*mmd, "WRITE");
   writer->write_struct(mmd);

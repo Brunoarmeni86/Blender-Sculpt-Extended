@@ -2348,6 +2348,20 @@ class Contract(unittest.TestCase):
         self.assertIn("proposal->resolve_grid_slot(key, *next_mmd, *next_layer)", core)
         self.assertIn("proposal->resolve_grid_slot(key, *current_mmd, *current_layer)", core)
 
+    def test_sym01_fixture_dependency_boundary_covers_copy_and_save(self):
+        lock = "displacement_lock_multires_fixture_read()"
+        source = read("intern/subdiv_displacement_multires.cc")
+        writer = source.split("bool displacement_store_disjoint_fixture_stack(", 1)[1]
+        self.assertLess(writer.index(lock), writer.index("rc2_layer_dependencies("))
+        self.assertLess(writer.index("rc2_layer_dependencies("), writer.index("store_if_disjoint("))
+        modifiers = Path("source/blender/modifiers/intern/MOD_multires.cc").read_text()
+        copymod = modifiers.split("static void copy_data(", 1)[1]
+        self.assertLess(copymod.index(lock), copymod.index("BKE_modifier_copydata_generic("))
+        file_writer = modifiers.split("static void blend_write(", 1)[1]
+        self.assertLess(file_writer.index(lock), file_writer.index("writer->write_struct(mmd)"))
+        copy_impl = read("intern/multires_sculpt_layers.cc").split("static void copy_impl(", 1)[1]
+        self.assertLess(copy_impl.index(lock), copy_impl.index("src.sculpt_layers"))
+
     def test_sym01_disposable_publication_evidence(self):
         import sys
         path = str(Path("doc/sculpt_extended/tests").resolve())

@@ -10,6 +10,7 @@
 
 #include <array>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "BLI_array.hh"
@@ -475,6 +476,10 @@ bool displacement_observe_disjoint_fixture_stack(const Mesh &mesh,
                                                   const MultiresModifierData &mmd,
                                                   const MultiresSculptLayer &layer,
                                                   uint64_t &r_generation);
+/** Join the existing evaluator binding boundary for synchronous
+ * Multires payload copies and file serialization in diagnostic mode.
+ * Returns an unbound lock when the census is disabled. */
+std::unique_lock<std::recursive_mutex> displacement_lock_multires_fixture_read();
 /** Serialize one no-fail disposable payload store against evaluator
  * binding preparation and registry updates. The caller still owns master
  * lifetime, the mutation boundary and non-evaluator consumers. */

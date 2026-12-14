@@ -306,3 +306,9 @@ Standalone CI 49369110718 passed for the parent. The 166 source and runner check
 ## SYMFINAL01 — qualification of the disposable publication campaign
 
 The Linux native workflow builds and packages the exact source SHA, includes archive and binary SHA-256, and runs both existing campaigns by default. A separate manual build-only input defaults off. The concurrency key includes the source SHA so the previous queued checkpoint can remain scheduled. Packaging does not bypass startup or campaign failures. The fixture campaign includes publication, save/reopen and independent failure points before stores, after High/Axis/Low, after installation, during rebuild and at rebuilt-surface validation. This is a diagnostic candidate for the disposable fixture, with the production authority gate still closed.
+
+## SYMFINAL01 — synchronous copy and serialization readers
+
+Branch `fix/sym01-native-allocator-ownership`, parent `88f698c85b241629c567a23473a83ebaf90ae28c`, checkout `/workspace/bse-head`. Modifier copy, the shared payload-copy implementation and .blend serialization take the same optional reader binding mutex as evaluator setup. Fixture publication holds that mutex before collecting target dependencies and through the actual store. This aligns these additional synchronous access paths with the fixture publication boundary without instrumenting normal sessions when the census is disabled. Callers must still prove original-owner lifetime and completeness of other consumers. No graph evaluation is performed while holding the store boundary.
+
+The 167 local source/runner contracts and ASan/UBSan carry and reader concurrency test passed (local LeakSanitizer disabled). Native Linux run 49371114118 is pinned to the parent candidate, with package creation and both campaigns enabled. A native executable for this increment has not been built. The interactive command and Undo are still gated.
