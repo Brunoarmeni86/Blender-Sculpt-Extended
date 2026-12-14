@@ -2356,16 +2356,17 @@ class Contract(unittest.TestCase):
             from run_full_bse_sym01_corrected_native import validate, ORIGINAL_PLAN, SEED
             prefix = "[BSE_SYMMETRY_PUBLICATION_FIXTURE] result="
             commit = prefix + "COMMITTED authority=0"
-            rollback = prefix + "ROLLED_BACK validation_fault=1 install_fault=0 authority=0"
+            rollback = prefix + "ROLLED_BACK validation_fault=1 install_fault=0 rebuild_fault=0 authority=0"
             self.assertEqual(validate("publish", [SEED, ORIGINAL_PLAN, commit])["fixture_result"],
                              "COMMITTED")
             self.assertEqual(validate("publish_rollback", [SEED, ORIGINAL_PLAN, rollback])["fixture_result"],
-                             "ROLLED_BACK validation_fault=1 install_fault=0")
+                             "ROLLED_BACK validation_fault=1 install_fault=0 rebuild_fault=0")
             for phase, lines in (
                 ("publish", [SEED, commit, ORIGINAL_PLAN]),
                 ("publish", [SEED, ORIGINAL_PLAN, commit, commit]),
                 ("publish_rollback", [SEED, ORIGINAL_PLAN, rollback.replace("fault=1", "fault=0")]),
                 ("publish_install_fault", [SEED, ORIGINAL_PLAN, rollback]),
+                ("publish_rebuild_fault", [SEED, ORIGINAL_PLAN, rollback]),
                 ("publish", [SEED, ORIGINAL_PLAN, commit, "[BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL]"]),
                 ("original", [SEED, ORIGINAL_PLAN, commit]),
             ):

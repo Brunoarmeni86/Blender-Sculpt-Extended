@@ -23,7 +23,7 @@ class ReaderCensus {
   };
   struct Receipt {
     bool valid = false, complete = false, self = false, self_matches = false;
-    uint64_t self_id = 0;
+    uint64_t self_id = 0, sole_generation = 0;
     size_t readers = 0;
     std::vector<uint64_t> matches;
   };
@@ -115,6 +115,7 @@ class ReaderCensus {
     r.complete=!incomplete_ && target.complete;
     r.self_id=self;
     r.readers=readers_.size();
+    if (r.readers == 1) r.sole_generation = readers_.begin()->first;
     for (const auto &entry:readers_) {
       r.complete &= entry.second.complete;
       r.self |= entry.first==self;

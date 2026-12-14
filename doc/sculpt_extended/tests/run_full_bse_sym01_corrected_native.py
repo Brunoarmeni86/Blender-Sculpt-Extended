@@ -26,7 +26,7 @@ REBUILD_SURFACE = re.compile(r"\[BSE_SYMMETRY_REBUILD_SURFACE\] samples=(\d+) po
 REBUILD_PHASES = {"rebuild": "private", "original_rebuild": "original"}
 PHASES = ("prepare", "private", "original", "refused", "pending", "rebuild",
           "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high",
-          "publish", "publish_rollback", "publish_install_fault")
+          "publish", "publish_rollback", "publish_install_fault", "publish_rebuild_fault")
 PENDING = "[BSE_SYMMETRY_PENDING_CONTROL] result=REFUSED synthetic=1 master_stores=0 authority=0"
 EPOCHS = re.compile(r"\[BSE_SYMMETRY_CHANNEL_EPOCHS\] result=UNCHANGED protected=(\d+) layer_revoked=([01]) original=([01]) authority=0")
 LIFETIME = re.compile(r"\[BSE_SYMMETRY_CAPTURE_LIFETIME\] result=RETIRED captures=(\d+) distinct=(\d+) readers=(\d+) ccg=(\d+) authority=0")
@@ -95,11 +95,12 @@ def validate_rebuild(phase, lines):
 
 def validate(phase, lines):
     publication = [line for line in lines if line.startswith("[BSE_SYMMETRY_PUBLICATION_FIXTURE]")]
-    if phase in ("publish", "publish_rollback", "publish_install_fault"):
+    if phase in ("publish", "publish_rollback", "publish_install_fault", "publish_rebuild_fault"):
         result = {
             "publish": "COMMITTED",
-            "publish_rollback": "ROLLED_BACK validation_fault=1 install_fault=0",
-            "publish_install_fault": "ROLLED_BACK validation_fault=0 install_fault=1",
+            "publish_rollback": "ROLLED_BACK validation_fault=1 install_fault=0 rebuild_fault=0",
+            "publish_install_fault": "ROLLED_BACK validation_fault=0 install_fault=1 rebuild_fault=0",
+            "publish_rebuild_fault": "ROLLED_BACK validation_fault=0 install_fault=0 rebuild_fault=1",
         }[phase]
         expected = f"[BSE_SYMMETRY_PUBLICATION_FIXTURE] result={result} authority=0"
         if (lines.count(SEED) != 1 or lines.count(ORIGINAL_PLAN) != 1 or
@@ -273,12 +274,14 @@ def main():
                        BLENDER_MULTIRES_SYMMETRY_CORRECTION_WHOLE="1",
                        BLENDER_MULTIRES_SYMMETRY_CORRECTION_EXCHANGE=(
                            "ORIGINAL_RESTORE" if phase in ("original", "original_rebuild") else "1"))
-            if phase in ("publish", "publish_rollback", "publish_install_fault"):
+            if phase in ("publish", "publish_rollback", "publish_install_fault", "publish_rebuild_fault"):
                 env["BLENDER_MULTIRES_SYMMETRY_CORRECTION_EXCHANGE"] = "ORIGINAL_PUBLISH"
             if phase == "publish_rollback":
                 env["BLENDER_MULTIRES_SYMMETRY_PUBLICATION_FAULT"] = "VALIDATION"
             if phase == "publish_install_fault":
                 env["BLENDER_MULTIRES_SYMMETRY_PUBLICATION_FAULT"] = "INSTALLED"
+            if phase == "publish_rebuild_fault":
+                env["BLENDER_MULTIRES_SYMMETRY_PUBLICATION_FAULT"] = "REBUILD"
             if phase != "refused":
                 env["BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539"] = "1"
             if phase == "pending":

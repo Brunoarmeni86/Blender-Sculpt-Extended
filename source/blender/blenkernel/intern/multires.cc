@@ -16304,10 +16304,16 @@ static bool multires_symmetry_publish_fixture(
                [&](uint64_t key) { return key == 0 ? &active.residual_stage : nullptr; }) &&
            exchange.ready_for(active, exchange.next_axis_count, exchange.next_low_count);
   };
-  const auto rebuild = [&]() {
+  bool rebuild_fault_reached = false;
+  const auto rebuild = [&](const bool fail_before_pbvh) {
     multires_retire_sculpt_view_after_flush(&object);
     DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
     BKE_scene_graph_evaluated_ensure(&depsgraph, &bmain);
+    if (fail_before_pbvh) {
+      rebuild_fault_reached = object.runtime && object.runtime->sculpt_session &&
+                              !object.runtime->sculpt_session->pbvh;
+      throw std::bad_alloc();
+    }
     BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
   };
   const auto view = [&]() -> SubdivCCG * {
@@ -16353,7 +16359,8 @@ static bool multires_symmetry_publish_fixture(
   const char *fault = std::getenv("BLENDER_MULTIRES_SYMMETRY_PUBLICATION_FAULT");
   const bool inject_validation = fault && std::strcmp(fault, "VALIDATION") == 0;
   const bool inject_install = fault && std::strcmp(fault, "INSTALLED") == 0;
-  if (fault && !inject_validation && !inject_install) return false;
+  const bool inject_rebuild = fault && std::strcmp(fault, "REBUILD") == 0;
+  if (fault && !inject_validation && !inject_install && !inject_rebuild) return false;
   int alternate_axis = exchange.next_axis_count;
   int alternate_low = exchange.next_low_count;
 
@@ -16380,7 +16387,7 @@ static bool multires_symmetry_publish_fixture(
   try {
     invalidate(*layer);
     if (inject_install) throw std::bad_alloc();
-    rebuild();
+    rebuild(inject_rebuild);
     auto *ccg = view();
     auto *active = current_layer();
     bke::subdiv::MultiresReaderObservation reader;
@@ -16414,14 +16421,26 @@ static bool multires_symmetry_publish_fixture(
   try {
     auto *active = current_layer();
     auto *ccg = view();
-    bke::subdiv::MultiresReaderObservation reader;
-    if (!active || !ccg ||
-        !bke::subdiv::displacement_observe_multires_readers_rc2(
-            *ccg->subdiv, mesh, mmd, *active, reader, true) || !disjoint(reader))
+    if (!active || !object.runtime || !object.runtime->sculpt_session) fatal();
+    uint64_t forward_generation = 0;
+    if (ccg) {
+      bke::subdiv::MultiresReaderObservation reader;
+      if (!bke::subdiv::displacement_observe_multires_readers_rc2(
+              *ccg->subdiv, mesh, mmd, *active, reader, true) || !disjoint(reader))
+      {
+        fatal();
+      }
+      forward_generation = reader.generation;
+    }
+    else if (object.runtime->sculpt_session->pbvh ||
+             !bke::subdiv::displacement_observe_disjoint_fixture_stack(
+                 mesh, mmd, *active, forward_generation))
     {
+      /* A failed rebuild can leave the original IDs intact without a
+       * PBVH. In that case check the census directly, without dereferencing
+       * the old CCG or requiring creation of another corrected view. */
       fatal();
     }
-    const uint64_t forward_generation = reader.generation;
     if (!bind_installed(*active)) fatal();
     const auto before_reverse = writes.correction_observations();
     writes.before_layer_payload_write();
@@ -16430,17 +16449,23 @@ static bool multires_symmetry_publish_fixture(
     exchange.exchange_unchecked(*active, alternate_axis, alternate_low);
     exchange.release_binding();
     invalidate(*active);
-    rebuild();
+    rebuild(false);
     ccg = view();
+    bke::subdiv::MultiresReaderObservation restored_reader;
+    active = current_layer();
     if (!matches_publication(before_reverse, reversed_writes) ||
-        writes.correction_observations() != reversed_writes || !ccg || !retired(forward_generation) ||
+        writes.correction_observations() != reversed_writes || !ccg || !active ||
+        (forward_generation && !retired(forward_generation)) ||
+        !retired(old_reader.generation) ||
+        !bke::subdiv::displacement_observe_multires_readers_rc2(
+            *ccg->subdiv, mesh, mmd, *active, restored_reader, true) || !disjoint(restored_reader) ||
         !surface_matches(*ccg, baseline_positions, baseline_normals) ||
         !multires_symmetry_master_bytes(mesh, mmd, *ccg, baseline, true))
     {
       fatal();
     }
-    std::printf("[BSE_SYMMETRY_PUBLICATION_FIXTURE] result=ROLLED_BACK validation_fault=%d install_fault=%d authority=0\n",
-                int(validation_fault_reached), int(install_fault_reached));
+    std::printf("[BSE_SYMMETRY_PUBLICATION_FIXTURE] result=ROLLED_BACK validation_fault=%d install_fault=%d rebuild_fault=%d authority=0\n",
+                int(validation_fault_reached), int(install_fault_reached), int(rebuild_fault_reached));
     std::fflush(stdout);
     return false;
   }

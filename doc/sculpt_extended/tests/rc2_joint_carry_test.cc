@@ -75,7 +75,7 @@ static void reader_census_contract()
   const auto unrelated=census.add({{99},true});
   auto r=census.inspect(original,{{22,11},true});
   check(original && alias && unrelated && original!=alias && r.valid && r.complete &&
-        r.self && r.self_matches && r.readers==3 &&
+        r.self && r.self_matches && r.readers==3 && !r.sole_generation &&
         r.matches==std::vector<uint64_t>{original,alias},
         "D4 live reader address alias census");
   check(census.update(alias,{{77,88},true}),"D4 update descriptor dependencies");
@@ -95,7 +95,18 @@ static void reader_census_contract()
   check(!census.update(original,{{22},true}),"D4 stale update refused");
   check(!census.inspect(reused,{{22},true}).complete,"D4 bookkeeping failure sticky");
   census.remove(reused); census.remove(unrelated);
-  check(census.inspect(0,{{22},true}).readers==0,"D4 all registered readers retired");
+  r=census.inspect(0,{{22},true});
+  check(r.readers==0 && !r.sole_generation,"D4 all registered readers retired");
+
+  ReaderCensus interrupted_rebuild;
+  const auto detached = interrupted_rebuild.add({{77},true});
+  r=interrupted_rebuild.inspect(0,{{22},true});
+  check(r.complete && !r.self && r.matches.empty() && r.sole_generation==detached,
+        "D4 interrupted rebuild identifies the sole disjoint evaluator without a view");
+  check(interrupted_rebuild.update(detached,{{22},true}),"D4 update interrupted dependency");
+  r=interrupted_rebuild.inspect(0,{{22},true});
+  check(r.sole_generation==detached && r.matches==std::vector<uint64_t>{detached},
+        "D4 interrupted rebuild detects an evaluator still borrowing the master");
 }
 
 int main()

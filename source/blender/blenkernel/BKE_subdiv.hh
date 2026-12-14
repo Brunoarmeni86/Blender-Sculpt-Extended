@@ -468,6 +468,13 @@ bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
                                                 const MultiresSculptLayer &layer,
                                                 MultiresReaderObservation &result,
                                                 bool whole_stack = false);
+/** Observe original-layer disjointness when a disposable rebuild has
+ * not produced a PBVH. At most one registered evaluator is allowed.
+ * Zero means no registered evaluator. Does not confer a read lease. */
+bool displacement_observe_disjoint_fixture_stack(const Mesh &mesh,
+                                                  const MultiresModifierData &mmd,
+                                                  const MultiresSculptLayer &layer,
+                                                  uint64_t &r_generation);
 /** Observe a generation by its opaque ID even after the owning CCG has
  * been retired. No dereference, no read lease, no publication authority. */
 bool displacement_reader_generation_rc2(uint64_t generation, bool &registered, bool &complete);

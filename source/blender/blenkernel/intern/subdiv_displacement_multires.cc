@@ -1792,6 +1792,37 @@ bool displacement_retarget_staged_corrections(Subdiv &subdiv,
   return true;
 }
 
+static ReaderCensus::Dependencies rc2_layer_dependencies(const Mesh &mesh,
+                                                        const MultiresModifierData &mmd,
+                                                        const MultiresSculptLayer &layer,
+                                                        const bool whole_stack)
+{
+  ReaderCensus::Dependencies target;
+  /* Query dependencies of the mutable layer, not merely a mesh UID.
+   * Aliased directories/pages under a different modifier still match. */
+  const auto add_layer = [&](const MultiresSculptLayer &entry) {
+    rc2_census_key(target,&entry);
+    rc2_census_key(target,entry.axis_stage);
+    rc2_census_key(target,entry.residual_stage);
+    rc2_census_directory(target,entry.disps,entry.grids_num);
+  };
+  add_layer(layer);
+  /* D4D5A: independent diagnostic for the entire original layer stack.
+   * Include the original descriptor identities. Do not interpret absence
+   * of overlap as a lease or as coverage of base/channel payload readers. */
+  if (whole_stack) {
+    rc2_census_key(target,&mesh);
+    rc2_census_key(target,&mmd);
+    bool active_member = false;
+    for (const auto &entry : mmd.sculpt_layers) {
+      active_member |= &entry == &layer;
+      if (&entry != &layer && target.complete) add_layer(entry);
+    }
+    target.complete &= active_member;
+  }
+  return target;
+}
+
 bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
                                                 const Mesh &mesh,
                                                 const MultiresModifierData &mmd,
@@ -1807,29 +1838,7 @@ bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
   const auto &data=*static_cast<const MultiresDisplacementData *>(binding->user_data);
   if (data.subdiv!=&subdiv || !data.reader_generation) return false;
   try {
-    ReaderCensus::Dependencies target;
-    /* Query dependencies of the mutable layer, not merely a mesh UID.
-     * Aliased directories/pages under a different modifier still match. */
-    const auto add_layer = [&](const MultiresSculptLayer &entry) {
-      rc2_census_key(target,&entry);
-      rc2_census_key(target,entry.axis_stage);
-      rc2_census_key(target,entry.residual_stage);
-      rc2_census_directory(target,entry.disps,entry.grids_num);
-    };
-    add_layer(layer);
-    /* D4D5A: independent diagnostic for the entire original layer stack.
-     * Include the original descriptor identities. Do not interpret absence
-     * of overlap as a lease or as coverage of base/channel payload readers. */
-    if (whole_stack) {
-      rc2_census_key(target,&mesh);
-      rc2_census_key(target,&mmd);
-      bool active_member = false;
-      for (const auto &entry : mmd.sculpt_layers) {
-        active_member |= &entry == &layer;
-        if (&entry != &layer && target.complete) add_layer(entry);
-      }
-      target.complete &= active_member;
-    }
+    auto target = rc2_layer_dependencies(mesh, mmd, layer, whole_stack);
     auto observed=rc2_reader_census().inspect(data.reader_generation,std::move(target));
     result.generation=observed.self_id;
     result.bindings=observed.readers;
@@ -1840,6 +1849,28 @@ bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
     result.same_modifier=data.mmd==&mmd;
     result.matching=std::move(observed.matches);
     return observed.valid && observed.self;
+  }
+  catch (...) {
+    rc2_reader_census().mark_incomplete();
+    return false;
+  }
+}
+
+bool displacement_observe_disjoint_fixture_stack(const Mesh &mesh,
+                                                  const MultiresModifierData &mmd,
+                                                  const MultiresSculptLayer &layer,
+                                                  uint64_t &r_generation)
+{
+  r_generation = 0;
+  if (!multires_journal::rc2_reader_census_enabled()) return false;
+  try {
+    auto target = rc2_layer_dependencies(mesh, mmd, layer, true);
+    const auto receipt = rc2_reader_census().inspect(0, std::move(target));
+    if (!receipt.valid || !receipt.complete || !receipt.matches.empty() || receipt.readers > 1) {
+      return false;
+    }
+    r_generation = receipt.sole_generation;
+    return true;
   }
   catch (...) {
     rc2_reader_census().mark_incomplete();

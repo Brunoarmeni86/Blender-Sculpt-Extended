@@ -88,7 +88,7 @@ def probe():
     before = metadata(obj)
     check(len(before) == 2 and before[1][0] == "SYM01_ACTIVE" and
           before[1][2] == 1, "decoded corrected fixture")
-    publication = PHASE in ("publish", "publish_rollback", "publish_install_fault")
+    publication = PHASE in ("publish", "publish_rollback", "publish_install_fault", "publish_rebuild_fault")
     if publication:
         bpy.context.preferences.edit.use_global_undo = False
         bpy.context.view_layer.update()
@@ -171,7 +171,7 @@ try:
     if PHASE == "prepare":
         check(not bpy.data.filepath, "factory startup")
         prepare()
-    elif PHASE in ("private", "original", "refused", "pending", "rebuild", "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high", "publish", "publish_rollback", "publish_install_fault"):
+    elif PHASE in ("private", "original", "refused", "pending", "rebuild", "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high", "publish", "publish_rollback", "publish_install_fault", "publish_rebuild_fault"):
         probe()
     else:
         raise RuntimeError("unknown phase " + PHASE)
