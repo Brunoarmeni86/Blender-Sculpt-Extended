@@ -5,6 +5,7 @@ on:
       - 'integration/full-bse-convergence'
     paths:
       - 'doc/sculpt_extended/tests/cinc1848_reference_v01.py'
+      - 'doc/sculpt_extended/tests/cinc1848_relief_gpu_v03.cu'
       - '.github/workflows/cinc1848-bse-reference.yml'
   workflow_dispatch:
 permissions:
@@ -21,3 +22,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python doc/sculpt_extended/tests/cinc1848_reference_v01.py -v
+      - name: Float32 host reference (no CUDA claim)
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -x c++ doc/sculpt_extended/tests/cinc1848_relief_gpu_v03.cu -o /tmp/cinc_relief_test
+          /tmp/cinc_relief_test
