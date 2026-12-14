@@ -1982,6 +1982,27 @@ class Contract(unittest.TestCase):
         self.assertLess(sym.index("if (sculpt_symmetrize_has_multires_payload(ob))"),
                         sym.index("BKE_mesh_mirror_apply_mirror_on_axis("))
 
+    def test_sym01_corrected_native_receipts_fail_closed(self):
+        import sys
+        sys.path.insert(0, str(Path("doc/sculpt_extended/tests").resolve()))
+        try:
+            from run_full_bse_sym01_corrected_native import validate, SEED
+            private="[BSE_SYMMETRY_PRIVATE_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 master_stores=0 authority=0"
+            original="[BSE_SYMMETRY_ORIGINAL_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 original_slots_restored=1 master_stores=1 live_commit=0 authority=0"
+            reader="[BSE_SYMMETRY_LIVE_READER] result=UNCHANGED generation=7 bindings=1 overlap=0 retired=0 master_stores=0 authority=0"
+            self.assertEqual(validate("private",[SEED,private,reader])["pages"],2)
+            self.assertEqual(validate("original",[SEED,original,reader.replace("master_stores=0","master_stores=1")])["master_stores"],1)
+            for bad in ([SEED,private], [SEED,private,private,reader],
+                        [SEED,private.replace("pages=2","pages=0"),reader],
+                        [SEED,private,reader,original]):
+                with self.assertRaises(RuntimeError):
+                    validate("private",bad)
+            self.assertTrue(validate("refused",[SEED,"Error: Symmetry exchange: native diagnostic gate required"])["expected_refusal"])
+            with self.assertRaises(RuntimeError):
+                validate("refused",[SEED,private,reader])
+        finally:
+            sys.path.pop(0)
+
     def test_sym01d7b_original_rehearsal_is_disposable_and_reversible(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
         block=src.split("static bool symmetry_private_exchange_rehearsal(",1)[1].split(

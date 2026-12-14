@@ -373,6 +373,93 @@ static void q09_seed_master(MultiresModifierData &mmd)
   std::fflush(stdout);
 }
 
+/* SYM01 native qualification: explicit disposable L3 symmetric cage.
+ * Seed every active High page (including the reciprocal destination).
+ * Do not change the original Q09 fixture or seed during memfile loading. */
+static void sym01_seed_master(MultiresModifierData &mmd)
+{
+  const char *seed=std::getenv("BSE_SYM01_CORRECTED_SEED");
+  const char *fixture=std::getenv("T1539_AUDIT11_FIXTURE");
+  if (!q09_corrected_fixture(mmd) || !seed || std::strcmp(seed,"1")!=0 ||
+      !fixture || std::strcmp(fixture,"1")!=0 ||
+      mmd.totlvl!=3 || mmd.sculptlvl!=3 || mmd.sculpt_layers.count()!=2 ||
+      bke::multires_layers::correction_stage_present(mmd) ||
+      !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num!=40 ||
+      MEM_allocN_len(mmd.sculpt_corner_ids)<40*sizeof(int)) return;
+  auto *layer=bke::multires_layers::active(mmd);
+  if (!layer || std::strcmp(layer->name,"SYM01_ACTIVE")!=0 ||
+      !bke::multires_layers::is_effective(*layer)) return;
+  MultiresSculptLayer *other=nullptr;
+  for (auto &entry : mmd.sculpt_layers) {
+    if (&entry!=layer) other=&entry;
+  }
+  if (!other || std::strcmp(other->name,"SYM01_OTHER")!=0 ||
+      !bke::multires_layers::is_effective(*other)) return;
+  const int side=bke::subdiv::grid_size_from_level(3), area=side*side;
+  std::unordered_set<int> ids;
+  for (int g=0;g<40;++g)
+    if (mmd.sculpt_corner_ids[g]<=0 || !ids.insert(mmd.sculpt_corner_ids[g]).second)
+      return;
+  for (const auto *entry : {layer,other}) {
+    if (entry->sculpt_uid<=0 || entry->level!=3 || entry->base_deltas ||
+        entry->base_verts_num || !entry->disps || entry->grids_num!=40 ||
+        MEM_allocN_len(entry->disps)<40*sizeof(MDisps)) return;
+    for (int g=0;g<40;++g) {
+      const auto &p=entry->disps[g];
+      if (p.disps || p.hidden || p.level!=3 || p.totdisp!=area) return;
+    }
+  }
+  using Grid=float[3];
+  struct PageRelease { void operator()(Grid *p) const noexcept { if (p) MEM_delete(p); } };
+  struct AxisRelease { void operator()(MultiresLayerAxisStage *p) const noexcept { if (p) MEM_delete(p); } };
+  struct LowRelease { void operator()(MultiresLayerResidualStage *p) const noexcept { if (p) MEM_delete(p); } };
+  using namespace bke::multires_transaction;
+  using PageSwap=SparseOwnedExchange<Grid,PageRelease>;
+  using AxisSwap=SparseOwnedExchange<MultiresLayerAxisStage,AxisRelease>;
+  using LowSwap=SparseOwnedExchange<MultiresLayerResidualStage,LowRelease>;
+  PageSwap pages;
+  AxisSwap axes;
+  LowSwap lows;
+  AxisSwap::Pointer axis(MEM_new_array<MultiresLayerAxisStage>(1,"SYM01 seed Axis"));
+  LowSwap::Pointer low(MEM_new_array<MultiresLayerResidualStage>(1,"SYM01 seed Low"));
+  if (!axis || !low) return;
+  axis.get()[0]={};
+  low.get()[0]={};
+  axis.get()[0].corner_id=low.get()[0].corner_id=mmd.sculpt_corner_ids[0];
+  axis.get()[0].sample=side+1;
+  low.get()[0].sample=side+2;
+  axis.get()[0].tangent_z=0x1p-10f;
+  low.get()[0].low[2]=0x1p-12f;
+  /* Face zero is the negative-X cap of the runner's symmetric quad box.
+   * Nonzero retained layer on the same grid tests a nonvacuous other lane. */
+  for (int g=0;g<40;++g) {
+    PageSwap::Pointer page(MEM_new_array_zeroed<Grid>(area,"SYM01 seed active High"));
+    if (!page) return;
+    if (g==0) {
+      page.get()[side+1][2]=0x1p-6f;
+      std::memcpy(axis.get()[0].high,page.get()[side+1],sizeof(float[3]));
+    }
+    if (!pages.add(uint64_t(g),layer->disps[g].disps,page)) return;
+  }
+  PageSwap::Pointer retained(MEM_new_array_zeroed<Grid>(area,"SYM01 seed retained High"));
+  if (!retained) return;
+  retained.get()[side+1][2]=0x1p-7f;
+  if (!pages.add(40,other->disps[0].disps,retained) ||
+      !axes.add(layer->axis_stage,axis) || !lows.add(layer->residual_stage,low) ||
+      !pages.seal() || !axes.seal() || !lows.seal()) return;
+  bke::multires_layers::payload_index_invalidate(layer);
+  bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
+  pages.exchange_unchecked();
+  axes.exchange_unchecked();
+  lows.exchange_unchecked();
+  layer->axis_stage_num=layer->residual_stage_num=1;
+  pages.release_binding();
+  axes.release_binding();
+  lows.release_binding();
+  std::printf("[BSE_SYM01_SEED] result=SEEDED active_pages=40 other_pages=1 axis=1 low=1 level=3 scope=FILE_LOAD\n");
+  std::fflush(stdout);
+}
+
 /* D4D3c: restricted decoded-DNA replacement, before any evaluated
  * readers exist. The runner pins the whole source .blend and packet by
  * SHA256. This callback cannot certify cage/other channels on its own;
@@ -1043,6 +1130,7 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
   if (!BLO_read_data_is_undo(reader)) {
     separate_fixture_corrections(*mmd);
     q09_seed_master(*mmd);
+    sym01_seed_master(*mmd);
     q09_import_master(*mmd);
   }
   residual_io_trace(*mmd, "READ");
