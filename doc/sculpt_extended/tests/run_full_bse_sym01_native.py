@@ -557,6 +557,8 @@ def runner(argv):
                             TMP=str(temp), TMPDIR=str(temp))
             if kind.startswith(("multires_", "reference_", "detail_high_", "dyntopo_refuse_")):
                 case_env["BLENDER_SCULPT_SYMMETRY_REFERENCE_V01"] = "1"
+            if kind.startswith("dyntopo_"):
+                case_env["BSE_SYM01_DYNTOPO_SNAPSHOT"] = "1"
             input_hash = None
             if kind.startswith("detail_high_"):
                 # Separate clean preparation process, then a single explicit fixture load.
@@ -600,9 +602,15 @@ def runner(argv):
                                 digest(prepared)==input_hash and
                                 stage["prepare_build_hash"]==row.get("build_hash") and
                                 row.get("other_evaluated_exact") is True,"missing High-only fixture evidence")
+                        from full_bse_sym01_extended_matrix_native import detail_fingerprint_evidence
+                        stage.update(detail_fingerprint_evidence(log.read_text(encoding="utf-8",errors="replace").splitlines(),kind.rsplit("_",1)[1]))
                     if kind=="dyntopo_history":
-                        require(row.get("undo_cycles")==2 and row.get("redo_cycles")==2,
-                                "missing Dyntopo history evidence")
+                        require(row.get("undo_cycles")==2 and row.get("redo_cycles")==2 and
+                                row.get("dyntopo_bmesh_mask_exact") is True and
+                                row.get("persistent_exit_exact") is True,"missing Dyntopo history evidence")
+                    if kind.startswith("dyntopo_refuse_"):
+                        require(row.get("dyntopo_bmesh_mask_exact") is True and
+                                row.get("persistent_refusal_exact") is True,"missing Dyntopo refusal evidence")
                     if kind=="topology_transition":
                         require(row.get("forward_cap_channels")==[4,4,1,4],
                                 "missing forward attribute evidence")
@@ -674,7 +682,7 @@ def runner(argv):
     manifest["native_undo_scope"] = ["EDIT", "SCULPT"] if args.opmatrix else []
     manifest["extension_groups"] = {}
     if args.opmatrix:
-        for group,count in (("D",15),("E",6),("F",14)):
+        for group,count in (("D",23),("E",6),("F",14)):
             stages = [s for s in manifest["stages"] if s.get("extension_group")==group]
             manifest["extension_groups"][group] = {"expected":count,"observed":len(stages),
                 "pass":manifest["binary_unchanged"] and manifest["consistent_build_hash"] and

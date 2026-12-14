@@ -104,6 +104,7 @@
 #include "sculpt_color.hh"
 #include "sculpt_polypaint_blur_v01_api.hh"
 #include <vector>
+#include <unordered_map>
 #include <string>
 #include "sculpt_dyntopo.hh"
 #include "sculpt_flood_fill.hh"
@@ -3388,6 +3389,102 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
   return OPERATOR_FINISHED;
 }
 
+/* Disposable, bounded, read-only snapshot of the actual Dyntopo authority.
+ * Do not use the original/evaluated Mesh or reindex/mutate the BMesh. */
+static bool sym01_dyntopo_snapshot_poll(bContext *C)
+{
+  const char *enabled=std::getenv("BSE_SYM01_DYNTOPO_SNAPSHOT");
+  Object *ob=CTX_data_active_object(C);
+  return G.background && enabled && std::strcmp(enabled,"1")==0 && ob &&
+         std::strcmp(ob->id.name+2,"SYM01_DIAGNOSTIC")==0 &&
+         (ob->mode & OB_MODE_SCULPT) && ob->runtime->sculpt_session &&
+         ob->runtime->sculpt_session->bm;
+}
+
+static wmOperatorStatus sym01_dyntopo_snapshot_exec(bContext *C,wmOperator *op)
+{
+  if (!sym01_dyntopo_snapshot_poll(C)) return OPERATOR_CANCELLED;
+  const SculptSession &ss=*CTX_data_active_object(C)->runtime->sculpt_session;
+  if (ss.cache || ss.filter_cache) return OPERATOR_CANCELLED;
+  BMesh *bm=ss.bm;
+  if (bm->totvert<=0 || bm->totvert>4096 || bm->totedge<=0 ||
+      bm->totedge>16384 || bm->totface<=0 || bm->totface>8192) return OPERATOR_CANCELLED;
+  const int mask=CustomData_get_offset_named(&bm->vdata,CD_PROP_FLOAT,".sculpt_mask");
+  if (mask<0) return OPERATOR_CANCELLED;
+  char path[1024];
+  RNA_string_get(op->ptr,"filepath",path);
+  if (!path[0] || BLI_exists(path)) return OPERATOR_CANCELLED;
+  std::unordered_map<const BMVert *,int> indices;
+  indices.reserve(bm->totvert);
+  BMIter iter;
+  BMVert *v;
+  BM_ITER_MESH(v,&iter,bm,BM_VERTS_OF_MESH) {
+    if (!std::isfinite(v->co[0]) || !std::isfinite(v->co[1]) ||
+        !std::isfinite(v->co[2]) || !std::isfinite(BM_ELEM_CD_GET_FLOAT(v,mask)))
+      return OPERATOR_CANCELLED;
+    const int index=int(indices.size());
+    if (!indices.emplace(v,index).second) return OPERATOR_CANCELLED;
+  }
+  if (int(indices.size())!=bm->totvert) return OPERATOR_CANCELLED;
+  BMEdge *e;
+  BM_ITER_MESH(e,&iter,bm,BM_EDGES_OF_MESH) {
+    if (!indices.contains(e->v1) || !indices.contains(e->v2)) return OPERATOR_CANCELLED;
+  }
+  BMFace *f;
+  BM_ITER_MESH(f,&iter,bm,BM_FACES_OF_MESH) {
+    if (f->len!=3) return OPERATOR_CANCELLED;
+    BMIter loop_iter;
+    BMLoop *l;
+    BM_ITER_ELEM(l,&loop_iter,f,BM_LOOPS_OF_FACE) {
+      if (!indices.contains(l->v)) return OPERATOR_CANCELLED;
+    }
+  }
+  FILE *file=BLI_fopen(path,"wb");
+  if (!file) return OPERATOR_CANCELLED;
+  std::fprintf(file,"{\"schema\":\"bse.sym01-bmesh/1\",\"vertices\":[");
+  int count=0;
+  BM_ITER_MESH(v,&iter,bm,BM_VERTS_OF_MESH) {
+    std::fprintf(file,"%s[%.9g,%.9g,%.9g,%.9g,%d]",count++?",":"",
+                 double(v->co[0]),double(v->co[1]),double(v->co[2]),
+                 double(BM_ELEM_CD_GET_FLOAT(v,mask)),int(BM_elem_flag_test(v,BM_ELEM_HIDDEN)));
+  }
+  bool ok=count==bm->totvert;
+  std::fprintf(file,"],\"edges\":[");
+  count=0;
+  BM_ITER_MESH(e,&iter,bm,BM_EDGES_OF_MESH) {
+    std::fprintf(file,"%s[%d,%d,%d]",count++?",":"",indices.at(e->v1),indices.at(e->v2),
+                 int(BM_elem_flag_test(e,BM_ELEM_HIDDEN)));
+  }
+  ok &= count==bm->totedge;
+  std::fprintf(file,"],\"faces\":[");
+  count=0;
+  BM_ITER_MESH(f,&iter,bm,BM_FACES_OF_MESH) {
+    std::fprintf(file,"%s[",count++?",":"");
+    BMIter loop_iter;
+    BMLoop *l;
+    BM_ITER_ELEM(l,&loop_iter,f,BM_LOOPS_OF_FACE) {
+      std::fprintf(file,"%d,",indices.at(l->v));
+    }
+    std::fprintf(file,"%d]",int(BM_elem_flag_test(f,BM_ELEM_HIDDEN)));
+  }
+  ok &= count==bm->totface;
+  std::fprintf(file,"]}\n");
+  ok &= std::ferror(file)==0;
+  const int closed=std::fclose(file);
+  return ok && closed==0 ? OPERATOR_FINISHED : OPERATOR_CANCELLED;
+}
+
+static void SCULPT_OT_sym01_dyntopo_snapshot_probe(wmOperatorType *ot)
+{
+  ot->name="SYM01 Dyntopo Fixture Snapshot";
+  ot->idname="SCULPT_OT_sym01_dyntopo_snapshot_probe";
+  ot->description="Read only bounded disposable live BMesh geometry, topology, mask and visibility";
+  ot->poll=sym01_dyntopo_snapshot_poll;
+  ot->exec=sym01_dyntopo_snapshot_exec;
+  ot->flag=OPTYPE_INTERNAL;
+  RNA_def_string(ot->srna,"filepath",nullptr,1024,"Path","New disposable snapshot file");
+}
+
 static bool sym01_snapshot_poll(bContext *C)
 {
   const char *enabled=std::getenv("BSE_SYM01_LOGICAL_SNAPSHOT");
@@ -5821,6 +5918,7 @@ void operatortypes_sculpt()
   WM_operatortype_append(SCULPT_OT_multires_layer_duplicate);
   WM_operatortype_append(SCULPT_OT_multires_detail_symmetrize_preview);
   WM_operatortype_append(SCULPT_OT_multires_sym01_snapshot_probe);
+  WM_operatortype_append(SCULPT_OT_sym01_dyntopo_snapshot_probe);
   WM_operatortype_append(SCULPT_OT_multires_layer_set_active);
   WM_operatortype_append(SCULPT_OT_multires_layer_group_create);
   WM_operatortype_append(SCULPT_OT_multires_layer_group_add_active);

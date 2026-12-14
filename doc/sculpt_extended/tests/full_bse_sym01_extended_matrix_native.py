@@ -2,12 +2,15 @@
 """OPMATRIX D/E/F: isolated reference, legacy detail and Dyntopo witnesses."""
 import math
 from collections import Counter
+import json
 
 ROUTES = ("shape", "topology")
 D_CASES = tuple("reference_" + route + "_" + scenario for route in ROUTES
                 for scenario in ("translated", "rotated", "combined")) + (
                     "reference_shape_selected", "reference_shape_hidden_destination",
-                    "reference_shape_hidden_source")
+                    "reference_shape_hidden_source", "reference_topology_selected",
+                    "reference_topology_hidden_destination") + tuple(
+                        "reference_rebuild_"+s for s in ("translated","rotated","combined"))
 E_CASES = tuple("detail_high_" + route + "_" + scenario
                 for route in ("native", "reference") for scenario in ("unmasked", "half", "full"))
 F_CASES = ("dyntopo_history", "dyntopo_refuse_shape", "dyntopo_refuse_topology",
@@ -89,7 +92,7 @@ def reference_case(obj, points, kind, context):
     channels(mesh)
     for i,v in enumerate(mesh.vertices):
         v.co = transform(points[i],angle,offset)
-        mesh.attributes[".sculpt_mask"].data[i].value = .5 if points[i][0]>0 else 0.
+        mesh.attributes[".sculpt_mask"].data[i].value = .5 if points[i][0]>0 and route!="rebuild" else 0.
     mesh.update()
     settings = obj.sculpt_symref_preview
     settings.edit_direction="-X"
@@ -133,8 +136,14 @@ def reference_case(obj, points, kind, context):
             require(0 < len(frozen.intersection(range(8,12))) < 4,"nonvacuous destination protection")
         if scenario=="hidden_source":
             require(0 in frozen and not frozen.intersection(range(8,12)),"hidden donor fixture")
+        if route=="topology" and scenario in ("selected","hidden_destination"):
+            # Any face touching the hidden/unselected cap is frozen.
+            bm=bmesh.from_edit_mesh(obj.data)
+            frozen.update(v.index for f in bm.faces if f.hide or
+                          (scenario=="selected" and not f.select) for v in f.verts)
+            require(set(range(8,12)).issubset(frozen),"entire target cap protected")
     before=mesh_state(obj.data)
-    op,kw=ref_operator(route)
+    op,kw=ref_operator("topology" if route=="rebuild" else route)
     require(op.poll(),"reference operator poll")
     error=""
     try:
@@ -142,18 +151,37 @@ def reference_case(obj, points, kind, context):
     except RuntimeError as exc:
         error=str(exc)
         result={"CANCELLED"}
-    refused=scenario=="hidden_source"
+    refused=scenario=="hidden_source" or (route=="topology" and scenario in ("selected","hidden_destination"))
     require(result==({"CANCELLED"} if refused else {"FINISHED"}),
             "reference outcome "+repr(result)+" "+error)
     require(obj.mode==("EDIT" if context=="EDIT" else "SCULPT"),"reference mode")
     if context=="EDIT":
-        require(flags()==flags_before,"reference selection/visibility changed")
+        if route!="rebuild":
+            require(flags()==flags_before,"reference selection/visibility changed")
         require(obj.update_from_editmode(),"read Edit outcome")
     else:
         require(bpy.ops.object.mode_set(mode="OBJECT")=={"FINISHED"},"flush Sculpt")
     after=mesh_state(obj.data)
     if refused:
-        require("Source is hidden" in error and after==before,"hidden-source refusal evidence")
+        if scenario=="hidden_source":
+            require("Source is hidden" in error,"hidden-source refusal reason")
+        else:
+            require(not error,"protected no-op unexpectedly reported an error")
+        require(after==before,"reference refusal changed observed state")
+    elif route=="rebuild":
+        from run_full_bse_sym01_native import axis_fixture, oracle, cycle
+        raw,faces=axis_fixture(0)
+        expected_points,expected_faces=oracle(raw,faces,0,-1)
+        canonical=[]
+        for p in after[0]:
+            hits=[q for q in expected_points if near(p,transform(q,angle,offset))]
+            require(len(hits)==1,"transformed rebuild correspondence")
+            canonical.append(hits[0])
+        require(Counter(canonical)==expected_points and
+                Counter(cycle([canonical[i] for i in f]) for f in after[2])==expected_faces,
+                "transformed rebuild oriented topology")
+        require(before!=after and all(v==0. for v in after[3][-1]),
+                "nonvacuous unmasked rebuild")
     else:
         expected=tuple(transform((1.25,p[1],p[2]),angle,offset)
                        if p[0]>0 and i not in frozen else before[0][i]
@@ -162,7 +190,7 @@ def reference_case(obj, points, kind, context):
                 len(after[0])==len(expected),"independent transformed-plane geometry")
         require(any(not near(a,b,1e-4) for a,b in zip(after[0],before[0])),"vacuous reference")
         require(all(after[0][i]==before[0][i] for i,p in enumerate(points)
-                    if p[0]<=0 or i in frozen),"source/protected coordinate bits")
+                    if p[0]<0 or i in frozen),"source/protected coordinate bits")
         require(after[1:]==before[1:],"reference topology/channels changed")
     return {"extension_exact":True,"extension_group":"D","refused":refused,
             "protected_vertices":sorted(frozen),"installed_script_provenance":script_provenance()}
@@ -212,6 +240,10 @@ def detail_case(obj, kind):
         require(len(hits)==1,"unique evaluated mirror correspondence")
         pairs.append(hits[0])
     require(all(pairs[j]==i for i,j in enumerate(pairs)),"reciprocal evaluated correspondence")
+    def fingerprint(label):
+        require(bpy.ops.sculpt.multires_base_fingerprint(
+            label=label,include_layer_payloads=True,include_surface=False)=={"FINISHED"},
+            "read-only original master fingerprint "+label)
     before=snapshot(obj)
     initialize_background_undo()
     settings=obj.sculpt_symref_preview
@@ -230,6 +262,7 @@ def detail_case(obj, kind):
         require(bpy.ops.object.mode_set(mode="SCULPT")=={"FINISHED"},"reenter detail Sculpt")
     bpy.context.view_layer.update()
     obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    fingerprint("OPMATRIX_E_BEFORE")
     # No corrected-payload or publication opt-in during actual legacy route.
     os.environ.pop("BSE_SYM01_CORRECTED_SEED",None)
     os.environ.pop("T1539_AUDIT11_FIXTURE",None)
@@ -252,6 +285,7 @@ def detail_case(obj, kind):
     require(obj.mode=="SCULPT","detail mode preserved")
     require(bpy.ops.object.mode_set(mode="OBJECT")=={"FINISHED"},"flush detail")
     after=snapshot(obj)
+    fingerprint("OPMATRIX_E_AFTER")
     new_base,new,new_other,new_both=lanes()
     require(new_base==base and new_other==old_other,"base or independent other layer changed")
     require(all(before[k]==after[k] for k in ("cage","faces","mask","layers","levels")),
@@ -279,26 +313,61 @@ def detail_case(obj, kind):
 
 def dyntopo_case(obj,points,faces,kind,direction):
     import bpy
-    from run_full_bse_sym01_native import configure, initialize_background_undo, oracle, cycle
+    import json
+    from pathlib import Path
+    import tempfile
+    from run_full_bse_sym01_native import configure, initialize_background_undo, oracle, cycle, reflect
+    mask=obj.data.attributes.new(".sculpt_mask","FLOAT","POINT")
+    seeded={p:(i+1)/32. for i,p in enumerate(points)}
+    for i,item in enumerate(mask.data):
+        item.value=seeded[points[i]]
     initialize_background_undo()
     bpy.context.preferences.edit.undo_steps=32
     bpy.context.preferences.edit.undo_memory_limit=0
     configure(obj,"DYNTOPO")
     name=obj.name
+    root=Path(tempfile.mkdtemp(prefix="sym01-bmesh-"))
+    sequence=0
     def live():
+        nonlocal sequence
         current=bpy.context.active_object
         require(current.name==name and current.mode=="SCULPT" and
                 current.use_dynamic_topology_sculpting,"live Dyntopo owner/mode")
         bpy.context.view_layer.update()
-        m=current.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
-        co=tuple(tuple(v.co) for v in m.vertices)
-        fs=tuple(cycle([co[i] for i in f.vertices]) for f in m.polygons)
-        require(len(fs)==20 and all(len(f)==3 for f in fs),"evaluated live triangle witness")
+        sequence+=1
+        path=root/("bm_%02d.json"%sequence)
+        # Native read directly from SculptSession::bm, not evaluated Mesh.
+        require(bpy.ops.sculpt.sym01_dyntopo_snapshot_probe(filepath=str(path))=={"FINISHED"},
+                "authoritative BMesh snapshot")
+        data=json.loads(path.read_text(encoding="utf-8"))
+        require(data.get("schema")=="bse.sym01-bmesh/1","BMesh snapshot schema")
+        co=tuple(tuple(v[:3]) for v in data["vertices"])
+        require(len(set(co))==len(co)==12,"unique live BMesh coordinates")
+        fs=tuple(cycle([co[i] for i in f[:3]]) for f in data["faces"])
+        require(len(fs)==20 and len(data["edges"])==30,"live triangle topology")
         edges=Counter((f[i],f[(i+1)%3]) for f in fs for i in range(3))
         require(all(n==1 and edges[(b,a)]==1 for (a,b),n in edges.items()),
                 "Dyntopo oriented manifold")
-        return tuple(sorted(co)),tuple(sorted(fs))
+        flags=tuple(sorted((tuple(sorted((co[e[0]],co[e[1]]))),e[2])
+                           for e in data["edges"]))
+        face_flags=tuple(sorted((k,f[3]) for k,f in zip(fs,data["faces"])))
+        verts=tuple(sorted((p,v[3],v[4]) for p,v in zip(co,data["vertices"])))
+        return tuple(sorted(co)),tuple(sorted(fs)),verts,flags,face_flags
+    def flush(expected):
+        require(bpy.ops.sculpt.dynamic_topology_toggle()=={"FINISHED"},"Dyntopo exit")
+        require(not bpy.context.active_object.use_dynamic_topology_sculpting,"Dyntopo disabled")
+        require(bpy.ops.object.mode_set(mode="OBJECT")=={"FINISHED"},"flush transition")
+        m=bpy.context.active_object.data
+        co=tuple(tuple(v.co) for v in m.vertices)
+        fs=tuple(sorted(cycle([co[i] for i in f.vertices]) for f in m.polygons))
+        attr=m.attributes.get(".sculpt_mask")
+        require(attr is not None and len(attr.data)==len(co),"persistent mask")
+        persisted=tuple(sorted((p,item.value) for p,item in zip(co,attr.data)))
+        require((tuple(sorted(co)),fs)==expected[:2] and
+                persisted==tuple((p,mask) for p,mask,_ in expected[2]),
+                "Dyntopo exit lost final topology or mask")
     before=live()
+    require(dict((p,w) for p,w,_ in before[2])==seeded,"nonvacuous actual Dyntopo mask seed")
     if kind.startswith("dyntopo_refuse"):
         route=kind.rsplit("_",1)[1]
         op,kw=ref_operator(route)
@@ -311,9 +380,10 @@ def dyntopo_case(obj,points,faces,kind,direction):
             result={"CANCELLED"}
         marker="Dyntopo" if route=="topology" else "Usa una mesh"
         require(result=={"CANCELLED"} and marker in error and live()==before,
-                "Dyntopo route-specific refusal changed observed state")
+                "Dyntopo route-specific refusal changed authoritative BMesh")
+        flush(before)
         return {"extension_exact":True,"extension_group":"F","refused":True,
-                "dyntopo_attribute_bytes_certified":False}
+                "dyntopo_bmesh_mask_exact":True,"persistent_refusal_exact":True}
     require(bpy.ops.ed.undo_push(message="SYM01 Dyntopo history baseline")=={"FINISHED"},
             "Dyntopo baseline")
     axis="XYZ".index(direction[-1])
@@ -323,20 +393,19 @@ def dyntopo_case(obj,points,faces,kind,direction):
     require(bpy.ops.sculpt.symmetrize(merge_tolerance=.0001)=={"FINISHED"},"Dyntopo Symmetrize")
     after=live()
     require(after!=before and Counter(after[0])==expected,"nonvacuous live Dyntopo reflection")
+    new_masks={p:w for p,w,_ in after[2]}
+    for p,w,_ in before[2]:
+        if p[axis]*sign>0:
+            require(new_masks[p]==w and new_masks[reflect(p,axis)]==w,
+                    "independent Dyntopo forward donor mask mapping")
     for _ in range(2):
         require(bpy.ops.ed.undo.poll() and bpy.ops.ed.undo()=={"FINISHED"} and live()==before,
                 "Dyntopo native Undo")
         require(bpy.ops.ed.redo.poll() and bpy.ops.ed.redo()=={"FINISHED"} and live()==after,
                 "Dyntopo native Redo")
-    require(bpy.ops.sculpt.dynamic_topology_toggle()=={"FINISHED"},"Dyntopo exit")
-    require(not bpy.context.active_object.use_dynamic_topology_sculpting,"Dyntopo disabled")
-    require(bpy.ops.object.mode_set(mode="OBJECT")=={"FINISHED"},"flush transition")
-    m=bpy.context.active_object.data
-    co=tuple(tuple(v.co) for v in m.vertices)
-    fs=tuple(sorted(cycle([co[i] for i in f.vertices]) for f in m.polygons))
-    require((tuple(sorted(co)),fs)==after,"Dyntopo exit lost final topology")
+    flush(after)
     return {"extension_exact":True,"extension_group":"F","undo_cycles":2,"redo_cycles":2,
-            "dyntopo_attribute_bytes_certified":False}
+            "dyntopo_bmesh_mask_exact":True,"persistent_exit_exact":True}
 
 
 def topology_transition(obj,points,faces,direction):
@@ -408,3 +477,43 @@ def run(obj,points,faces,kind,context,direction):
     if kind=="topology_transition":
         return topology_transition(obj,points,faces,direction)
     return dyntopo_case(obj,points,faces,kind,direction)
+
+def detail_fingerprint_evidence(lines, scenario):
+    """Parse two ordered native original-master audit groups; no evaluated proxy."""
+    wanted=("OPMATRIX_E_BEFORE","OPMATRIX_E_AFTER")
+    groups={}
+    current=None
+    for line in lines:
+        if line.startswith("[MULTIRES_AUDIT_BEGIN] "):
+            label=json.loads(line.split(" ",1)[1])
+            require(current is None,"nested native fingerprint")
+            if label in wanted:
+                require(label not in groups,"duplicate native fingerprint")
+                current=label
+                groups[label]={"layers":{}}
+        elif current is not None and line.startswith("[MULTIRES_LAYER_AUDIT] "):
+            row=json.loads(line.split(" ",1)[1])
+            require(row["name"] not in groups[current]["layers"],"duplicate native layer")
+            require(row["payload_read"]==1 and row["invalid"]==0,"invalid native payload")
+            groups[current]["layers"][row["name"]]=row
+        elif current is not None and line.startswith("[MULTIRES_BASE_AUDIT] "):
+            row=json.loads(line.split(" ",1)[1])
+            require(row["label"]==current and row["invalid"]==0 and row["layers"]==2
+                    and row["top"]==3 and row["corners"]==40,"native base audit identity")
+            groups[current]["base"]=row
+            current=None
+    require(current is None and tuple(groups)==wanted,"incomplete ordered native fingerprints")
+    a,b=(groups[k] for k in wanted)
+    require(set(a["layers"])==set(b["layers"])=={"SYM01_ACTIVE","SYM01_OTHER"},
+            "native retained layer identities")
+    for key in ("native_hash","native_words","cage_hash","metadata_hash",
+                "mask_base_hash","mask_master_hash","visibility_base_hash","visibility_master_hash"):
+        require(a["base"][key]==b["base"][key],"native master changed: "+key)
+    require(a["layers"]["SYM01_OTHER"]==b["layers"]["SYM01_OTHER"],
+            "retained original layer payload fingerprint changed")
+    old,new=(z["layers"]["SYM01_ACTIVE"] for z in (a,b))
+    require(all(old[k]==new[k] for k in old if k!="grids_hash"),"active metadata/L0 changed")
+    require((old["grids_hash"]==new["grids_hash"])==(scenario=="full"),
+            "active High fingerprint change/refusal")
+    return {"retained_high_l0_hash_exact":True,"original_grid_mask_hash_exact":True,
+            "active_high_hash_changed":scenario!="full"}
