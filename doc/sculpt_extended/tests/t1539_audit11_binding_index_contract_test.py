@@ -2195,6 +2195,12 @@ class Contract(unittest.TestCase):
                         exchange.index("capture(original,baseline)"))
         self.assertNotIn("MEM_SAFE_DELETE",block)
 
+    def test_multires_callback_identity_comparison_has_explicit_type(self):
+        src=read("intern/subdiv_displacement_multires.cc")
+        import re
+        self.assertNotRegex(src,r"->eval_displacement\s*(?:!=|==)\s*eval_displacement\b")
+        self.assertIn("static_cast<decltype(binding->eval_displacement)>(eval_displacement)",src)
+
     def test_sym01_pending_and_live_view_boundary(self):
         core=read("intern/multires.cc")
         gate=core.split("bool multires_symmetry_private_exchange_probe(",1)[1].split(

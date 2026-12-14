@@ -795,7 +795,7 @@ bool displacement_raw_layer_response_stable01(Subdiv &subdiv,
                                               const bool allow_implicit_interior)
 {
   const Displacement *binding=subdiv.displacement_evaluator;
-  if (!binding || binding->eval_displacement!=eval_displacement ||
+  if (!binding || binding->eval_displacement!=static_cast<decltype(binding->eval_displacement)>(eval_displacement) ||
       !binding->user_data || !active_directory || axis<0 || axis>2 ||
       !std::isfinite(u) || !std::isfinite(v) || u<0 || u>1 || v<0 || v>1) return false;
   const auto &data=*static_cast<const MultiresDisplacementData *>(binding->user_data);
@@ -889,7 +889,7 @@ bool displacement_raw_read_slots_rc2(const Subdiv &subdiv,
 {
   count = 0;
   const Displacement *binding=subdiv.displacement_evaluator;
-  if (!binding || binding->eval_displacement!=eval_displacement ||
+  if (!binding || binding->eval_displacement!=static_cast<decltype(binding->eval_displacement)>(eval_displacement) ||
       !binding->user_data || !active_directory ||
       !std::isfinite(u) || !std::isfinite(v) || u<0 || u>1 || v<0 || v>1) return false;
   const auto &data=*static_cast<const MultiresDisplacementData *>(binding->user_data);
@@ -1190,7 +1190,7 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
       const RC2LayerSnapshotRelease *prior=nullptr;
       if (previous) {
         const auto *binding=previous->displacement_evaluator;
-        if (!binding || binding->eval_displacement!=eval_displacement || !binding->user_data)
+        if (!binding || binding->eval_displacement!=static_cast<decltype(binding->eval_displacement)>(eval_displacement) || !binding->user_data)
           return rc2_high_refuse("attach","prior_binding");
         const auto &data=*static_cast<const MultiresDisplacementData *>(binding->user_data);
         if (data.subdiv!=previous || !data.is_initialized || !data.staged_binding_complete ||
@@ -1254,7 +1254,7 @@ bool displacement_owned_high_stats_rc2(const Subdiv &subdiv,MultiresOwnedHighSta
 {
   result={};
   const auto *binding=subdiv.displacement_evaluator;
-  if (!binding || binding->eval_displacement!=eval_displacement || !binding->user_data)
+  if (!binding || binding->eval_displacement!=static_cast<decltype(binding->eval_displacement)>(eval_displacement) || !binding->user_data)
     return false;
   const auto &data=*static_cast<const MultiresDisplacementData *>(binding->user_data);
   if (data.subdiv!=&subdiv || !data.is_initialized || !data.staged_binding_complete ||
@@ -1301,7 +1301,7 @@ bool displacement_swap_owned_corrected_rc2(Subdiv &a, Subdiv &b)
            s.rc2_raw_position_shadow.is_empty() && s.rc2_tangent_low_shadow.is_empty() &&
            !s.rc2_tangent_low_directory && !s.rc2_tangent_low_area &&
            !s.shape_key_spare_evaluator &&
-           s.displacement_evaluator->eval_displacement==eval_displacement &&
+           s.displacement_evaluator->eval_displacement==static_cast<decltype(s.displacement_evaluator->eval_displacement)>(eval_displacement) &&
            s.displacement_evaluator->user_data;
   };
   if (!admitted(a) || !admitted(b) ||
@@ -1351,7 +1351,7 @@ bool displacement_set_multires_axis_shadow(Subdiv &subdiv,
                                             const Span<MultiresAxisCorrection> corrections)
 {
   Displacement *binding = subdiv.displacement_evaluator;
-  if (!binding || binding->eval_displacement != eval_displacement || !binding->user_data) {
+  if (!binding || binding->eval_displacement != static_cast<decltype(binding->eval_displacement)>(eval_displacement) || !binding->user_data) {
     return false;
   }
   auto &data = *static_cast<MultiresDisplacementData *>(binding->user_data);
@@ -1409,7 +1409,7 @@ bool displacement_bind_staged_corrections(Subdiv &subdiv,
       !subdiv.rc2_tangent_low_shadow.is_empty() || !subdiv.rc2_raw_position_shadow.is_empty())
     return false;
   const auto *binding = subdiv.displacement_evaluator;
-  if (binding->eval_displacement != eval_displacement || !binding->user_data) return false;
+  if (binding->eval_displacement != static_cast<decltype(binding->eval_displacement)>(eval_displacement) || !binding->user_data) return false;
   const auto &data = *static_cast<const MultiresDisplacementData *>(binding->user_data);
   if (data.is_initialized || data.subdiv != &subdiv || data.mesh != &mesh ||
       data.mmd != &mmd || data.borrowed_native_shadow || data.texture.active ||
@@ -1566,7 +1566,7 @@ bool displacement_retarget_staged_corrections(Subdiv &subdiv,
                                                const MultiresModifierData &target)
 {
   const auto *binding=subdiv.displacement_evaluator;
-  if (!binding || binding->eval_displacement!=eval_displacement || !binding->user_data ||
+  if (!binding || binding->eval_displacement!=static_cast<decltype(binding->eval_displacement)>(eval_displacement) || !binding->user_data ||
       &source==&target || !subdiv.rc2_force_scalar ||
       !subdiv.rc2_raw_position_shadow.is_empty() || !subdiv.rc2_tangent_low_shadow.is_empty() ||
       subdiv.rc2_tangent_low_directory || subdiv.rc2_tangent_low_area ||
@@ -1782,7 +1782,7 @@ bool displacement_observe_multires_readers_rc2(const Subdiv &subdiv,
   result={};
   if (!multires_journal::rc2_reader_census_enabled()) return false;
   const auto *binding=subdiv.displacement_evaluator;
-  if (!binding || binding->eval_displacement!=eval_displacement || !binding->user_data)
+  if (!binding || binding->eval_displacement!=static_cast<decltype(binding->eval_displacement)>(eval_displacement) || !binding->user_data)
     return false;
   const auto &data=*static_cast<const MultiresDisplacementData *>(binding->user_data);
   if (data.subdiv!=&subdiv || !data.reader_generation) return false;
@@ -1847,7 +1847,7 @@ bool displacement_reader_generation_rc2(uint64_t generation, bool &registered, b
 bool displacement_borrows_multires_mesh(const Subdiv &subdiv, const Mesh &mesh)
 {
   const Displacement *displacement = subdiv.displacement_evaluator;
-  if (!displacement || displacement->eval_displacement != eval_displacement ||
+  if (!displacement || displacement->eval_displacement != static_cast<decltype(displacement->eval_displacement)>(eval_displacement) ||
       !displacement->user_data) {
     return false;
   }
@@ -1860,7 +1860,7 @@ bool displacement_matches_native_publication(const Displacement *displacement,
                                               const Mesh &mesh,
                                               const MultiresModifierData &mmd)
 {
-  if (!displacement || displacement->eval_displacement != eval_displacement ||
+  if (!displacement || displacement->eval_displacement != static_cast<decltype(displacement->eval_displacement)>(eval_displacement) ||
       !displacement->user_data) {
     return false;
   }
@@ -1893,7 +1893,7 @@ bool displacement_matches_shape_key_binding(const Subdiv &subdiv,
     *r_reason = "match";
   }
   const Displacement *displacement = subdiv.displacement_evaluator;
-  if (!displacement || displacement->eval_displacement != eval_displacement ||
+  if (!displacement || displacement->eval_displacement != static_cast<decltype(displacement->eval_displacement)>(eval_displacement) ||
       !displacement->user_data)
   {
     return reject("displacement_type");
@@ -2060,7 +2060,7 @@ bool displacement_multires_texture_sample_masked_r12(Subdiv &subdiv,
 {
   r_delta = 0.0f;
   const Displacement *binding = subdiv.displacement_evaluator;
-  if (!binding || binding->eval_displacement != eval_displacement || !binding->user_data) {
+  if (!binding || binding->eval_displacement != static_cast<decltype(binding->eval_displacement)>(eval_displacement) || !binding->user_data) {
     return false;
   }
   const auto &data = *static_cast<const MultiresDisplacementData *>(binding->user_data);
