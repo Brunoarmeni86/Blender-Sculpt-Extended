@@ -17,6 +17,17 @@ static bool build_topological_mirror_map(const Mesh &mesh,
     return p - 2.0f * normal * math::dot(p - origin, normal);
   };
 
+  /* Do not feed overflowed reflected coordinates into the KD tree. Finite
+   * inputs alone do not guarantee finite float reflection. */
+  for (const float3 &p : positions) {
+    const float3 mirrored = reflect(p);
+    for (int axis = 0; axis < 3; axis++) {
+      if (!std::isfinite(p[axis]) || !std::isfinite(mirrored[axis])) {
+        return fail("Non-finite mirrored cage coordinate");
+      }
+    }
+  }
+
   /* Geometry supplies only trustworthy seeds. Connectivity propagates each seed over the
    * component, so an intentionally sculpted side does not need to remain geometrically equal. */
   KDTree<float3> *tree = kdtree_new<float3>(positions.size());
@@ -1040,6 +1051,13 @@ static bool symmetry_mask_storage_valid(const GridPaintMask *masks, const int gr
   return true;
 }
 
+/* A NaN determinant bypasses a plain absolute-value threshold. */
+static bool symmetry_tangent_frame_valid(const float3x3 &basis)
+{
+  const float determinant = math::determinant(basis);
+  return std::isfinite(determinant) && std::abs(determinant) >= 1e-10f;
+}
+
 bool symmetrize_active_detail(Object &object,
                              const float3 &origin,
                              const float3 &normal,
@@ -1271,13 +1289,13 @@ bool symmetrize_active_detail(Object &object,
         if (weight == 0.0f) {
           return;
         }
-        if (std::abs(math::determinant(target_basis)) < 1e-10f) {
+        if (!symmetry_tangent_frame_valid(target_basis)) {
           failure_per_grid[destination_grid] = 1;
           return;
         }
         float3 desired(0.0f);
         if (source.disps) {
-          if (std::abs(math::determinant(source_basis)) < 1e-10f) {
+          if (!symmetry_tangent_frame_valid(source_basis)) {
             failure_per_grid[destination_grid] = 2;
             return;
           }
@@ -1286,8 +1304,8 @@ bool symmetrize_active_detail(Object &object,
         }
         const float3 old = destination.disps ? float3(destination.disps[destination_index]) :
                                                float3(0.0f);
-        const float3 value = math::interpolate(old, desired, weight);
-        if (!finite(value)) {
+        const float3 value = weight == 1.0f ? desired : math::interpolate(old, desired, weight);
+        if (!finite(old) || !finite(desired) || !finite(value)) {
           failure_per_grid[destination_grid] = 3;
           return;
         }
@@ -1319,6 +1337,10 @@ bool symmetrize_active_detail(Object &object,
             const GridCoord source_coord{g, v, u};
             multires_reshape_evaluate_base_mesh_limit_at_grid(
                 &context, &target_coord, p, target_basis);
+            if (!finite(p) || !std::isfinite(math::dot(p - origin, normal))) {
+              failure_per_grid[g] = 3;
+              break;
+            }
             if (math::dot(p - origin, normal) * source_sign >= -1e-7f) {
               continue;
             }
@@ -1354,6 +1376,12 @@ bool symmetrize_active_detail(Object &object,
               &context, &a_coord, a_position, a_basis);
           multires_reshape_evaluate_base_mesh_limit_at_grid(
               &context, &b_coord, b_position, b_basis);
+          if (!finite(a_position) || !finite(b_position) ||
+              !std::isfinite(math::dot(a_position - origin, normal)) ||
+              !std::isfinite(math::dot(b_position - origin, normal))) {
+            failure_per_grid[g] = 3;
+            break;
+          }
           if (math::dot(a_position - origin, normal) * source_sign < -1e-7f) {
             apply_destination(
                 g, a_index, u, v, a_basis, a, b_index, b_basis, b);
@@ -1526,8 +1554,13 @@ bool symmetrize_multires_base(Object &object,
   if(fully_masked)return fail("Destination base is fully masked; nothing changed");
   Array<float3> new_positions(positions);
   for (const int i:positions.index_range()) {
-    if (math::dot(positions[i]-origin,normal)*source_sign < -1e-7f) {
-      new_positions[i]=math::interpolate(positions[i],reflect(positions[vertex_map[i]]),1.0f-vertex_mask[i]);
+    const float side_distance = math::dot(positions[i]-origin,normal);
+    if (!std::isfinite(side_distance)) return fail("Non-finite cage plane distance");
+    if (side_distance*source_sign < -1e-7f && vertex_mask[i] < 1.0f) {
+      const float3 mirrored = reflect(positions[vertex_map[i]]);
+      new_positions[i] = vertex_mask[i] == 0.0f ?
+                             mirrored :
+                             math::interpolate(positions[i],mirrored,1.0f-vertex_mask[i]);
       if (!finite(new_positions[i])) return fail("Non-finite cage coordinate");
     }
   }
@@ -1579,23 +1612,40 @@ bool symmetrize_multires_base(Object &object,
       const float u=x*inv,v=y*inv;const int i=y*side+x;
       float3 old_p,new_p;float3x3 old_t,new_t;
       old_eval.eval(g,u,v,old_p,old_t);new_eval.eval(g,u,v,new_p,new_t);
-      if(std::abs(math::determinant(new_t))<1e-10f){failure_per_grid[g]=1;break;}
+      if (!finite(old_p) || !finite(new_p) ||
+          !std::isfinite(math::dot(old_p-origin,normal))) {
+        failure_per_grid[g]=2;break;
+      }
+      if (!symmetry_tangent_frame_valid(old_t) || !symmetry_tangent_frame_valid(new_t)) {
+        failure_per_grid[g]=1;break;
+      }
       const float3x3 inverse=math::invert(new_t);
       for(int k=0;k<int(payloads.size());k++) {
         const MDisps &grid=payloads[k][g];
         const float3 old_value=grid.disps?float3(grid.disps[i]):float3(0.0f);
         if(k>0 && (!grid.disps || !cage_changed))continue;
-        if(k==0 && !cage_changed && (math::dot(old_p-origin,normal)*source_sign>=-1e-7f || mask_at(g,u,v)>=1.0f))continue;
+        const float weight = k == 0 ? 1.0f - mask_at(g,u,v) : 0.0f;
+        const bool destination = math::dot(old_p-origin,normal)*source_sign < -1e-7f;
+        if(k==0 && !cage_changed && (!destination || weight==0.0f))continue;
+        if (!finite(old_value)) {failure_per_grid[g]=2;break;}
         float3 value;
         if(k==0) {
           const float3 old_surface=old_p+old_t*old_value;
           float3 desired=old_surface;
-          if(math::dot(old_p-origin,normal)*source_sign < -1e-7f) {
+          /* At mask=1 the old surface is the target exactly. Do not query
+           * or interpolate a reflected source that cannot contribute. */
+          if (!finite(old_surface)) {failure_per_grid[g]=2;break;}
+          if(destination && weight > 0.0f) {
             const int source_grid=corner_map[g];float3 sp;float3x3 st;
             old_eval.eval(source_grid,v,u,sp,st);
             const MDisps &source=native[source_grid];
             const float3 source_value=source.disps?float3(source.disps[x*side+y]):float3(0.0f);
-            desired=math::interpolate(old_surface,reflect(sp+st*source_value),1.0f-mask_at(g,u,v));
+            if (!finite(sp) || !finite(source_value) || !symmetry_tangent_frame_valid(st)) {
+              failure_per_grid[g]=2;break;
+            }
+            const float3 mirrored = reflect(sp+st*source_value);
+            if (!finite(mirrored)) {failure_per_grid[g]=2;break;}
+            desired = weight == 1.0f ? mirrored : math::interpolate(old_surface,mirrored,weight);
           }
           value=inverse*(desired-new_p);
         }
@@ -1610,7 +1660,7 @@ bool symmetrize_multires_base(Object &object,
    }
   });
   int64_t changed=0;for(int g=0;g<grids;g++){
-    if(failure_per_grid[g]==1)return fail("Degenerate new cage tangent frame");
+    if(failure_per_grid[g]==1)return fail("Invalid old or new cage tangent frame");
     if(failure_per_grid[g]==2)return fail("Non-finite rebased displacement; no base changes applied");
     changed+=changed_per_grid[g];
   }

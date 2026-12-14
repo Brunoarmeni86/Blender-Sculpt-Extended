@@ -1982,6 +1982,26 @@ class Contract(unittest.TestCase):
         self.assertLess(sym.index("if (sculpt_symmetrize_has_multires_payload(ob))"),
                         sym.index("BKE_mesh_mirror_apply_mirror_on_axis("))
 
+    def test_sym01d2_legacy_symmetry_numeric_admission(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        frame,detail=src.split("static bool symmetry_tangent_frame_valid(",1)[1].split(
+            "bool symmetrize_active_detail(",1)
+        detail,base=detail.split("bool symmetrize_multires_base(",1)
+        self.assertIn("std::isfinite(determinant)",frame)
+        self.assertLess(src.index("Non-finite mirrored cage coordinate"),
+                        src.index("kdtree_new<float3>"))
+        self.assertIn("weight == 1.0f ? desired",detail)
+        self.assertIn("!finite(old) || !finite(desired)",detail)
+        self.assertIn("!symmetry_tangent_frame_valid(target_basis)",detail)
+        self.assertIn("!symmetry_tangent_frame_valid(source_basis)",detail)
+        self.assertIn("vertex_mask[i] < 1.0f",base)
+        self.assertIn("!symmetry_tangent_frame_valid(old_t)",base)
+        self.assertLess(base.index("if(destination && weight > 0.0f)"),
+                        base.index("old_eval.eval(source_grid"))
+        self.assertIn("weight == 1.0f ? mirrored",base)
+        self.assertIn("!finite(old_surface)",base)
+        self.assertIn("!finite(mirrored)",base)
+
     def test_sym01_multires_plane_defaults_lifetime_and_inventory(self):
         import sys
         path = Path("doc/sculpt_extended/tests")
