@@ -82,6 +82,57 @@ def layer_identity(obj):
     return [(name, uid, strength) for name, uid, _, strength in metadata(obj)]
 
 
+def logical_snapshot(label, anchor=False):
+    obj = bpy.context.active_object
+    check(obj is not None and obj.name == OBJ and obj.mode == "SCULPT",
+          label + " original owner and mode")
+    bpy.context.view_layer.update()
+    obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    path = ROOT / (PHASE + "_" + label + ".bytes")
+    os.environ["BSE_SYM01_SNAPSHOT_PATH"] = str(path)
+    finish(bpy.ops.sculpt.multires_sym01_snapshot_probe(prepare_undo=anchor),
+           label + " logical master snapshot")
+    data = path.read_bytes()
+    check(0 < len(data) <= 32*1024*1024, label + " bounded logical bytes")
+    report.setdefault("logical_digests", {})[label] = {
+        "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    return data
+
+
+def undo_fixture_finish(result, baseline):
+    os.environ.pop("BSE_SYM01_CORRECTED_SEED", None)
+    if PHASE == "publish_undo_fault":
+        check(result == {"CANCELLED"}, "late MemFile fault refuses operator")
+        check(logical_snapshot("fault_restored") == baseline, "late fault restores exact master")
+        check("sym01_redo_marker" not in bpy.context.scene and bpy.ops.ed.redo.poll(),
+              "preexisting Redo remains available")
+        finish(bpy.ops.ed.redo(), "redo preserved future checkpoint")
+        check(bpy.context.scene.get("sym01_redo_marker") == 1 and
+              logical_snapshot("preserved_redo") == baseline,
+              "preexisting Redo scene and master restored")
+        report["late_history_exact"] = True
+        return
+    finish(result, "terminal corrected Undo publication")
+    after = logical_snapshot("published")
+    check(after != baseline, "nonvacuous corrected master change")
+    # No extra push or mode toggle between the native Undo and Redo.
+    for cycle in range(2):
+        finish(bpy.ops.ed.undo(), f"native Undo {cycle}")
+        check(logical_snapshot(f"undo_{cycle}") == baseline, "Undo exact High Axis Low and channels")
+        finish(bpy.ops.ed.redo(), f"native Redo {cycle}")
+        check(logical_snapshot(f"redo_{cycle}") == after, "Redo exact High Axis Low and channels")
+    report["undo_native_exact"] = True
+    published = ROOT / "undo_published.blend"
+    finish(bpy.ops.wm.save_as_mainfile(filepath=str(published), copy=True), "save Redo state")
+    finish(bpy.ops.wm.open_mainfile(filepath=str(published), load_ui=False), "reopen Redo state")
+    obj = bpy.data.objects[OBJ]
+    bpy.context.view_layer.objects.active = obj
+    if obj.mode != "SCULPT":
+        finish(bpy.ops.object.mode_set(mode="SCULPT"), "enter Sculpt on reopened file")
+    check(logical_snapshot("reopen") == after, "reopened exact master and derived surface")
+    report["persistence_exact"] = True
+
+
 def probe():
     obj = bpy.data.objects[OBJ]
     bpy.context.view_layer.objects.active = obj
@@ -91,8 +142,15 @@ def probe():
     check(len(before) == 2 and before[1][0] == "SYM01_ACTIVE" and
           before[1][2] == 1, "decoded corrected fixture")
     publication = PHASE in PUBLICATION_FAULTS
+    undo_fixture = PHASE in ("publish_undo", "publish_undo_fault")
     if publication:
-        bpy.context.preferences.edit.use_global_undo = False
+        if undo_fixture:
+            from run_full_bse_sym01_native import initialize_background_undo
+            bpy.context.preferences.edit.undo_steps = 32
+            bpy.context.preferences.edit.undo_memory_limit = 0
+            initialize_background_undo()
+        else:
+            bpy.context.preferences.edit.use_global_undo = False
         bpy.context.view_layer.update()
         baseline = surface_digest(obj)
         original_layers = layer_identity(obj)
@@ -103,6 +161,18 @@ def probe():
     # operator may still refuse if background evaluation has not made it.
     obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
     check(obj.mode == "SCULPT", "Sculpt context")
+    if undo_fixture:
+        logical_base = logical_snapshot("anchor", anchor=True)
+        check(logical_snapshot("anchor_check") == logical_base, "anchor leaves master unchanged")
+        if PHASE == "publish_undo_fault":
+            bpy.context.scene["sym01_redo_marker"] = 1
+            check(logical_snapshot("future", anchor=True) == logical_base, "future unrelated checkpoint")
+            os.environ.pop("BSE_SYM01_CORRECTED_SEED", None)
+            finish(bpy.ops.ed.undo(), "create actual Redo tail")
+            check("sym01_redo_marker" not in bpy.context.scene and
+                  bpy.ops.ed.redo.poll() and logical_snapshot("tail_base") == logical_base,
+                  "native Redo tail and baseline")
+            os.environ["BSE_SYM01_CORRECTED_SEED"] = "1"
     op = bpy.ops.sculpt.multires_detail_symmetrize_preview
     check(op.poll(), "native corrected symmetry operator poll")
     checkpoint("CALL corrected symmetry rehearsal")
@@ -116,6 +186,21 @@ def probe():
         report["operator_error"] = str(exc)
         print("[BSE_SYM01_OPERATOR_ERROR]", str(exc), flush=True)
         result = {"CANCELLED"}
+    if undo_fixture:
+        undo_fixture_finish(result, logical_base)
+        return
+    if PHASE == "publish_recovery":
+        check(result == {"CANCELLED"}, "quarantined corrected operator refusal")
+        poisoned = ROOT / "quarantine_must_not_save.blend"
+        try:
+            save_result = bpy.ops.wm.save_as_mainfile(filepath=str(poisoned), copy=True)
+        except RuntimeError as exc:
+            report["save_error"] = str(exc)
+            save_result = {"CANCELLED"}
+        check(save_result == {"CANCELLED"} and not poisoned.exists(),
+              "existing recovery quarantine blocks Save")
+        report["recovery_save_refused"] = True
+        return
     if publication:
         check(result == ({"FINISHED"} if PHASE == "publish" else {"CANCELLED"}),
               "fixture publication outcome")

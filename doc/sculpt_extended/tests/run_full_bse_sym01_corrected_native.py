@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Run the bounded corrected symmetry rehearsal on a native installed Blender.
 
-This campaign covers publication only in a dedicated fixture, without claiming native Undo.
+This campaign covers bounded corrected fixture publication, terminal MemFile Undo/Redo,
+logical persistence, late history refusal and quarantine; no production certification.
 All outputs are in a fresh directory, never overwrite the input installation.
 """
 import argparse
@@ -36,6 +37,9 @@ PUBLICATION_FAULTS = {
     "publish_high_fault": "HIGH",
     "publish_axis_fault": "AXIS",
     "publish_low_fault": "LOW",
+    "publish_recovery": "RECOVERY",
+    "publish_undo": None,
+    "publish_undo_fault": None,
 }
 PHASES = ("prepare", "private", "original", "refused", "pending", "rebuild",
           "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high",
@@ -118,7 +122,8 @@ def validate(phase, lines):
             raise RuntimeError("original forward witness must precede the paired plan")
     publication = [line for line in lines if line.startswith("[BSE_SYMMETRY_PUBLICATION_FIXTURE]")]
     payload = [line for line in lines if line.startswith("[BSE_SYMMETRY_PUBLICATION_PAYLOAD]")]
-    expected_payload = [PUBLICATION_PAYLOAD] if phase in ("publish", "publish_rollback") else []
+    expected_payload = [PUBLICATION_PAYLOAD] if phase in (
+        "publish", "publish_rollback", "publish_recovery", "publish_undo", "publish_undo_fault") else []
     if payload != expected_payload:
         raise RuntimeError("missing, duplicate or wrong-scope publication payload witness")
     if phase in PUBLICATION_FAULTS:
@@ -131,6 +136,9 @@ def validate(phase, lines):
             "publish_high_fault": "GROUP_RESTORED group=1",
             "publish_axis_fault": "GROUP_RESTORED group=2",
             "publish_low_fault": "GROUP_RESTORED group=3",
+            "publish_recovery": "QUARANTINED storage_restored=1 readers_retired=1 synthetic=1",
+            "publish_undo": "COMMITTED",
+            "publish_undo_fault": "ROLLED_BACK validation_fault=0 install_fault=0 rebuild_fault=0",
         }[phase]
         expected = f"[BSE_SYMMETRY_PUBLICATION_FIXTURE] result={result} authority=0"
         if (lines.count(SEED) != 1 or lines.count(PUBLICATION_PREPARED) != 1 or
@@ -140,6 +148,27 @@ def validate(phase, lines):
             raise RuntimeError("invalid disposable publication evidence")
         if expected_payload and not lines.index(PUBLICATION_PREPARED) < lines.index(PUBLICATION_PAYLOAD) < lines.index(expected):
             raise RuntimeError("publication payload witness out of order")
+        decisions = [x for x in lines if x.startswith("[BSE_SYMMETRY_UNDO_DECISION]")]
+        modes = [x for x in lines if x.startswith("[BSE_SYMMETRY_UNDO_MODE]")]
+        skip = "[BSE_SYMMETRY_UNDO] duplicate_wm_push_skipped=1"
+        anchor = "[BSE_SYMMETRY_UNDO_DECISION] anchor=1 committed=1 late_matches=0 history_exact=0"
+        if phase in ("publish_undo", "publish_undo_fault"):
+            success = phase == "publish_undo"
+            prefix = "[BSE_SYMMETRY_UNDO_DECISION] anchor=0 committed="
+            terminal = (prefix + "1 late_matches=0 history_exact=0" if success else
+                        prefix + "0 late_matches=1 history_exact=1")
+            if decisions != [anchor] * (1 if success else 2) + [terminal]:
+                raise RuntimeError("incorrect terminal MemFile decision or anchor count")
+            if not lines.index(PUBLICATION_PAYLOAD) < lines.index(terminal) < lines.index(expected):
+                raise RuntimeError("terminal Undo not inside verified publication")
+            if len(modes) != (4 if success else 2) or any(
+                    not re.fullmatch(r"\[BSE_SYMMETRY_UNDO_MODE\] direction=-?1 restored=1", x)
+                    for x in modes):
+                raise RuntimeError("missing exact native mode restoration receipts")
+            if lines.count(skip) != int(success):
+                raise RuntimeError("incorrect duplicate WM Undo suppression")
+        elif decisions or modes or skip in lines:
+            raise RuntimeError("Undo receipt outside its native fixture route")
         return {"fixture_result": result, "active_payload_exact": bool(expected_payload),
                 "production_publication_certified": False}
     if publication or PUBLICATION_PREPARED in lines:
@@ -317,6 +346,11 @@ def main():
                     env["BLENDER_MULTIRES_SYMMETRY_PUBLICATION_FAULT"] = fault
             if phase != "refused":
                 env["BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539"] = "1"
+            if phase in ("publish_undo", "publish_undo_fault"):
+                env["BSE_SYM01_UNDO_FIXTURE"] = "1"
+                env["BSE_SYM01_LOGICAL_SNAPSHOT"] = "1"
+                if phase == "publish_undo_fault":
+                    env["BSE_SYM01_UNDO_LATE_FAULT"] = "1"
             if phase == "pending":
                 env["BLENDER_MULTIRES_SYMMETRY_PENDING_PROBE"] = "1"
             if phase in REBUILD_PHASES:
@@ -351,6 +385,13 @@ def main():
                 raise RuntimeError("worker failed")
             row["receipts"] = validate(phase, (root / (phase + ".log")).read_text(
                 encoding="utf-8", errors="replace").splitlines())
+            if phase == "publish_undo" and not (
+                    native.get("undo_native_exact") is True and native.get("persistence_exact") is True):
+                raise RuntimeError("missing logical Undo/Redo or file-reopen comparison")
+            if phase == "publish_undo_fault" and native.get("late_history_exact") is not True:
+                raise RuntimeError("missing restored master and actual Redo tail")
+            if phase == "publish_recovery" and native.get("recovery_save_refused") is not True:
+                raise RuntimeError("missing recovery Save refusal")
             if before is not None and digest(input_path) != before:
                 raise RuntimeError("fixture input changed")
             row["result"] = "PASS"
@@ -377,6 +418,14 @@ def main():
     report["result"] = "PASS" if (report["binary_unchanged"] and report["consistent_build_hash"] and
         set(report["phases"]) == set(PHASES) and all(
         row["result"] == "PASS" for row in report["phases"].values())) else "FAIL"
+    (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    report["bounded_corrected_undo_certified"] = (
+        report["result"] == "PASS" and
+        report["phases"]["publish_undo"]["native"].get("undo_native_exact") is True and
+        report["phases"]["publish_undo_fault"]["native"].get("late_history_exact") is True)
+    report["bounded_corrected_persistence_certified"] = (
+        report["result"] == "PASS" and
+        report["phases"]["publish_undo"]["native"].get("persistence_exact") is True)
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
     return int(report["result"] != "PASS")

@@ -2643,6 +2643,33 @@ class Contract(unittest.TestCase):
         copy_impl = read("intern/multires_sculpt_layers.cc").split("static void copy_impl(", 1)[1]
         self.assertLess(copy_impl.index(lock), copy_impl.index("src.sculpt_layers"))
 
+    def test_sym01_terminal_undo_and_logical_payload(self):
+        core=read("intern/multires.cc")
+        publication=core.split("static bool multires_symmetry_publish_fixture(",2)[2].split(
+            "static std::atomic<bool> rc2_live_target_active",1)[0]
+        self.assertLess(publication.index("const bool exact_payload"),
+                        publication.index("terminal_ok=(*terminal)()"))
+        self.assertLess(publication.index("terminal_ok=(*terminal)()"),
+                        publication.index("result=COMMITTED"))
+        self.assertIn("session->needs_flush_to_id=false",publication)
+        self.assertIn("session->needs_flush_to_id=old_flush",publication)
+        witness=core.split("bool multires_symmetry_logical_snapshot_probe(",1)[1].split(
+            "static void multires_retire_sculpt_view_after_flush(",1)[0]
+        self.assertIn("false,false,true,false,true",witness)
+        self.assertIn("allocations.duplicates",witness)
+        memfile=Path("source/blender/editors/undo/memfile_undo.cc").read_text()
+        undo=memfile.split("static bool memfile_symmetry_checkpoint(",1)[1].split(
+            "eUndoPushReturn ED_memfile_separate_post_retry_probe(",1)[0]
+        for marker in ("BKE_undosys_step_push_with_type(", "before.fields==after.fields",
+                       "before.bytes==after.bytes", "BLO_memfile_late_failure_probe_begin",
+                       "main->use_memfile_full_barrier=true"):
+            self.assertIn(marker,undo)
+        self.assertIn("decoded && memfile_symmetry_restore_sculpt(C,*us)",memfile)
+        ops=Path("source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
+        self.assertIn("if (undo_fixture) op->flag |= OP_BSE_SYMMETRY_COMMITTED",ops)
+        ed=Path("source/blender/editors/undo/ed_undo.cc").read_text()
+        self.assertIn("duplicate_wm_push_skipped=1",ed.split("if (op->flag & OP_BSE_SYMMETRY_COMMITTED)",1)[1][:400])
+
     def test_sym01_disposable_publication_evidence(self):
         import sys
         path = str(Path("doc/sculpt_extended/tests").resolve())
@@ -2660,6 +2687,29 @@ class Contract(unittest.TestCase):
             self.assertTrue(validate("publish", [SEED, PUBLICATION_PREPARED, PUBLICATION_PAYLOAD, commit])["active_payload_exact"])
             self.assertEqual(validate("publish_rollback", [SEED, PUBLICATION_PREPARED, PUBLICATION_PAYLOAD, rollback])["fixture_result"],
                              "ROLLED_BACK validation_fault=1 install_fault=0 rebuild_fault=0")
+            anchor = "[BSE_SYMMETRY_UNDO_DECISION] anchor=1 committed=1 late_matches=0 history_exact=0"
+            terminal = "[BSE_SYMMETRY_UNDO_DECISION] anchor=0 committed=1 late_matches=0 history_exact=0"
+            failure = terminal.replace("committed=1 late_matches=0 history_exact=0",
+                                       "committed=0 late_matches=1 history_exact=1")
+            mode = "[BSE_SYMMETRY_UNDO_MODE] direction=-1 restored=1"
+            skip = "[BSE_SYMMETRY_UNDO] duplicate_wm_push_skipped=1"
+            undo_lines = [SEED, anchor, PUBLICATION_PREPARED, PUBLICATION_PAYLOAD,
+                          terminal, commit, skip] + [mode]*4
+            self.assertEqual(validate("publish_undo",undo_lines)["fixture_result"],"COMMITTED")
+            late = prefix + "ROLLED_BACK validation_fault=0 install_fault=0 rebuild_fault=0 authority=0"
+            late_lines = [SEED,anchor,anchor,mode,PUBLICATION_PREPARED,PUBLICATION_PAYLOAD,
+                          failure,late,mode]
+            self.assertTrue(validate("publish_undo_fault",late_lines)["active_payload_exact"])
+            quarantine = prefix + "QUARANTINED storage_restored=1 readers_retired=1 synthetic=1 authority=0"
+            self.assertTrue(validate("publish_recovery",[SEED,PUBLICATION_PREPARED,
+                                                         PUBLICATION_PAYLOAD,quarantine])["active_payload_exact"])
+            for bad in (undo_lines[:-1], [x for x in undo_lines if x!=skip],
+                        [x for x in undo_lines if x!=terminal]):
+                with self.assertRaises(RuntimeError):
+                    validate("publish_undo",bad)
+            with self.assertRaises(RuntimeError):
+                validate("publish_undo_fault", [x.replace("history_exact=1","history_exact=0")
+                                                for x in late_lines])
             for group, name in enumerate(("high", "axis", "low"), 1):
                 phase = f"publish_{name}_fault"
                 result = f"GROUP_RESTORED group={group}"

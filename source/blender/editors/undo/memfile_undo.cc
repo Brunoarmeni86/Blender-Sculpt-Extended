@@ -755,7 +755,7 @@ static bool memfile_symmetry_checkpoint(bContext *C,bool anchor,bool inject_late
   auto *ob=CTX_data_active_object(C);
   const auto *wm=CTX_wm_manager(C);
   if (!G.background || !enabled || std::strcmp(enabled,"1") || !stack || !main || !ob ||
-      !wm || wm->op_undo_depth!=1 || !(U.uiflag & USER_GLOBALUNDO) ||
+      !wm || wm->op_undo_depth!=(anchor?0:1) || !(U.uiflag & USER_GLOBALUNDO) ||
       U.undosteps<3 || U.undomemory!=0 || stack->steps.count()>=U.undosteps ||
       !stack->step_active || stack->step_active->skip || stack->step_init || stack->group_level ||
       ob->type!=OB_MESH || ob->mode!=OB_MODE_SCULPT || !ob->data ||
