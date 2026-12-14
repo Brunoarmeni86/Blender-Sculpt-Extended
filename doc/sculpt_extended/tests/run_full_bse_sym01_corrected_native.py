@@ -15,6 +15,8 @@ import re
 import subprocess
 import sys
 
+from run_full_bse_sym01_native import build_hash_matches
+
 SEED = "[BSE_SYM01_SEED] result=SEEDED active_pages=40 other_pages=1 axis=1 low=1 level=3 scope=FILE_LOAD"
 SPARSE_SEED = SEED.replace("active_pages=40", "active_pages=1")
 SPARSE = re.compile(r"\[BSE_SYMMETRY_SPARSE_EXCHANGE\] result=RESTORED implicit=(\d+) null_restored=1 master_stores=([01]) authority=0")
@@ -301,7 +303,11 @@ def main():
     parser.add_argument("--blender", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--expected-binary")
+    parser.add_argument("--expected-build-hash", help="full source commit SHA")
     args = parser.parse_args()
+    if args.expected_build_hash and not build_hash_matches(args.expected_build_hash,args.expected_build_hash):
+        parser.error("expected build hash must be a full lowercase Git SHA")
     blender = args.blender.resolve(strict=True)
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -311,10 +317,14 @@ def main():
     clean = {k:v for k,v in os.environ.items() if k not in removed}
     report = {"result": "INCOMPLETE", "scope": "BOUNDED_CORRECTED_REHEARSAL",
               "blender": str(blender), "blender_sha256": digest(blender), "phases": {},
+              "expected_build_hash": args.expected_build_hash,
               "full_symmetry_certified": False, "publication_certified": False,
               "undo_certified": False, "removed_environment_keys": removed,
               "runner_sha256": digest(__file__), "worker_sha256": digest(worker)}
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if args.expected_binary and report["blender_sha256"] != args.expected_binary.lower():
+        raise RuntimeError("binary hash mismatch")
+    prepared_hash = None
     for phase in PHASES:
         env = dict(clean, BSE_SYM01_ROOT=str(root), BSE_SYM01_PHASE=phase,
                    BLENDER_SCULPT_SYMMETRY_REFERENCE_V01="1")
@@ -373,6 +383,8 @@ def main():
             input_path = root / "prepared.blend"
             before = None
             before = digest(input_path) if phase != "prepare" else None
+            if phase != "prepare" and before != prepared_hash:
+                raise RuntimeError("prepared fixture differs from campaign anchor")
             with (root / (phase + ".log")).open("wb") as stream:
                 proc = subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT,
                                       timeout=args.timeout, check=False)
@@ -381,6 +393,8 @@ def main():
             row["native"] = native
             if native.get("phase") != phase or not native.get("build_hash"):
                 raise RuntimeError("native receipt identity missing or mismatched")
+            if args.expected_build_hash and not build_hash_matches(native["build_hash"],args.expected_build_hash):
+                raise RuntimeError("native source revision mismatch")
             if proc.returncode or native["result"] != "PASS":
                 raise RuntimeError("worker failed")
             row["receipts"] = validate(phase, (root / (phase + ".log")).read_text(
@@ -394,6 +408,9 @@ def main():
                 raise RuntimeError("missing recovery Save refusal")
             if before is not None and digest(input_path) != before:
                 raise RuntimeError("fixture input changed")
+            if phase == "prepare":
+                prepared_hash = digest(input_path)
+                report["prepared_sha256"] = prepared_hash
             row["result"] = "PASS"
         except Exception as exc:
             row["result"] = "FAIL"
@@ -405,7 +422,7 @@ def main():
                 row["result"] = "FAIL"
                 row["error"] = "crash evidence present"
             if phase != "prepare" and before is not None:
-                row["input_unchanged"] = input_path.is_file() and digest(input_path) == before
+                row["input_unchanged"] = input_path.is_file() and digest(input_path) == before == prepared_hash
                 if not row["input_unchanged"]:
                     row["result"] = "FAIL"
                     row["error"] = "fixture input changed"
@@ -415,7 +432,12 @@ def main():
     report["binary_unchanged"] = digest(blender) == report["blender_sha256"]
     build_hashes = {row.get("native", {}).get("build_hash") for row in report["phases"].values()}
     report["consistent_build_hash"] = len(build_hashes) == 1 and None not in build_hashes
+    report["source_revision_verified"] = bool(args.expected_build_hash and report["consistent_build_hash"] and
+        all(build_hash_matches(b,args.expected_build_hash) for b in build_hashes))
+    report["prepared_unchanged"] = bool(prepared_hash and (root/"prepared.blend").is_file() and
+        digest(root/"prepared.blend")==prepared_hash)
     report["result"] = "PASS" if (report["binary_unchanged"] and report["consistent_build_hash"] and
+        report["prepared_unchanged"] and (not args.expected_build_hash or report["source_revision_verified"]) and
         set(report["phases"]) == set(PHASES) and all(
         row["result"] == "PASS" for row in report["phases"].values())) else "FAIL"
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

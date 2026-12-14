@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -39,6 +40,15 @@ def digest(path):
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def build_hash_matches(observed, expected):
+    # Blender records an abbreviated Git hash; never accept an arbitrary
+    # nonempty string, a dirty suffix, or a hash from another revision.
+    return (isinstance(observed, str) and isinstance(expected, str) and
+            re.fullmatch(r"[0-9a-f]{7,40}", observed) is not None and
+            re.fullmatch(r"[0-9a-f]{40}", expected) is not None and
+            expected.startswith(observed))
 
 
 def write(path, value):
@@ -477,6 +487,7 @@ def runner(argv):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--blender", type=Path, required=True)
     ap.add_argument("--expected-binary", required=True)
+    ap.add_argument("--expected-build-hash", help="full source commit SHA for native build provenance")
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--scope", choices=("bse", "stock"), default="bse")
     ap.add_argument("--inventory-only", action="store_true")
@@ -488,6 +499,8 @@ def runner(argv):
     ap.add_argument("--opmatrix", action="store_true",
                     help="all signed axes for installed masked operators, with full mask and source mask controls")
     args = ap.parse_args(argv)
+    if args.expected_build_hash and not build_hash_matches(args.expected_build_hash,args.expected_build_hash):
+        ap.error("expected build hash must be a full lowercase Git SHA")
     if args.opmatrix and (args.scope != "bse" or args.masked or args.masked_only or
                           args.inventory_only or args.retry_standard):
         ap.error("opmatrix is a separate BSE profile")
@@ -502,6 +515,7 @@ def runner(argv):
     manifest = {"schema": "bse.sym01-native/1", "result": "INCOMPLETE",
                 "blender": str(exe), "binary_sha256": initial,
                 "script_sha256": digest(__file__), "scope": args.scope,
+                "expected_build_hash": args.expected_build_hash,
                 "stages": [], "native_undo_certified": False,
                 "masked_geometry_certified": False, "masked_operator_undo_certified": False,
                 "multires_publication_certified": False}
@@ -560,6 +574,7 @@ def runner(argv):
             if kind.startswith("dyntopo_"):
                 case_env["BSE_SYM01_DYNTOPO_SNAPSHOT"] = "1"
             input_hash = None
+            prepared = None
             if kind.startswith("detail_high_"):
                 # Separate clean preparation process, then a single explicit fixture load.
                 worker = Path(__file__).with_name("full_bse_sym01_corrected_native.py")
@@ -576,6 +591,9 @@ def runner(argv):
                 input_hash = digest(prepared)
                 stage["fixture_sha256"] = input_hash
                 stage["prepare_build_hash"] = preparation.get("build_hash")
+                if args.expected_build_hash:
+                    require(build_hash_matches(stage["prepare_build_hash"],args.expected_build_hash),
+                            "detail preparation source revision mismatch")
                 cmd.insert(4,str(prepared))
                 case_env.update(BSE_SYM01_CORRECTED_SEED="HIGH_ONLY",
                                 T1539_AUDIT11_FIXTURE="1",BSE_RC2_CORRECTED_EVAL="1")
@@ -587,6 +605,9 @@ def runner(argv):
                 row = json.loads(receipt.read_text(encoding="utf-8"))
                 stage["receipt"] = receipt.name
                 stage["build_hash"] = row.get("build_hash")
+                if args.expected_build_hash:
+                    require(build_hash_matches(stage["build_hash"],args.expected_build_hash),
+                            "native source revision mismatch")
                 require((row.get("case"),row.get("context"),row.get("direction"))
                         == (kind,context,direction), "receipt identity")
                 require(row.get("result") == "PASS", row.get("error", "native receipt"))
@@ -665,6 +686,15 @@ def runner(argv):
             stage["result"] = "PASS"
         except Exception as exc:
             stage["error"] = str(exc)
+        finally:
+            if input_hash is not None:
+                try:
+                    stage["fixture_unchanged"] = prepared.is_file() and digest(prepared)==input_hash
+                except OSError:
+                    stage["fixture_unchanged"] = False
+                if not stage["fixture_unchanged"]:
+                    stage["result"] = "FAIL"
+                    stage["error"] = "detail input fixture changed"
         if log.is_file():
             lines=log.read_text(encoding="utf-8",errors="replace").splitlines()
             stage["last_phase"]=next((l for l in reversed(lines)
@@ -677,6 +707,8 @@ def runner(argv):
     manifest["binary_unchanged"] = digest(exe) == initial
     builds = {s.get("build_hash") for s in manifest["stages"]}
     manifest["consistent_build_hash"] = len(builds) == 1 and None not in builds
+    manifest["source_revision_verified"] = bool(args.expected_build_hash and
+        manifest["consistent_build_hash"] and all(build_hash_matches(b,args.expected_build_hash) for b in builds))
     undo_stages = [s for s in manifest["stages"] if "_operator_undo_" in s["id"]]
     manifest["masked_operator_undo_certified"] = (
         manifest["binary_unchanged"] and manifest["consistent_build_hash"] and
@@ -698,6 +730,7 @@ def runner(argv):
                 len(stages)==count and all(s["result"]=="PASS" and not s["crash_files"] for s in stages)}
     manifest["result"] = "PASS" if (manifest["binary_unchanged"] and
         manifest["consistent_build_hash"] and len(manifest["stages"]) == len(cases)
+        and (not args.expected_build_hash or manifest["source_revision_verified"])
         and all(s["result"] == "PASS" and not s["crash_files"] for s in manifest["stages"])) else "FAIL"
     write(out / "results.json", manifest)
     return 0 if manifest["result"] == "PASS" else 1

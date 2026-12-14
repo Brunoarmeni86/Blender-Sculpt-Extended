@@ -3008,6 +3008,58 @@ class Contract(unittest.TestCase):
         finally:
             sys.path.pop(0)
 
+    def test_sym01_final_combined_qualification_rejects_partial_or_wrong_build(self):
+        import sys
+        import copy
+        path=Path("doc/sculpt_extended/tests")
+        sys.path.insert(0,str(path.resolve()))
+        try:
+            from run_full_bse_sym01_native import build_hash_matches,operator_matrix_cases
+            from run_full_bse_sym01_corrected_native import PHASES
+            from verify_full_bse_sym01_qualification import validate
+            source="1234567890abcdef"*2+"12345678"
+            short=source[:12]
+            binary="a"*64
+            self.assertTrue(build_hash_matches(short,source))
+            for bad in ("", "123", "Unknown", short+"-dirty", "f"*12, None):
+                self.assertFalse(build_hash_matches(bad,source))
+            shared=dict(result="PASS",expected_build_hash=source,binary_unchanged=True,
+                        consistent_build_hash=True,source_revision_verified=True)
+            stages=[dict(id="_".join(c),result="PASS",crash_files=[],build_hash=short,
+                         fixture_unchanged=True,prepare_build_hash=short)
+                    for c in operator_matrix_cases()]
+            ordinary=dict(shared,binary_sha256=binary,scope="bse",opmatrix=True,
+                          planned_cases=len(stages),stages=stages,native_undo_certified=True,
+                          masked_operator_undo_certified=True,
+                          extension_groups={g:dict(expected=n,observed=n,**{"pass":True})
+                                            for g,n in (("D",23),("E",6),("F",20))})
+            corrected=dict(shared,blender_sha256=binary,prepared_unchanged=True,
+                           prepared_sha256="b"*64,bounded_corrected_undo_certified=True,
+                           bounded_corrected_persistence_certified=True,
+                           phases={p:dict(result="PASS",crash_files=[],input_unchanged=True,
+                                          native=dict(phase=p,build_hash=short)) for p in PHASES})
+            self.assertEqual(validate(ordinary,corrected,source,binary)["result"],"PASS")
+            a=copy.deepcopy(ordinary);a["stages"].pop()
+            with self.assertRaises(ValueError):validate(a,corrected,source,binary)
+            a=copy.deepcopy(ordinary);a["stages"][0]["crash_files"]=["crash.txt"]
+            with self.assertRaises(ValueError):validate(a,corrected,source,binary)
+            a=copy.deepcopy(ordinary);a["stages"][0]["build_hash"]="f"*12
+            with self.assertRaises(ValueError):validate(a,corrected,source,binary)
+            b=copy.deepcopy(corrected);b["phases"]["publish_undo"]["input_unchanged"]=False
+            with self.assertRaises(ValueError):validate(ordinary,b,source,binary)
+            b=copy.deepcopy(corrected);b["blender_sha256"]="c"*64
+            with self.assertRaises(ValueError):validate(ordinary,b,source,binary)
+            b=copy.deepcopy(corrected);b["phases"]["publish_undo"]["native"]["build_hash"]=source[:10]
+            with self.assertRaises(ValueError):validate(ordinary,b,source,binary)
+            workflow=Path(".github/workflows/full-bse-sym01-native.yml").read_text()
+            self.assertIn("--scope bse --opmatrix",workflow)
+            self.assertIn("verify_full_bse_sym01_qualification.py",workflow)
+            for name in ("run_full_bse_sym01_native.py","run_full_bse_sym01_corrected_native.py",
+                         "full_bse_sym01_extended_matrix_native.py","verify_full_bse_sym01_qualification.py"):
+                compile((path/name).read_text(encoding="utf-8"),name,"exec")
+        finally:
+            sys.path.pop(0)
+
     def test_sym01_fixture_oracle_and_mask_matrix(self):
         import sys
         path = Path("doc/sculpt_extended/tests")

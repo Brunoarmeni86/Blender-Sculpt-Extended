@@ -104,10 +104,11 @@ jobs:
         shell: bash
         env:
           BLENDER_EXE: ${{ steps.startup.outputs.blender }}
+          BLENDER_SHA: ${{ steps.startup.outputs.sha }}
         run: |
           set -o pipefail
-          python3 doc/sculpt_extended/tests/run_full_bse_sym01_corrected_native.py --blender "$BLENDER_EXE" --out "$RUNNER_TEMP/bse-sym01-evidence/corrected" --timeout 600 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/corrected.log"
-      - name: Ordinary and masked symmetry operator regression
+          python3 doc/sculpt_extended/tests/run_full_bse_sym01_corrected_native.py --blender "$BLENDER_EXE" --expected-binary "$BLENDER_SHA" --expected-build-hash "$GITHUB_SHA" --out "$RUNNER_TEMP/bse-sym01-evidence/corrected" --timeout 600 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/corrected.log"
+      - name: Full OPMATRIX symmetry operator regression
         if: ${{ !cancelled() && steps.startup.outcome == 'success' && !inputs.build_only }}
         shell: bash
         env:
@@ -115,7 +116,13 @@ jobs:
           BLENDER_SHA: ${{ steps.startup.outputs.sha }}
         run: |
           set -o pipefail
-          python3 doc/sculpt_extended/tests/run_full_bse_sym01_native.py --blender "$BLENDER_EXE" --expected-binary "$BLENDER_SHA" --output "$RUNNER_TEMP/bse-sym01-evidence/ordinary" --scope bse --masked 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/ordinary.log"
+          python3 doc/sculpt_extended/tests/run_full_bse_sym01_native.py --blender "$BLENDER_EXE" --expected-binary "$BLENDER_SHA" --expected-build-hash "$GITHUB_SHA" --output "$RUNNER_TEMP/bse-sym01-evidence/ordinary" --scope bse --opmatrix 2>&1 | tee "$RUNNER_TEMP/bse-sym01-evidence/ordinary.log"
+      - name: Verify combined native qualification
+        if: ${{ !cancelled() && steps.startup.outcome == 'success' && !inputs.build_only }}
+        env:
+          BLENDER_SHA: ${{ steps.startup.outputs.sha }}
+        run: |
+          python3 doc/sculpt_extended/tests/verify_full_bse_sym01_qualification.py --ordinary "$RUNNER_TEMP/bse-sym01-evidence/ordinary/results.json" --corrected "$RUNNER_TEMP/bse-sym01-evidence/corrected/summary.json" --source "$GITHUB_SHA" --binary "$BLENDER_SHA" --output "$RUNNER_TEMP/bse-sym01-evidence/qualification.json"
       - name: Record disk and upload evidence even on failure
         if: always()
         shell: bash
