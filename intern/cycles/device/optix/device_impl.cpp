@@ -1316,6 +1316,11 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
 
   optix_assert(optixAccelComputeMemoryUsage(context, &options, &build_input, 1, &sizes));
 
+  /* The existing static mutex serializes builds across device instances.
+   * Sequence IDs are for log correlation only. */
+  static uint64_t cinc_sequence = 0;
+  const uint64_t cinc_build_id = LOG_IS_ON(LOG_LEVEL_DEBUG) ? ++cinc_sequence : 0;
+
   /* Device-wide snapshots are diagnostic only. They are not reservations or
    * allocator high-water marks; other CUDA contexts may change these values. */
   const auto cinc_memory_snapshot = [&](const char *phase) {
@@ -1323,11 +1328,11 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
       size_t free_bytes = 0, total_bytes = 0;
       const CUresult result = cuMemGetInfo(&free_bytes, &total_bytes);
       if (result == CUDA_SUCCESS) {
-        LOG_DEBUG << "CINC_BVH memory phase=" << phase << " free=" << free_bytes
+        LOG_DEBUG << "CINC_BVH id=" << cinc_build_id << " device=" << info.num << " memory phase=" << phase << " free=" << free_bytes
                   << " total=" << total_bytes;
       }
       else {
-        LOG_DEBUG << "CINC_BVH memory phase=" << phase
+        LOG_DEBUG << "CINC_BVH id=" << cinc_build_id << " device=" << info.num << " memory phase=" << phase
                   << " query_error=" << static_cast<int>(result);
       }
     }
@@ -1345,7 +1350,8 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
   }
 
   /* Requested bytes, not a device-wide memory measurement. No extra CUDA sync. */
-  LOG_DEBUG << "CINC_BVH plan operation=" << static_cast<int>(operation)
+  LOG_DEBUG << "CINC_BVH id=" << cinc_build_id << " device=" << info.num << " plan operation=" << static_cast<int>(operation)
+            << " mode=" << (operation == OPTIX_BUILD_OPERATION_UPDATE ? "update" : "build")
             << " input=" << static_cast<int>(build_input.type)
             << " scratch=" << sizes.tempSizeInBytes
             << " update_scratch=" << sizes.tempUpdateSizeInBytes
@@ -1359,7 +1365,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
   temp_mem.alloc_to_device(scratch_alloc_bytes);
   if (!temp_mem.device_pointer) {
     /* Make sure temporary memory allocation succeeded. */
-    LOG_DEBUG << "CINC_BVH scratch allocation unavailable";
+    LOG_DEBUG << "CINC_BVH id=" << cinc_build_id << " device=" << info.num << " scratch allocation unavailable";
     return false;
   }
 
@@ -1369,7 +1375,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
     assert(out_data.device == this);
     out_data.alloc_to_device(sizes.outputSizeInBytes);
     if (!out_data.device_pointer) {
-      LOG_DEBUG << "CINC_BVH output allocation unavailable";
+      LOG_DEBUG << "CINC_BVH id=" << cinc_build_id << " device=" << info.num << " output allocation unavailable";
       return false;
     }
   }
@@ -1377,7 +1383,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
     assert(out_data.device_pointer && out_data.device_size >= sizes.outputSizeInBytes);
   }
 
-  LOG_DEBUG << "CINC_BVH live scratch=" << temp_mem.device_size
+  LOG_DEBUG << "CINC_BVH id=" << cinc_build_id << " device=" << info.num << " live scratch=" << temp_mem.device_size
             << " output=" << out_data.device_size;
   cinc_memory_snapshot("build_buffers_live");
 
@@ -1405,6 +1411,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
 
   /* Wait for all operations to finish. */
   cuda_assert(cuStreamSynchronize(nullptr));
+  cinc_memory_snapshot("build_complete_scratch_live");
 
   /* Compact acceleration structure to save memory (do not do this in viewport for faster builds).
    */
@@ -1416,7 +1423,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
     temp_mem.free();
 
     cinc_memory_snapshot("scratch_released");
-    LOG_DEBUG << "CINC_BVH compact plan original=" << sizes.outputSizeInBytes
+    LOG_DEBUG << "CINC_BVH id=" << cinc_build_id << " device=" << info.num << " compact plan original=" << sizes.outputSizeInBytes
               << " candidate=" << compacted_size;
 
     /* There is no point compacting if the size does not change. */
@@ -1426,7 +1433,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
       if (!compacted_data.device_pointer) {
         /* Do not compact if memory allocation for compacted acceleration structure fails.
          * Can just use the uncompacted one then, so succeed here regardless. */
-        LOG_DEBUG << "CINC_BVH compact allocation unavailable";
+        LOG_DEBUG << "CINC_BVH id=" << cinc_build_id << " device=" << info.num << " compact allocation unavailable";
         return !have_error();
       }
 
@@ -1444,7 +1451,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
 
       std::swap(out_data.device_size, compacted_data.device_size);
       std::swap(out_data.device_pointer, compacted_data.device_pointer);
-      LOG_DEBUG << "CINC_BVH compact completed bytes=" << out_data.device_size;
+      LOG_DEBUG << "CINC_BVH id=" << cinc_build_id << " device=" << info.num << " compact completed bytes=" << out_data.device_size;
       /* Original acceleration structure memory is freed when 'compacted_data' goes out of scope.
        */
     }
