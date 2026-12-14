@@ -40,7 +40,9 @@ def assemble(bm,transform,axis,sign,width):
   if fixed is not None:
    attributes(vertex,[original[fixed]],[1],result.verts.layers,bm.verts.layers);vertex.co=original[fixed].co;face=None
   else:
-   q,n,j,d=tree.find_nearest(query);face=triangles[j][0].face
+   q,n,j,d=tree.find_nearest(query)
+   if q is None or j is None:raise ValueError('Stitch vertex has no original surface correspondence')
+   face=triangles[j][0].face
    a,b,c=[donors[i] for i in ids[j]];pa,pb,pc=[coords[i] for i in ids[j]]
    u=pb-pa;v=pc-pa;w=q-pa;aa=u.dot(u);bb=u.dot(v);cc=v.dot(v);dd=w.dot(u);ee=w.dot(v);den=aa*cc-bb*bb
    if abs(den)<1e-20:raise ValueError('Degenerate triangle in the reference surface')
@@ -114,7 +116,8 @@ def assemble(bm,transform,axis,sign,width):
   if bad:
    import json
    details={'edges':len(bad),'boundary':sum(e.is_boundary for e in bad),'samples':[[tuple(v.co) for v in e.verts] for e in bad[:12]]}
-   (Path(__file__).parent/'TRANSITION-BOUNDARY-DIAGNOSTIC.json').write_text(json.dumps(details,indent=2))
+   # Do not write into the installed Blender script directory on refusal.
+   print('TRANSITION_BOUNDARY_DIAGNOSTIC '+json.dumps(details),flush=True)
    raise ValueError(f'Stitching is not closed ({len(bad)} edges); no changes were made')
   if any(e.link_loops[0].vert==e.link_loops[1].vert for e in result.edges):raise ValueError('Inconsistent stitching orientation')
   result.faces.ensure_lookup_table();bvh=BVHTree.FromBMesh(result,epsilon=1e-12)

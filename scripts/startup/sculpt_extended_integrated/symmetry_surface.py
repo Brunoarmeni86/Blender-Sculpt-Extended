@@ -6,6 +6,44 @@ from mathutils.bvhtree import BVHTree
 
 class SurfaceError(ValueError):pass
 
+
+def validate_surface_input(vertices, co, axis, sign, width, mask):
+    if axis not in (0,1,2) or sign not in (-1,1):
+        raise SurfaceError('Invalid symmetry axis or source side')
+    if not math.isfinite(width) or not 0 < width <= 1:
+        raise SurfaceError('Invalid transition width')
+    if not co or not all(all(math.isfinite(x) for x in p) for p in co):
+        raise SurfaceError('Empty or non-finite surface')
+    if mask and any(not math.isfinite(v[mask]) for v in vertices):
+        raise SurfaceError('Non-finite mask; no changes were applied')
+
+
+def check_source_visibility(source, vertices):
+    # A cut vertex can depend on either end of the original edge.
+    # A hidden donor cannot be sampled through the alternate solver.
+    if any(vertices[i].hide for key in source['keys'] for i in key[1:]):
+        raise SurfaceError('Source is hidden; no changes were applied')
+
+
+def shared_boundary_uv(source, target):
+    source_keys={source['keys'][i] for i in source['boundary']}
+    target_keys={target['keys'][i] for i in target['boundary']}
+    if source_keys!=target_keys:
+        raise SurfaceError('Cut boundaries do not match')
+    order=source['boundary']
+    lengths=[(source['points'][order[(i+1)%len(order)]]-source['points'][v]).length
+             for i,v in enumerate(order)]
+    total=sum(lengths)
+    if not math.isfinite(total) or total<=0 or any(not math.isfinite(x) or x<=0 for x in lengths):
+        raise SurfaceError('Degenerate cut boundary')
+    walk=0.;boundary_uv={}
+    for i,v in enumerate(order):
+        angle=2*math.pi*walk/total
+        boundary_uv[source['keys'][v]]=(math.cos(angle),math.sin(angle))
+        walk+=lengths[i]
+    return boundary_uv
+
+
 def clipped_half(co,triangles,axis,sign):
     points=[];keys=[];lookup={};original={};faces=[]
     def vertex(i):
@@ -32,6 +70,7 @@ def clipped_half(co,triangles,axis,sign):
         for k in range(1,len(polygon)-1):
             a,b,c=polygon[0],polygon[k],polygon[k+1]
             if (points[b]-points[a]).cross(points[c]-points[a]).length_squared>1e-28:faces.append((a,b,c))
+    if not faces:raise SurfaceError('Cut half has no non-degenerate triangles')
     used=sorted({i for face in faces for i in face})
     remap={old:new for new,old in enumerate(used)}
     points=[points[i] for i in used];keys=[keys[i] for i in used]
@@ -72,6 +111,8 @@ def parameterize(half,boundary_uv):
     areas=[]
     for a,b,c in half['faces']:
         p,q,t=uv[a],uv[b],uv[c];areas.append((q.x-p.x)*(t.y-p.y)-(q.y-p.y)*(t.x-p.x))
+    if not areas or not all(math.isfinite(a) for a in areas):
+        raise SurfaceError('Invalid harmonic parameterization')
     positive=sum(a>0 for a in areas);negative=sum(a<0 for a in areas)
     if positive and negative:raise SurfaceError('Parametrizzazione con triangoli invertiti')
     if min(abs(a) for a in areas)<1e-18:raise SurfaceError('Parametrizzazione troppo compressa')
@@ -80,18 +121,19 @@ def parameterize(half,boundary_uv):
 def candidate(bm,axis=0,sign=1,correct_boundary=True,transition_width=.15):
     start=time.perf_counter();bm.verts.ensure_lookup_table();bm.verts.index_update();bm.normal_update()
     vertices=list(bm.verts);co=[v.co.copy() for v in vertices]
+    mask=bm.verts.layers.float.get('.sculpt_mask')
+    validate_surface_input(vertices,co,axis,sign,transition_width,mask)
     size=max(max(p[k] for p in co)-min(p[k] for p in co) for k in range(3));epsilon=max(1e-10,size*5e-7)
     cut_co=[p.copy() for p in co]
     for p in cut_co:
         if abs(p[axis])<epsilon:p[axis]=0
     triangles=[[loop.vert.index for loop in tri] for tri in bm.calc_loop_triangles()]
     source=clipped_half(cut_co,triangles,axis,sign);target=clipped_half(cut_co,triangles,axis,-sign)
-    source_keys={source['keys'][i] for i in source['boundary']};target_keys={target['keys'][i] for i in target['boundary']}
-    if source_keys!=target_keys:raise SurfaceError('I due bordi del taglio non coincidono')
-    order=source['boundary'];lengths=[(source['points'][order[(i+1)%len(order)]]-source['points'][v]).length for i,v in enumerate(order)]
-    total=sum(lengths);walk=0;boundary_uv={}
-    for i,v in enumerate(order):
-        angle=2*math.pi*walk/total;boundary_uv[source['keys'][v]]=(math.cos(angle),math.sin(angle));walk+=lengths[i]
+    check_source_visibility(source,vertices)
+    if any(p[axis]*sign<0 and not vertices[i].hide and i not in target['original']
+           for i,p in enumerate(co)):
+        raise SurfaceError('Destination vertex has no coordinates')
+    boundary_uv=shared_boundary_uv(source,target)
     source_uv,source_min=parameterize(source,boundary_uv);target_uv,target_min=parameterize(target,boundary_uv)
     tree=BVHTree.FromPolygons(source_uv,source['faces'],all_triangles=True)
     def sample(p):
@@ -113,7 +155,7 @@ def candidate(bm,axis=0,sign=1,correct_boundary=True,transition_width=.15):
                 lo,hi=key[1:];fraction=cut_co[lo][axis]/(cut_co[lo][axis]-cut_co[hi][axis])
                 source_values.append(vertices[lo][mask]*(1-fraction)+vertices[hi][mask]*fraction)
         return value,normal,max(0,min(1,max(source_values)))
-    mask=bm.verts.layers.float.get('.sculpt_mask');result=[p.copy() for p in co];changed=0;max_movement=0;weights=[0.]*len(co)
+    result=[p.copy() for p in co];changed=0;max_movement=0;weights=[0.]*len(co)
     corrected=None
     if correct_boundary:
         samples=[sample(p) for p in target_uv];wanted=[item[0] for item in samples];boundary=set(target['boundary']);reverse={cut:original for original,cut in target['original'].items()}
@@ -155,12 +197,14 @@ def candidate(bm,axis=0,sign=1,correct_boundary=True,transition_width=.15):
         finally:bpy.data.meshes.remove(mesh)
     for i,p in enumerate(co):
         if p[axis]*sign>=0 or vertices[i].hide:continue
-        source_weight=sample(target_uv[target['original'][i]])[2]
+        if i not in target['original']:raise SurfaceError('Destination vertex has no coordinates')
+        j=target['original'][i]
+        sampled=sample(target_uv[j])
+        source_weight=sampled[2]
         weight=1-max(0,min(1,max(vertices[i][mask] if mask else 0,source_weight)))
         if weight==0:continue
-        if i not in target['original']:raise SurfaceError('Destination vertex has no coordinates')
-        if corrected is None:desired=sample(target_uv[target['original'][i]])[0]
-        else:desired=corrected[target['original'][i]]
+        if corrected is None:desired=sampled[0]
+        else:desired=corrected[j]
         result[i]=p.lerp(desired,weight);weights[i]=weight
         movement=(result[i]-p).length;max_movement=max(max_movement,movement);changed+=movement>1e-8
     info=dict(changed=changed,max_movement=max_movement,source_uv_min_area=source_min,target_uv_min_area=target_min,seconds=time.perf_counter()-start)

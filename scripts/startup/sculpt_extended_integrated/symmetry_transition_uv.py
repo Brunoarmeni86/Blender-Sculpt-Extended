@@ -14,6 +14,7 @@ def transition(bm,transform,axis,sign,width):
  surface=load_surface();bm.verts.index_update();bm.faces.index_update()
  vs=list(bm.verts);co=[transform@v.co for v in vs];mask=bm.verts.layers.float.get('.sculpt_mask')
  if not mask:raise ValueError('No mask')
+ surface.validate_surface_input(vs,co,axis,sign,width,mask)
  for p in co:
   if abs(p[axis])<1e-6:p[axis]=0
  # Keep a complete strip of original faces crossing the plane. Its target-side
@@ -23,9 +24,8 @@ def transition(bm,transform,axis,sign,width):
  if not protected:raise ValueError('No masked faces in the destination region to stitch')
  triangles=[[l.vert.index for l in t] for t in bm.calc_loop_triangles()]
  src=surface.clipped_half(co,triangles,axis,sign);dst=surface.clipped_half(co,triangles,axis,-sign)
- order=src['boundary'];lengths=[(src['points'][order[(k+1)%len(order)]]-src['points'][v]).length for k,v in enumerate(order)];total=sum(lengths);walk=0;uvboundary={}
- for k,v in enumerate(order):
-  angle=2*math.pi*walk/total;uvboundary[src['keys'][v]]=(math.cos(angle),math.sin(angle));walk+=lengths[k]
+ surface.check_source_visibility(src,vs)
+ uvboundary=surface.shared_boundary_uv(src,dst)
  su,_=surface.parameterize(src,uvboundary);tu,_=surface.parameterize(dst,uvboundary)
  # Align the two parameterizations by geometry when that produces an injective
  # map. Independent harmonic solves can otherwise twist corresponding detail.
@@ -36,12 +36,17 @@ def transition(bm,transform,axis,sign,width):
   if key in uvboundary:aligned.append(Vector((*uvboundary[key],0)));continue
   reflected_point=p.copy();reflected_point[axis]*=-1
   q,normal,j,d=source_geometry.find_nearest(reflected_point)
+  if q is None or j is None:break
   a,b,c=src['faces'][j];pa,pb,pc=src['points'][a],src['points'][b],src['points'][c]
   v0=pb-pa;v1=pc-pa;v2=q-pa;aa=v0.dot(v0);bb=v0.dot(v1);cc=v1.dot(v1);dd=v2.dot(v0);ee=v2.dot(v1);den=aa*cc-bb*bb
+  if not math.isfinite(den) or den<=0:break
   wb=(cc*dd-bb*ee)/den;wc=(aa*ee-bb*dd)/den
-  aligned.append(su[a]*(1-wb-wc)+su[b]*wb+su[c]*wc)
- areas=[(aligned[b].x-aligned[a].x)*(aligned[c].y-aligned[a].y)-(aligned[b].y-aligned[a].y)*(aligned[c].x-aligned[a].x) for a,b,c in dst['faces']]
- aligned_ok=min(areas)>1e-12 or max(areas)<-1e-12
+  point=su[a]*(1-wb-wc)+su[b]*wb+su[c]*wc
+  if not all(math.isfinite(x) for x in point):break
+  aligned.append(point)
+ areas=[(aligned[b].x-aligned[a].x)*(aligned[c].y-aligned[a].y)-(aligned[b].y-aligned[a].y)*(aligned[c].x-aligned[a].x) for a,b,c in dst['faces']] if len(aligned)==len(dst['points']) else []
+ aligned_ok=bool(areas and all(math.isfinite(x) for x in areas) and
+                 (min(areas)>1e-12 or max(areas)<-1e-12))
  if aligned_ok:tu=aligned
  print('PARAMETER_ALIGNMENT',aligned_ok,flush=True)
  # A masked source is excluded from copying: freeze its corresponding target

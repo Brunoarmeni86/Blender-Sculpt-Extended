@@ -1962,9 +1962,9 @@ class Contract(unittest.TestCase):
             from run_full_bse_sym01_native import axis_fixture, oracle, DIRECTIONS, cycle
             from full_bse_sym01_mask_native import MASK_CASES, expected_positions
             self.assertEqual(len(DIRECTIONS),6)
-            self.assertEqual(len(MASK_CASES),9)
+            self.assertEqual(len(MASK_CASES),12)
             self.assertEqual(sum(2 if k.endswith("operator_half") else 1
-                                 for k in MASK_CASES),11)
+                                 for k in MASK_CASES),14)
             for axis in range(3):
                 points, faces = axis_fixture(axis)
                 for sign in (-1,1):

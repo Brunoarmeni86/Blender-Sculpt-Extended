@@ -8,7 +8,8 @@ import sys
 
 MASK_CASES = ("mask_source_half", "mask_destination_half", "mask_full",
               "frozen_without_mask", "frozen_ignore_mask", "hidden_source",
-              "nonfinite_mask", "shape_operator_half", "topology_operator_half")
+              "nonfinite_mask", "shape_operator_half", "topology_operator_half",
+              "surface_bad_width", "surface_hidden_source", "surface_orphan")
 
 
 def require(ok, label):
@@ -31,7 +32,9 @@ def script_provenance():
     installed = installed_root()
     result = {}
     for name in ("__init__.py", "symmetry_reference_preview_transition.py",
-                 "symmetry_shape_v2.py", "symmetry_topology_mask.py"):
+                 "symmetry_shape_v2.py", "symmetry_topology_mask.py",
+                 "symmetry_surface.py", "symmetry_transition_uv.py",
+                 "symmetry_transition_build.py"):
         a, b = expected/name, installed/name
         # Compare normalized UTF-8 bytes to tolerate Git's Windows line endings.
         # Also retain the raw installed digest for reproducibility.
@@ -148,6 +151,45 @@ def kernel_case(obj, name):
         bm.free()
 
 
+def surface_case(obj,name):
+    import bmesh
+    from mathutils import Matrix
+    surface=installed_module("symmetry_surface")
+    stitch=installed_module("symmetry_transition_uv")
+    bm=bmesh.new()
+    try:
+        bm.from_mesh(obj.data)
+        if name=="surface_hidden_source":
+            next(v for v in bm.verts if v.co.x<0).hide=True
+        elif name=="surface_orphan":
+            bm.verts.new((2.,0.,0.))
+        mask=bm.verts.layers.float.new(".sculpt_mask")
+        for v in bm.verts:v[mask]=.5 if v.co.x>0 else 0.
+        before=bm_state(bm)
+        if name=="surface_bad_width":
+            executions=[(lambda:surface.candidate(bm,0,-1,transition_width=float("nan")),
+                         "Invalid transition width"),
+                        (lambda:stitch.transition(bm,Matrix.Identity(4),0,-1,0.),
+                         "Invalid transition width")]
+        elif name=="surface_hidden_source":
+            executions=[(lambda:surface.candidate(bm,0,-1),"Source is hidden"),
+                        (lambda:stitch.transition(bm,Matrix.Identity(4),0,-1,.25),
+                         "Source is hidden")]
+        else:
+            executions=[(lambda:surface.candidate(bm,0,-1),
+                         "Destination vertex has no coordinates")]
+        for execute,marker in executions:
+            try:execute()
+            except ValueError as exc:
+                require(marker in str(exc),"unexpected surface refusal "+str(exc))
+            else:raise RuntimeError("invalid surface accepted")
+            require(bm_state(bm)==before,"surface refusal mutated coordinates or channels")
+        return {"refused_unchanged":True,"executions":len(executions),
+                "scope":"invalid_surface_input_only"}
+    finally:
+        bm.free()
+
+
 def persistent_state(obj):
     m = obj.data
     mask = m.attributes.get(".sculpt_mask")
@@ -216,7 +258,10 @@ def operator_case(obj, name, context):
 def run(obj, name, context):
     require(name in MASK_CASES, "unknown mask case")
     provenance = script_provenance()
-    row = (operator_case(obj,name,context) if name.endswith("operator_half")
-           else kernel_case(obj,name))
+    if name.startswith("surface_"):
+        row=surface_case(obj,name)
+    else:
+        row = (operator_case(obj,name,context) if name.endswith("operator_half")
+               else kernel_case(obj,name))
     row["installed_script_provenance"] = provenance
     return row
