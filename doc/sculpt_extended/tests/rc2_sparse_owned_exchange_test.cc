@@ -175,6 +175,51 @@ int main()
     for (int i=0;i<stop;++i)
       check(order[i]==i+1 && order[stop+i]==stop-i,"reverse group order");
   }
+  for (int stop = 1; stop <= 3; ++stop) {
+    /* Exercise the same reversal with owned slots, including implicit
+     * High and Low payloads and an Axis payload removed by the proposal. */
+    int *high = nullptr;
+    int *axis = new int(2);
+    int *low = nullptr;
+    int *original_axis = axis;
+    const int initial_releases = released;
+    {
+      Swap high_exchange, axis_exchange, low_exchange;
+      Swap::Pointer next_high(new int(10)), next_axis, next_low(new int(30));
+      check(high_exchange.add(high, next_high) && high_exchange.seal() &&
+                axis_exchange.add(axis, next_axis) && axis_exchange.seal() &&
+                low_exchange.add(low, next_low) && low_exchange.seal(),
+            "seal real owned High Axis Low slots");
+      bool admitted = false;
+      int stores = 0;
+      const auto ready = [&]() noexcept {
+        return admitted && high_exchange.ready() && axis_exchange.ready() && low_exchange.ready();
+      };
+      const auto step = [&](int group) noexcept {
+        ++stores;
+        if (group == 1) high_exchange.exchange_unchecked();
+        if (group == 2) axis_exchange.exchange_unchecked();
+        if (group == 3) low_exchange.exchange_unchecked();
+      };
+      const auto fail_after_stores = [&]() -> bool {
+        check(high && *high == 10 && (stop >= 2 ? !axis : axis == original_axis) &&
+                  (stop == 3 ? low && *low == 30 : !low) && released == initial_releases,
+              "prefix owns the expected materialized and implicit payloads");
+        throw 1;
+      };
+      check(rehearse_steps(stop, ready, step, fail_after_stores) == RehearsalResult::Refused &&
+                stores == 0 && !high && axis == original_axis && !low,
+            "refused admission leaves all owned slots untouched");
+      admitted = true;
+      check(rehearse_steps(stop, ready, step, fail_after_stores) == RehearsalResult::RolledBack &&
+                stores == 2 * stop && !high && axis == original_axis && *axis == 2 && !low &&
+                released == initial_releases,
+            "rollback restores owned allocation identities before cleanup");
+    }
+    check(released == initial_releases + 2 && axis == original_axis && *axis == 2,
+          "escrow frees only proposal allocations");
+    Release{}(axis);
+  }
   {
     int slot=1, stores=0;
     bool bound=true;

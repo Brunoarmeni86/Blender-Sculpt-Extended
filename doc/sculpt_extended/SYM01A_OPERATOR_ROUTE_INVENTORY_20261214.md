@@ -214,3 +214,11 @@ Branch `fix/sym01-native-allocator-ownership`, parent `2bf4b25d0d5907a96ba6eb340
 The 164 source and runner contract checks passed locally. The inherited sparse ownership exchange test passed with ASan and UBSan using `detect_leaks=0` because LeakSanitizer could not attach in this environment. No allocation failure was injected into Blender. No native build, install or executable was produced for this change, so binary hash, build timestamp, VS2022 toolset and GPU options are unavailable. No performance measurements were taken.
 
 D4D7 already retains the old allocation escrow through graph rebuild, then resolves the new slots by stable keys. Its reader census observes bindings. The SYM01 diagnostic boundary excludes participants registered with the mutation gate. Persistent publication still requires proof that each affected reader participates in the exclusion protocol, plus verification of the corrected surface and a reversible rebuild on failure. SYMFINAL01 remains open and corrected production publication remains gated.
+
+## SYMFINAL01 — owned rollback fault matrix
+
+Branch `fix/sym01-native-allocator-ownership`, parent `17e61409bce955f870cabb1463cf95be2bbf48f1`, checkout `/workspace/bse-head`. Refresh the existing evaluator census and authoritative channel write observations before each diagnostic High/Axis/Low store sequence, while the original payload is intact. Refusal after an observation change precedes the next exchange. The census remains observational and grants no reader exclusion.
+
+The cumulative source/runner contract passed all 164 checks. The existing ASan/UBSan standalone target now verifies zero stores on refused admission, rollback at each installed prefix, restoration of implicit pages and allocation identities, and deleter counts after escrow cleanup. Local LeakSanitizer is disabled because it cannot attach in this environment. No native binary, build or install directory, binary hash, VS2022 or GPU evidence, or timings were produced for this increment.
+
+D4D8 already exercises rebuilt reverse/forward states with a retained exchange in the disposable STABLE01 lane. SYM01 still needs to carry its prepared exchange across retirement under a native exclusion boundary covering the affected readers, and rebuild the original surface on failure. Production eligibility and integration remain unchanged.

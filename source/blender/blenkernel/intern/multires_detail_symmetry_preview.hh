@@ -2384,9 +2384,14 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   /* Real exception unwinding at each simulated group boundary; no
    * evaluator may read an intermediate state. */
   for (int stop=1;stop<=3;++stop) {
+    /* Each fault attempt is a separate admission against the restored
+     * owner. Observe readers and channel tokens before exchanging the
+     * slots, never while a prefix of stores is installed. */
+    if (!disjoint() || observe_channels()!=admitted_channels) return false;
     const auto result=rehearse_steps(stop,ready,step,[]() -> bool { throw 1; });
     if (!admitted_restore(result) || result!=RehearsalResult::RolledBack) return false;
   }
+  if (!disjoint() || observe_channels()!=admitted_channels) return false;
   const auto result=rehearse_steps(3,ready,step,[&]() {
     Surface actual;
     return axis_stage_valid(target) && residual_stage_valid(target) &&
