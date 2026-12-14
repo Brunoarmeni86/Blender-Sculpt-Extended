@@ -2035,7 +2035,8 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
                                                 const Mesh &mesh,
                                                 const MultiresModifierData &mmd,
                                                 MultiresSculptLayer *live=nullptr,
-                                                const SubdivCCG *live_ccg=nullptr)
+                                                const SubdivCCG *live_ccg=nullptr,
+                                                const SymmetryPublicationProbe *publish=nullptr)
 {
   if (!candidate.binding_matches(object,mesh,mmd) ||
       !symmetry_exchange_ownership_valid(candidate,mesh,mmd)) return false;
@@ -2526,6 +2527,17 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
               static_cast<unsigned long long>(snapshots.size()),
               original.axis_stage_num,original.residual_stage_num,int(live!=nullptr));
   std::fflush(stdout);
+  if (publish) {
+    if (!live || !disjoint() || observe_channels()!=admitted_channels) return false;
+    exchange.old_axis_count = original.axis_stage_num;
+    exchange.old_low_count = original.residual_stage_num;
+    exchange.next_axis_count = proposed.axis_stage_num;
+    exchange.next_low_count = proposed.residual_stage_num;
+    /* The callback may retire the view. Do not inspect any borrowed CCG or
+     * master slots after it returns. */
+    return (*publish)(exchange, baseline.positions, baseline.normals,
+                      expected.positions, expected.normals);
+  }
   exchange.release_binding();
   size_t implicit_pages=0;
   for (const auto &page : candidate.high.pages) implicit_pages+=page.original==nullptr;
@@ -2608,7 +2620,8 @@ bool symmetry_correction_original_rehearsal(Object &object,
                                             float tolerance,
                                             float source_sign,
                                             bool respect_mask,
-                                            std::string &error)
+                                            std::string &error,
+                                            const SymmetryPublicationProbe *publish)
 {
   try {
     std::unique_ptr<SymmetryPreparedCandidate> candidate;
@@ -2617,7 +2630,7 @@ bool symmetry_correction_original_rehearsal(Object &object,
       return false;
     auto *layer=active(mmd);
     if (!candidate || !layer ||
-        !symmetry_private_exchange_rehearsal(*candidate,object,mesh,mmd,layer,&ccg)) {
+        !symmetry_private_exchange_rehearsal(*candidate,object,mesh,mmd,layer,&ccg,publish)) {
       error="Correction symmetry original rehearsal refused";
       return false;
     }

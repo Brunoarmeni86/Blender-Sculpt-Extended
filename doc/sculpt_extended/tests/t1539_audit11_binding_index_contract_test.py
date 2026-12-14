@@ -2348,6 +2348,32 @@ class Contract(unittest.TestCase):
         self.assertIn("proposal->resolve_grid_slot(key, *next_mmd, *next_layer)", core)
         self.assertIn("proposal->resolve_grid_slot(key, *current_mmd, *current_layer)", core)
 
+    def test_sym01_disposable_publication_evidence(self):
+        import sys
+        path = str(Path("doc/sculpt_extended/tests").resolve())
+        sys.path.insert(0, path)
+        try:
+            from run_full_bse_sym01_corrected_native import validate, ORIGINAL_PLAN, SEED
+            prefix = "[BSE_SYMMETRY_PUBLICATION_FIXTURE] result="
+            commit = prefix + "COMMITTED authority=0"
+            rollback = prefix + "ROLLED_BACK validation_fault=1 install_fault=0 authority=0"
+            self.assertEqual(validate("publish", [SEED, ORIGINAL_PLAN, commit])["fixture_result"],
+                             "COMMITTED")
+            self.assertEqual(validate("publish_rollback", [SEED, ORIGINAL_PLAN, rollback])["fixture_result"],
+                             "ROLLED_BACK validation_fault=1 install_fault=0")
+            for phase, lines in (
+                ("publish", [SEED, commit, ORIGINAL_PLAN]),
+                ("publish", [SEED, ORIGINAL_PLAN, commit, commit]),
+                ("publish_rollback", [SEED, ORIGINAL_PLAN, rollback.replace("fault=1", "fault=0")]),
+                ("publish_install_fault", [SEED, ORIGINAL_PLAN, rollback]),
+                ("publish", [SEED, ORIGINAL_PLAN, commit, "[BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL]"]),
+                ("original", [SEED, ORIGINAL_PLAN, commit]),
+            ):
+                with self.assertRaises(RuntimeError):
+                    validate(phase, lines)
+        finally:
+            sys.path.remove(path)
+
     def test_sym01_master_byte_oracle_independent_of_epoch(self):
         core=read("intern/multires.cc")
         gate=core.split("bool multires_symmetry_private_exchange_probe(",1)[1].split(

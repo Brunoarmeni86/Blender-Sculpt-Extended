@@ -3326,16 +3326,21 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
       std::string error;
       const Mesh *mesh = id_cast<const Mesh *>(ob->data);
       const char *exchange=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_EXCHANGE");
-      const bool rehearse=exchange && (std::strcmp(exchange,"1")==0 ||
-                                      std::strcmp(exchange,"ORIGINAL_RESTORE")==0);
+      const bool publish_fixture=G.background && exchange &&
+          std::strcmp(exchange,"ORIGINAL_PUBLISH")==0;
+      const bool rehearse=publish_fixture || (exchange && (std::strcmp(exchange,"1")==0 ||
+                                      std::strcmp(exchange,"ORIGINAL_RESTORE")==0));
       const float sign=RNA_boolean_get(op->ptr,"positive_source") ? 1.0f : -1.0f;
       const bool respect_mask=RNA_boolean_get(op->ptr,"respect_mask");
       const bool base_surface=RNA_boolean_get(op->ptr,"base_surface");
       const bool valid=mesh && (rehearse ?
           (!base_surface && multires_symmetry_private_exchange_probe(
-              *ob,*mmd,origin,normal,distance,sign,respect_mask,error)) :
+              *ob,*mmd,origin,normal,distance,sign,respect_mask,error,
+              publish_fixture ? CTX_data_depsgraph_pointer(C) : nullptr,
+              publish_fixture ? CTX_data_main(C) : nullptr)) :
           bke::multires_layers::symmetry_correction_preflight(
               *ob,*mesh,*mmd,origin,normal,distance,sign,respect_mask,base_surface,error));
+      if (publish_fixture && valid) return OPERATOR_FINISHED;
       if (!valid) {
         BKE_report(op->reports, RPT_ERROR,
                    error.empty() ? "Correction symmetry preflight failed" : error.c_str());

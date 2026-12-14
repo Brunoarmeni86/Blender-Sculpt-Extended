@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Native disposable SYM01 corrected fixture worker; invoked by host runner."""
+from array import array
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -65,6 +67,19 @@ def metadata(obj):
     return [[x.name, x.sculpt_uid, x.residual_stage_count, x.strength]
             for x in m.sculpt_layers]
 
+def surface_digest(obj):
+    graph = bpy.context.evaluated_depsgraph_get()
+    evaluated = obj.evaluated_get(graph)
+    positions = array("f", [0.0]) * (3 * len(evaluated.data.vertices))
+    check(bool(positions), "evaluated surface samples")
+    evaluated.data.vertices.foreach_get("co", positions)
+    return hashlib.sha256(positions.tobytes()).hexdigest()
+
+
+def layer_identity(obj):
+    return [(name, uid, strength) for name, uid, _, strength in metadata(obj)]
+
+
 def probe():
     obj = bpy.data.objects[OBJ]
     bpy.context.view_layer.objects.active = obj
@@ -73,6 +88,12 @@ def probe():
     before = metadata(obj)
     check(len(before) == 2 and before[1][0] == "SYM01_ACTIVE" and
           before[1][2] == 1, "decoded corrected fixture")
+    publication = PHASE in ("publish", "publish_rollback", "publish_install_fault")
+    if publication:
+        bpy.context.preferences.edit.use_global_undo = False
+        bpy.context.view_layer.update()
+        baseline = surface_digest(obj)
+        original_layers = layer_identity(obj)
     finish(bpy.ops.object.mode_set(mode="SCULPT"), "enter Sculpt")
     bpy.context.view_layer.update()
     obj = bpy.context.active_object
@@ -93,6 +114,27 @@ def probe():
         report["operator_error"] = str(exc)
         print("[BSE_SYM01_OPERATOR_ERROR]", str(exc), flush=True)
         result = {"CANCELLED"}
+    if publication:
+        check(result == ({"FINISHED"} if PHASE == "publish" else {"CANCELLED"}),
+              "fixture publication outcome")
+        finish(bpy.ops.object.mode_set(mode="OBJECT"), "leave Sculpt after publication")
+        bpy.context.view_layer.update()
+        obj = bpy.context.active_object
+        check(layer_identity(obj) == original_layers, "persistent layer identity and strength")
+        observed = surface_digest(obj)
+        if PHASE != "publish":
+            check(observed == baseline and metadata(obj) == before,
+                  "rollback restores evaluated surface and layer metadata")
+            return
+        check(observed != baseline, "publication changes evaluated surface")
+        published = ROOT / "published.blend"
+        finish(bpy.ops.wm.save_as_mainfile(filepath=str(published), copy=True), "save published fixture")
+        os.environ.pop("BSE_SYM01_CORRECTED_SEED", None)
+        finish(bpy.ops.wm.open_mainfile(filepath=str(published), load_ui=False), "reopen published fixture")
+        obj = bpy.data.objects[OBJ]
+        check(layer_identity(obj) == original_layers and surface_digest(obj) == observed,
+              "reopened fixture reconstructs the published surface")
+        return
     check(result == {"CANCELLED"}, "no permanent publication")
     check(metadata(bpy.context.active_object) == before,
           "layer metadata restored")
@@ -129,7 +171,7 @@ try:
     if PHASE == "prepare":
         check(not bpy.data.filepath, "factory startup")
         prepare()
-    elif PHASE in ("private", "original", "refused", "pending", "rebuild", "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high"):
+    elif PHASE in ("private", "original", "refused", "pending", "rebuild", "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high", "publish", "publish_rollback", "publish_install_fault"):
         probe()
     else:
         raise RuntimeError("unknown phase " + PHASE)

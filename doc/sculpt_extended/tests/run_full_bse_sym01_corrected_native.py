@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Run the bounded corrected symmetry rehearsal on a native installed Blender.
 
-This campaign does not certify full-layer symmetry, actual publication or Undo.
+This campaign covers publication only in a dedicated fixture, without claiming native Undo.
 All outputs are in a fresh directory, never overwrite the input installation.
 """
 import argparse
@@ -25,7 +25,8 @@ VIEW = re.compile(r"\[BSE_SYMMETRY_VIEW_WITNESS\] result=UNCHANGED ccg=(\d+) par
 REBUILD_SURFACE = re.compile(r"\[BSE_SYMMETRY_REBUILD_SURFACE\] samples=(\d+) positions=([0-9a-f]{16}) normals=([0-9a-f]{16}) original=([01]) authority=0")
 REBUILD_PHASES = {"rebuild": "private", "original_rebuild": "original"}
 PHASES = ("prepare", "private", "original", "refused", "pending", "rebuild",
-          "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high")
+          "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high",
+          "publish", "publish_rollback", "publish_install_fault")
 PENDING = "[BSE_SYMMETRY_PENDING_CONTROL] result=REFUSED synthetic=1 master_stores=0 authority=0"
 EPOCHS = re.compile(r"\[BSE_SYMMETRY_CHANNEL_EPOCHS\] result=UNCHANGED protected=(\d+) layer_revoked=([01]) original=([01]) authority=0")
 LIFETIME = re.compile(r"\[BSE_SYMMETRY_CAPTURE_LIFETIME\] result=RETIRED captures=(\d+) distinct=(\d+) readers=(\d+) ccg=(\d+) authority=0")
@@ -93,6 +94,21 @@ def validate_rebuild(phase, lines):
             "normal_fingerprint": first_surface[2], "publication_certified": False}
 
 def validate(phase, lines):
+    publication = [line for line in lines if line.startswith("[BSE_SYMMETRY_PUBLICATION_FIXTURE]")]
+    if phase in ("publish", "publish_rollback", "publish_install_fault"):
+        result = {
+            "publish": "COMMITTED",
+            "publish_rollback": "ROLLED_BACK validation_fault=1 install_fault=0",
+            "publish_install_fault": "ROLLED_BACK validation_fault=0 install_fault=1",
+        }[phase]
+        expected = f"[BSE_SYMMETRY_PUBLICATION_FIXTURE] result={result} authority=0"
+        if (lines.count(SEED) != 1 or lines.count(ORIGINAL_PLAN) != 1 or
+                publication != [expected] or lines.index(ORIGINAL_PLAN) >= lines.index(expected) or
+                any("BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL" in line for line in lines)):
+            raise RuntimeError("invalid disposable publication evidence")
+        return {"fixture_result": result, "production_publication_certified": False}
+    if publication:
+        raise RuntimeError("publication receipt outside the disposable publication route")
     if phase in REBUILD_PHASES:
         return validate_rebuild(phase, lines)
     if any(x.startswith("[BSE_SYMMETRY_REBUILD_SURFACE]") for x in lines):
@@ -257,6 +273,12 @@ def main():
                        BLENDER_MULTIRES_SYMMETRY_CORRECTION_WHOLE="1",
                        BLENDER_MULTIRES_SYMMETRY_CORRECTION_EXCHANGE=(
                            "ORIGINAL_RESTORE" if phase in ("original", "original_rebuild") else "1"))
+            if phase in ("publish", "publish_rollback", "publish_install_fault"):
+                env["BLENDER_MULTIRES_SYMMETRY_CORRECTION_EXCHANGE"] = "ORIGINAL_PUBLISH"
+            if phase == "publish_rollback":
+                env["BLENDER_MULTIRES_SYMMETRY_PUBLICATION_FAULT"] = "VALIDATION"
+            if phase == "publish_install_fault":
+                env["BLENDER_MULTIRES_SYMMETRY_PUBLICATION_FAULT"] = "INSTALLED"
             if phase != "refused":
                 env["BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539"] = "1"
             if phase == "pending":

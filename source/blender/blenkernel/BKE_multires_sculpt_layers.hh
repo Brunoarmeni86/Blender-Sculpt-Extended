@@ -40,6 +40,10 @@ class SeparateOwnedPages;
 class SeparateAllocationLedger;
 }
 
+namespace bke::multires_transaction {
+struct NativeLayerExchange;
+}
+
 namespace bke::multires_layers {
 
 /** Diagnostic only: read persistent descriptors, not evaluated CCG buffers.
@@ -61,6 +65,14 @@ bool symmetry_correction_preflight(const Object &object,
                                    bool base_surface,
                                    std::string &error);
 
+/* Only a disposable original-owner adapter can consume the still-bound
+ * exchange. The four spans are the clean and proposed surface oracles. */
+using SymmetryPublicationProbe = FunctionRef<bool(multires_transaction::NativeLayerExchange &,
+                                                  Span<float3>,
+                                                  Span<float3>,
+                                                  Span<float3>,
+                                                  Span<float3>)>;
+
 /** Reversible original-slot diagnostic. The native disposable adapter owns
  * the clean session and diagnostic boundary; never a permanent commit. */
 bool symmetry_correction_original_rehearsal(Object &object,
@@ -72,7 +84,8 @@ bool symmetry_correction_original_rehearsal(Object &object,
                                             float tolerance,
                                             float source_sign,
                                             bool respect_mask,
-                                            std::string &error);
+                                            std::string &error,
+                                            const SymmetryPublicationProbe *publish = nullptr);
 
 bool symmetrize_active_detail(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error);
 bool symmetrize_multires_base(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error);

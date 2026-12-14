@@ -85,7 +85,9 @@ bool multires_symmetry_private_exchange_probe(Object &object,
                                                float tolerance,
                                                float source_sign,
                                                bool respect_mask,
-                                               std::string &error);
+                                               std::string &error,
+                                               Depsgraph *depsgraph = nullptr,
+                                               Main *bmain = nullptr);
 /** Disposable RC2 clean corrected CCG rebuild diagnostic, never a writer. */
 bool multires_rc2_clean_rebuild_probe(Object &object, Depsgraph &depsgraph, Main &bmain);
 /** Disposable RC2 channel fixture seed or logical persistent snapshot. */
