@@ -14,7 +14,8 @@ D_CASES = tuple("reference_" + route + "_" + scenario for route in ROUTES
 E_CASES = tuple("detail_high_" + route + "_" + scenario
                 for route in ("native", "reference") for scenario in ("unmasked", "half", "full"))
 F_CASES = ("dyntopo_history", "dyntopo_refuse_shape", "dyntopo_refuse_topology",
-           "topology_transition")
+           "topology_transition", "topology_band_local", "topology_band_reference",
+           "topology_band_open")
 
 
 def cases():
@@ -25,7 +26,9 @@ def cases():
             [(k, "MULTIRES_L3", "NEGATIVE_X") for k in E_CASES] +
             [("dyntopo_history", "DYNTOPO", d) for d in DIRECTIONS] +
             [(k, "DYNTOPO", "NEGATIVE_X") for k in F_CASES if k.startswith("dyntopo_refuse")] +
-            [("topology_transition", "EDIT", d) for d in DIRECTIONS])
+            [("topology_transition", "EDIT", d) for d in DIRECTIONS] +
+            [(k,c,"NEGATIVE_X") for k in ("topology_band_local","topology_band_reference","topology_band_open")
+             for c in ("EDIT","SCULPT")])
 
 
 def require(ok, label):
@@ -200,6 +203,9 @@ def detail_case(obj, kind):
     import bpy
     import os
     from full_bse_sym01_mask_native import script_provenance
+    from pathlib import Path
+    import tempfile
+    import struct
     from full_bse_sym01_multires_matrix_native import snapshot
     from run_full_bse_sym01_native import initialize_background_undo
     route,scenario=kind.removeprefix("detail_high_").split("_",1)
@@ -245,6 +251,8 @@ def detail_case(obj, kind):
             label=label,include_layer_payloads=True,include_surface=False)=={"FINISHED"},
             "read-only original master fingerprint "+label)
     before=snapshot(obj)
+    if scenario=="unmasked":
+        fingerprint("OPMATRIX_E_BEFORE")
     initialize_background_undo()
     settings=obj.sculpt_symref_preview
     settings.edit_direction="-X"
@@ -259,10 +267,33 @@ def detail_case(obj, kind):
                 =={"FINISHED"},"actual grid-mask flood")
         require(bpy.ops.object.mode_set(mode="OBJECT")=={"FINISHED"},"flush grid mask")
         before=snapshot(obj)
+        fingerprint("OPMATRIX_E_BEFORE")
         require(bpy.ops.object.mode_set(mode="SCULPT")=={"FINISHED"},"reenter detail Sculpt")
     bpy.context.view_layer.update()
     obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    fingerprint("OPMATRIX_E_BEFORE")
+    root=Path(tempfile.mkdtemp(prefix="sym01-grid-mask-"))
+    expected_mask={"unmasked":0.,"half":.5,"full":1.}[scenario]
+    def live_grid_mask(label):
+        path=root/(label+".bin")
+        os.environ["BLENDER_MULTIRES_SURFACE_AUDIT03"]="1"
+        try:
+            require(bpy.ops.sculpt.multires_base_fingerprint(
+                label=label,include_layer_payloads=False,include_surface=True,
+                audit03_dump_path=str(path))=={"FINISHED"},"native CCG mask capture")
+        finally:
+            os.environ.pop("BLENDER_MULTIRES_SURFACE_AUDIT03",None)
+        data=path.read_bytes()
+        require(data[:8]==b"MRGEO03\x00","CCG mask format")
+        level,grids,area,count=struct.unpack_from("<4Q",data,8)
+        require(level==3 and grids==40 and area>0 and count==grids*area and
+                len(data)==40+17*count,"CCG mask layout")
+        masks=[]
+        for g in range(grids):
+            masks.extend(struct.unpack_from("<"+"f"*area,data,40+g*area*17+area*12))
+        require(len(masks)==count and all(v==expected_mask for v in masks),
+                "actual grid sample values")
+        return tuple(masks)
+    masks_before=live_grid_mask("OPMATRIX_E_LIVE_BEFORE")
     # No corrected-payload or publication opt-in during actual legacy route.
     os.environ.pop("BSE_SYM01_CORRECTED_SEED",None)
     os.environ.pop("T1539_AUDIT11_FIXTURE",None)
@@ -283,6 +314,9 @@ def detail_case(obj, kind):
     require(result==({"CANCELLED"} if scenario=="full" else {"FINISHED"}),
             "legacy detail outcome "+repr(result)+" "+error)
     require(obj.mode=="SCULPT","detail mode preserved")
+    bpy.context.view_layer.update()
+    obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    require(live_grid_mask("OPMATRIX_E_LIVE_AFTER")==masks_before,"live grid mask changed")
     require(bpy.ops.object.mode_set(mode="OBJECT")=={"FINISHED"},"flush detail")
     after=snapshot(obj)
     fingerprint("OPMATRIX_E_AFTER")
@@ -307,6 +341,7 @@ def detail_case(obj, kind):
             changed+=not near(new[i],old[i],1e-4)
         require(changed>0 and new_both!=old_both,"nonvacuous destination detail")
     return {"extension_exact":True,"extension_group":"E","other_evaluated_exact":True,
+            "live_grid_mask_samples_exact":True,"live_grid_samples":len(masks_before),
             "grid_mask_bytes_certified":False,"active_high_bytes_certified":False,
             "refused":scenario=="full","installed_script_provenance":script_provenance()}
 
@@ -468,6 +503,118 @@ def topology_transition(obj,points,faces,direction):
     return {"extension_exact":True,"extension_group":"F","forward_cap_channels":checked}
 
 
+def topology_band(obj,kind,context):
+    """Actual protected transition wrapper, independent frozen-face/channel witness."""
+    import bpy
+    import bmesh
+    from mathutils import Matrix, Vector
+    from run_full_bse_sym01_native import configure, initialize_background_undo, cycle, phase
+    from full_bse_sym01_mask_native import script_provenance
+    reference=kind=="topology_band_reference"
+    refused=kind=="topology_band_open"
+    frame=(Matrix.Translation((.2,-.15,.1))@Matrix.Rotation(.35,4,"Z")
+           if reference else Matrix.Identity(4))
+    bm=bmesh.new()
+    try:
+        bmesh.ops.create_uvsphere(bm,u_segments=40,v_segments=24,radius=1.)
+        uv=bm.loops.layers.uv.new("SYM01_BAND_UV")
+        mask=bm.verts.layers.float.new(".sculpt_mask")
+        point=bm.verts.layers.float.new("sym01_band_point")
+        face=bm.faces.layers.int.new("sym01_band_face")
+        for v in bm.verts:
+            v[mask]=1. if v.co.x>0 and v.co.z>.35 else 0.
+            v[point]=v.co.z*.123
+            if v.co.x>0:
+                v.co.x*=1.+.1*math.sin(v.co.z*15.)
+        bmesh.ops.triangulate(bm,faces=[f for f in bm.faces
+                                      if all(v.co.x<-.2 and v.co.z<-.3 for v in f.verts)])
+        if refused:
+            opened=next(f for f in bm.faces if all(v.co.x<-.2 for v in f.verts))
+            bm.faces.remove(opened)
+            require(any(e.is_boundary for e in bm.edges),"open fixture")
+        for v in bm.verts:
+            v.co=frame@v.co
+            v.select_set(True)
+        for i,f in enumerate(bm.faces):
+            f[face]=i+1
+            f.select_set(True)
+            f.smooth=True
+            for loop in f.loops:
+                loop[uv].uv=(loop.vert.co.y*.3,loop.vert.co.z*.4)
+        bm.to_mesh(obj.data)
+    finally:
+        bm.free()
+    obj.data.update()
+    settings=obj.sculpt_symref_preview
+    settings.edit_direction="X"
+    settings.edit_selected_only=False
+    settings.anchored=False
+    obj.sculpt_symmetry_reference_location=frame.translation+(
+        frame.to_3x3()@Vector((.035,0.,0.)) if reference else Vector((0.,0.,0.)))
+    obj.sculpt_symmetry_reference_rotation=frame.to_euler("XYZ")
+    obj.sculpt_symmetry_reference_valid=True
+    obj.sculpt_symmetry_routing_valid=True
+    def state():
+        m=obj.data
+        co=tuple(tuple(v.co) for v in m.vertices)
+        masks=tuple(v.value for v in m.attributes[".sculpt_mask"].data)
+        marks=tuple(v.value for v in m.attributes["sym01_band_point"].data)
+        face_values=m.attributes["sym01_band_face"].data
+        uvs=m.uv_layers["SYM01_BAND_UV"].data
+        require(len(set(co))==len(co),"unique band fixture coordinates")
+        fs=[]
+        fixed=[]
+        for f in m.polygons:
+            key=cycle([co[i] for i in f.vertices])
+            record=(cycle([(co[m.loops[i].vertex_index],
+                            masks[m.loops[i].vertex_index],marks[m.loops[i].vertex_index],
+                            tuple(uvs[i].uv)) for i in f.loop_indices]),
+                    face_values[f.index].value,bool(f.use_smooth))
+            fs.append((key,record))
+            if any(masks[i]>1e-6 for i in f.vertices):
+                fixed.append(record)
+        return tuple(sorted(co)),tuple(sorted(fs)),tuple(sorted(fixed))
+    before=state()
+    inverse=frame.inverted()
+    target_cap={p for p in before[0] if (inverse@Vector(p)).x<-.1
+                and (inverse@Vector(p)).z>.7}
+    require(before[2] and target_cap,"nonvacuous protected band fixture")
+    initialize_background_undo()
+    configure(obj,context)
+    if context=="EDIT":
+        require(obj.update_from_editmode(),"band Edit baseline")
+        require(state()==before,"band Edit entry changed fixture")
+    phase("TOPOLOGY_BAND_BEGIN")
+    error=""
+    try:
+        result=bpy.ops.mesh.symmetrize_reference_preview("EXEC_DEFAULT",
+              space="REFERENCE" if reference else "LOCAL",respect_mask=True,transition_width=.25)
+    except RuntimeError as exc:
+        error=str(exc)
+        result={"CANCELLED"}
+    require(result==({"CANCELLED"} if refused else {"FINISHED"}),
+            "protected band outcome "+repr(result)+" "+error)
+    require(obj.mode==("EDIT" if context=="EDIT" else "SCULPT"),"band mode preserved")
+    require(bpy.ops.object.mode_set(mode="OBJECT")=={"FINISHED"},"flush protected band")
+    bpy.context.view_layer.update()
+    after=state()
+    if refused:
+        require("closed manifold" in error and after==before,
+                "open-band specific refusal changed persistent state")
+    else:
+        require(after[0]!=before[0] and after[1]!=before[1],"nonvacuous band topology change")
+        require(after[2]==before[2],"protected faces/point values/masks/corner UV changed")
+        require(target_cap.issubset(set(after[0])),"masked donor overwritten destination")
+        edges=Counter((k[i],k[(i+1)%len(k)]) for k,_ in after[1] for i in range(len(k)))
+        require(all(n==1 and edges[(b,a)]==1 for (a,b),n in edges.items()),
+                "band oriented closed manifold")
+        require(all(record[2] for _,record in after[1]),"band smooth shading lost")
+    phase("TOPOLOGY_BAND_END")
+    return {"extension_exact":True,"extension_group":"F","band_refused":refused,
+            "band_protected_faces":len(before[2]),"band_target_cap":len(target_cap),
+            "band_channels_exact":True,"installed_script_provenance":script_provenance()}
+
+
 def run(obj,points,faces,kind,context,direction):
     require((kind,context,direction) in cases(),"extension lane identity")
     if kind in D_CASES:
@@ -476,6 +623,8 @@ def run(obj,points,faces,kind,context,direction):
         return detail_case(obj,kind)
     if kind=="topology_transition":
         return topology_transition(obj,points,faces,direction)
+    if kind.startswith("topology_band_"):
+        return topology_band(obj,kind,context)
     return dyntopo_case(obj,points,faces,kind,direction)
 
 def detail_fingerprint_evidence(lines, scenario):

@@ -555,7 +555,7 @@ def runner(argv):
                    "--scope", args.scope, "--receipt", str(receipt)]
             case_env = dict(env, BLENDER_USER_CONFIG=str(cfg), TEMP=str(temp),
                             TMP=str(temp), TMPDIR=str(temp))
-            if kind.startswith(("multires_", "reference_", "detail_high_", "dyntopo_refuse_")):
+            if kind.startswith(("multires_", "reference_", "detail_high_", "dyntopo_refuse_", "topology_band_")):
                 case_env["BLENDER_SCULPT_SYMMETRY_REFERENCE_V01"] = "1"
             if kind.startswith("dyntopo_"):
                 case_env["BSE_SYM01_DYNTOPO_SNAPSHOT"] = "1"
@@ -601,7 +601,9 @@ def runner(argv):
                         require(log.read_text(encoding="utf-8",errors="replace").splitlines().count(seed)==1 and
                                 digest(prepared)==input_hash and
                                 stage["prepare_build_hash"]==row.get("build_hash") and
-                                row.get("other_evaluated_exact") is True,"missing High-only fixture evidence")
+                                row.get("other_evaluated_exact") is True and
+                                row.get("live_grid_mask_samples_exact") is True and
+                                row.get("live_grid_samples",0)>0,"missing High-only fixture evidence")
                         from full_bse_sym01_extended_matrix_native import detail_fingerprint_evidence
                         stage.update(detail_fingerprint_evidence(log.read_text(encoding="utf-8",errors="replace").splitlines(),kind.rsplit("_",1)[1]))
                     if kind=="dyntopo_history":
@@ -614,6 +616,13 @@ def runner(argv):
                     if kind=="topology_transition":
                         require(row.get("forward_cap_channels")==[4,4,1,4],
                                 "missing forward attribute evidence")
+                    if kind.startswith("topology_band_"):
+                        require(row.get("band_channels_exact") is True and row.get("band_protected_faces",0)>0 and
+                                row.get("band_target_cap",0)>0 and row.get("band_refused") is (kind=="topology_band_open"),
+                                "missing protected topology band evidence")
+                        if kind!="topology_band_open":
+                            require("protected faces during stitching" in log.read_text(encoding="utf-8",errors="replace"),
+                                    "actual topology-band route not witnessed")
                 if kind == "standard_undo":
                     require(row.get("standard_history_exact") is True and
                             row.get("undo_cycles") == 2 and row.get("redo_cycles") == 2 and
@@ -682,7 +691,7 @@ def runner(argv):
     manifest["native_undo_scope"] = ["EDIT", "SCULPT"] if args.opmatrix else []
     manifest["extension_groups"] = {}
     if args.opmatrix:
-        for group,count in (("D",23),("E",6),("F",14)):
+        for group,count in (("D",23),("E",6),("F",20)):
             stages = [s for s in manifest["stages"] if s.get("extension_group")==group]
             manifest["extension_groups"][group] = {"expected":count,"observed":len(stages),
                 "pass":manifest["binary_unchanged"] and manifest["consistent_build_hash"] and

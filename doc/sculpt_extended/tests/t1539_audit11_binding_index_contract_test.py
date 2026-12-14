@@ -3004,13 +3004,13 @@ class Contract(unittest.TestCase):
                     self.assertNotEqual(cycle(list(next(iter(f)))),
                                         cycle(list(reversed(next(iter(f))))))
             matrix = operator_matrix_cases()
-            self.assertEqual(len(matrix), 202)
+            self.assertEqual(len(matrix), 208)
             from full_bse_sym01_extended_matrix_native import (cases as extension_cases,
                 D_CASES,E_CASES,F_CASES,transform,near)
             ext=extension_cases()
-            self.assertEqual(len(ext),43)
+            self.assertEqual(len(ext),49)
             self.assertEqual([sum(k in group for k,_,_ in ext)
-                              for group in (D_CASES,E_CASES,F_CASES)],[23,6,14])
+                              for group in (D_CASES,E_CASES,F_CASES)],[23,6,20])
             self.assertTrue(set(ext).issubset(set(matrix)))
             p=transform((1.,2.,3.),0.,(.25,-.375,.5))
             self.assertEqual(p,(1.25,1.625,3.5))
