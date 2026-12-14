@@ -240,6 +240,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1538_publication_transaction_test.cc -o /tmp/publication
           /tmp/publication
+      - name: STABLE01 evaluator binding exclusion during fixture stores
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -pthread -I source/blender/blenkernel doc/sculpt_extended/tests/rc2_joint_carry_test.cc -o /tmp/bse_reader_boundary
+          /tmp/bse_reader_boundary
       - name: MemFile predecessor metadata staging
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenloader doc/sculpt_extended/tests/t1539_memfile_future_stage_test.cc -o /tmp/memfile_future_stage

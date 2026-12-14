@@ -3,8 +3,10 @@
 #include "BKE_multires_tangent_low_stable01.hh"
 #include "BKE_multires_carry_transfer_stable01.hh"
 #include "BKE_multires_reader_census_stable01.hh"
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <future>
 using namespace blender::bke::multires_layer_residual;
 static void check(bool ok, const char *label)
 {
@@ -107,6 +109,39 @@ static void reader_census_contract()
   r=interrupted_rebuild.inspect(0,{{22},true});
   check(r.sole_generation==detached && r.matches==std::vector<uint64_t>{detached},
         "D4 interrupted rebuild detects an evaluator still borrowing the master");
+
+  ReaderCensus publication;
+  const auto disjoint = publication.add({{77},true});
+  bool stored = false;
+  const auto store = [&]() noexcept { stored = true; return true; };
+  check(!publication.store_if_disjoint({{77},true}, disjoint, store) && !stored,
+        "overlapping evaluator refuses the store callback");
+  check(!publication.store_if_disjoint({{22},true}, unrelated, store) && !stored,
+        "stale evaluator generation refuses the store callback");
+
+  std::promise<void> attempt;
+  std::promise<void> begin_read;
+  auto attempting = attempt.get_future();
+  auto begin = begin_read.get_future();
+  auto reader = std::async(std::launch::async, [&] {
+    begin.wait();
+    attempt.set_value();
+    auto binding = publication.lock_binding();
+    /* A nested registration uses the same boundary as preparation. */
+    return publication.add({{22},true});
+  });
+  check(publication.store_if_disjoint({{22},true}, disjoint, [&]() noexcept {
+          begin_read.set_value();
+          attempting.wait();
+          using namespace std::chrono_literals;
+          check(reader.wait_for(25ms) == std::future_status::timeout,
+                "new binding cannot finish inside the registered store boundary");
+          return store();
+        }) && stored,
+        "disjoint existing evaluator admits an exclusive store");
+  const auto added = reader.get();
+  check(added != 0 && !publication.store_if_disjoint({{22},true}, disjoint, store),
+        "newly registered evaluator is seen on the next store");
 }
 
 int main()

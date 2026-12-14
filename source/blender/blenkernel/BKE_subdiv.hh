@@ -475,6 +475,15 @@ bool displacement_observe_disjoint_fixture_stack(const Mesh &mesh,
                                                   const MultiresModifierData &mmd,
                                                   const MultiresSculptLayer &layer,
                                                   uint64_t &r_generation);
+/** Serialize one no-fail disposable payload store against evaluator
+ * binding preparation and registry updates. The caller still owns master
+ * lifetime, the mutation boundary and non-evaluator consumers. */
+bool displacement_store_disjoint_fixture_stack(const Mesh &mesh,
+                                                const MultiresModifierData &mmd,
+                                                const MultiresSculptLayer &layer,
+                                                uint64_t expected_generation,
+                                                bool (*store)(void *) noexcept,
+                                                void *store_data);
 /** Observe a generation by its opaque ID even after the owning CCG has
  * been retired. No dereference, no read lease, no publication authority. */
 bool displacement_reader_generation_rc2(uint64_t generation, bool &registered, bool &complete);

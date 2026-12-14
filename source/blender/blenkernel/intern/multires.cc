@@ -16306,6 +16306,14 @@ static bool multires_symmetry_publish_fixture(
            exchange.ready_for(active, exchange.next_axis_count, exchange.next_low_count);
   };
   bool rebuild_fault_reached = false;
+  const auto store_under_reader_boundary = [&](MultiresSculptLayer &active,
+                                                 uint64_t generation,
+                                                 auto store) {
+    using Store = decltype(store);
+    return bke::subdiv::displacement_store_disjoint_fixture_stack(
+        mesh, mmd, active, generation,
+        [](void *data) noexcept { return (*static_cast<Store *>(data))(); }, &store);
+  };
   const auto rebuild = [&](const bool fail_before_pbvh) {
     multires_retire_sculpt_view_after_flush(&object);
     DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
@@ -16401,10 +16409,22 @@ static bool multires_symmetry_publish_fixture(
     std::fflush(stdout);
     return false;
   }
-  writes.before_layer_payload_write();
-  const auto installed_writes = writes.correction_observations();
-  if (!matches_publication(prior_writes, installed_writes)) return false;
-  exchange.exchange_unchecked(*layer, alternate_axis, alternate_low);
+  auto installed_writes = prior_writes;
+  if (!store_under_reader_boundary(*layer, old_reader.generation, [&]() noexcept {
+        if (!exchange.ready_for(*layer, exchange.old_axis_count, exchange.old_low_count) ||
+            writes.correction_observations() != prior_writes)
+        {
+          return false;
+        }
+        writes.before_layer_payload_write();
+        installed_writes = writes.correction_observations();
+        if (!matches_publication(prior_writes, installed_writes)) return false;
+        exchange.exchange_unchecked(*layer, alternate_axis, alternate_low);
+        return true;
+      }))
+  {
+    return false;
+  }
   exchange.release_binding();
 
   bool validation_fault_reached = false;
@@ -16468,10 +16488,22 @@ static bool multires_symmetry_publish_fixture(
     }
     if (!bind_installed(*active)) fatal();
     const auto before_reverse = writes.correction_observations();
-    writes.before_layer_payload_write();
-    const auto reversed_writes = writes.correction_observations();
-    /* Restore owned payload even if the diagnostic epoch is exhausted. */
-    exchange.exchange_unchecked(*active, alternate_axis, alternate_low);
+    auto reversed_writes = before_reverse;
+    if (!store_under_reader_boundary(*active, forward_generation, [&]() noexcept {
+          if (!exchange.ready_for(*active, exchange.next_axis_count, exchange.next_low_count) ||
+              writes.correction_observations() != before_reverse)
+          {
+            return false;
+          }
+          writes.before_layer_payload_write();
+          reversed_writes = writes.correction_observations();
+          /* Restore owned payload even if the diagnostic epoch is exhausted. */
+          exchange.exchange_unchecked(*active, alternate_axis, alternate_low);
+          return true;
+        }))
+    {
+      fatal();
+    }
     exchange.release_binding();
     invalidate(*active);
     rebuild(false);

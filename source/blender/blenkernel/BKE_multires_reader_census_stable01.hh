@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -29,7 +30,9 @@ class ReaderCensus {
   };
 
  private:
-  std::mutex mutex_;
+  /* Binding preparation enters before reading descriptors and registers
+   * while the same thread still holds the lock. */
+  std::recursive_mutex mutex_;
   std::unordered_map<uint64_t,Dependencies> readers_;
   bool incomplete_ = false;
   static constexpr size_t reader_limit=256;
@@ -53,6 +56,38 @@ class ReaderCensus {
   }
 
  public:
+  using BindingLock = std::unique_lock<std::recursive_mutex>;
+
+  BindingLock lock_binding()
+  {
+    return BindingLock(mutex_);
+  }
+
+  /* A disposable store may run only while the whole registered set is
+   * complete, disjoint and identical to the just-observed set (zero or
+   * one generation). Never run graph evaluation inside this callback. */
+  template<typename Store>
+  bool store_if_disjoint(Dependencies target, uint64_t expected_generation, const Store &store)
+  {
+    static_assert(std::is_nothrow_invocable_r_v<bool, const Store &>);
+    normalize(target);
+    std::lock_guard lock(mutex_);
+    if (incomplete_ || !target.complete || target.keys.empty() ||
+        readers_.size() != size_t(expected_generation != 0))
+    {
+      return false;
+    }
+    if (expected_generation) {
+      const auto it = readers_.find(expected_generation);
+      if (it == readers_.end() || !it->second.complete ||
+          overlaps(it->second.keys, target.keys))
+      {
+        return false;
+      }
+    }
+    return store();
+  }
+
   uint64_t add(Dependencies d)
   {
     normalize(d);

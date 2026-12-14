@@ -288,6 +288,11 @@ static ReaderCensus &rc2_reader_census()
   static ReaderCensus census;
   return census;
 }
+static ReaderCensus::BindingLock rc2_lock_reader_binding()
+{
+  return multires_journal::rc2_reader_census_enabled() ?
+             rc2_reader_census().lock_binding() : ReaderCensus::BindingLock{};
+}
 static void rc2_census_key(ReaderCensus::Dependencies &d,const void *ptr)
 {
   if (!ptr) return;
@@ -674,6 +679,7 @@ static int displacement_get_face_corner(const MultiresDisplacementData &data,
 
 static void initialize(Displacement *displacement)
 {
+  const auto reader_binding_lock = rc2_lock_reader_binding();
   MultiresDisplacementData &data = *static_cast<MultiresDisplacementData *>(
       displacement->user_data);
   if (!data.borrowed_native_shadow) {
@@ -1101,6 +1107,7 @@ static Displacement *displacement_build_multires_binding(
     const MultiresModifierData &mmd,
     const float4x4 &texture_matrix)
 {
+  const auto reader_binding_lock = rc2_lock_reader_binding();
   const auto destroy_binding = [](Displacement *value) { MEM_delete(value); };
   const auto destroy_data = [](MultiresDisplacementData *value) { MEM_delete(value); };
   std::unique_ptr<Displacement, decltype(destroy_binding)> binding(
@@ -1121,6 +1128,7 @@ void displacement_attach_from_multires(Subdiv *subdiv,
                                        const MultiresModifierData *mmd,
                                        const float4x4 &texture_matrix)
 {
+  const auto reader_binding_lock = rc2_lock_reader_binding();
   /* Make sure we don't have previously assigned displacement. */
   displacement_detach(subdiv);
   /* It is possible to have mesh without CD_MDISPS layer. Happens when using
@@ -1138,6 +1146,7 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
                                               const MultiresModifierData &mmd,
                                               const Subdiv *previous)
 {
+  const auto reader_binding_lock = rc2_lock_reader_binding();
   /* Deliberately bounded diagnostic owner. A CCG outlives the evaluated
    * modifier's CoE payloads; a registry of opaque addresses cannot keep
    * these allocations alive. Do not silently use this copy for production. */
@@ -1422,6 +1431,7 @@ bool displacement_bind_staged_corrections(Subdiv &subdiv,
                                           const MultiresModifierData &mmd,
                                           const bool explicit_axis)
 {
+  const auto reader_binding_lock = rc2_lock_reader_binding();
   if (!subdiv.displacement_evaluator || mmd.totlvl < 2 || mmd.totlvl > 9 ||
       mmd.sculpt_displacement_enabled || mmd.sculpt_shrinkwrap_enabled ||
       CustomData_external_test(const_cast<CustomData *>(&mesh.corner_data), CD_MDISPS) ||
@@ -1585,6 +1595,7 @@ bool displacement_retarget_staged_corrections(Subdiv &subdiv,
                                                const MultiresModifierData &source,
                                                const MultiresModifierData &target)
 {
+  const auto reader_binding_lock = rc2_lock_reader_binding();
   const auto *binding=subdiv.displacement_evaluator;
   if (!binding || binding->eval_displacement!=static_cast<decltype(binding->eval_displacement)>(eval_displacement) || !binding->user_data ||
       &source==&target || !subdiv.rc2_force_scalar ||
@@ -1878,6 +1889,24 @@ bool displacement_observe_disjoint_fixture_stack(const Mesh &mesh,
   }
 }
 
+bool displacement_store_disjoint_fixture_stack(const Mesh &mesh,
+                                                const MultiresModifierData &mmd,
+                                                const MultiresSculptLayer &layer,
+                                                uint64_t expected_generation,
+                                                bool (*store)(void *) noexcept,
+                                                void *store_data)
+{
+  if (!store || !multires_journal::rc2_reader_census_enabled()) return false;
+  try {
+    auto target = rc2_layer_dependencies(mesh, mmd, layer, true);
+    return rc2_reader_census().store_if_disjoint(
+        std::move(target), expected_generation, [&]() noexcept { return store(store_data); });
+  }
+  catch (...) {
+    return false;
+  }
+}
+
 bool displacement_reader_generation_rc2(uint64_t generation, bool &registered, bool &complete)
 {
   registered=false;
@@ -2050,6 +2079,7 @@ Displacement *displacement_prepare_native_publication(Subdiv &subdiv,
                                                        const MultiresModifierData &mmd,
                                                        const float4x4 &texture_matrix)
 {
+  const auto reader_binding_lock = rc2_lock_reader_binding();
   if (!mmd.sculpt_layers.is_empty() || mmd.sculpt_displacement_enabled ||
       mmd.sculpt_shrinkwrap_enabled || mmd.totlvl <= 0 ||
       mmd.sculptlvl != mmd.totlvl || !subdiv.topology_refiner ||
@@ -2072,6 +2102,7 @@ bool displacement_attach_native_shadow(Subdiv *subdiv,
                                        const MDisps *grids,
                                        const int grids_num)
 {
+  const auto reader_binding_lock = rc2_lock_reader_binding();
   if (!subdiv || subdiv->displacement_evaluator || !mesh || !mmd || !grids ||
       grids_num <= 0 || grids_num != mesh->corners_num ||
       mmd->totlvl <= 0 || mmd->totlvl > 13 || mmd->sculptlvl != mmd->totlvl ||
