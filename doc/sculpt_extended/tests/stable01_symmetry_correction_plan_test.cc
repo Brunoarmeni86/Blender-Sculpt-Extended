@@ -36,6 +36,21 @@ int main()
   assert(plan.keys == expected);
   assert(plan_symmetry_corrections(CorrectionState{}, 7, 4, mirror, valid, plan));
   assert(plan.keys.empty() && plan.axis_count == 0 && plan.low_count == 0);
+  SymmetrySupportPlan support;
+  // Include uncorrected High, duplicates, the opposite half and a self-pair.
+  const std::vector<ResidualKey> high_support{{101,11},{101,12},{202,19},{303,10}};
+  const std::vector<ResidualKey> support_expected{{101,11},{101,12},{202,19},{202,28},{303,10}};
+  assert(plan_symmetry_support(high_support,4,5,mirror,support));
+  assert(support.keys==support_expected && support.boundary_keys==0);
+  assert(!plan_symmetry_support(high_support,4,4,mirror,support));
+  assert(support.keys==support_expected);
+  assert(!plan_symmetry_support({{101,81}},4,5,mirror,support));
+  assert(!plan_symmetry_support({{404,11}},4,5,mirror,support));
+  assert(!plan_symmetry_support(high_support,0,5,mirror,support));
+  assert(support.keys==support_expected);
+  assert(plan_symmetry_support({{101,2}},4,2,mirror,support));
+  assert(support.keys.size()==2 && support.boundary_keys==2);
+  assert(plan_symmetry_support({},4,2,mirror,support) && support.keys.empty());
   SeparateCorrectionPlan split;
   auto unchanged = [](bool first, const auto &row) {
     return first && row.corner_id == 101;

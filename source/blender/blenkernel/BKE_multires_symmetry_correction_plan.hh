@@ -2,6 +2,7 @@
 #pragma once
 
 #include "BKE_multires_layer_residual_stable01.hh"
+#include <set>
 
 namespace blender::bke::multires_layer_residual {
 
@@ -58,6 +59,47 @@ bool plan_symmetry_corrections(const CorrectionState &prior,
   catch (...) {
     return false;
   }
+}
+
+/* D7C: bounded reciprocal support, independent of correction records.
+ * Input seeds may include materialized nonzero High and explicit terms.
+ * The native caller scans actual pages; this helper does not infer a
+ * surface contribution from nonzero bits. Boundary samples are counted,
+ * not accepted as independently writable. No partial result on failure. */
+struct SymmetrySupportPlan {
+  std::vector<ResidualKey> keys;
+  size_t boundary_keys=0;
+};
+template<class Mirror>
+bool plan_symmetry_support(const std::vector<ResidualKey> &seeds,
+                           const int level,
+                           const size_t budget,
+                           Mirror mirror_corner,
+                           SymmetrySupportPlan &out)
+{
+  if (level<1 || level>13 || !budget) return false;
+  const uint32_t side=(uint32_t(1)<<(level-1))+1, area=side*side;
+  try {
+    std::set<ResidualKey> keys;
+    for (const auto &key : seeds) {
+      if (key.first<=0 || key.second>=area) return false;
+      const int other=mirror_corner(key.first);
+      if (other<=0 || mirror_corner(other)!=key.first) return false;
+      const uint32_t transpose=(key.second%side)*side+key.second/side;
+      keys.insert(key);
+      keys.emplace(other,transpose);
+      if (keys.size()>budget) return false;
+    }
+    SymmetrySupportPlan candidate;
+    candidate.keys.assign(keys.begin(),keys.end());
+    for (const auto &key : candidate.keys) {
+      const auto x=key.second%side,y=key.second/side;
+      candidate.boundary_keys+=x==0 || y==0 || x==side-1 || y==side-1;
+    }
+    out=std::move(candidate);
+    return true;
+  }
+  catch (...) { return false; }
 }
 
 }  // namespace blender::bke::multires_layer_residual

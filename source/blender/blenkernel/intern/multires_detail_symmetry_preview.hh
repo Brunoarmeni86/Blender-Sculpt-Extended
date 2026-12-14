@@ -514,6 +514,64 @@ static bool symmetry_correction_prepare(const Object &object,
         if (entry.base_deltas || entry.base_verts_num)
           return fail("Correction symmetry response: L0 offsets unsupported");
       }
+      /* Optional full active-High support census: scan only materialized
+       * pages, union nonzero samples with the correction footprint and
+       * their reciprocal partners. This is still a bounded interior
+       * diagnostic; unsupported boundary support refuses the entire trial.
+       * No truncation or assumption that correction keys cover all High. */
+      const char *support_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_SUPPORT");
+      if (support_probe && std::strcmp(support_probe,"1")==0) {
+        if (base_surface || !selected || !selected->disps ||
+            selected->grids_num!=mesh.corners_num ||
+            int64_t(mesh.corners_num)*area>131072)
+          return fail("Correction symmetry support: unsupported active lattice");
+        std::set<storage::ResidualKey> seeds(raw_keys.begin(),raw_keys.end());
+        size_t materialized=0,nonzero=0,high_only=0;
+        for (int g=0;g<mesh.corners_num;++g) {
+          const auto &page=selected->disps[g];
+          if (!page.disps) continue; /* Implicit zero is not omitted if mirrored. */
+          if (page.level!=mmd.totlvl || page.totdisp!=area ||
+              MEM_allocN_len(page.disps)<size_t(area)*sizeof(float[3]))
+            return fail("Correction symmetry support: invalid High page");
+          ++materialized;
+          const int other=corner_map[g];
+          if (other<0 || other>=mesh.corners_num || corner_map[other]!=g)
+            return fail("Correction symmetry support: invalid reciprocal grid");
+          for (int i=0;i<area;++i) {
+            const float3 value(page.disps[i]);
+            if (!finite(value))
+              return fail("Correction symmetry support: nonfinite High");
+            if (value.x==0.0f && value.y==0.0f && value.z==0.0f) continue;
+            ++nonzero;
+            const storage::ResidualKey key{mmd.sculpt_corner_ids[g],uint32_t(i)};
+            high_only+=seeds.insert(key).second;
+            if (seeds.size()>512)
+              return fail("Correction symmetry support: seed budget exceeded");
+            for (const int index : {g,other}) {
+              const int id=mmd.sculpt_corner_ids[index];
+              const auto inserted=resolved.emplace(id,index);
+              if (id<=0 || (!inserted.second && inserted.first->second!=index))
+                return fail("Correction symmetry support: ambiguous High identity");
+            }
+          }
+        }
+        storage::SymmetrySupportPlan support;
+        const std::vector<storage::ResidualKey> source_keys(seeds.begin(),seeds.end());
+        if (!storage::plan_symmetry_support(source_keys,mmd.totlvl,512,mirror,support))
+          return fail("Correction symmetry support: reciprocal budget or binding refused");
+        std::printf("[BSE_SYMMETRY_SUPPORT] result=PLANNED materialized=%llu "
+                    "nonzero_high=%llu additional_high=%llu keys=%llu boundary=%llu "
+                    "master_stores=0 authority=0\n",
+                    static_cast<unsigned long long>(materialized),
+                    static_cast<unsigned long long>(nonzero),
+                    static_cast<unsigned long long>(high_only),
+                    static_cast<unsigned long long>(support.keys.size()),
+                    static_cast<unsigned long long>(support.boundary_keys));
+        std::fflush(stdout);
+        if (support.boundary_keys)
+          return fail("Correction symmetry support: shared boundary solver required");
+        raw_keys.swap(support.keys);
+      }
       std::sort(raw_keys.begin(),raw_keys.end());
       raw_keys.erase(std::unique(raw_keys.begin(),raw_keys.end()),raw_keys.end());
       if (raw_keys.empty() || raw_keys.size()>512)

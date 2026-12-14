@@ -1982,6 +1982,18 @@ class Contract(unittest.TestCase):
         self.assertLess(sym.index("if (sculpt_symmetrize_has_multires_payload(ob))"),
                         sym.index("BKE_mesh_mirror_apply_mirror_on_axis("))
 
+    def test_sym01d7c_full_high_support_is_bounded_and_fail_closed(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        block=src.split('const char *support_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_SUPPORT");',1)[1].split(
+            "subdiv::Settings settings;",1)[0]
+        self.assertIn("seeds(raw_keys.begin(),raw_keys.end())",block)
+        self.assertIn("if (!page.disps) continue",block)
+        self.assertIn("if (!finite(value))",block)
+        self.assertIn("high_only+=seeds.insert(key).second",block)
+        self.assertIn("plan_symmetry_support(source_keys,mmd.totlvl,512,mirror,support)",block)
+        self.assertLess(block.index("if (support.boundary_keys)"),block.index("raw_keys.swap(support.keys)"))
+        self.assertIn("master_stores=0 authority=0",block)
+
     def test_sym01_corrected_native_receipts_fail_closed(self):
         import sys
         sys.path.insert(0, str(Path("doc/sculpt_extended/tests").resolve()))
