@@ -20,6 +20,9 @@ int main()
   int *a=first;
   {
     Swap s;
+    check(!s.reserve(SIZE_MAX) && s.size() == 0 && first == a && !second,
+          "unrepresentable bookkeeping capacity leaves slots untouched");
+    check(s.reserve(2), "reserve bookkeeping before adoption");
     Swap::Pointer replacement(new int(10)), materialized(new int(20));
     int *b=replacement.get(), *c=materialized.get();
     check(s.add(11,first,replacement) && !replacement && s.add(22,second,materialized) &&
@@ -27,6 +30,7 @@ int main()
     Swap::Pointer duplicate(new int(30));
     check(!s.add(first,duplicate) && duplicate, "duplicate slot refused without adoption");
     check(s.seal() && s.ready(), "seal exact slots");
+    check(!s.reserve(3) && s.ready(), "sealed binding rejects capacity changes");
     Revisions revisions;
     constexpr auto mask=bit(Channel::Positions);
     ChannelPlan abort(128,1,revisions,mask,mask);

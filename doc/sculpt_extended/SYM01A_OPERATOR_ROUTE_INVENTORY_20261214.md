@@ -222,3 +222,9 @@ Branch `fix/sym01-native-allocator-ownership`, parent `17e61409bce955f870cabb146
 The cumulative source/runner contract passed all 164 checks. The existing ASan/UBSan standalone target now verifies zero stores on refused admission, rollback at each installed prefix, restoration of implicit pages and allocation identities, and deleter counts after escrow cleanup. Local LeakSanitizer is disabled because it cannot attach in this environment. No native binary, build or install directory, binary hash, VS2022 or GPU evidence, or timings were produced for this increment.
 
 D4D8 already exercises rebuilt reverse/forward states with a retained exchange in the disposable STABLE01 lane. SYM01 still needs to carry its prepared exchange across retirement under a native exclusion boundary covering the affected readers, and rebuild the original surface on failure. Production eligibility and integration remain unchanged.
+
+## SYMFINAL01 — reserve exchange bookkeeping before ownership transfer
+
+Branch `fix/sym01-native-allocator-ownership`, parent `1c5e3712c44e94a70ff32c62f04a560d0a8b70a7`, checkout `/workspace/bse-head`. SYM01 and the STABLE01 original exchange now reserve High, Axis and Low binding entries through the same SparseOwnedExchange before moving proposal allocations. Capacity refusal leaves both original and proposal ownership intact. This reserves descriptor bookkeeping only.
+
+All 164 contract checks and the ASan/UBSan standalone test passed, including impossible capacity and sealed-boundary cases. Local LeakSanitizer was disabled. No native build, install or executable was produced and no timing was measured. The next publication dependency remains reader exclusion through install, rebuild and rollback. The build workflow change is outside this increment.

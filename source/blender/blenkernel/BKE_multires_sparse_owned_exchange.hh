@@ -40,6 +40,22 @@ template<typename T, typename Release> class SparseOwnedExchange {
   SparseOwnedExchange(const SparseOwnedExchange &) = delete;
   SparseOwnedExchange &operator=(const SparseOwnedExchange &) = delete;
 
+  /* Reserve the entire binding directory before adopting any payload.
+   * Callers can then refuse on capacity failure with all owners intact. */
+  bool reserve(const std::size_t count)
+  {
+    if (sealed_ || !entries_.empty() || count > entries_.max_size()) {
+      return false;
+    }
+    try {
+      entries_.reserve(count);
+    }
+    catch (...) {
+      return false;
+    }
+    return true;
+  }
+
   /* Adoption occurs only after allocation of the bookkeeping succeeds.
    * Failure leaves the caller's alternate and live slot unchanged. */
   bool add(T *&slot, Pointer &alternate)

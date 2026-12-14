@@ -15376,6 +15376,11 @@ static bool multires_rc2_prepare_original_slots(
   auto &axis=exchange_owner.axis;
   auto &low=exchange_owner.low;
   if (pages.size() || axis.size() || low.size()) return fail("exchange_not_empty");
+  if (!pages.reserve(proposal.pages.size()) || !axis.reserve(old_axis || next_axis_ptr ? 1 : 0) ||
+      !low.reserve(old_low || next_low_ptr ? 1 : 0))
+  {
+    return fail("exchange_capacity");
+  }
   for (auto &page:proposal.pages) {
     auto *slot=resolve_page(uint64_t(page.corner));
     if (!slot) return fail("page_resolve");

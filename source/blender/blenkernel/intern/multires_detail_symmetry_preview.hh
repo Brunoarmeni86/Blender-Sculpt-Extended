@@ -2263,6 +2263,12 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   PageSwap pages;
   AxisSwap axis;
   LowSwap low;
+  if (!pages.reserve(candidate.high.pages.size()) ||
+      !axis.reserve(target.axis_stage || candidate.high.axis ? 1 : 0) ||
+      !low.reserve(target.residual_stage || candidate.terms.data ? 1 : 0))
+  {
+    return false;
+  }
   for (auto &page : candidate.high.pages) {
     if (!page.replacement || page.grid<0 || page.grid>=candidate.grids) return false;
     PageSwap::Pointer next(page.replacement);
