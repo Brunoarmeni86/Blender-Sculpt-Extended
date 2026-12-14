@@ -18,6 +18,7 @@
 #include <cstdlib>
 
 #include "BKE_multires_sculpt_layers.hh"
+#include "BKE_multires_reader_census_stable01.hh"
 #include "BKE_multires_layer_residual_stable01.hh"
 #include "BKE_multires_separate_correction_plan.hh"
 #include "BKE_multires_symmetry_correction_plan.hh"

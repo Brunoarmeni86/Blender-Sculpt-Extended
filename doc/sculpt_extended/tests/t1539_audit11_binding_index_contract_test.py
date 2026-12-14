@@ -2415,6 +2415,45 @@ class Contract(unittest.TestCase):
                         forward.index("capture(target,reverse)"))
         self.assertIn("DETACHED_INSTALLED_DESCRIPTOR master_restored=1", forward)
 
+    def test_sym01_outer_direct_reader_batches(self):
+        token = "displacement_multires_fixture_batch_read()"
+        core = read("intern/multires.cc")
+        for entry, first in (
+            ("static void multires_perf06_canonical_seam_probe(", "using namespace"),
+            ("static void multires_perf06_canonical_interior_probe(", "const char *env"),
+            ("static const char *multires_rc2_second_stroke_trial_impl(", "namespace storage"),
+            ("static bool multires_rc2_owned_carry_verify(", "const auto *layer"),
+            ("static bool multires_rc2_private_exchange_trial(", "using namespace"),
+            ("static void multires_rc2_perf_shadow(", "using namespace"),
+            ("static const char *multires_rc2_multilayer_trial(", "using namespace"),
+        ):
+            body = core.split(entry, 1)[1].split("\n{\n", 1)[1]
+            self.assertLess(body.index(token), body.index(first), entry)
+        solve = core.split("const double commit_solve_start =", 1)[1].split(
+            "const double commit_solve_ms =", 1)[0]
+        self.assertLess(solve.index(token), solve.index("threading::parallel_for"))
+        texture = core.split("const auto live_delta =", 1)[1].split(
+            'trace_phase("extract_active_layer")', 1)[0]
+        self.assertEqual(texture.count(token), 2)
+        self.assertLess(texture.index(token), texture.index("scratch_base[corner].disps[i][2] +="))
+        self.assertLess(texture.rindex(token), texture.index("extract_range(IndexRange"))
+        sym = read("intern/multires_detail_symmetry_preview.hh")
+        prep = sym.split("static bool symmetry_correction_prepare(", 1)[1].split(
+            "static bool symmetry_exchange_ownership_valid(", 1)[0]
+        self.assertLess(prep.index(token), prep.index("inspect_storage("))
+        rehearsal = sym.split("static bool symmetry_private_exchange_rehearsal(", 1)[1].split(
+            "bool symmetry_correction_preflight(", 1)[0]
+        capture = rehearsal.split("const auto capture=[&]", 1)[1].split("const auto exact=", 1)[0]
+        self.assertLess(capture.index(token), capture.index("dna::shallow_copy"))
+        self.assertEqual(rehearsal.count(token), 1)
+        # No census mutex per raw sample, including the Low evaluator path.
+        disp = read("intern/subdiv_displacement_multires.cc")
+        hot = disp.split("bool displacement_raw_layer_response_stable01(", 1)[1].split(
+            "static void free_displacement(", 1)[0]
+        self.assertNotIn(token, hot)
+        ev = read("intern/subdiv_eval.cc")
+        self.assertNotIn(token, ev.split("static bool eval_bound_multires_residual_impl(", 1)[1])
+
     def test_sym01_numeric_batch_boundary(self):
         token = "displacement_multires_fixture_batch_read()"
         ccg = read("intern/subdiv_ccg.cc")

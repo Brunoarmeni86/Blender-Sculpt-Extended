@@ -59,6 +59,7 @@
 #include "multires_layer_cache_budget.hh"
 #include "multires_weight_multi_cache_v01.hh"
 #include "BKE_multires_sculpt_layers.hh"
+#include "BKE_multires_reader_census_stable01.hh"
 #include "BKE_sculpt_facesets_visibility_rc2.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
@@ -3593,11 +3594,16 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
   const int solve_grain = work_parallel_enabled ? std::max(1, 4096 / area) : 1;
 
   const double commit_solve_start = commit_trace ? BLI_time_now_seconds() : 0.0;
-  if (use_parallel_solve) {
-    threading::parallel_for(grids.index_range(), solve_grain, solve_range);
-  }
-  else {
-    solve_range(grids.index_range());
+  {
+    /* Cover all joined solver jobs, including texture/mask samples. Release
+     * before validation and the ordinary layer publication below. */
+    const auto fixture_read_batch = bke::subdiv::displacement_multires_fixture_batch_read();
+    if (use_parallel_solve) {
+      threading::parallel_for(grids.index_range(), solve_grain, solve_range);
+    }
+    else {
+      solve_range(grids.index_range());
+    }
   }
   const double commit_solve_ms =
       commit_trace ? (BLI_time_now_seconds() - commit_solve_start) * 1000.0 : 0.0;
@@ -10382,6 +10388,9 @@ static void multires_perf06_canonical_seam_probe(
     Perf06LiveEvaluatorAudit &live_audit,
     const bke::pbvh::Tree &pbvh)
 {
+  /* The caller retains native lifetime; exclude only fixture master stores
+   * while this synchronous read/private numerical group is running. */
+  const auto fixture_read_batch = bke::subdiv::displacement_multires_fixture_batch_read();
   using namespace bke::multires_canonical_seam;
   const auto reject = [](const char *reason) {
     std::printf("[PERF06_CANONICAL_SEAM] result=INCONCLUSIVE reason=%s authority=0\n", reason);
@@ -10955,6 +10964,9 @@ static void multires_perf06_canonical_interior_probe(const Mesh &mesh,
                                                      const bool live_scope,
                                                      const float4x4 &texture_matrix)
 {
+  /* The caller retains native lifetime; exclude only fixture master stores
+   * while this synchronous read/private numerical group is running. */
+  const auto fixture_read_batch = bke::subdiv::displacement_multires_fixture_batch_read();
   const char *env = BLI_getenv("BLENDER_MULTIRES_LAYER_CANONICAL_INTERIOR_PERF06");
   if (!env || std::strcmp(env, "1") != 0) {
     return;
@@ -13231,6 +13243,9 @@ static const char *multires_rc2_second_stroke_trial_impl(
     const bool verify_other_layers,
     std::unique_ptr<RC2OwnedCarryProposal> &r_owned)
 {
+  /* The caller retains native lifetime; exclude only fixture master stores
+   * while this synchronous read/private numerical group is running. */
+  const auto fixture_read_batch = bke::subdiv::displacement_multires_fixture_batch_read();
   namespace storage = bke::multires_layer_residual;
   using bke::multires_reconstruction_audit::finite_exact;
   using Grid = float[3];
@@ -13820,6 +13835,9 @@ static bool multires_rc2_owned_carry_verify(
     const SubdivCCG &ccg,
     RC2OwnedCarryProposal &proposal)
 {
+  /* The caller retains native lifetime; exclude only fixture master stores
+   * while this synchronous read/private numerical group is running. */
+  const auto fixture_read_batch = bke::subdiv::displacement_multires_fixture_batch_read();
   using bke::multires_reconstruction_audit::finite_exact;
   const auto *layer = bke::multires_layers::active(mmd);
   if (!layer || layer->sculpt_uid != proposal.uid ||
@@ -14085,6 +14103,9 @@ static bool multires_rc2_private_exchange_trial(
     const SubdivCCG &ccg,
     const RC2OwnedCarryProposal &proposal)
 {
+  /* The caller retains native lifetime; exclude only fixture master stores
+   * while this synchronous read/private numerical group is running. */
+  const auto fixture_read_batch = bke::subdiv::displacement_multires_fixture_batch_read();
   using namespace bke::multires_transaction;
   using bke::multires_reconstruction_audit::finite_exact;
   using Grid = RC2OwnedCarryProposal::Grid;
@@ -14637,6 +14658,9 @@ static void multires_rc2_perf_shadow(const Mesh &mesh,
                                       const std::vector<float3> &old_norm,
                                       RC2RegionalPatch &patch)
 {
+  /* The caller retains native lifetime; exclude only fixture master stores
+   * while this synchronous read/private numerical group is running. */
+  const auto fixture_read_batch = bke::subdiv::displacement_multires_fixture_batch_read();
   using namespace bke::subdiv;
   using namespace bke::multires_canonical_seam;
   using bke::multires_reconstruction_audit::finite_exact;
@@ -15775,6 +15799,9 @@ static const char *multires_rc2_multilayer_trial(
     uint64_t &changed, uint64_t &pages, uint64_t &revoked,
     uint64_t &mismatch, uint64_t &protected_mismatch)
 {
+  /* The caller retains native lifetime; exclude only fixture master stores
+   * while this synchronous read/private numerical group is running. */
+  const auto fixture_read_batch = bke::subdiv::displacement_multires_fixture_batch_read();
   using namespace bke::subdiv;
   using bke::multires_reconstruction_audit::finite_exact;
   using Grid = float[3];
@@ -18414,6 +18441,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
           live_texture, *ccg->subdiv, ptex.ptex_face_index, ptex.u, ptex.v);
     };
     if (live_context_created) {
+      const auto fixture_read_batch = bke::subdiv::displacement_multires_fixture_batch_read();
       for (int corner = 0; corner < mesh->corners_num; corner++) {
         for (int i = 0; i < scratch_base[corner].totdisp; i++) {
           const float procedural = live_delta(corner, i);
@@ -18544,12 +18572,15 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
         }
       }
     };
-    if (live_context_created) {
-      /* Procedural texture evaluation may own shared state. Preserve its serial behavior. */
-      extract_range(IndexRange(mesh->corners_num));
-    }
-    else {
-      threading::parallel_for(IndexRange(mesh->corners_num), 1, extract_range);
+    {
+      const auto fixture_read_batch = bke::subdiv::displacement_multires_fixture_batch_read();
+      if (live_context_created) {
+        /* Procedural texture evaluation may own shared state. Preserve its serial behavior. */
+        extract_range(IndexRange(mesh->corners_num));
+      }
+      else {
+        threading::parallel_for(IndexRange(mesh->corners_num), 1, extract_range);
+      }
     }
     for (const int corner : IndexRange(mesh->corners_num)) {
       if (!extract_ok[corner]) {

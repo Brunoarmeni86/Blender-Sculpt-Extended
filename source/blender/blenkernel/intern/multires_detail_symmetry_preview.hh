@@ -1078,6 +1078,9 @@ static bool symmetry_correction_prepare(const Object &object,
                                    std::unique_ptr<SymmetryPreparedCandidate> &out)
 {
   out.reset();
+  /* All solver lanes and direct PTEX response reads are synchronous here.
+   * End the reservation before the separate original-store rehearsal. */
+  const auto fixture_read_batch = subdiv::displacement_multires_fixture_batch_read();
   std::unique_ptr<SymmetryPreparedCandidate> prepared;
   namespace storage = multires_layer_residual;
   const auto fail = [&](const char *message) { error = message; return false; };
@@ -2091,6 +2094,9 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   std::array<uint64_t,8> capture_generations{};
   size_t retired_captures=0;
   const auto capture=[&](const MultiresSculptLayer &replacement,Surface &surface) {
+    /* On ORIGINAL_RESTORE this is called only after the store boundary
+     * has reversed the master. Never create an evaluator under that lock. */
+    const auto fixture_read_batch = subdiv::displacement_multires_fixture_batch_read();
     MultiresModifierData shadow=dna::shallow_copy(mmd);
     Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
     int index=0, matched=0;
