@@ -25,6 +25,7 @@ VIEW = re.compile(r"\[BSE_SYMMETRY_VIEW_WITNESS\] result=UNCHANGED ccg=(\d+) par
 REBUILD_SURFACE = re.compile(r"\[BSE_SYMMETRY_REBUILD_SURFACE\] samples=(\d+) positions=([0-9a-f]{16}) normals=([0-9a-f]{16}) original=([01]) authority=0")
 PUBLICATION_PREPARED = "[BSE_SYMMETRY_PUBLICATION_PREPARED] master_stores=0 authority=0"
 ORIGINAL_FORWARD = "[BSE_SYMMETRY_ORIGINAL_FORWARD] result=DETACHED_INSTALLED_DESCRIPTOR master_restored=1 authority=0"
+PUBLICATION_PAYLOAD = "[BSE_SYMMETRY_PUBLICATION_PAYLOAD] result=EXACT baseline_distinct=1 authority=0"
 REBUILD_PHASES = {"rebuild": "private", "original_rebuild": "original"}
 PUBLICATION_FAULTS = {
     "publish": None,
@@ -116,6 +117,10 @@ def validate(phase, lines):
         if phase == "original" and ORIGINAL_PLAN in lines and lines.index(ORIGINAL_FORWARD) >= lines.index(ORIGINAL_PLAN):
             raise RuntimeError("original forward witness must precede the paired plan")
     publication = [line for line in lines if line.startswith("[BSE_SYMMETRY_PUBLICATION_FIXTURE]")]
+    payload = [line for line in lines if line.startswith("[BSE_SYMMETRY_PUBLICATION_PAYLOAD]")]
+    expected_payload = [PUBLICATION_PAYLOAD] if phase in ("publish", "publish_rollback") else []
+    if payload != expected_payload:
+        raise RuntimeError("missing, duplicate or wrong-scope publication payload witness")
     if phase in PUBLICATION_FAULTS:
         result = {
             "publish": "COMMITTED",
@@ -133,7 +138,10 @@ def validate(phase, lines):
                 not lines.index(SEED) < lines.index(PUBLICATION_PREPARED) < lines.index(expected) or
                 any("BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL" in line for line in lines)):
             raise RuntimeError("invalid disposable publication evidence")
-        return {"fixture_result": result, "production_publication_certified": False}
+        if expected_payload and not lines.index(PUBLICATION_PREPARED) < lines.index(PUBLICATION_PAYLOAD) < lines.index(expected):
+            raise RuntimeError("publication payload witness out of order")
+        return {"fixture_result": result, "active_payload_exact": bool(expected_payload),
+                "production_publication_certified": False}
     if publication or PUBLICATION_PREPARED in lines:
         raise RuntimeError("publication receipt outside the disposable publication route")
     if phase in REBUILD_PHASES:

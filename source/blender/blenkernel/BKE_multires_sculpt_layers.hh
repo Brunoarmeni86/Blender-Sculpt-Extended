@@ -65,13 +65,18 @@ bool symmetry_correction_preflight(const Object &object,
                                    bool base_surface,
                                    std::string &error);
 
+/* Synchronous, independent pre-store byte oracle for the proposed active
+ * layer. The caller owns its snapshots until the disposable adapter returns. */
+using SymmetryPublicationPayloadWitness = FunctionRef<bool(const MultiresSculptLayer &)>;
+
 /* Only a disposable original-owner adapter can consume the still-bound
  * exchange. The four spans are the clean and proposed surface oracles. */
 using SymmetryPublicationProbe = FunctionRef<bool(multires_transaction::NativeLayerExchange &,
                                                   Span<float3>,
                                                   Span<float3>,
                                                   Span<float3>,
-                                                  Span<float3>)>;
+                                                  Span<float3>,
+                                                  const SymmetryPublicationPayloadWitness &)>;
 
 /** Reversible original-slot diagnostic. The native disposable adapter owns
  * the clean session and diagnostic boundary; never a permanent commit. */

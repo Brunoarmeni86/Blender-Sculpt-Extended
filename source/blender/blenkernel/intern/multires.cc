@@ -12727,7 +12727,8 @@ static bool multires_symmetry_publish_fixture(
     Span<float3> baseline_positions,
     Span<float3> baseline_normals,
     Span<float3> expected_positions,
-    Span<float3> expected_normals);
+    Span<float3> expected_normals,
+    const bke::multires_layers::SymmetryPublicationPayloadWitness &payload_witness);
 
 bool multires_symmetry_private_exchange_probe(Object &object,
                                                const MultiresModifierData &mmd,
@@ -12885,11 +12886,13 @@ bool multires_symmetry_private_exchange_probe(Object &object,
                            Span<float3> baseline_positions,
                            Span<float3> baseline_normals,
                            Span<float3> expected_positions,
-                           Span<float3> expected_normals) {
+                           Span<float3> expected_normals,
+                           const bke::multires_layers::SymmetryPublicationPayloadWitness &payload_witness) {
         return multires_symmetry_publish_fixture(object, *mesh, *mutable_mmd, *ccg,
                                                  *depsgraph, *bmain, exchange,
                                                  baseline_positions, baseline_normals,
-                                                 expected_positions, expected_normals);
+                                                 expected_positions, expected_normals,
+                                                 payload_witness);
       };
       const bke::multires_layers::SymmetryPublicationProbe handoff(run);
       /* A rebuild invalidates every borrowed view used by the rehearsal.
@@ -16229,7 +16232,8 @@ static bool multires_symmetry_publish_fixture(
     Span<float3> baseline_positions,
     Span<float3> baseline_normals,
     Span<float3> expected_positions,
-    Span<float3> expected_normals)
+    Span<float3> expected_normals,
+    const bke::multires_layers::SymmetryPublicationPayloadWitness &payload_witness)
 {
   using bke::multires_reconstruction_audit::finite_exact;
   auto *layer = bke::multires_layers::active(mmd);
@@ -16481,14 +16485,19 @@ static bool multires_symmetry_publish_fixture(
       {
         const bool installed = bind_installed(*active);
         exchange.release_binding();
-        if (installed && !inject_validation &&
-            writes.correction_observations() == installed_writes)
+        const bool exact_payload = installed && payload_witness(*active) &&
+                                   writes.correction_observations() == installed_writes;
+        if (exact_payload) {
+          std::printf("[BSE_SYMMETRY_PUBLICATION_PAYLOAD] result=EXACT baseline_distinct=1 authority=0\n");
+          std::fflush(stdout);
+        }
+        if (exact_payload && !inject_validation)
         {
           std::printf("[BSE_SYMMETRY_PUBLICATION_FIXTURE] result=COMMITTED authority=0\n");
           std::fflush(stdout);
           return true;
         }
-        validation_fault_reached = installed && inject_validation;
+        validation_fault_reached = exact_payload && inject_validation;
       }
     }
   }

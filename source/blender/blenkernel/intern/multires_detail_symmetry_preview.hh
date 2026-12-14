@@ -2346,6 +2346,54 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     return false;
   if (publish) {
     if (!live || !restored() || !disjoint() || observe_channels()!=prior_channels) return false;
+    /* A surface match cannot prove the identity of High/Axis/Low terms.
+     * Snapshot the full active proposed layer, including unchanged and
+     * implicit pages, before ANY original store. Share the existing bounded
+     * diagnostic budget with the old-payload snapshots. No new master. */
+    struct ProposedGridWitness {
+      int corner_id, level, samples;
+      std::vector<unsigned char> bytes;
+    };
+    std::vector<ProposedGridWitness> proposed_pages;
+    std::vector<unsigned char> proposed_axis, proposed_low;
+    proposed_pages.reserve(candidate.grids);
+    if (!axis_stage_valid(proposed) || !residual_stage_valid(proposed) ||
+        MEM_allocN_len(proposed.disps)<size_t(candidate.grids)*sizeof(MDisps)) return false;
+    for (int g=0;g<candidate.grids;++g) {
+      const auto &grid=proposed.disps[g];
+      if (grid.totdisp<0 || (grid.disps &&
+          (grid.level!=candidate.level || grid.totdisp!=area))) return false;
+      proposed_pages.push_back({mmd.sculpt_corner_ids[g],grid.level,grid.totdisp,{}});
+      if (!snapshot(grid.disps,grid.disps?page_bytes:0,proposed_pages.back().bytes))
+        return false;
+    }
+    if (!snapshot(proposed.axis_stage,
+                  size_t(proposed.axis_stage_num)*sizeof(MultiresLayerAxisStage),proposed_axis) ||
+        !snapshot(proposed.residual_stage,
+                  size_t(proposed.residual_stage_num)*sizeof(MultiresLayerResidualStage),proposed_low))
+      return false;
+    const auto payload_matches=[&](const MultiresSculptLayer &installed) {
+      if (installed.sculpt_uid!=candidate.uid || installed.level!=candidate.level ||
+          installed.grids_num!=candidate.grids || !installed.disps ||
+          !mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num!=candidate.grids ||
+          MEM_allocN_len(mmd.sculpt_corner_ids)<size_t(candidate.grids)*sizeof(int) ||
+          MEM_allocN_len(installed.disps)<size_t(candidate.grids)*sizeof(MDisps) ||
+          installed.axis_stage_num!=proposed.axis_stage_num ||
+          installed.residual_stage_num!=proposed.residual_stage_num ||
+          !axis_stage_valid(installed) || !residual_stage_valid(installed)) return false;
+      for (int g=0;g<candidate.grids;++g) {
+        const auto &grid=installed.disps[g];
+        const auto &wanted=proposed_pages[g];
+        if (mmd.sculpt_corner_ids[g]!=wanted.corner_id || grid.level!=wanted.level ||
+            grid.totdisp!=wanted.samples || !bytes_match(grid.disps,wanted.bytes)) return false;
+      }
+      return bytes_match(installed.axis_stage,proposed_axis) &&
+             bytes_match(installed.residual_stage,proposed_low);
+    };
+    /* Positive control on the complete proposal and negative control on the
+     * actual original. An equal or vacuous witness cannot certify a commit. */
+    if (!payload_matches(proposed) || payload_matches(*live)) return false;
+    const SymmetryPublicationPayloadWitness payload_witness(payload_matches);
     exchange.old_axis_count = original.axis_stage_num;
     exchange.old_low_count = original.residual_stage_num;
     exchange.next_axis_count = proposed.axis_stage_num;
@@ -2356,7 +2404,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
      * the reversible diagnostic stores below. The callback may retire the
      * view. Do not inspect borrowed CCG or master slots after it returns. */
     return (*publish)(exchange, baseline.positions, baseline.normals,
-                      expected.positions, expected.normals);
+                      expected.positions, expected.normals, payload_witness);
   }
   /* Revoke observations before any real writable acquisition. Cache
    * invalidation is deliberately conservative; no rollback of epochs. */

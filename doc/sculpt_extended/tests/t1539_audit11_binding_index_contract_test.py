@@ -2384,6 +2384,23 @@ class Contract(unittest.TestCase):
             "bool displacement_raw_layer_response_stable01(",1)[0]
         self.assertNotIn(lock,sample)
 
+    def test_sym01_publication_verifies_independent_proposed_payload(self):
+        src = read("intern/multires_detail_symmetry_preview.hh")
+        prepare = src.split("struct ProposedGridWitness", 1)[1].split(
+            "/* Revoke observations", 1)[0]
+        self.assertIn("for (int g=0;g<candidate.grids;++g)", prepare)
+        self.assertIn("snapshot(grid.disps,grid.disps?page_bytes:0", prepare)
+        self.assertIn("bytes_match(grid.disps,wanted.bytes)", prepare)
+        self.assertIn("bytes_match(installed.axis_stage,proposed_axis)", prepare)
+        self.assertIn("bytes_match(installed.residual_stage,proposed_low)", prepare)
+        self.assertIn("!payload_matches(proposed) || payload_matches(*live)", prepare)
+        self.assertLess(prepare.index("snapshot(proposed.axis_stage"),
+                        prepare.index("(*publish)("))
+        core = read("intern/multires.cc").split("const bool exact_payload = installed", 1)[1]
+        self.assertLess(core.index("payload_witness(*active)"),
+                        core.index("result=COMMITTED"))
+        self.assertIn("validation_fault_reached = exact_payload && inject_validation", core)
+
     def test_sym01_original_restore_uses_store_boundary(self):
         src = read("intern/multires_detail_symmetry_preview.hh")
         block = src.split("static bool symmetry_private_exchange_rehearsal(", 1)[1].split(
@@ -2460,16 +2477,17 @@ class Contract(unittest.TestCase):
         path = str(Path("doc/sculpt_extended/tests").resolve())
         sys.path.insert(0, path)
         try:
-            from run_full_bse_sym01_corrected_native import validate, ORIGINAL_PLAN, PUBLICATION_PREPARED, SEED
+            from run_full_bse_sym01_corrected_native import validate, ORIGINAL_PLAN, PUBLICATION_PREPARED, PUBLICATION_PAYLOAD, SEED
             prefix = "[BSE_SYMMETRY_PUBLICATION_FIXTURE] result="
             commit = prefix + "COMMITTED authority=0"
             rollback = prefix + "ROLLED_BACK validation_fault=1 install_fault=0 rebuild_fault=0 authority=0"
             refusal = prefix + "REFUSED_BEFORE_STORE authority=0"
             self.assertEqual(validate("publish_before_store", [SEED, PUBLICATION_PREPARED, refusal])["fixture_result"],
                              "REFUSED_BEFORE_STORE")
-            self.assertEqual(validate("publish", [SEED, PUBLICATION_PREPARED, commit])["fixture_result"],
+            self.assertEqual(validate("publish", [SEED, PUBLICATION_PREPARED, PUBLICATION_PAYLOAD, commit])["fixture_result"],
                              "COMMITTED")
-            self.assertEqual(validate("publish_rollback", [SEED, PUBLICATION_PREPARED, rollback])["fixture_result"],
+            self.assertTrue(validate("publish", [SEED, PUBLICATION_PREPARED, PUBLICATION_PAYLOAD, commit])["active_payload_exact"])
+            self.assertEqual(validate("publish_rollback", [SEED, PUBLICATION_PREPARED, PUBLICATION_PAYLOAD, rollback])["fixture_result"],
                              "ROLLED_BACK validation_fault=1 install_fault=0 rebuild_fault=0")
             for group, name in enumerate(("high", "axis", "low"), 1):
                 phase = f"publish_{name}_fault"
@@ -2481,9 +2499,13 @@ class Contract(unittest.TestCase):
                     validate(phase, [SEED, PUBLICATION_PREPARED,
                                      receipt.replace(f"group={group}", "group=0")])
             for phase, lines in (
-                ("publish", [SEED, commit, PUBLICATION_PREPARED]),
-                ("publish", [SEED, PUBLICATION_PREPARED, commit, commit]),
-                ("publish", [SEED, PUBLICATION_PREPARED, ORIGINAL_PLAN, commit]),
+                ("publish", [SEED, PUBLICATION_PREPARED, commit]),
+                ("publish", [SEED, PUBLICATION_PREPARED, commit, PUBLICATION_PAYLOAD]),
+                ("publish", [SEED, PUBLICATION_PREPARED, PUBLICATION_PAYLOAD, PUBLICATION_PAYLOAD, commit]),
+                ("publish_before_store", [SEED, PUBLICATION_PREPARED, PUBLICATION_PAYLOAD, refusal]),
+                ("publish", [SEED, PUBLICATION_PAYLOAD, commit, PUBLICATION_PREPARED]),
+                ("publish", [SEED, PUBLICATION_PREPARED, PUBLICATION_PAYLOAD, commit, commit]),
+                ("publish", [SEED, PUBLICATION_PREPARED, ORIGINAL_PLAN, PUBLICATION_PAYLOAD, commit]),
                 ("publish_rollback", [SEED, PUBLICATION_PREPARED, rollback.replace("fault=1", "fault=0")]),
                 ("publish_install_fault", [SEED, PUBLICATION_PREPARED, rollback]),
                 ("publish_rebuild_fault", [SEED, PUBLICATION_PREPARED, rollback]),
