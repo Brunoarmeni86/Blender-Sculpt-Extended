@@ -364,6 +364,159 @@ struct SymmetryPreparedCandidate {
 
 static bool symmetry_mask_storage_valid(const GridPaintMask *masks, int grids);
 
+/* D7D1: conservative native boundary closure, not a seam solver.
+ * Use the existing six ordered CCG stitch stages. Expand reciprocal and
+ * raw-face perimeter dependencies to a fixed point; replay the untouched
+ * baseline from the actual native evaluator before reporting the plan.
+ * This intentionally remains bounded and refuses all boundary writes. */
+static bool symmetry_boundary_closure_probe(
+    const Mesh &mesh,
+    const MultiresModifierData &mmd,
+    const MultiresSculptLayer &selected,
+    const Array<int> &corner_map,
+    const std::map<int,int> &resolved,
+    const multires_layer_residual::SymmetrySupportPlan &support)
+{
+  using namespace multires_canonical_seam;
+  const int side=subdiv::grid_size_from_level(mmd.totlvl),area=side*side;
+  const Slot extent=uint64_t(mesh.corners_num)*area;
+  constexpr size_t budget=4096;
+  if (!support.boundary_keys || !extent || extent>131072 ||
+      corner_map.size()!=mesh.corners_num) return false;
+  subdiv::Settings settings;
+  BKE_multires_subdiv_settings_init(&settings,&mmd);
+  std::unique_ptr<subdiv::Subdiv,decltype(&subdiv::free)> evaluator(
+      subdiv::new_from_mesh(&settings,&mesh),subdiv::free);
+  if (!evaluator) return false;
+  subdiv::displacement_attach_from_multires(evaluator.get(),&mesh,&mmd,float4x4::identity());
+  if (!subdiv::displacement_bind_staged_corrections(*evaluator,mesh,mmd) ||
+      !subdiv::eval_begin_from_mesh(evaluator.get(),&mesh,subdiv::SUBDIV_EVALUATOR_TYPE_CPU))
+    return false;
+  const SubdivToCCGSettings ccg_settings{2*side-1,true,false};
+  auto full=BKE_subdiv_to_ccg(*evaluator.release(),ccg_settings,mesh,nullptr,false);
+  if (!full || !full->subdiv || full->grids_num!=mesh.corners_num ||
+      full->grid_size!=side || full->grid_area!=area ||
+      uint64_t(full->positions.size())!=extent) return false;
+  const auto faces=mesh.faces();
+  const auto grid_faces=mesh.corner_to_face_map();
+  const auto offsets=subdiv::face_ptex_offset_get(full->subdiv);
+  if (grid_faces.size()!=mesh.corners_num || offsets.size()!=faces.size()+1) return false;
+  const auto boundary=[&](Slot slot) {
+    const auto x=(slot%area)%side,y=(slot%area)/side;
+    return x==0 || y==0 || x==uint64_t(side-1) || y==uint64_t(side-1);
+  };
+  const auto lookup=[&](int stage,Slot slot,Group &group) {
+    Vector<uint64_t> members;
+    bool pair=false;
+    if (!BKE_subdiv_ccg_canonical_seam_group_perf06(*full,stage,slot,members,pair))
+      return false;
+    group.kind=pair?Kind::Pair:Kind::Accumulate;
+    group.slots.assign(members.begin(),members.end());
+    return true;
+  };
+  std::unordered_set<Slot> slots;
+  for (const auto &key : support.keys) {
+    const auto it=resolved.find(key.first);
+    if (it==resolved.end() || key.second>=uint32_t(area)) return false;
+    const Slot slot=Slot(it->second)*area+key.second;
+    if (slot>=extent) return false;
+    if (boundary(slot)) slots.insert(slot);
+  }
+  if (slots.size()!=support.boundary_keys) return false;
+  const size_t seed_count=slots.size();
+  bool converged=false;
+  unsigned rounds=0;
+  std::vector<Slot> raw;
+  for (;rounds<8;++rounds) {
+    auto next=slots;
+    for (Slot slot : slots) {
+      const int g=int(slot/area),f=grid_faces[g];
+      const int other=corner_map[g];
+      if (!faces.index_range().contains(f) || faces[f].size()!=4 ||
+          !faces[f].contains(g) || other<0 || other>=mesh.corners_num ||
+          corner_map[other]!=g) return false;
+      const Slot sample=slot%area;
+      next.insert(Slot(other)*area+(sample%side)*side+sample/side);
+      /* A raw inner-boundary reader may visit another corner of this
+       * face. Include every perimeter site, not a guessed single slot. */
+      for (int face_grid : faces[f]) {
+        for (int x=0;x<side;++x) {
+          next.insert(Slot(face_grid)*area+x);
+          next.insert(Slot(face_grid)*area+(side-1)*side+x);
+        }
+        for (int y=1;y<side-1;++y) {
+          next.insert(Slot(face_grid)*area+y*side);
+          next.insert(Slot(face_grid)*area+y*side+side-1);
+        }
+        if (next.size()>budget) return false;
+      }
+    }
+    if (next.size()>budget || !Plan::forward_closure(extent,next,lookup) ||
+        next.size()>budget) return false;
+    Plan reverse(extent);
+    for (Slot slot : next) if (!reverse.target(slot)) return false;
+    for (int stage=5;stage>=0;--stage)
+      if (!reverse.reverse_stage_local(stage,lookup)) return false;
+    if (!reverse.raw_members(raw) || raw.size()>budget) return false;
+    next.insert(raw.begin(),raw.end());
+    if (next.size()>budget) return false;
+    if (next==slots) {
+      converged=true;
+      ++rounds;
+      break;
+    }
+    slots.swap(next);
+  }
+  if (!converged || slots.empty()) return false;
+  Plan replay(extent);
+  for (Slot slot : slots) if (!replay.target(slot)) return false;
+  for (int stage=5;stage>=0;--stage)
+    if (!replay.reverse_stage_local(stage,lookup)) return false;
+  if (!replay.raw_members(raw) || raw.size()>budget) return false;
+  size_t raw_visits=0;
+  const auto query=[&](Slot slot,Position &point) {
+    const int g=int(slot/area),f=grid_faces[g],sample=int(slot%area);
+    if (!faces.index_range().contains(f) || faces[f].size()!=4 ||
+        !faces[f].contains(g) || offsets[f]<0 || offsets[f+1]-offsets[f]!=1)
+      return false;
+    const int ptex=offsets[f];
+    const float inv=1.0f/float(side-1);
+    float u,v;
+    subdiv::rotate_grid_to_quad(g-faces[f].start(),
+                              float(sample%side)*inv,float(sample/side)*inv,&u,&v);
+    std::array<uint64_t,4> readers{};
+    int count=0;
+    if (!subdiv::displacement_raw_read_slots_rc2(
+            *full->subdiv,selected.disps,ptex,u,v,readers,count) ||
+        count<0 || count>int(readers.size())) return false;
+    for (int k=0;k<count;++k)
+      if (!slots.count(readers[k])) return false;
+    raw_visits+=size_t(count);
+    const auto value=subdiv::eval_final_point(full->subdiv,ptex,u,v);
+    point={value.x,value.y,value.z};
+    return true;
+  };
+  if (!replay.replay(query,[&](const auto &values) {
+        for (Slot slot : slots) {
+          const auto &p=values.at(slot);
+          const auto &q=full->positions[int64_t(slot)];
+          for (int a=0;a<3;++a)
+            if (!std::isfinite(q[a]) || std::memcmp(&p[a],&q[a],sizeof(float))!=0)
+              return false;
+        }
+        return true;
+      })) return false;
+  full.reset();
+  std::printf("[BSE_SYMMETRY_BOUNDARY_CLOSURE] result=BASELINE_EXACT seeds=%llu "
+              "closure=%llu raw=%llu visits=%llu rounds=%u master_stores=0 authority=0\n",
+              static_cast<unsigned long long>(seed_count),
+              static_cast<unsigned long long>(slots.size()),
+              static_cast<unsigned long long>(raw.size()),
+              static_cast<unsigned long long>(raw_visits),rounds);
+  std::fflush(stdout);
+  return true;
+}
+
 static bool symmetry_correction_prepare(const Object &object,
                                    const Mesh &mesh,
                                    const MultiresModifierData &mmd,
@@ -568,8 +721,13 @@ static bool symmetry_correction_prepare(const Object &object,
                     static_cast<unsigned long long>(support.keys.size()),
                     static_cast<unsigned long long>(support.boundary_keys));
         std::fflush(stdout);
-        if (support.boundary_keys)
+        if (support.boundary_keys) {
+          const char *boundary_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_BOUNDARY_CLOSURE");
+          if (boundary_probe && std::strcmp(boundary_probe,"1")==0 &&
+              !symmetry_boundary_closure_probe(mesh,mmd,*selected,corner_map,resolved,support))
+            return fail("Correction symmetry support: native boundary closure refused");
           return fail("Correction symmetry support: shared boundary solver required");
+        }
         raw_keys.swap(support.keys);
       }
       std::sort(raw_keys.begin(),raw_keys.end());

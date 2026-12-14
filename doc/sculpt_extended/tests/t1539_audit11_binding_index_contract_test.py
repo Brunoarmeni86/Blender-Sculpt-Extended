@@ -1994,6 +1994,22 @@ class Contract(unittest.TestCase):
         self.assertLess(block.index("if (support.boundary_keys)"),block.index("raw_keys.swap(support.keys)"))
         self.assertIn("master_stores=0 authority=0",block)
 
+    def test_sym01d7d_boundary_closure_uses_native_stages_and_refuses_stores(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        block=src.split("static bool symmetry_boundary_closure_probe(",1)[1].split(
+            "static bool symmetry_correction_prepare(",1)[0]
+        self.assertIn("BKE_subdiv_ccg_canonical_seam_group_perf06",block)
+        self.assertIn("Plan::forward_closure(extent,next,lookup)",block)
+        self.assertIn("reverse.reverse_stage_local(stage,lookup)",block)
+        self.assertIn("next==slots",block)
+        self.assertIn("displacement_raw_read_slots_rc2",block)
+        self.assertIn("!slots.count(readers[k])",block)
+        self.assertIn("replay.replay(query",block)
+        self.assertIn("std::memcmp(&p[a],&q[a],sizeof(float))",block)
+        self.assertIn("master_stores=0 authority=0",block)
+        self.assertNotIn("exchange_unchecked",block)
+        self.assertIn('return fail("Correction symmetry support: shared boundary solver required")',src)
+
     def test_sym01_corrected_native_receipts_fail_closed(self):
         import sys
         sys.path.insert(0, str(Path("doc/sculpt_extended/tests").resolve()))
@@ -2012,6 +2028,16 @@ class Contract(unittest.TestCase):
             self.assertTrue(validate("refused",[SEED,"Error: Symmetry exchange: native diagnostic gate required"])["expected_refusal"])
             with self.assertRaises(RuntimeError):
                 validate("refused",[SEED,private,reader])
+            support="[BSE_SYMMETRY_SUPPORT] result=PLANNED materialized=40 nonzero_high=2 additional_high=1 keys=6 boundary=0 master_stores=0 authority=0"
+            self.assertEqual(validate("support",[SEED,support,private,reader])["keys"],6)
+            boundary=support.replace("boundary=0","boundary=2")
+            closure="[BSE_SYMMETRY_BOUNDARY_CLOSURE] result=BASELINE_EXACT seeds=2 closure=16 raw=16 visits=32 rounds=2 master_stores=0 authority=0"
+            refusal="Error: Correction symmetry support: shared boundary solver required"
+            self.assertEqual(validate("boundary",[SEED,boundary,closure,refusal])["closure"],16)
+            for bad in ([SEED,boundary,refusal], [SEED,boundary,closure,private,refusal],
+                        [SEED,boundary,closure.replace("seeds=2","seeds=1"),refusal]):
+                with self.assertRaises(RuntimeError):
+                    validate("boundary",bad)
         finally:
             sys.path.pop(0)
 

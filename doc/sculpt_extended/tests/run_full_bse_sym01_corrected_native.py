@@ -17,6 +17,8 @@ SEED = "[BSE_SYM01_SEED] result=SEEDED active_pages=40 other_pages=1 axis=1 low=
 PRIVATE = re.compile(r"\[BSE_SYMMETRY_PRIVATE_EXCHANGE\] result=RESTORED faults=3 pages=(\d+) forward_exact=1 reverse_exact=1 normals_exact=1 master_stores=0 authority=0")
 ORIGINAL = re.compile(r"\[BSE_SYMMETRY_ORIGINAL_EXCHANGE\] result=RESTORED faults=3 pages=(\d+) forward_exact=1 reverse_exact=1 normals_exact=1 original_slots_restored=1 master_stores=1 live_commit=0 authority=0")
 READER = re.compile(r"\[BSE_SYMMETRY_LIVE_READER\] result=UNCHANGED generation=(\d+) bindings=(\d+) overlap=(\d+) retired=0 master_stores=([01]) authority=0")
+SUPPORT = re.compile(r"\[BSE_SYMMETRY_SUPPORT\] result=PLANNED materialized=(\d+) nonzero_high=(\d+) additional_high=(\d+) keys=(\d+) boundary=(\d+) master_stores=0 authority=0")
+BOUNDARY = re.compile(r"\[BSE_SYMMETRY_BOUNDARY_CLOSURE\] result=BASELINE_EXACT seeds=(\d+) closure=(\d+) raw=(\d+) visits=(\d+) rounds=(\d+) master_stores=0 authority=0")
 
 def digest(path):
     h = hashlib.sha256()
@@ -43,17 +45,35 @@ def validate(phase, lines):
         if not any("native diagnostic gate required" in x for x in lines):
             raise RuntimeError("wrong refusal reason")
         return {"expected_refusal": True}
-    pattern = PRIVATE if phase == "private" else ORIGINAL
+    support_receipt = {}
+    if phase in ("support", "boundary"):
+        materialized, nonzero, additional, keys, boundary = one(SUPPORT)
+        if materialized != 40 or nonzero < 2 or additional < 1 or keys < 6:
+            raise RuntimeError("vacuous expanded High footprint")
+        support_receipt = {"nonzero_high": nonzero, "additional_high": additional,
+                           "keys": keys, "boundary": boundary}
+        if phase == "boundary":
+            seeds, closure, raw, visits, rounds = one(BOUNDARY)
+            if boundary < 1 or seeds != boundary or closure < seeds or raw < 1 or visits < 1 or not 1 <= rounds <= 8:
+                raise RuntimeError("incomplete boundary closure")
+            if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER)):
+                raise RuntimeError("boundary solver must remain refused")
+            if not any("shared boundary solver required" in x for x in lines):
+                raise RuntimeError("wrong boundary refusal reason")
+            return dict(support_receipt, closure=closure, raw=raw, visits=visits, rounds=rounds)
+        if boundary:
+            raise RuntimeError("unexpected boundary in interior support fixture")
+    pattern = ORIGINAL if phase == "original" else PRIVATE
     (pages,) = one(pattern)
     generation, bindings, overlap, stores = one(READER)
     if pages < 1 or generation < 1 or bindings < 1 or stores != int(phase == "original"):
         raise RuntimeError("vacuous or wrong-scope receipt")
     if phase == "original" and (bindings != 1 or overlap):
         raise RuntimeError("original reader overlap")
-    if any((ORIGINAL if phase == "private" else PRIVATE).fullmatch(x) for x in lines):
+    if any((PRIVATE if phase == "original" else ORIGINAL).fullmatch(x) for x in lines):
         raise RuntimeError("mixed exchange routes")
-    return {"pages": pages, "generation": generation, "bindings": bindings,
-            "overlap": overlap, "master_stores": stores}
+    return dict(support_receipt, pages=pages, generation=generation, bindings=bindings,
+                overlap=overlap, master_stores=stores)
 
 def main():
     parser = argparse.ArgumentParser()
@@ -71,7 +91,7 @@ def main():
               "blender": str(blender), "blender_sha256": digest(blender), "phases": {},
               "full_symmetry_certified": False, "publication_certified": False,
               "undo_certified": False}
-    for phase in ("prepare", "private", "original", "refused"):
+    for phase in ("prepare", "private", "original", "refused", "support", "boundary"):
         env = dict(clean, BSE_SYM01_ROOT=str(root), BSE_SYM01_PHASE=phase,
                    BLENDER_SCULPT_SYMMETRY_REFERENCE_V01="1")
         command = [str(blender), "--background", "--factory-startup"]
@@ -92,6 +112,11 @@ def main():
                            "ORIGINAL_RESTORE" if phase == "original" else "1"))
             if phase != "refused":
                 env["BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539"] = "1"
+            if phase in ("support", "boundary"):
+                env["BLENDER_MULTIRES_SYMMETRY_CORRECTION_SUPPORT"] = "1"
+                env["BSE_SYM01_SUPPORT_EXTRA"] = "INTERIOR" if phase == "support" else "BOUNDARY"
+                if phase == "boundary":
+                    env["BLENDER_MULTIRES_SYMMETRY_BOUNDARY_CLOSURE"] = "1"
         command += ["--python-exit-code", "1", "--python", str(worker)]
         row = report["phases"][phase] = {"result": "INCOMPLETE", "command": command}
         try:
@@ -116,7 +141,7 @@ def main():
         (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         if phase == "prepare" and row["result"] != "PASS":
             break
-    report["result"] = "PASS" if len(report["phases"]) == 4 and all(
+    report["result"] = "PASS" if len(report["phases"]) == 6 and all(
         row["result"] == "PASS" for row in report["phases"].values()) else "FAIL"
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))

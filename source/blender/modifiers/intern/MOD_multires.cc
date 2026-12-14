@@ -438,6 +438,11 @@ static void sym01_seed_master(MultiresModifierData &mmd)
     if (g==0) {
       page.get()[side+1][2]=0x1p-6f;
       std::memcpy(axis.get()[0].high,page.get()[side+1],sizeof(float[3]));
+      const char *extra=std::getenv("BSE_SYM01_SUPPORT_EXTRA");
+      if (extra && std::strcmp(extra,"INTERIOR")==0)
+        page.get()[side+3][2]=0x1p-9f;
+      else if (extra && std::strcmp(extra,"BOUNDARY")==0)
+        page.get()[2*side][2]=0x1p-9f;
     }
     if (!pages.add(uint64_t(g),layer->disps[g].disps,page)) return;
   }
