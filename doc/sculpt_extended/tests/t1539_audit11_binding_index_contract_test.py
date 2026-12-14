@@ -2274,6 +2274,7 @@ class Contract(unittest.TestCase):
         self.assertIn("if (live)",private)
         self.assertIn("stale.publish(local_epoch,wrong",private)
         self.assertIn("pair<2",private)
+        self.assertLess(private.index("restored_revision.notify(writes)"),private.index("install.publish("))
         self.assertLess(private.index("reverse_plan.seal("),private.index("install.publish("))
         self.assertLess(private.index("reverse_plan.publish("),private.index("if (!verified"))
         self.assertIn("catch (...) { verified=false; }",private)
@@ -2287,6 +2288,9 @@ class Contract(unittest.TestCase):
             "static bool multires_flush_visibility_for_extract_impl(",1)[0]
         self.assertLess(gate.index("master_bytes,false"),gate.index("symmetry_correction_original_rehearsal("))
         self.assertLess(gate.index("master_bytes,true"),gate.index("if (!admitted) return false"))
+        self.assertIn("if (!restored_boundary())",gate)
+        self.assertLess(gate.index("BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL"),gate.index("if (!admitted) return false"))
+        self.assertIn("mesh->id.lib || mesh->id.override_library || mesh->key",gate)
         self.assertIn("BSE_SYMMETRY_MASTER_BYTES",gate)
         self.assertIn("mesh,mmd,ccg,bytes,compare,nullptr,nullptr,false,false,true",core)
         self.assertIn("include_normals &&",core)

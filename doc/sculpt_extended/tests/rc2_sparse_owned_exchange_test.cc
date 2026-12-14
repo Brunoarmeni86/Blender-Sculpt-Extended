@@ -102,6 +102,59 @@ int main()
   }
   delete[] page;
 
+  /* The forward plan may fit its revision budget while its inverse does
+   * not. Reserve capacity for BOTH directions before the first store. */
+  {
+    constexpr auto mask=bit(Channel::Positions);
+    Revisions initial;
+    initial.channel[size_t(Channel::Positions)]=std::numeric_limits<uint64_t>::max()-1;
+    auto first=initial;
+    check(first.notify(mask),"one remaining revision");
+    auto second=first;
+    check(!second.notify(mask) && second.exhausted &&
+          initial.channel[size_t(Channel::Positions)]==std::numeric_limits<uint64_t>::max()-1,
+          "reject forward-only capacity before install");
+  }
+  /* Model the same paired ChannelPlans with actual owned allocations.
+   * The verifier can fail or throw, but the reverse plan has already
+   * been sealed and its revision capacity checked. */
+  for (int fault=0;fault<3;++fault) {
+    constexpr auto mask=bit(Channel::Positions);
+    int *slot=new int(1),*old=slot;
+    {
+      Swap swap;
+      Swap::Pointer next(new int(10));
+      int *proposed=next.get();
+      check(swap.add(31,slot,next) && swap.seal(),"pair binds owned slot");
+      Revisions revision,forward_revision=revision;
+      check(forward_revision.notify(mask),"forward capacity");
+      Revisions restored_revision=forward_revision;
+      check(restored_revision.notify(mask),"reverse capacity");
+      ChannelPlan forward(32,1,revision,mask,all_channels),
+                  reverse(32,1,forward_revision,mask,all_channels);
+      const auto charge=[&](ChannelPlan &p,const Revisions &r) {
+        return p.reserve(Channel::Positions,2,sizeof(int)) &&
+               p.prepared(Channel::Positions,swap.ready()) && p.seal(1,r,swap.ready());
+      };
+      check(charge(forward,revision) && charge(reverse,forward_revision),"seal pair before stores");
+      check(forward.publish(1,revision,[&]() noexcept {swap.exchange_unchecked();}) &&
+            slot==proposed && *slot==10,"pair installs actual candidate");
+      bool verified=false;
+      try {
+        if (fault==2) throw 1;
+        verified=fault==0;
+      }
+      catch (...) { verified=false; }
+      check(swap.ready() && reverse.publish(1,revision,[&]() noexcept {swap.exchange_unchecked();}) &&
+            slot==old && *slot==1 && revision.channel==restored_revision.channel,
+            "pair restores regardless of verifier");
+      check(verified==(fault==0),"pair distinguishes verifier outcome");
+      for (size_t j=0;j<channel_count;++j)
+        check(revision.channel[j]==(j==size_t(Channel::Positions)?2u:0u),"pair protected revisions");
+    }
+    Release{}(slot);
+  }
+
   /* High, Axis and Low groups can have different allocations and count
    * fields. The shared rehearsal must reverse in exact inverse order,
    * even when a verifier throws after all stores. */

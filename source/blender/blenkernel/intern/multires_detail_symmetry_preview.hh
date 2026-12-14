@@ -2453,6 +2453,8 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
         return false;
       Revisions forward_revision=local_revisions;
       if (!forward_revision.notify(writes)) return false;
+      Revisions restored_revision=forward_revision;
+      if (!restored_revision.notify(writes)) return false;
       multires_transaction::ChannelPlan install(snapshot_budget,local_epoch,local_revisions,writes,all_channels);
       multires_transaction::ChannelPlan reverse_plan(snapshot_budget,local_epoch,forward_revision,writes,all_channels);
       if (!charge(install) || !charge(reverse_plan) ||
@@ -2476,7 +2478,8 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
           }))
         fatal_plan();
       if (!restore_verified()) return false;
-      if (!verified || !disjoint() || observe_channels()!=admitted_channels)
+      if (local_revisions.exhausted || local_revisions.channel!=restored_revision.channel ||
+          !verified || !disjoint() || observe_channels()!=admitted_channels)
         return false;
     }
     for (size_t j=0;j<channel_count;++j)

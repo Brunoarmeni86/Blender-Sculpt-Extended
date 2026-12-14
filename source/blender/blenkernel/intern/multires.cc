@@ -12839,6 +12839,8 @@ bool multires_symmetry_private_exchange_probe(Object &object,
     if (!G.background || !fixture || std::strcmp(fixture,"1")!=0 ||
         std::strcmp(object.id.name+2,"SYM01_CORRECTED_DISPOSABLE")!=0 ||
         !object.modifiers.is_single() || mutable_mmd!=&mmd ||
+        object.id.lib || object.id.override_library || DEG_is_evaluated_id(&mesh->id) ||
+        mesh->id.lib || mesh->id.override_library || mesh->key ||
         ID_REAL_USERS(&mesh->id)!=1 ||
         CustomData_external_test(&mesh->corner_data,CD_MDISPS) ||
         before.bindings!=1 || !before.matching.empty() ||
@@ -12851,9 +12853,26 @@ bool multires_symmetry_private_exchange_probe(Object &object,
     admitted=bke::multires_layers::symmetry_correction_preflight(
                object,*mesh,mmd,origin,normal,tolerance,source_sign,respect_mask,false,error);
   }
-  if (!same_view() ||
-      !multires_symmetry_master_bytes(*mesh,mmd,*ccg,master_bytes,true))
+  /* The original-store branch above admitted only a disposable local
+   * fixture. A failed independent postcondition after that branch is
+   * not an ordinary cancellation; never continue with an unproved master.
+   * For detached-only diagnostics retain the normal refusal behavior. */
+  const auto restored_boundary=[&]() {
+    try {
+      return same_view() && multires_symmetry_master_bytes(*mesh,mmd,*ccg,master_bytes,true);
+    }
+    catch (...) {
+      return false;
+    }
+  };
+  if (!restored_boundary()) {
+    if (original) {
+      std::fprintf(stderr,"[BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL] authority=0\n");
+      std::fflush(stderr);
+      std::abort();
+    }
     return fail("Symmetry exchange: original master or view bytes changed");
+  }
   if (!admitted) return false;
   if (!same_view() ||
       !bke::subdiv::displacement_observe_multires_readers_rc2(
