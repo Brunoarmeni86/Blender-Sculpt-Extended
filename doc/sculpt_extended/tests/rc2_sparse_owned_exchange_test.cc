@@ -55,6 +55,12 @@ int main()
     }) && !s.ready(), "partial rebind refuses all slots");
     check(!s.rebind([&](uint64_t) { return &relocated_first; }) && !s.ready(),
           "aliased destination refused");
+    check(!s.rebind([&](uint64_t key) -> int ** {
+      if (key==11) return &relocated_first;
+      relocated_first=&outsider;
+      return &relocated_second;
+    }) && !s.ready(), "late resolver invalidation rejects entire binding");
+    relocated_first=b;
     check(s.rebind([&](uint64_t key) -> int ** {
       return key==11 ? &relocated_first : key==22 ? &relocated_second : nullptr;
     }) && s.ready(), "resolve fresh directory by stable keys");

@@ -18,6 +18,7 @@ SEED = "[BSE_SYM01_SEED] result=SEEDED active_pages=40 other_pages=1 axis=1 low=
 SPARSE_SEED = SEED.replace("active_pages=40", "active_pages=1")
 SPARSE = re.compile(r"\[BSE_SYMMETRY_SPARSE_EXCHANGE\] result=RESTORED implicit=(\d+) null_restored=1 master_stores=([01]) authority=0")
 RESTORE_BYTES = re.compile(r"\[BSE_SYMMETRY_RESTORE_BYTES\] result=EXACT bytes=(\d+) pages=(\d+) axis=(\d+) low=(\d+) original=([01]) authority=0")
+PLAN = "[BSE_SYMMETRY_PRIVATE_PLAN] result=RESTORED exchanges=4 position_revisions=4 protected=5 stale_refused=1 master_stores=0 authority=0"
 MASTER = re.compile(r"\[BSE_SYMMETRY_MASTER_BYTES\] result=EXACT bytes=(\d+) original=([01]) authority=0")
 VIEW = re.compile(r"\[BSE_SYMMETRY_VIEW_WITNESS\] result=UNCHANGED ccg=(\d+) partition=(\d+) owner=(\d+) view=(\d+) pending=0 authority=0")
 PENDING = "[BSE_SYMMETRY_PENDING_CONTROL] result=REFUSED synthetic=1 master_stores=0 authority=0"
@@ -74,6 +75,11 @@ def validate(phase, lines):
         return tuple(int(v) for v in found[0].groups())
     if phase == "prepare":
         return {}
+    # Only the admitted detached route has the local four-exchange plan.
+    plan_count = lines.count(PLAN)
+    expected_plan = int(phase in ("private", "support", "sparse"))
+    if plan_count != expected_plan:
+        raise RuntimeError("missing, duplicate or wrong-scope private plan receipt")
     expected_seed = SPARSE_SEED if phase == "sparse" else SEED
     if lines.count(expected_seed) != 1:
         raise RuntimeError("fixture seed missing or duplicate")

@@ -2279,20 +2279,27 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
       (use_axis && (!axis.add(target.axis_stage,next_axis) || !axis.seal())) ||
       (use_low && (!low.add(target.residual_stage,next_low) || !low.seal())))
     return false;
+  int axis_count=proposed.axis_stage_num,low_count=proposed.residual_stage_num;
+  int expected_axis_count=original.axis_stage_num,expected_low_count=original.residual_stage_num;
   const auto ready=[&]() noexcept {
     return (!pages.size() || pages.ready()) && (!use_axis || axis.ready()) &&
-           (!use_low || low.ready());
+           (!use_low || low.ready()) &&
+           target.axis_stage_num==expected_axis_count &&
+           target.residual_stage_num==expected_low_count &&
+           bool(target.axis_stage)==bool(expected_axis_count) &&
+           bool(target.residual_stage)==bool(expected_low_count);
   };
-  int axis_count=proposed.axis_stage_num,low_count=proposed.residual_stage_num;
   const auto step=[&](int stage) noexcept {
     if (stage==1 && pages.size()) pages.exchange_unchecked();
     if (stage==2) {
       if (use_axis) axis.exchange_unchecked();
       std::swap(target.axis_stage_num,axis_count);
+      expected_axis_count=target.axis_stage_num;
     }
     if (stage==3) {
       if (use_low) low.exchange_unchecked();
       std::swap(target.residual_stage_num,low_count);
+      expected_low_count=target.residual_stage_num;
     }
   };
   const auto restored=[&]() {
@@ -2394,6 +2401,60 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
       !live_surface_unchanged() || !disjoint()) return false;
   if (!restore_verified() || retired_captures!=4 ||
       observe_channels()!=admitted_channels) return false;
+
+  /* D7E preparation: exercise the existing ChannelPlan on the detached
+   * owner only. These are local revisions, not PBVH notifications or a
+   * Blender Undo step. Install, reverse, reinstall, reverse; the original
+   * master is never a target of this new path. */
+  if (!live) {
+    using namespace multires_changes;
+    Revisions local_revisions;
+    constexpr uint64_t local_epoch=1;
+    constexpr auto writes=bit(Channel::Positions);
+    const auto charge=[&](multires_transaction::ChannelPlan &plan) {
+      return plan.reserve(Channel::Positions,pages.size(),page_bytes) &&
+          plan.reserve(Channel::Positions,size_t(proposed.axis_stage_num),sizeof(MultiresLayerAxisStage)) &&
+          plan.reserve(Channel::Positions,size_t(proposed.residual_stage_num),sizeof(MultiresLayerResidualStage)) &&
+          plan.reserve(Channel::Positions,size_t(original.axis_stage_num),sizeof(MultiresLayerAxisStage)) &&
+          plan.reserve(Channel::Positions,size_t(original.residual_stage_num),sizeof(MultiresLayerResidualStage)) &&
+          plan.prepared(Channel::Positions,ready());
+    };
+    const auto proposed_installed=[&]() {
+      if (!ready() || target.axis_stage!=proposed.axis_stage ||
+          target.residual_stage!=proposed.residual_stage ||
+          target.axis_stage_num!=proposed.axis_stage_num ||
+          target.residual_stage_num!=proposed.residual_stage_num) return false;
+      for (const auto &page:candidate.high.pages)
+        if (target.disps[page.grid].disps!=proposed.disps[page.grid].disps) return false;
+      return axis_stage_valid(target) && residual_stage_valid(target);
+    };
+    /* Stale dependency after seal must fail before any callback/store. */
+    multires_transaction::ChannelPlan stale(snapshot_budget,local_epoch,local_revisions,writes,all_channels);
+    if (!charge(stale) || !stale.seal(local_epoch,local_revisions,restored())) return false;
+    Revisions wrong=local_revisions;
+    if (!wrong.notify(bit(Channel::Masks))) return false;
+    bool called=false;
+    if (stale.publish(local_epoch,wrong,[&]() noexcept {called=true;}) ||
+        called || !restored()) return false;
+    for (int pass=0;pass<4;++pass) {
+      const bool install=(pass%2)==0;
+      multires_transaction::ChannelPlan plan(snapshot_budget,local_epoch,local_revisions,writes,all_channels);
+      if (!charge(plan) ||
+          !plan.seal(local_epoch,local_revisions,install?restored():proposed_installed()))
+        return false;
+      if (!plan.publish(local_epoch,local_revisions,[&]() noexcept {
+            if (install) {for (int j=1;j<=3;++j) step(j);}
+            else {for (int j=3;j>=1;--j) step(j);}
+          })) return false;
+      if (!(install?proposed_installed():restored())) return false;
+    }
+    for (size_t j=0;j<channel_count;++j)
+      if (local_revisions.channel[j]!=(j==size_t(Channel::Positions)?4u:0u)) return false;
+    if (!restored() || !candidate.source_witness.matches(mesh) ||
+        observe_channels()!=admitted_channels) return false;
+    std::printf("[BSE_SYMMETRY_PRIVATE_PLAN] result=RESTORED exchanges=4 "
+                "position_revisions=4 protected=5 stale_refused=1 master_stores=0 authority=0\n");
+  }
   std::printf("[BSE_SYMMETRY_CHANNEL_EPOCHS] result=UNCHANGED protected=7 "
               "layer_revoked=%d original=%d authority=0\n",int(live!=nullptr),int(live!=nullptr));
   std::printf("[BSE_SYMMETRY_CAPTURE_LIFETIME] result=RETIRED captures=4 "

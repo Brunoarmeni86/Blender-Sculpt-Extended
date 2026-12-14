@@ -125,6 +125,13 @@ template<typename T, typename Release> class SparseOwnedExchange {
       release_binding();
       return false;
     }
+    /* A later resolver may have invalidated an earlier slot. Check the
+     * complete resolved set before granting readiness, not just each key
+     * at the instant it was returned. External lifetime is still required. */
+    if (!current()) {
+      release_binding();
+      return false;
+    }
     return true;
   }
 

@@ -2070,7 +2070,7 @@ class Contract(unittest.TestCase):
         import sys
         sys.path.insert(0, str(Path("doc/sculpt_extended/tests").resolve()))
         try:
-            from run_full_bse_sym01_corrected_native import validate, SEED, SPARSE_SEED
+            from run_full_bse_sym01_corrected_native import validate, SEED, SPARSE_SEED, PLAN
             private="[BSE_SYMMETRY_PRIVATE_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 master_stores=0 authority=0"
             original="[BSE_SYMMETRY_ORIGINAL_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 original_slots_restored=1 master_stores=1 live_commit=0 authority=0"
             reader="[BSE_SYMMETRY_LIVE_READER] result=UNCHANGED generation=7 bindings=1 overlap=0 retired=0 master_stores=0 authority=0"
@@ -2087,7 +2087,14 @@ class Contract(unittest.TestCase):
                 validate("pending",[SEED,pending,pending,"Error: Symmetry exchange: synthetic pending control refused"])
             with self.assertRaises(RuntimeError):
                 validate("pending",[SEED,pending,view,"Error: Symmetry exchange: synthetic pending control refused"])
-            self.assertEqual(validate("private",[SEED,private,reader,restored,lifetime,epochs,view,master])["restore_bytes"],640)
+            self.assertEqual(validate("private",[SEED,private,reader,restored,lifetime,epochs,view,master,PLAN])["restore_bytes"],640)
+            for bad in ([SEED,private,reader,restored,lifetime,epochs,view,master],
+                        [SEED,private,reader,restored,lifetime,epochs,view,master,PLAN,PLAN],
+                        [SEED,private,reader,restored,lifetime,epochs,view,master,PLAN.replace("exchanges=4","exchanges=3")]):
+                with self.assertRaises(RuntimeError):
+                    validate("private",bad)
+            with self.assertRaises(RuntimeError):
+                validate("refused",[SEED,PLAN,"Error: Symmetry exchange: native diagnostic gate required"])
             for bad in ([SEED,private,reader,restored], [SEED,private,reader,restored,lifetime,lifetime,epochs,view,master],
                         [SEED,private,reader,restored,lifetime.replace("distinct=8","distinct=7"),epochs,view,master],
                         [SEED,private,reader,restored,lifetime.replace("ccg=4","ccg=3"),epochs,view,master]):
@@ -2123,7 +2130,7 @@ class Contract(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 validate("refused",[SEED,"Error: Symmetry exchange: native diagnostic gate required",master])
             sparse="[BSE_SYMMETRY_SPARSE_EXCHANGE] result=RESTORED implicit=1 null_restored=1 master_stores=0 authority=0"
-            self.assertEqual(validate("sparse",[SPARSE_SEED,private,reader,sparse,restored,lifetime,epochs,view,master])["implicit_pages"],1)
+            self.assertEqual(validate("sparse",[SPARSE_SEED,private,reader,sparse,restored,lifetime,epochs,view,master,PLAN])["implicit_pages"],1)
             with self.assertRaises(RuntimeError):
                 validate("sparse",[SPARSE_SEED,private,reader])
             self.assertEqual(validate("original",[SEED,original,reader.replace("master_stores=0","master_stores=1"),restored.replace("original=0","original=1"),lifetime,original_epochs,view,original_master])["master_stores"],1)
@@ -2138,7 +2145,7 @@ class Contract(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 validate("refused",[SEED,private,reader])
             support="[BSE_SYMMETRY_SUPPORT] result=PLANNED materialized=40 nonzero_high=2 additional_high=1 keys=6 boundary=0 master_stores=0 authority=0"
-            self.assertEqual(validate("support",[SEED,support,private,reader,restored,lifetime,epochs,view,master])["keys"],6)
+            self.assertEqual(validate("support",[SEED,support,private,reader,restored,lifetime,epochs,view,master,PLAN])["keys"],6)
             boundary=support.replace("boundary=0","boundary=2")
             closure="[BSE_SYMMETRY_BOUNDARY_CLOSURE] result=BASELINE_EXACT seeds=2 closure=16 raw=16 visits=32 rounds=2 master_stores=0 authority=0"
             refusal="Error: Correction symmetry support: shared boundary solver required"
@@ -2215,7 +2222,7 @@ class Contract(unittest.TestCase):
         import sys
         sys.path.insert(0,str(Path("doc/sculpt_extended/tests").resolve()))
         try:
-            from run_full_bse_sym01_corrected_native import validate, SEED
+            from run_full_bse_sym01_corrected_native import validate, SEED, PLAN
             def exchange(reader,ccg,partition):
                 return [
                     "[BSE_SYMMETRY_PRIVATE_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 master_stores=0 authority=0",
@@ -2224,7 +2231,7 @@ class Contract(unittest.TestCase):
                     "[BSE_SYMMETRY_CAPTURE_LIFETIME] result=RETIRED captures=4 distinct=8 readers=4 ccg=4 authority=0",
                     "[BSE_SYMMETRY_CHANNEL_EPOCHS] result=UNCHANGED protected=7 layer_revoked=0 original=0 authority=0",
                     f"[BSE_SYMMETRY_VIEW_WITNESS] result=UNCHANGED ccg={ccg} partition={partition} owner=3 view=4 pending=0 authority=0",
-                    "[BSE_SYMMETRY_MASTER_BYTES] result=EXACT bytes=4096 original=0 authority=0"]
+                    "[BSE_SYMMETRY_MASTER_BYTES] result=EXACT bytes=4096 original=0 authority=0",PLAN]
             begin="[BSE_SYMMETRY_REBUILD] phase=BEGIN"
             enter="[BSE_SYMMETRY_REBUILD] phase=REENTERED"
             end="[BSE_SYMMETRY_REBUILD] phase=END"
@@ -2246,6 +2253,20 @@ class Contract(unittest.TestCase):
         free=src.split("static void free_displacement(",1)[1].split("static int count_num_ptex_faces(",1)[0]
         self.assertLess(free.index("MEM_delete(data)"),free.index("BSE_SYMMETRY_READER_RETIRE"))
         self.assertIn("receipt.valid && !receipt.self",free)
+
+    def test_sym01_detached_channel_plan_and_count_admission(self):
+        src=read("intern/multires_detail_symmetry_preview.hh")
+        block=src.split("static bool symmetry_private_exchange_rehearsal(",1)[1].split(
+            "bool symmetry_correction_preflight(",1)[0]
+        self.assertIn("target.axis_stage_num==expected_axis_count",block)
+        self.assertIn("target.residual_stage_num==expected_low_count",block)
+        private=block.split("/* D7E preparation:",1)[1].split(
+            'std::printf("[BSE_SYMMETRY_CHANNEL_EPOCHS]',1)[0]
+        self.assertIn("if (!live)",private)
+        self.assertIn("stale.publish(local_epoch,wrong",private)
+        self.assertIn("plan.publish(local_epoch,local_revisions",private)
+        self.assertIn("pass<4",private)
+        self.assertIn("BSE_SYMMETRY_PRIVATE_PLAN",private)
 
     def test_sym01_master_byte_oracle_independent_of_epoch(self):
         core=read("intern/multires.cc")
