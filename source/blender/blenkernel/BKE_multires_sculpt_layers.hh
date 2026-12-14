@@ -43,6 +43,9 @@ class SeparateAllocationLedger;
 namespace bke::multires_transaction {
 struct NativeLayerExchange;
 }
+namespace bke::multires_journal {
+class UnboundNativeBoundary;
+}
 
 namespace bke::multires_layers {
 
@@ -90,6 +93,7 @@ bool symmetry_correction_original_rehearsal(Object &object,
                                             float source_sign,
                                             bool respect_mask,
                                             std::string &error,
+                                            const multires_journal::UnboundNativeBoundary &boundary,
                                             const SymmetryPublicationProbe *publish = nullptr);
 
 bool symmetrize_active_detail(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error);

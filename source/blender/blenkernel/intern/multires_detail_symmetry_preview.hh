@@ -2033,14 +2033,26 @@ static bool symmetry_exchange_ownership_valid(const SymmetryPreparedCandidate &c
   return true;
 }
 
+/* Existing T1539 reservation must belong to the CURRENT session. The
+ * shared gate state can outlive a session, but cannot protect its replacement.
+ * Native caller still owns actual object lifetime. */
+static bool symmetry_original_boundary_current(
+    const Object &object, const multires_journal::UnboundNativeBoundary *boundary)
+{
+  const auto *ss=object.runtime ? object.runtime->sculpt_session : nullptr;
+  return boundary && ss && boundary->owns_unbound(ss->multires_mutation_probe);
+}
+
 static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candidate,
                                                 const Object &object,
                                                 const Mesh &mesh,
                                                 const MultiresModifierData &mmd,
                                                 MultiresSculptLayer *live=nullptr,
                                                 const SubdivCCG *live_ccg=nullptr,
-                                                const SymmetryPublicationProbe *publish=nullptr)
+                                                const SymmetryPublicationProbe *publish=nullptr,
+                                                const multires_journal::UnboundNativeBoundary *boundary=nullptr)
 {
+  if (live && !symmetry_original_boundary_current(object,boundary)) return false;
   if (!candidate.binding_matches(object,mesh,mmd) ||
       !symmetry_exchange_ownership_valid(candidate,mesh,mmd)) return false;
   using multires_transaction::NativeLayerExchange;
@@ -2055,6 +2067,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   subdiv::MultiresReaderObservation observed;
   const auto disjoint=[&]() {
     if (!live) return true;
+    if (!symmetry_original_boundary_current(object,boundary)) return false;
     subdiv::MultiresReaderObservation now;
     if (!subdiv::displacement_observe_multires_readers_rc2(
             *live_ccg->subdiv,mesh,mmd,*live,now,true) ||
@@ -2444,10 +2457,15 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
    * original-master store reservation. */
   const auto under_store_boundary = [&](auto run) {
     if (!live) return run();
-    using Run = decltype(run);
+    if (!symmetry_original_boundary_current(object,boundary)) return false;
+    /* T1539 owns the outer reservation; census exclusion is a reader veto. */
+    auto checked_run=[&]() noexcept {
+      return symmetry_original_boundary_current(object,boundary) && run();
+    };
+    using Run = decltype(checked_run);
     return subdiv::displacement_store_disjoint_fixture_stack(
         mesh, mmd, *live, observed.generation,
-        [](void *data) noexcept { return (*static_cast<Run *>(data))(); }, &run);
+        [](void *data) noexcept { return (*static_cast<Run *>(data))(); }, &checked_run);
   };
   using multires_transaction::RehearsalResult;
   using multires_transaction::rehearse_steps;
@@ -2745,8 +2763,13 @@ bool symmetry_correction_original_rehearsal(Object &object,
                                             float source_sign,
                                             bool respect_mask,
                                             std::string &error,
+                                            const multires_journal::UnboundNativeBoundary &boundary,
                                             const SymmetryPublicationProbe *publish)
 {
+  if (!symmetry_original_boundary_current(object,&boundary)) {
+    error="Correction symmetry original boundary refused";
+    return false;
+  }
   try {
     std::unique_ptr<SymmetryPreparedCandidate> candidate;
     if (!symmetry_correction_prepare(object,mesh,mmd,origin,normal,tolerance,
@@ -2754,7 +2777,7 @@ bool symmetry_correction_original_rehearsal(Object &object,
       return false;
     auto *layer=active(mmd);
     if (!candidate || !layer ||
-        !symmetry_private_exchange_rehearsal(*candidate,object,mesh,mmd,layer,&ccg,publish)) {
+        !symmetry_private_exchange_rehearsal(*candidate,object,mesh,mmd,layer,&ccg,publish,&boundary)) {
       error="Correction symmetry original rehearsal refused";
       return false;
     }

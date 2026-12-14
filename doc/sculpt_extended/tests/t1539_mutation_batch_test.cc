@@ -165,7 +165,8 @@ int main()
   }
   {
     UnboundNativeBoundary disabled(nullptr);
-    check(bool(disabled));
+    Gate g;
+    check(bool(disabled) && !disabled.owns_unbound(g));
   }
   {
     Gate g;
@@ -174,7 +175,21 @@ int main()
     check(!denied && bool(batch));
     batch = {};
     UnboundNativeBoundary admitted(&g);
-    check(bool(admitted));
+    Gate other;
+    UnboundNativeBoundary other_boundary(&other);
+    check(bool(admitted) && admitted.owns_unbound(g) &&
+          !admitted.owns_unbound(other) && other_boundary.owns_unbound(other));
+    check(!denied.owns_unbound(g));
+  }
+  {
+    auto retired=std::make_unique<Gate>();
+    UnboundNativeBoundary old(retired.get());
+    check(old.owns_unbound(*retired));
+    retired.reset();
+    Gate replacement;
+    UnboundNativeBoundary fresh(&replacement);
+    check(bool(old) && bool(fresh) && !old.owns_unbound(replacement) &&
+          fresh.owns_unbound(replacement));
   }
   {
     Gate g;

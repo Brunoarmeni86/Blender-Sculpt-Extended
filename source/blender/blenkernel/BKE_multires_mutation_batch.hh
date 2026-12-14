@@ -275,6 +275,15 @@ class MutationBatchGate {
     return state_->mode == Mode::Exclusive && state_->binding == expected;
   }
 
+  /* Diagnostic capability identity; a surviving reservation cannot
+   * authorize a replacement session with the same numeric binding. */
+  bool owns_unbound_exclusive(const Exclusive &token) const
+  {
+    if (token.state_ != state_) return false;
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->mode == Mode::Exclusive && state_->binding == MutationBinding{};
+  }
+
   /* No unbound read mode or implicit upgrade. A caller that cannot prove
    * binding identities must continue using the existing dense read path. */
   Read try_read(const MutationBinding &expected)
@@ -349,6 +358,12 @@ class UnboundNativeBoundary {
   UnboundNativeBoundary(const UnboundNativeBoundary &) = delete;
   UnboundNativeBoundary &operator=(const UnboundNativeBoundary &) = delete;
   explicit operator bool() const { return admitted_; }
+
+  /* Null/disabled admission is not a capability to write an original. */
+  bool owns_unbound(const MutationBatchGate &gate) const
+  {
+    return admitted_ && gate.owns_unbound_exclusive(exclusive_);
+  }
 };
 
 }  // namespace blender::bke::multires_journal

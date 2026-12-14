@@ -2450,6 +2450,30 @@ class Contract(unittest.TestCase):
                         core.index("result=COMMITTED"))
         self.assertIn("validation_fault_reached = exact_payload && inject_validation", core)
 
+    def test_sym01_original_store_inherits_current_t1539_capability(self):
+        gate = read("BKE_multires_mutation_batch.hh")
+        self.assertIn("token.state_ != state_", gate.split("bool owns_unbound_exclusive(", 1)[1])
+        self.assertIn("gate.owns_unbound_exclusive(exclusive_)", gate)
+        src = read("intern/multires_detail_symmetry_preview.hh")
+        helper = src.split("static bool symmetry_original_boundary_current(", 1)[1].split(
+            "static bool symmetry_private_exchange_rehearsal(", 1)[0]
+        self.assertIn("boundary->owns_unbound(ss->multires_mutation_probe)", helper)
+        store = src.split("const auto under_store_boundary =", 1)[1].split(
+            "using multires_transaction::RehearsalResult", 1)[0]
+        self.assertEqual(store.count("symmetry_original_boundary_current(object,boundary)"), 2)
+        self.assertIn("displacement_store_disjoint_fixture_stack(", store)
+        self.assertNotIn("try_exclusive(", store)
+        core = read("intern/multires.cc")
+        publication = core.split("static bool multires_symmetry_publish_fixture(", 2)[2].split(
+            "bool multires_rc2_live_target_active()", 1)[0]
+        self.assertIn("boundary.owns_unbound(ss->multires_mutation_probe)", publication)
+        self.assertIn("if (!owns_boundary() || object.id.session_uid", publication)
+        self.assertIn("return owns_boundary() && store()", publication)
+        rebuild = publication.split("const auto rebuild =", 1)[1].split(
+            "const auto view =", 1)[0]
+        self.assertEqual(rebuild.count("if (!owns_boundary())"), 3)
+        self.assertNotIn("try_exclusive(", publication)
+
     def test_sym01_original_restore_uses_store_boundary(self):
         src = read("intern/multires_detail_symmetry_preview.hh")
         block = src.split("static bool symmetry_private_exchange_rehearsal(", 1)[1].split(

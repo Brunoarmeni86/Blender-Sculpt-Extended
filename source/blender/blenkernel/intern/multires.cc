@@ -12740,7 +12740,8 @@ static bool multires_symmetry_publish_fixture(
     Span<float3> baseline_normals,
     Span<float3> expected_positions,
     Span<float3> expected_normals,
-    const bke::multires_layers::SymmetryPublicationPayloadWitness &payload_witness);
+    const bke::multires_layers::SymmetryPublicationPayloadWitness &payload_witness,
+    const bke::multires_journal::UnboundNativeBoundary &boundary);
 
 bool multires_symmetry_private_exchange_probe(Object &object,
                                                const MultiresModifierData &mmd,
@@ -12762,7 +12763,7 @@ bool multires_symmetry_private_exchange_probe(Object &object,
   auto *gate=multires_native_boundary_gate(&object);
   if (!gate) return fail("Symmetry exchange: native diagnostic gate required");
   UnboundNativeBoundary boundary(gate);
-  if (!boundary || !multires_native_ccg_witness_valid(&object))
+  if (!boundary || !boundary.owns_unbound(*gate) || !multires_native_ccg_witness_valid(&object))
     return fail("Symmetry exchange: native boundary refused");
   const auto *object_runtime=object.runtime;
   const auto *ss=object.runtime->sculpt_session;
@@ -12818,6 +12819,7 @@ bool multires_symmetry_private_exchange_probe(Object &object,
     return fail("Symmetry exchange: incomplete view witness");
   const auto same_view=[&]() {
     if (object.runtime!=object_runtime || object.runtime->sculpt_session!=ss ||
+        !boundary.owns_unbound(ss->multires_mutation_probe) ||
         object.data!=&mesh->id || ss->subdiv_ccg!=ccg || ss->pbvh.get()!=pbvh ||
         ss->multires_modifier!=&mmd || !ss->multires_ccg_view_valid() ||
         !(ss->multires_owner.key()==owner) || ss->multires_owner.epoch()!=epoch ||
@@ -12904,17 +12906,17 @@ bool multires_symmetry_private_exchange_probe(Object &object,
                                                  *depsgraph, *bmain, exchange,
                                                  baseline_positions, baseline_normals,
                                                  expected_positions, expected_normals,
-                                                 payload_witness);
+                                                 payload_witness, boundary);
       };
       const bke::multires_layers::SymmetryPublicationProbe handoff(run);
       /* A rebuild invalidates every borrowed view used by the rehearsal.
        * The publication adapter owns all postconditions on this branch. */
       return bke::multires_layers::symmetry_correction_original_rehearsal(
           object,*mesh,*mutable_mmd,*ccg,origin,normal,tolerance,source_sign,respect_mask,error,
-          &handoff);
+          boundary, &handoff);
     }
     admitted=bke::multires_layers::symmetry_correction_original_rehearsal(
-            object,*mesh,*mutable_mmd,*ccg,origin,normal,tolerance,source_sign,respect_mask,error);
+            object,*mesh,*mutable_mmd,*ccg,origin,normal,tolerance,source_sign,respect_mask,error,boundary);
   }
   else {
     admitted=bke::multires_layers::symmetry_correction_preflight(
@@ -16260,9 +16262,15 @@ static bool multires_symmetry_publish_fixture(
     Span<float3> baseline_normals,
     Span<float3> expected_positions,
     Span<float3> expected_normals,
-    const bke::multires_layers::SymmetryPublicationPayloadWitness &payload_witness)
+    const bke::multires_layers::SymmetryPublicationPayloadWitness &payload_witness,
+    const bke::multires_journal::UnboundNativeBoundary &boundary)
 {
   using bke::multires_reconstruction_audit::finite_exact;
+  const auto owns_boundary = [&]() {
+    const auto *ss=object.runtime ? object.runtime->sculpt_session : nullptr;
+    return ss && boundary.owns_unbound(ss->multires_mutation_probe);
+  };
+  if (!owns_boundary()) return false;
   auto *layer = bke::multires_layers::active(mmd);
   if (!layer || !initial.subdiv || object.data != &mesh.id ||
       !exchange.ready_for(*layer, exchange.old_axis_count, exchange.old_low_count) ||
@@ -16308,7 +16316,7 @@ static bool multires_symmetry_publish_fixture(
     return false;
   }
   const auto current_layer = [&]() -> MultiresSculptLayer * {
-    if (object.id.session_uid != object_uid || object.data != mesh_id ||
+    if (!owns_boundary() || object.id.session_uid != object_uid || object.data != mesh_id ||
         mesh.id.session_uid != mesh_uid || !object.modifiers.is_single() ||
         BKE_modifiers_findby_type(&object, eModifierType_Multires) != &mmd.modifier ||
         mmd.modifier.persistent_uid != modifier_uid || !mmd.sculpt_corner_ids ||
@@ -16340,24 +16348,29 @@ static bool multires_symmetry_publish_fixture(
   const auto store_under_reader_boundary = [&](MultiresSculptLayer &active,
                                                  uint64_t generation,
                                                  auto store) {
-    using Store = decltype(store);
+    if (!owns_boundary()) return false;
+    auto checked_store=[&]() noexcept { return owns_boundary() && store(); };
+    using Store = decltype(checked_store);
     return bke::subdiv::displacement_store_disjoint_fixture_stack(
         mesh, mmd, active, generation,
-        [](void *data) noexcept { return (*static_cast<Store *>(data))(); }, &store);
+        [](void *data) noexcept { return (*static_cast<Store *>(data))(); }, &checked_store);
   };
   const auto rebuild = [&](const bool fail_before_pbvh) {
+    if (!owns_boundary()) throw std::bad_alloc();
     multires_retire_sculpt_view_after_flush(&object);
     DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
     BKE_scene_graph_evaluated_ensure(&depsgraph, &bmain);
+    if (!owns_boundary()) throw std::bad_alloc();
     if (fail_before_pbvh) {
       rebuild_fault_reached = object.runtime && object.runtime->sculpt_session &&
                               !object.runtime->sculpt_session->pbvh;
       throw std::bad_alloc();
     }
     BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
+    if (!owns_boundary()) throw std::bad_alloc();
   };
   const auto view = [&]() -> SubdivCCG * {
-    if (!object.runtime) return nullptr;
+    if (!owns_boundary()) return nullptr;
     auto *ss = object.runtime->sculpt_session;
     auto *pbvh = bke::object::pbvh_get(object);
     if (!current_layer() || !ss || !pbvh || pbvh->type() != bke::pbvh::Type::Grids ||
