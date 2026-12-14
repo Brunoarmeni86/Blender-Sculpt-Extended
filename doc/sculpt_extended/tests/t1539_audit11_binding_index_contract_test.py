@@ -1982,6 +1982,38 @@ class Contract(unittest.TestCase):
         self.assertLess(sym.index("if (sculpt_symmetrize_has_multires_payload(ob))"),
                         sym.index("BKE_mesh_mirror_apply_mirror_on_axis("))
 
+    def test_sym01d6d7_private_exchange_and_reader_boundary(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        block=src.split("static bool symmetry_private_exchange_rehearsal(",1)[1].split(
+            "bool symmetry_correction_preflight(",1)[0]
+        self.assertIn("SparseOwnedExchange<Grid,PageRelease>",block)
+        self.assertIn("slots.directory.assign(original.disps",block)
+        self.assertIn("MEM_new_array<Grid>(area",block)
+        self.assertIn("slots.directory[page.grid].disps=copy",block)
+        self.assertIn("page.replacement=nullptr",block)
+        self.assertIn("full.reset();",block)
+        self.assertIn("for (int stop=1;stop<=3;++stop)",block)
+        self.assertIn("for (int stage=3;stage>=1;--stage) step(stage)",block)
+        self.assertIn("equal_surface(actual,expected)",block)
+        self.assertIn("equal_surface(reverse,baseline)",block)
+        self.assertIn("exact(a.normals,b.normals)",block)
+        self.assertIn("master_stores=0 authority=0",block)
+        self.assertNotIn("before_layer_payload_write",block)
+        core=Path("source/blender/blenkernel/intern/multires.cc").read_text()
+        gate=core.split("bool multires_symmetry_private_exchange_probe(",1)[1].split(
+            "static bool multires_flush_visibility_for_extract_impl(",1)[0]
+        self.assertIn("UnboundNativeBoundary boundary(gate)",gate)
+        self.assertIn("ccg->dirty.coords || ccg->dirty.masks || ccg->dirty.hidden",gate)
+        self.assertIn("after.generation!=before.generation",gate)
+        self.assertIn("retired=0 master_stores=0 authority=0",gate)
+        self.assertNotIn("multires_force_sculpt_rebuild(",gate)
+        self.assertNotIn("multires_flush_sculpt_updates(",gate)
+        ops=Path("source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
+        sym=ops.split("static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(",1)[1].split(
+            "static void SCULPT_OT_multires_detail_symmetrize_preview(",1)[0]
+        self.assertLess(sym.index("multires_symmetry_private_exchange_probe("),
+                        sym.index("sculpt_multires_layer_commit_if_pending("))
+
     def test_sym01d3b_source_revocation_and_isolated_others(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
         witness=src.split("struct SymmetrySourceWitness {",1)[1].split(

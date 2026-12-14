@@ -12707,6 +12707,62 @@ static bool multires_native_ccg_witness_valid(Object *object)
   return true;
 }
 
+bool multires_symmetry_private_exchange_probe(Object &object,
+                                               const MultiresModifierData &mmd,
+                                               const float3 &origin,
+                                               const float3 &normal,
+                                               const float tolerance,
+                                               const float source_sign,
+                                               const bool respect_mask,
+                                               std::string &error)
+{
+  const auto fail=[&](const char *why) { error=why; return false; };
+  if (!BLI_thread_is_main() || object.type!=OB_MESH || object.mode!=OB_MODE_SCULPT ||
+      DEG_is_evaluated_id(&object.id) || !object.runtime ||
+      multires_publication_recovery_required(object))
+    return fail("Symmetry exchange: unsupported original owner");
+  using namespace bke::multires_journal;
+  auto *gate=multires_native_boundary_gate(&object);
+  if (!gate) return fail("Symmetry exchange: native diagnostic gate required");
+  UnboundNativeBoundary boundary(gate);
+  if (!boundary || !multires_native_ccg_witness_valid(&object))
+    return fail("Symmetry exchange: native boundary refused");
+  const auto *ss=object.runtime->sculpt_session;
+  const auto *mesh=BKE_mesh_from_object(&object);
+  const auto *layer=bke::multires_layers::active(mmd);
+  if (!mesh || !layer || !ss || !ss->pbvh || !ss->subdiv_ccg ||
+      ss->pbvh->type()!=bke::pbvh::Type::Grids ||
+      ss->multires_modifier!=&mmd || !ss->multires_ccg_view_valid() ||
+      ss->cache || ss->filter_cache || ss->expand_cache || ss->bm)
+    return fail("Symmetry exchange: idle grid session required");
+  const auto *ccg=ss->subdiv_ccg;
+  if (!ccg->subdiv || ccg->dirty.coords || ccg->dirty.masks || ccg->dirty.hidden ||
+      ccg->level!=mmd.totlvl)
+    return fail("Symmetry exchange: pending edits or level mismatch");
+  bke::subdiv::MultiresReaderObservation before,after;
+  if (!bke::subdiv::displacement_observe_multires_readers_rc2(
+          *ccg->subdiv,*mesh,mmd,*layer,before,true) ||
+      !before.registered || !before.generation || !before.complete)
+    return fail("Symmetry exchange: reader observation refused");
+  if (!bke::multires_layers::symmetry_correction_preflight(
+          object,*mesh,mmd,origin,normal,tolerance,source_sign,respect_mask,false,error))
+    return false;
+  if (object.runtime->sculpt_session!=ss || ss->subdiv_ccg!=ccg ||
+      !ss->pbvh || !ss->multires_ccg_view_valid() ||
+      !bke::subdiv::displacement_observe_multires_readers_rc2(
+          *ccg->subdiv,*mesh,mmd,*layer,after,true) ||
+      !after.registered || !after.complete || after.generation!=before.generation ||
+      after.bindings!=before.bindings || after.matching!=before.matching)
+    return fail("Symmetry exchange: live reader observation changed");
+  std::printf("[BSE_SYMMETRY_LIVE_READER] result=UNCHANGED generation=%llu "
+              "bindings=%llu overlap=%llu retired=0 master_stores=0 authority=0\n",
+              static_cast<unsigned long long>(after.generation),
+              static_cast<unsigned long long>(after.bindings),
+              static_cast<unsigned long long>(after.matching.size()));
+  std::fflush(stdout);
+  return true;
+}
+
 static bool multires_flush_visibility_for_extract_impl(Object &object);
 
 /* Q09D3a: snapshot the actual persisted correction terms under the

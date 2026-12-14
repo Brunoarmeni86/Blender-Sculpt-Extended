@@ -8,6 +8,8 @@
  * \ingroup bke
  */
 
+#include <string>
+
 #include "BLI_array.hh"
 #include "BLI_enum_flags.hh"
 #include "BLI_math_matrix_types.hh"
@@ -74,6 +76,16 @@ bool multires_mask_sync_from_base_preflight(const Mesh &mesh, int level);
 bool multires_mask_sync_from_base(Mesh &mesh, int level);
 bool multires_mask_sync_to_base(Mesh &mesh);
 bool multires_force_sculpt_rebuild(Object *object);
+/** Clean idle corrected-symmetry rehearsal under the optional native gate.
+ * Does not flush, retire the live view, publish master data or encode Undo. */
+bool multires_symmetry_private_exchange_probe(Object &object,
+                                               const MultiresModifierData &mmd,
+                                               const float3 &origin,
+                                               const float3 &normal,
+                                               float tolerance,
+                                               float source_sign,
+                                               bool respect_mask,
+                                               std::string &error);
 /** Disposable RC2 clean corrected CCG rebuild diagnostic, never a writer. */
 bool multires_rc2_clean_rebuild_probe(Object &object, Depsgraph &depsgraph, Main &bmain);
 /** Disposable RC2 channel fixture seed or logical persistent snapshot. */

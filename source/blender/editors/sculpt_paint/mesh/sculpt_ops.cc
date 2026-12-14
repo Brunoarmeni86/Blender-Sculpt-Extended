@@ -3325,11 +3325,17 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
     if (probe && std::strcmp(probe, "1") == 0) {
       std::string error;
       const Mesh *mesh = id_cast<const Mesh *>(ob->data);
-      if (!mesh || !bke::multires_layers::symmetry_correction_preflight(
-                       *ob, *mesh, *mmd, origin, normal, distance,
-                       RNA_boolean_get(op->ptr, "positive_source") ? 1.0f : -1.0f,
-                       RNA_boolean_get(op->ptr, "respect_mask"),
-                       RNA_boolean_get(op->ptr, "base_surface"), error)) {
+      const char *exchange=std::getenv("BLENDER_MULTIRES_SYMMETRY_CORRECTION_EXCHANGE");
+      const bool rehearse=exchange && std::strcmp(exchange,"1")==0;
+      const float sign=RNA_boolean_get(op->ptr,"positive_source") ? 1.0f : -1.0f;
+      const bool respect_mask=RNA_boolean_get(op->ptr,"respect_mask");
+      const bool base_surface=RNA_boolean_get(op->ptr,"base_surface");
+      const bool valid=mesh && (rehearse ?
+          (!base_surface && multires_symmetry_private_exchange_probe(
+              *ob,*mmd,origin,normal,distance,sign,respect_mask,error)) :
+          bke::multires_layers::symmetry_correction_preflight(
+              *ob,*mesh,*mmd,origin,normal,distance,sign,respect_mask,base_surface,error));
+      if (!valid) {
         BKE_report(op->reports, RPT_ERROR,
                    error.empty() ? "Correction symmetry preflight failed" : error.c_str());
         return OPERATOR_CANCELLED;
