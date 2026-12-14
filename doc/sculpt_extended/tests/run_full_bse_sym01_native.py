@@ -295,7 +295,8 @@ def native(argv):
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     ap = argparse.ArgumentParser()
     from full_bse_sym01_mask_native import MASK_CASES, MATRIX_MASK_CASES
-    ap.add_argument("--native-case", required=True, choices=("inventory", "standard") + MASK_CASES + MATRIX_MASK_CASES)
+    from full_bse_sym01_multires_matrix_native import MULTIRES_CASES
+    ap.add_argument("--native-case", required=True, choices=("inventory", "standard") + MASK_CASES + MATRIX_MASK_CASES + MULTIRES_CASES)
     ap.add_argument("--context", required=True, choices=CONTEXTS)
     ap.add_argument("--direction", choices=DIRECTIONS, default="NEGATIVE_X")
     ap.add_argument("--scope", required=True, choices=("bse", "stock"))
@@ -310,7 +311,10 @@ def native(argv):
     try:
         axis = "XYZ".index(args.direction[-1])
         obj, points, faces = create_fixture(axis)
-        if args.native_case in MASK_CASES or args.native_case in MATRIX_MASK_CASES:
+        if args.native_case in MULTIRES_CASES:
+            from full_bse_sym01_multires_matrix_native import run
+            row.update(run(obj,args.native_case,args.context,args.direction))
+        elif args.native_case in MASK_CASES or args.native_case in MATRIX_MASK_CASES:
             from full_bse_sym01_mask_native import run
             row.update(run(obj,args.native_case,args.context,args.direction))
         elif args.native_case == "inventory":
@@ -347,7 +351,8 @@ def operator_matrix_cases():
     cases += [(k, "OBJECT", "NEGATIVE_X") for k in MASK_CASES if k not in MASK_OPERATOR_CASES]
     cases += [(k, c, d) for k in MATRIX_OPERATOR_CASES for c in ("EDIT", "SCULPT")
               for d in DIRECTIONS]
-    return cases
+    from full_bse_sym01_multires_matrix_native import cases as multires_cases
+    return cases + multires_cases()
 
 
 def runner(argv):
@@ -406,6 +411,9 @@ def runner(argv):
     if args.opmatrix:
         cases = operator_matrix_cases()
         manifest["mask_probe_sha256"] = digest(Path(__file__).with_name("full_bse_sym01_mask_native.py"))
+    if args.opmatrix:
+        manifest["multires_matrix_sha256"] = digest(Path(__file__).with_name(
+            "full_bse_sym01_multires_matrix_native.py"))
     manifest["opmatrix"] = args.opmatrix
     manifest["planned_cases"] = len(cases)
     require(len(set(cases)) == len(cases), "duplicate case identity")
@@ -422,12 +430,13 @@ def runner(argv):
                    "--python-exit-code", "1", "--python", str(Path(__file__).resolve()),
                    "--", "--native-case", kind, "--context", context, "--direction", direction,
                    "--scope", args.scope, "--receipt", str(receipt)]
+            case_env = dict(env, BLENDER_USER_CONFIG=str(cfg), TEMP=str(temp),
+                            TMP=str(temp), TMPDIR=str(temp))
+            if kind.startswith("multires_"):
+                case_env["BLENDER_SCULPT_SYMMETRY_REFERENCE_V01"] = "1"
             with log.open("wb") as stream:
                 proc = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT,
-                                      timeout=180, check=False,
-                                      env=dict(env, BLENDER_USER_CONFIG=str(cfg),
-                                               TEMP=str(temp), TMP=str(temp),
-                                               TMPDIR=str(temp)))
+                                      timeout=180, check=False, env=case_env)
             stage["exit_code"] = proc.returncode
             if receipt.is_file():
                 row = json.loads(receipt.read_text(encoding="utf-8"))
@@ -436,6 +445,19 @@ def runner(argv):
                 require((row.get("case"),row.get("context"),row.get("direction"))
                         == (kind,context,direction), "receipt identity")
                 require(row.get("result") == "PASS", row.get("error", "native receipt"))
+                if kind.startswith("multires_"):
+                    from full_bse_sym01_multires_matrix_native import MULTIRES_CASES
+                    require(kind in MULTIRES_CASES and row.get("mode_preserved") is True
+                            and ("multires_" + row.get("matrix_route","") + "_" +
+                                 row.get("matrix_scenario","")) == kind,
+                            "missing Multires route identity")
+                    success = kind.endswith(("base_unmasked", "base_ignore"))
+                    require(row.get("base_cage_exact") is success and
+                            row.get("evaluated_surface_changed") is success and
+                            row.get("refused_observed_state_exact") is (not success),
+                            "missing Multires matrix evidence")
+                    if kind.endswith(("base_full","base_ignore")):
+                        require(row.get("actual_grid_mask_flood") is True, "missing grid flood")
                 if kind.endswith("_operator_undo"):
                     require(row.get("undo_certified") is True and row.get("redo_certified") is True
                             and row.get("topology_mask_channels_exact") is True
