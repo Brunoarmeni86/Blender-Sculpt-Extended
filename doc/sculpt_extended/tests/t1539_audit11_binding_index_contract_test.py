@@ -3004,7 +3004,17 @@ class Contract(unittest.TestCase):
                     self.assertNotEqual(cycle(list(next(iter(f)))),
                                         cycle(list(reversed(next(iter(f))))))
             matrix = operator_matrix_cases()
-            self.assertEqual(len(matrix), 159)
+            self.assertEqual(len(matrix), 194)
+            from full_bse_sym01_extended_matrix_native import (cases as extension_cases,
+                D_CASES,E_CASES,F_CASES,transform,near)
+            ext=extension_cases()
+            self.assertEqual(len(ext),35)
+            self.assertEqual([sum(k in group for k,_,_ in ext)
+                              for group in (D_CASES,E_CASES,F_CASES)],[15,6,14])
+            self.assertTrue(set(ext).issubset(set(matrix)))
+            p=transform((1.,2.,3.),0.,(.25,-.375,.5))
+            self.assertEqual(p,(1.25,1.625,3.5))
+            self.assertTrue(near(transform((1.,0.,0.),1.5707963267948966,(0.,0.,0.)),(0.,1.,0.)))
             self.assertEqual({(c,d) for k,c,d in matrix if k == "standard_undo"},
                              {(c,d) for c in ("EDIT","SCULPT") for d in DIRECTIONS})
             from full_bse_sym01_multires_matrix_native import cases as multires_cases

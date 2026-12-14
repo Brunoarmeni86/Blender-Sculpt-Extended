@@ -400,7 +400,8 @@ def native(argv):
     ap = argparse.ArgumentParser()
     from full_bse_sym01_mask_native import MASK_CASES, MATRIX_MASK_CASES
     from full_bse_sym01_multires_matrix_native import MULTIRES_CASES
-    ap.add_argument("--native-case", required=True, choices=("inventory", "standard", "standard_undo") + MASK_CASES + MATRIX_MASK_CASES + MULTIRES_CASES)
+    from full_bse_sym01_extended_matrix_native import D_CASES, E_CASES, F_CASES
+    ap.add_argument("--native-case", required=True, choices=("inventory", "standard", "standard_undo") + MASK_CASES + MATRIX_MASK_CASES + MULTIRES_CASES + D_CASES + E_CASES + F_CASES)
     ap.add_argument("--context", required=True, choices=CONTEXTS)
     ap.add_argument("--direction", choices=DIRECTIONS, default="NEGATIVE_X")
     ap.add_argument("--scope", required=True, choices=("bse", "stock"))
@@ -414,8 +415,17 @@ def native(argv):
                          if isinstance(build_hash, bytes) else str(build_hash)}
     try:
         axis = "XYZ".index(args.direction[-1])
-        obj, points, faces = create_fixture(axis)
-        if args.native_case in MULTIRES_CASES:
+        if args.native_case in E_CASES:
+            obj = bpy.data.objects["SYM01_CORRECTED_DISPOSABLE"]
+            bpy.context.view_layer.objects.active = obj
+            obj.select_set(True)
+            points, faces = [], []
+        else:
+            obj, points, faces = create_fixture(axis)
+        if args.native_case in D_CASES + E_CASES + F_CASES:
+            from full_bse_sym01_extended_matrix_native import run
+            row.update(run(obj,points,faces,args.native_case,args.context,args.direction))
+        elif args.native_case in MULTIRES_CASES:
             from full_bse_sym01_multires_matrix_native import run
             row.update(run(obj,args.native_case,args.context,args.direction))
         elif args.native_case in MASK_CASES or args.native_case in MATRIX_MASK_CASES:
@@ -459,7 +469,8 @@ def operator_matrix_cases():
               for d in DIRECTIONS]
     from full_bse_sym01_multires_matrix_native import cases as multires_cases
     cases += [("standard_undo", c, d) for c in ("EDIT", "SCULPT") for d in DIRECTIONS]
-    return cases + multires_cases()
+    from full_bse_sym01_extended_matrix_native import cases as extension_cases
+    return cases + multires_cases() + extension_cases()
 
 
 def runner(argv):
@@ -499,7 +510,7 @@ def runner(argv):
     # Isolate prior experimental diagnostic lanes, preserve installed default
     # feature initialization and record precisely which inherited keys changed.
     removed = sorted(k for k in os.environ if k.upper().startswith(
-        ("BLENDER_MULTIRES_", "BLENDER_SCULPT_", "BSE_RC2_", "BSE_")))
+        ("BLENDER_MULTIRES_", "BLENDER_SCULPT_", "T1539_", "BLENDER_LAYER_", "BSE_RC2_", "BSE_")))
     env = {k:v for k,v in os.environ.items() if k not in removed}
     manifest["removed_environment_keys"] = removed
     cases = [("inventory", c, "NEGATIVE_X") for c in CONTEXTS]
@@ -521,6 +532,11 @@ def runner(argv):
     if args.opmatrix:
         manifest["multires_matrix_sha256"] = digest(Path(__file__).with_name(
             "full_bse_sym01_multires_matrix_native.py"))
+    if args.opmatrix:
+        manifest["extension_matrix_sha256"] = digest(Path(__file__).with_name(
+            "full_bse_sym01_extended_matrix_native.py"))
+        manifest["detail_prepare_worker_sha256"] = digest(Path(__file__).with_name(
+            "full_bse_sym01_corrected_native.py"))
     manifest["opmatrix"] = args.opmatrix
     manifest["planned_cases"] = len(cases)
     require(len(set(cases)) == len(cases), "duplicate case identity")
@@ -539,8 +555,28 @@ def runner(argv):
                    "--scope", args.scope, "--receipt", str(receipt)]
             case_env = dict(env, BLENDER_USER_CONFIG=str(cfg), TEMP=str(temp),
                             TMP=str(temp), TMPDIR=str(temp))
-            if kind.startswith("multires_"):
+            if kind.startswith(("multires_", "reference_", "detail_high_", "dyntopo_refuse_")):
                 case_env["BLENDER_SCULPT_SYMMETRY_REFERENCE_V01"] = "1"
+            input_hash = None
+            if kind.startswith("detail_high_"):
+                # Separate clean preparation process, then a single explicit fixture load.
+                worker = Path(__file__).with_name("full_bse_sym01_corrected_native.py")
+                prep_env = dict(case_env,BSE_SYM01_ROOT=str(temp),BSE_SYM01_PHASE="prepare")
+                prep = [str(exe),"--background","--factory-startup","--disable-autoexec",
+                        "--python-exit-code","1","--python",str(worker)]
+                with (out / (label+"_prepare.log")).open("wb") as stream:
+                    p = subprocess.run(prep,stdout=stream,stderr=subprocess.STDOUT,
+                                       timeout=180,check=False,env=prep_env)
+                prepared = temp / "prepared.blend"
+                preparation = json.loads((temp/"prepare.json").read_text(encoding="utf-8"))
+                require(p.returncode==0 and preparation.get("result")=="PASS" and
+                        prepared.is_file(),"detail preparation failed")
+                input_hash = digest(prepared)
+                stage["fixture_sha256"] = input_hash
+                stage["prepare_build_hash"] = preparation.get("build_hash")
+                cmd.insert(4,str(prepared))
+                case_env.update(BSE_SYM01_CORRECTED_SEED="HIGH_ONLY",
+                                T1539_AUDIT11_FIXTURE="1",BSE_RC2_CORRECTED_EVAL="1")
             with log.open("wb") as stream:
                 proc = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT,
                                       timeout=180, check=False, env=case_env)
@@ -552,6 +588,24 @@ def runner(argv):
                 require((row.get("case"),row.get("context"),row.get("direction"))
                         == (kind,context,direction), "receipt identity")
                 require(row.get("result") == "PASS", row.get("error", "native receipt"))
+                from full_bse_sym01_extended_matrix_native import D_CASES, E_CASES, F_CASES
+                if kind in D_CASES + E_CASES + F_CASES:
+                    group = "D" if kind in D_CASES else "E" if kind in E_CASES else "F"
+                    require(row.get("extension_exact") is True and
+                            row.get("extension_group")==group,"missing extension evidence")
+                    stage["extension_group"] = group
+                    if kind in E_CASES:
+                        seed = "[BSE_SYM01_HIGH_ONLY_SEED] result=SEEDED active_pages=40 other_pages=1 axis=0 low=0 level=3 scope=FILE_LOAD"
+                        require(log.read_text(encoding="utf-8",errors="replace").splitlines().count(seed)==1 and
+                                digest(prepared)==input_hash and
+                                stage["prepare_build_hash"]==row.get("build_hash") and
+                                row.get("other_evaluated_exact") is True,"missing High-only fixture evidence")
+                    if kind=="dyntopo_history":
+                        require(row.get("undo_cycles")==2 and row.get("redo_cycles")==2,
+                                "missing Dyntopo history evidence")
+                    if kind=="topology_transition":
+                        require(row.get("forward_cap_channels")==[4,4,1,4],
+                                "missing forward attribute evidence")
                 if kind == "standard_undo":
                     require(row.get("standard_history_exact") is True and
                             row.get("undo_cycles") == 2 and row.get("redo_cycles") == 2 and
@@ -618,6 +672,13 @@ def runner(argv):
         len(history) == 12 and all(s["result"] == "PASS" and
             s.get("standard_history_exact") is True and not s["crash_files"] for s in history))
     manifest["native_undo_scope"] = ["EDIT", "SCULPT"] if args.opmatrix else []
+    manifest["extension_groups"] = {}
+    if args.opmatrix:
+        for group,count in (("D",15),("E",6),("F",14)):
+            stages = [s for s in manifest["stages"] if s.get("extension_group")==group]
+            manifest["extension_groups"][group] = {"expected":count,"observed":len(stages),
+                "pass":manifest["binary_unchanged"] and manifest["consistent_build_hash"] and
+                len(stages)==count and all(s["result"]=="PASS" and not s["crash_files"] for s in stages)}
     manifest["result"] = "PASS" if (manifest["binary_unchanged"] and
         manifest["consistent_build_hash"] and len(manifest["stages"]) == len(cases)
         and all(s["result"] == "PASS" and not s["crash_files"] for s in manifest["stages"])) else "FAIL"

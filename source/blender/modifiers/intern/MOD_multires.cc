@@ -386,7 +386,8 @@ static void sym01_seed_master(MultiresModifierData &mmd)
 {
   const char *seed=std::getenv("BSE_SYM01_CORRECTED_SEED");
   const char *fixture=std::getenv("T1539_AUDIT11_FIXTURE");
-  if (!q09_corrected_fixture(mmd) || !seed || std::strcmp(seed,"1")!=0 ||
+  const bool high_only = seed && std::strcmp(seed,"HIGH_ONLY")==0;
+  if (!q09_corrected_fixture(mmd) || !seed || (std::strcmp(seed,"1")!=0 && !high_only) ||
       !fixture || std::strcmp(fixture,"1")!=0 ||
       mmd.totlvl!=3 || mmd.sculptlvl!=3 || mmd.sculpt_layers.count()!=2 ||
       bke::multires_layers::correction_stage_present(mmd) ||
@@ -439,7 +440,7 @@ static void sym01_seed_master(MultiresModifierData &mmd)
   /* Face zero is the negative-X cap of the runner's symmetric quad box.
    * Nonzero retained layer on the same grid tests a nonvacuous other lane. */
   const char *extra_mode=std::getenv("BSE_SYM01_SUPPORT_EXTRA");
-  const bool sparse=extra_mode && std::strcmp(extra_mode,"SPARSE")==0;
+  const bool sparse=!high_only && extra_mode && std::strcmp(extra_mode,"SPARSE")==0;
   for (int g=0;g<40;++g) {
     if (sparse && g!=0) continue;
     PageSwap::Pointer page(MEM_new_array_zeroed<Grid>(area,"SYM01 seed active High"));
@@ -448,9 +449,9 @@ static void sym01_seed_master(MultiresModifierData &mmd)
       page.get()[side+1][2]=0x1p-6f;
       std::memcpy(axis.get()[0].high,page.get()[side+1],sizeof(float[3]));
       const char *extra=std::getenv("BSE_SYM01_SUPPORT_EXTRA");
-      if (extra && std::strcmp(extra,"INTERIOR")==0)
+      if (!high_only && extra && std::strcmp(extra,"INTERIOR")==0)
         page.get()[side+3][2]=0x1p-9f;
-      else if (extra && std::strcmp(extra,"BOUNDARY")==0)
+      else if (!high_only && extra && std::strcmp(extra,"BOUNDARY")==0)
         page.get()[2*side][2]=0x1p-9f;
     }
     if (!pages.add(uint64_t(g),layer->disps[g].disps,page)) return;
@@ -458,20 +459,28 @@ static void sym01_seed_master(MultiresModifierData &mmd)
   PageSwap::Pointer retained(MEM_new_array_zeroed<Grid>(area,"SYM01 seed retained High"));
   if (!retained) return;
   retained.get()[side+1][2]=0x1p-7f;
-  if (!pages.add(40,other->disps[0].disps,retained) ||
-      !axes.add(layer->axis_stage,axis) || !lows.add(layer->residual_stage,low) ||
-      !pages.seal() || !axes.seal() || !lows.seal()) return;
+  if (!pages.add(40,other->disps[0].disps,retained) || !pages.seal()) return;
+  if (!high_only &&
+      (!axes.add(layer->axis_stage,axis) || !lows.add(layer->residual_stage,low) ||
+       !axes.seal() || !lows.seal())) return;
   bke::multires_layers::payload_index_invalidate(layer);
   bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
   pages.exchange_unchecked();
-  axes.exchange_unchecked();
-  lows.exchange_unchecked();
-  layer->axis_stage_num=layer->residual_stage_num=1;
+  if (!high_only) {
+    axes.exchange_unchecked();
+    lows.exchange_unchecked();
+    layer->axis_stage_num=layer->residual_stage_num=1;
+    axes.release_binding();
+    lows.release_binding();
+  }
   pages.release_binding();
-  axes.release_binding();
-  lows.release_binding();
-  std::printf("[BSE_SYM01_SEED] result=SEEDED active_pages=%d other_pages=1 axis=1 low=1 level=3 scope=FILE_LOAD\n",
-              sparse?1:40);
+  if (high_only) {
+    std::printf("[BSE_SYM01_HIGH_ONLY_SEED] result=SEEDED active_pages=40 other_pages=1 axis=0 low=0 level=3 scope=FILE_LOAD\n");
+  }
+  else {
+    std::printf("[BSE_SYM01_SEED] result=SEEDED active_pages=%d other_pages=1 axis=1 low=1 level=3 scope=FILE_LOAD\n",
+                sparse?1:40);
+  }
   std::fflush(stdout);
 }
 
