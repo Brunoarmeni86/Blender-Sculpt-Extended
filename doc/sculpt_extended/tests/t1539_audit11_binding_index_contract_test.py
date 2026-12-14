@@ -2361,6 +2361,28 @@ class Contract(unittest.TestCase):
         self.assertIn("proposal->resolve_grid_slot(key, *next_mmd, *next_layer)", core)
         self.assertIn("proposal->resolve_grid_slot(key, *current_mmd, *current_layer)", core)
 
+    def test_sym01_gpu_queue_revokes_before_actual_retirement(self):
+        census = read("BKE_multires_reader_census_stable01.hh")
+        queued = census.split("bool defer_retirement(", 1)[1].split(
+            "void retire(", 1)[0]
+        self.assertIn("it->second.deferred=true", queued)
+        self.assertIn("it->second.complete=false", queued)
+        self.assertNotIn("readers_.erase", queued)
+        self.assertIn("it->second.deferred || d.retiring", census)
+        core = read("intern/subdiv.cc").split("void free(Subdiv *subdiv)", 1)[1]
+        self.assertLess(core.index("displacement_defer_gpu_retirement(*subdiv)"),
+                        core.index("BKE_subsurf_modifier_free_gpu_cache_cb(subdiv)"))
+        disp = read("intern/subdiv_displacement_multires.cc")
+        helper = disp.split("void displacement_defer_gpu_retirement(", 1)[1].split(
+            "static void free_displacement(", 1)[0]
+        self.assertIn("displacement_lock_multires_fixture_read()", helper)
+        self.assertIn("defer_retirement(data.reader_generation)", helper)
+        self.assertNotIn("MEM_delete", helper)
+        draw = Path("source/blender/draw/intern/draw_cache_impl_subdivision.cc").read_text()
+        drain = draw.split("void DRW_cache_free_old_subdiv()", 1)[1]
+        self.assertLess(drain.index("OPENSUBDIV_EVALUATOR_CPU"),
+                        drain.index("bke::subdiv::free(subdiv)"))
+
     def test_sym01_reader_retirement_blocks_publication_until_destruction(self):
         source=read("intern/subdiv_displacement_multires.cc")
         free=source.split("static void free_displacement(",1)[1].split(

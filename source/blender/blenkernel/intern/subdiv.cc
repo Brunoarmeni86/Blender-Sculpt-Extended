@@ -391,6 +391,9 @@ void free(Subdiv *subdiv)
     const eOpenSubdivEvaluator evaluator_type = subdiv->evaluator->type;
     if (evaluator_type != OPENSUBDIV_EVALUATOR_CPU) {
       /* Let the draw code do the freeing, to ensure that the OpenGL context is valid. */
+      /* Revoke the diagnostic generation before queueing. It must remain
+       * visible until the draw thread actually destroys its displacement. */
+      displacement_defer_gpu_retirement(*subdiv);
       BKE_subsurf_modifier_free_gpu_cache_cb(subdiv);
       return;
     }

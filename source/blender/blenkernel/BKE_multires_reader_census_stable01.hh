@@ -25,6 +25,7 @@ class ReaderCensus {
     bool complete = true;
     /* Internal lifecycle state; callers must not supply a retiring entry. */
     bool retiring = false;
+    bool deferred = false;
   };
   struct Receipt {
     bool valid = false, complete = false, self = false, self_matches = false;
@@ -137,7 +138,7 @@ class ReaderCensus {
   {
     normalize(d);
     std::lock_guard lock(mutex_);
-    if (d.retiring || readers_.size()>=reader_limit || d.keys.size()>key_limit-keys_) {
+    if (d.retiring || d.deferred || readers_.size()>=reader_limit || d.keys.size()>key_limit-keys_) {
       incomplete_=true;
       return 0;
     }
@@ -162,7 +163,7 @@ class ReaderCensus {
     normalize(d);
     std::lock_guard lock(mutex_);
     const auto it=readers_.find(id);
-    if (!id || it==readers_.end() || it->second.retiring || d.retiring) {
+    if (!id || it==readers_.end() || it->second.retiring || it->second.deferred || d.retiring || d.deferred) {
       incomplete_=true;
       return false;
     }
@@ -180,9 +181,25 @@ class ReaderCensus {
     if (!id) return;
     std::lock_guard lock(mutex_);
     const auto it=readers_.find(id);
-    if (it==readers_.end() || it->second.retiring) {incomplete_=true;return;}
+    if (it==readers_.end() || it->second.retiring || it->second.deferred) {incomplete_=true;return;}
     keys_-=it->second.keys.size();
     readers_.erase(it);
+  }
+
+  /* GPU disposal can be queued long before its destructor runs. Keep its
+   * original generation and dependencies visible but revoke completeness
+   * before enqueue. Only the real retire() callback may remove it. */
+  bool defer_retirement(uint64_t id)
+  {
+    std::lock_guard lock(mutex_);
+    const auto it=readers_.find(id);
+    if (!id || it==readers_.end() || it->second.retiring || it->second.deferred) {
+      incomplete_=true;
+      return false;
+    }
+    it->second.deferred=true;
+    it->second.complete=false;
+    return true;
   }
 
   /* Keep a retiring reader visible but incomplete until its destructor

@@ -999,6 +999,25 @@ bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
   return true;
 }
 
+void displacement_defer_gpu_retirement(const Subdiv &subdiv)
+{
+  if (!multires_journal::rc2_reader_census_enabled()) return;
+  const auto reader_binding_lock = displacement_lock_multires_fixture_read();
+  const auto *binding=subdiv.displacement_evaluator;
+  if (!binding || binding->eval_displacement!=
+      static_cast<decltype(binding->eval_displacement)>(eval_displacement)) return;
+  if (!binding->user_data) {
+    rc2_reader_census().mark_incomplete();
+    return;
+  }
+  const auto &data=*static_cast<const MultiresDisplacementData *>(binding->user_data);
+  if (data.subdiv!=&subdiv || !data.reader_generation) {
+    rc2_reader_census().mark_incomplete();
+    return;
+  }
+  rc2_reader_census().defer_retirement(data.reader_generation);
+}
+
 static void free_displacement(Displacement *displacement)
 {
   MultiresDisplacementData *data = static_cast<MultiresDisplacementData *>(

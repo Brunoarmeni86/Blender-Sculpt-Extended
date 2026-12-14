@@ -557,6 +557,10 @@ bool displacement_raw_writer_reads_rc2(const Subdiv &subdiv,
 
 void displacement_detach(Subdiv *subdiv);
 
+/** Revoke fixture reader completeness before deferred GPU destruction.
+ * Does not release the binding or confer ownership of the Subdiv. */
+void displacement_defer_gpu_retirement(const Subdiv &subdiv);
+
 /** Identity-only query at an existing live-owner boundary. Does not read
  * borrowed payloads or grant a lease. */
 bool displacement_borrows_multires_mesh(const Subdiv &subdiv, const Mesh &mesh);

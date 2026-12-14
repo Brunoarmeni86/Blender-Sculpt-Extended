@@ -193,6 +193,47 @@ static void reader_census_contract()
         "invalid duplicate retirement cannot remove the first retirement record");
 }
 
+static void reader_deferred_retirement_contract()
+{
+  using blender::bke::multires_journal::ReaderCensus;
+  ReaderCensus census;
+  const auto generation=census.add({{77},true});
+  int stores=0;
+  const auto store=[&]() noexcept { ++stores; return true; };
+  check(census.defer_retirement(generation),"GPU generation enters deferred retirement");
+  const auto queued=census.inspect(generation,{{22},true});
+  check(queued.self && queued.readers==1 && !queued.complete &&
+        !census.store_if_disjoint({{22},true},generation,store) &&
+        !census.store_if_disjoint({{22},true},0,store) && stores==0,
+        "queued disjoint reader blocks both store admission routes");
+  bool destroying=false;
+  census.retire(generation,[&]() noexcept {
+    const auto state=census.inspect(generation,{});
+    destroying=state.self && !state.complete &&
+      !census.store_if_disjoint({{22},true},0,store);
+  });
+  const auto retired=census.inspect(generation,{});
+  check(destroying && retired.complete && !retired.self &&
+        census.store_if_disjoint({{22},true},0,store) && stores==1,
+        "queued generation disappears only after real destructor");
+  ReaderCensus stale;
+  const auto id=stale.add({{77},true});
+  check(stale.defer_retirement(id) && !stale.update(id,{{99},true}),
+        "queued generation cannot rebind");
+  stale.remove(id);
+  check(stale.inspect(id,{}).self && !stale.inspect(id,{}).complete,
+        "ordinary removal cannot erase queued retirement");
+  stale.retire(id,[]() noexcept {});
+  check(!stale.inspect(id,{}).self && !stale.inspect(id,{}).complete,
+        "actual retirement removes record but invalid lifecycle stays fail-closed");
+  ReaderCensus duplicate;
+  const auto d=duplicate.add({{77},true});
+  check(duplicate.defer_retirement(d) && !duplicate.defer_retirement(d),
+        "duplicate queue transition refused");
+  duplicate.retire(d,[]() noexcept {});
+  check(!duplicate.inspect(d,{}).complete,"duplicate queue invalidates census");
+}
+
 static void reader_batch_contract()
 {
   using blender::bke::multires_journal::ReaderCensus;
@@ -260,6 +301,7 @@ int main()
 {
   transfer_contract();
   reader_census_contract();
+  reader_deferred_retirement_contract();
   reader_batch_contract();
   /* Two reader equations share one writer. The exact solution must also
    * preserve the zero-response constraint on the second reader. */
