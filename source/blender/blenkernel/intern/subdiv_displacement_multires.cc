@@ -990,8 +990,28 @@ static void free_displacement(Displacement *displacement)
 {
   MultiresDisplacementData *data = static_cast<MultiresDisplacementData *>(
       displacement->user_data);
-  if (data->reader_generation) rc2_reader_census().remove(data->reader_generation);
+  const uint64_t generation=data->reader_generation;
+  if (generation) rc2_reader_census().remove(generation);
   MEM_delete(data);
+  /* Disposable symmetry rebuild campaign: report actual retirement only
+   * after the private reader's owned data has been destroyed. Do not
+   * dereference its old address or introduce production lifetime authority. */
+  static const bool rebuild_probe=[] {
+    const char *v=std::getenv("BLENDER_MULTIRES_SYMMETRY_REBUILD_PROBE");
+    return v && v[0]=='1' && v[1]=='\0';
+  }();
+  if (generation && rebuild_probe) {
+    try {
+      const auto receipt=rc2_reader_census().inspect(generation,{});
+      std::printf("[BSE_SYMMETRY_READER_RETIRE] generation=%llu absent=%d complete=%d authority=0\n",
+                  static_cast<unsigned long long>(generation),
+                  int(receipt.valid && !receipt.self),int(receipt.complete));
+      std::fflush(stdout);
+    }
+    catch (...) {
+      rc2_reader_census().mark_incomplete();
+    }
+  }
 }
 
 /* TODO(sergey): This seems to be generally used information, which almost

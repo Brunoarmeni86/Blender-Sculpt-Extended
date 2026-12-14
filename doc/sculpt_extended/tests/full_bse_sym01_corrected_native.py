@@ -97,14 +97,39 @@ def probe():
     check(metadata(bpy.context.active_object) == before,
           "layer metadata restored")
     report["metadata"] = before
-    # Never save the corrected input or exit Sculpt after this diagnostic.
+    if PHASE == "rebuild":
+        # Actual mode/graph lifecycle, after the first exchange has been
+        # restored and its exclusive diagnostic reservation released.
+        # Never save, and never reuse a Python handle to an evaluated ID.
+        print("[BSE_SYMMETRY_REBUILD] phase=BEGIN", flush=True)
+        finish(bpy.ops.object.mode_set(mode="OBJECT"), "rebuild leave Sculpt")
+        bpy.context.view_layer.update()
+        obj = bpy.context.active_object
+        check(metadata(obj) == before, "metadata after mode exit")
+        finish(bpy.ops.object.mode_set(mode="SCULPT"), "rebuild enter Sculpt")
+        bpy.context.view_layer.update()
+        obj = bpy.context.active_object
+        obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        check(metadata(obj) == before and op.poll(), "rebuild context")
+        print("[BSE_SYMMETRY_REBUILD] phase=REENTERED", flush=True)
+        try:
+            result = op(plane_origin=(0, 0, 0), plane_normal=(1, 0, 0),
+                        positive_source=False, respect_mask=True,
+                        base_surface=False, distance=0.1)
+        except RuntimeError as exc:
+            print("[BSE_SYM01_OPERATOR_ERROR]", str(exc), flush=True)
+            result = {"CANCELLED"}
+        check(result == {"CANCELLED"} and metadata(bpy.context.active_object) == before,
+              "rebuilt rehearsal remains reversible")
+        print("[BSE_SYMMETRY_REBUILD] phase=END", flush=True)
+    # Never save the corrected input.
 
 try:
     check(bpy.app.background and ROOT.is_dir(), "disposable background worker")
     if PHASE == "prepare":
         check(not bpy.data.filepath, "factory startup")
         prepare()
-    elif PHASE in ("private", "original", "refused", "pending", "support", "boundary", "sparse", "seam_low", "seam_high"):
+    elif PHASE in ("private", "original", "refused", "pending", "rebuild", "support", "boundary", "sparse", "seam_low", "seam_high"):
         probe()
     else:
         raise RuntimeError("unknown phase " + PHASE)

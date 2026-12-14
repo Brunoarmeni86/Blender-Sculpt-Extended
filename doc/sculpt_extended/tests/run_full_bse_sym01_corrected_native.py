@@ -39,7 +39,34 @@ def digest(path):
             h.update(chunk)
     return h.hexdigest()
 
+def validate_rebuild(lines):
+    marks = ["[BSE_SYMMETRY_REBUILD] phase=" + p for p in ("BEGIN", "REENTERED", "END")]
+    if lines.count(SEED) != 1 or any(lines.count(m) != 1 for m in marks):
+        raise RuntimeError("missing or duplicate rebuild markers")
+    begin, reentered, end = [lines.index(m) for m in marks]
+    if not begin < reentered < end or lines.index(SEED) >= begin:
+        raise RuntimeError("rebuild ordering")
+    first = validate("private", lines[:begin])
+    second = validate("private", [SEED] + lines[reentered+1:end])
+    for key in ("generation", "ccg_generation", "pbvh_partition"):
+        if first[key] == second[key]:
+            raise RuntimeError("old view identity reused: " + key)
+    if first["pages"] != second["pages"] or first["master_bytes"] != second["master_bytes"]:
+        raise RuntimeError("rebuild witness extent changed")
+    old_ccg = f"[AUDIT12_CCG_LIFETIME] phase=RETIRE generation={first['ccg_generation']}"
+    old_reader = (f"[BSE_SYMMETRY_READER_RETIRE] generation={first['generation']}"
+                  " absent=1 complete=1 authority=0")
+    interval = lines[begin+1:reentered]
+    if interval.count(old_ccg) != 1 or interval.count(old_reader) != 1:
+        raise RuntimeError("missing or duplicate old CCG/evaluator retirement before reentry")
+    if interval.index(old_ccg) >= interval.index(old_reader):
+        raise RuntimeError("reader retired outside expected CCG destruction order")
+    return {"before": first, "after": second, "old_ccg_retired": True,
+            "old_reader_retired": True, "pbvh_partition_changed": True}
+
 def validate(phase, lines):
+    if phase == "rebuild":
+        return validate_rebuild(lines)
     def one(pattern):
         found = [m for line in lines if (m := pattern.fullmatch(line))]
         if len(found) != 1:
@@ -168,7 +195,7 @@ def main():
               "undo_certified": False, "removed_environment_keys": removed,
               "runner_sha256": digest(__file__), "worker_sha256": digest(worker)}
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    for phase in ("prepare", "private", "original", "refused", "pending", "support", "boundary", "sparse",
+    for phase in ("prepare", "private", "original", "refused", "pending", "rebuild", "support", "boundary", "sparse",
                   "seam_low", "seam_high"):
         env = dict(clean, BSE_SYM01_ROOT=str(root), BSE_SYM01_PHASE=phase,
                    BLENDER_SCULPT_SYMMETRY_REFERENCE_V01="1")
@@ -197,6 +224,8 @@ def main():
                 env["BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539"] = "1"
             if phase == "pending":
                 env["BLENDER_MULTIRES_SYMMETRY_PENDING_PROBE"] = "1"
+            if phase == "rebuild":
+                env["BLENDER_MULTIRES_SYMMETRY_REBUILD_PROBE"] = "1"
             if phase in ("support", "boundary", "seam_low", "seam_high"):
                 env["BLENDER_MULTIRES_SYMMETRY_CORRECTION_SUPPORT"] = "1"
                 env["BSE_SYM01_SUPPORT_EXTRA"] = "INTERIOR" if phase == "support" else "BOUNDARY"
@@ -248,7 +277,7 @@ def main():
     build_hashes = {row.get("native", {}).get("build_hash") for row in report["phases"].values()}
     report["consistent_build_hash"] = len(build_hashes) == 1 and None not in build_hashes
     report["result"] = "PASS" if (report["binary_unchanged"] and report["consistent_build_hash"] and
-        len(report["phases"]) == 10 and all(
+        len(report["phases"]) == 11 and all(
         row["result"] == "PASS" for row in report["phases"].values())) else "FAIL"
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))

@@ -2211,6 +2211,42 @@ class Contract(unittest.TestCase):
         self.assertNotRegex(src,r"->eval_displacement\s*(?:!=|==)\s*eval_displacement\b")
         self.assertIn("static_cast<decltype(binding->eval_displacement)>(eval_displacement)",src)
 
+    def test_sym01_rebuild_receipts_fail_closed(self):
+        import sys
+        sys.path.insert(0,str(Path("doc/sculpt_extended/tests").resolve()))
+        try:
+            from run_full_bse_sym01_corrected_native import validate, SEED
+            def exchange(reader,ccg,partition):
+                return [
+                    "[BSE_SYMMETRY_PRIVATE_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 master_stores=0 authority=0",
+                    f"[BSE_SYMMETRY_LIVE_READER] result=UNCHANGED generation={reader} bindings=1 overlap=0 retired=0 master_stores=0 authority=0",
+                    "[BSE_SYMMETRY_RESTORE_BYTES] result=EXACT bytes=640 pages=2 axis=1 low=1 original=0 authority=0",
+                    "[BSE_SYMMETRY_CAPTURE_LIFETIME] result=RETIRED captures=4 distinct=8 readers=4 ccg=4 authority=0",
+                    "[BSE_SYMMETRY_CHANNEL_EPOCHS] result=UNCHANGED protected=7 layer_revoked=0 original=0 authority=0",
+                    f"[BSE_SYMMETRY_VIEW_WITNESS] result=UNCHANGED ccg={ccg} partition={partition} owner=3 view=4 pending=0 authority=0",
+                    "[BSE_SYMMETRY_MASTER_BYTES] result=EXACT bytes=4096 original=0 authority=0"]
+            begin="[BSE_SYMMETRY_REBUILD] phase=BEGIN"
+            enter="[BSE_SYMMETRY_REBUILD] phase=REENTERED"
+            end="[BSE_SYMMETRY_REBUILD] phase=END"
+            ccg_retire="[AUDIT12_CCG_LIFETIME] phase=RETIRE generation=11"
+            reader_retire="[BSE_SYMMETRY_READER_RETIRE] generation=7 absent=1 complete=1 authority=0"
+            prefix=[SEED]+exchange(7,11,12)+[begin]
+            suffix=[enter]+exchange(17,21,22)+[end]
+            self.assertTrue(validate("rebuild",prefix+[ccg_retire,reader_retire]+suffix)["old_reader_retired"])
+            for bad in (prefix+[reader_retire]+suffix, prefix+[ccg_retire]+suffix,
+                        prefix+[reader_retire,ccg_retire]+suffix,
+                        prefix+[ccg_retire,reader_retire.replace("complete=1","complete=0")]+suffix,
+                        prefix+[ccg_retire,reader_retire,enter]+exchange(7,21,22)+[end],
+                        prefix+[ccg_retire,reader_retire,enter]+exchange(17,21,12)+[end]):
+                with self.assertRaises(RuntimeError):
+                    validate("rebuild",bad)
+        finally:
+            sys.path.pop(0)
+        src=read("intern/subdiv_displacement_multires.cc")
+        free=src.split("static void free_displacement(",1)[1].split("static int count_num_ptex_faces(",1)[0]
+        self.assertLess(free.index("MEM_delete(data)"),free.index("BSE_SYMMETRY_READER_RETIRE"))
+        self.assertIn("receipt.valid && !receipt.self",free)
+
     def test_sym01_master_byte_oracle_independent_of_epoch(self):
         core=read("intern/multires.cc")
         gate=core.split("bool multires_symmetry_private_exchange_probe(",1)[1].split(
