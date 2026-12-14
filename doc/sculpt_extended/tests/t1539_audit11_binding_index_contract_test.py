@@ -1954,6 +1954,37 @@ class Contract(unittest.TestCase):
         self.assertIn('not fully_guarded_memory_witness(log)', source)
         self.assertIn('scope="isolated_memory_success_only"', source)
 
+    def test_sym01_fixture_oracle_and_mask_matrix(self):
+        import sys
+        path = Path("doc/sculpt_extended/tests")
+        sys.path.insert(0,str(path.resolve()))
+        try:
+            from run_full_bse_sym01_native import axis_fixture, oracle, DIRECTIONS, cycle
+            from full_bse_sym01_mask_native import MASK_CASES, expected_positions
+            self.assertEqual(len(DIRECTIONS),6)
+            self.assertEqual(len(MASK_CASES),9)
+            self.assertEqual(sum(2 if k.endswith("operator_half") else 1
+                                 for k in MASK_CASES),11)
+            for axis in range(3):
+                points, faces = axis_fixture(axis)
+                for sign in (-1,1):
+                    p, f = oracle(points,faces,axis,sign)
+                    self.assertEqual(sum(p.values()),12)
+                    self.assertEqual(sum(f.values()),10)
+                    self.assertEqual(sum(x[axis] == 0 for x in p),4)
+                    self.assertEqual(max(abs(x[axis]) for x in p),1.0 if sign<0 else 1.5)
+                    self.assertNotEqual(cycle(list(next(iter(f)))),
+                                        cycle(list(reversed(next(iter(f))))))
+            points,_ = axis_fixture(0)
+            q = expected_positions(points,.5)
+            self.assertEqual(q[:8],tuple(points[:8]))
+            self.assertTrue(all(x[0]==1.25 for x in q[8:]))
+            q = expected_positions(points,1.,{8,9})
+            self.assertEqual(q[8:10],tuple(points[8:10]))
+            self.assertTrue(all(x[0]==1. for x in q[10:]))
+        finally:
+            sys.path.pop(0)
+
     def test_sep13e5f2b1_normal_stage_and_phase_parser(self):
         import sys
         path = Path("doc/sculpt_extended/tests")

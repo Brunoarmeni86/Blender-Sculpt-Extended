@@ -81,7 +81,7 @@ jobs:
       - name: CONV03 integrated symmetry and remesh Python syntax
         run: |
           python -m compileall -q scripts/startup/sculpt_extended_integrated
-          python -m py_compile doc/sculpt_extended/tests/pre54_symmetry_remesh_regression.py doc/sculpt_extended/tests/masked_remesh_operator_probe.py
+          python -m py_compile doc/sculpt_extended/tests/pre54_symmetry_remesh_regression.py doc/sculpt_extended/tests/masked_remesh_operator_probe.py doc/sculpt_extended/tests/run_full_bse_sym01_native.py doc/sculpt_extended/tests/full_bse_sym01_mask_native.py
       - name: CLEAN full Release configure contract self-test
         run: |
           python doc/sculpt_extended/tests/stable01_clean_configure_check.py --self-test

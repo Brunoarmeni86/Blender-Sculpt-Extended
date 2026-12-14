@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Bounded SYM01C kernel and installed-operator witnesses; invoked by SYM01 runner."""
+import hashlib
 import importlib.util
-import math
 from pathlib import Path
 import struct
 import sys
@@ -16,14 +16,36 @@ def require(ok, label):
         raise RuntimeError(label)
 
 
+def installed_root():
+    # The actual registered integration module is installed by __init__.py
+    # under this explicit name. Its directory, not sys.path search order,
+    # selects the implementation being tested.
+    module = sys.modules.get("sculpt_extended_integrated_tools")
+    require(module is not None and getattr(module, "__file__", None),
+            "installed Sculpt Extended startup module absent")
+    return Path(module.__file__).resolve().parent
+
+
+def script_provenance():
+    expected = Path(__file__).resolve().parents[3] / "scripts/startup/sculpt_extended_integrated"
+    installed = installed_root()
+    result = {}
+    for name in ("__init__.py", "symmetry_reference_preview_transition.py",
+                 "symmetry_shape_v2.py", "symmetry_topology_mask.py"):
+        a, b = expected/name, installed/name
+        # Compare normalized UTF-8 bytes to tolerate Git's Windows line endings.
+        # Also retain the raw installed digest for reproducibility.
+        source = a.read_text(encoding="utf-8").encode("utf-8")
+        actual = b.read_text(encoding="utf-8").encode("utf-8")
+        require(source == actual, "installed symmetry script is stale: " + name)
+        result[name] = {"installed": str(b),
+                        "sha256": hashlib.sha256(b.read_bytes()).hexdigest(),
+                        "normalized_sha256": hashlib.sha256(actual).hexdigest()}
+    return result
+
+
 def installed_module(name):
-    import bpy
-    # Require the startup integration itself; do not silently substitute a
-    # repository copy for the implementation under test.
-    package = sys.modules.get("sculpt_extended_integrated")
-    require(package is not None and getattr(package, "__file__", None),
-            "installed Sculpt Extended startup package absent")
-    path = Path(package.__file__).resolve().with_name(name + ".py")
+    path = installed_root() / (name + ".py")
     require(path.is_file(), "installed helper absent " + name)
     spec = importlib.util.spec_from_file_location("sym01_" + name, path)
     module = importlib.util.module_from_spec(spec)
@@ -149,6 +171,13 @@ def operator_case(obj, name, context):
     color = m.color_attributes.new(name="sym01_color",type="FLOAT_COLOR",domain="POINT")
     uv = m.uv_layers.new(name="sym01_uv")
     face = m.attributes.new("sym01_face","INT","FACE")
+    # Creating attributes can relocate CustomData layers. Reacquire RNA
+    # handles after the final allocation rather than using stale references.
+    mask = m.attributes[".sculpt_mask"]
+    mark = m.attributes["sym01_point"]
+    color = m.color_attributes["sym01_color"]
+    uv = m.uv_layers["sym01_uv"]
+    face = m.attributes["sym01_face"]
     for v in m.vertices:
         mask.data[v.index].value = .5 if v.co.x > 0 else 0.
         mark.data[v.index].value = v.index / 16.
@@ -184,5 +213,8 @@ def operator_case(obj, name, context):
 
 def run(obj, name, context):
     require(name in MASK_CASES, "unknown mask case")
-    return (operator_case(obj,name,context) if name.endswith("operator_half")
-            else kernel_case(obj,name))
+    provenance = script_provenance()
+    row = (operator_case(obj,name,context) if name.endswith("operator_half")
+           else kernel_case(obj,name))
+    row["installed_script_provenance"] = provenance
+    return row
