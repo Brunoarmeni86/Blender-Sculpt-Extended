@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 PREFIX = "BLENDER_MULTIRES_SEPARATE_"
 TOPOLOGY = "[BSE_SEP14_TOPOLOGY]"
@@ -163,12 +164,14 @@ def native(argv):
     bmesh.update_edit_mesh(obj.data)
     bpy.context.view_layer.update()
     before = snapshot(obj)
+    started = time.perf_counter()
     try:
         result = bpy.ops.mesh.separate(type="LOOSE" if a.pattern == "wrong_type" else "SELECTED")
     except RuntimeError as exc:
         outcome = str(exc)
     else:
         raise RuntimeError(f"explicit SEP14 must refuse, got {result}")
+    elapsed = time.perf_counter() - started
     require(snapshot(obj) == before, "source Edit snapshot changed")
     if before_surfaces is not None:
         require(bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}, "exit Edit")
@@ -181,6 +184,7 @@ def native(argv):
         corners=len(obj.data.loops), chosen=sorted(chosen),
         shared_verts=shared_verts, shared_edges=shared_edges,
         source_snapshot_exact=True, source_layer_hashes=before_surfaces,
+        operator_seconds=elapsed,
     ), indent=2), encoding="utf-8")
 
 
@@ -199,6 +203,11 @@ def validate(log, receipt, pattern, lane):
                                            else "[BSE_SEPARATE_MEMORY]")]
     outcome = receipt["operator_outcome"]
     sv, se = receipt["shared_verts"], receipt["shared_edges"]
+    require(isinstance(receipt.get("operator_seconds"), (int, float)) and
+            0 <= receipt["operator_seconds"] < float("inf"), "operator timing")
+    if not receipt["corrected"]:
+        require(len(receipt.get("source_layer_hashes") or {}) == 2+2*receipt["layers"],
+                "independent original layer states")
     if pattern in ("all", "wrong_type", "both_flags"):
         require(REFUSAL in outcome and not topology and not mem,
                 "early refusal did not precede allocation")
@@ -218,9 +227,12 @@ def validate(log, receipt, pattern, lane):
     baseline, peak, end = map(int, m.groups())
     require(baseline > 0 and peak >= max(baseline, end), "invalid memory accounting")
     stage = dict(baseline_bytes=baseline, peak_bytes=peak, end_bytes=end,
-                 additional_peak_bytes=peak-baseline, shared_verts=sv, shared_edges=se)
+                 additional_peak_bytes=peak-baseline, shared_verts=sv, shared_edges=se,
+                 operator_seconds=receipt["operator_seconds"], level=receipt["level"],
+                 layers=receipt["layers"])
     if lane == "topology":
-        require(SUCCESS in outcome and "result=MATCH publish=0" in mem[0],
+        require(SUCCESS in outcome and
+                mem[0].endswith(f" level={receipt['level']} layers={receipt['layers']} detached=1 result=MATCH publish=0"),
                 "topology witness failed")
         stage["result"] = "PASS_TOPOLOGY"
     elif receipt["corrected"]:
@@ -379,7 +391,8 @@ def host(argv):
         record("E5F2B1_regression", replay)
         require(digest(exe) == manifest["binary_sha256"], "binary changed")
         results = [s["result"] for s in manifest["stages"]]
-        manifest["result"] = ("FAIL" if "FAIL" in results else
+        manifest["expected_stages"] = 77
+        manifest["result"] = ("FAIL" if "FAIL" in results or len(results) != 77 else
                               "BLOCKED" if "BLOCKED" in results else
                               "PASS_DETACHED_SCOPE")
     except Exception as exc:
