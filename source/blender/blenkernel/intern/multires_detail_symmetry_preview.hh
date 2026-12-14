@@ -2471,25 +2471,35 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
           !install.seal(local_epoch,local_revisions,restored()) ||
           !reverse_plan.seal(local_epoch,forward_revision,restored()))
         return false;
-      if (!install.publish(local_epoch,local_revisions,[&]() noexcept {
-            for (int j=1;j<=3;++j) step(j);
-          })) return false;
-      /* From this point there is no ordinary early return. Even a failed
-       * or throwing installed-state verifier must reverse first. If
-       * slots are no longer provably bound, refuse unsafe reversal and
-       * terminate the disposable process rather than free ambiguous data. */
-      bool verified=false;
-      try {
-        verified=proposed_installed() && live_surface_unchanged();
-      }
-      catch (...) { verified=false; }
-      if (!ready() || !reverse_plan.publish(local_epoch,local_revisions,[&]() noexcept {
-            for (int j=3;j>=1;--j) step(j);
-          }))
-        fatal_plan();
+      using multires_transaction::PairedExchangeResult;
+      bool injected = false;
+      const auto result = multires_transaction::verify_and_restore(
+          install,
+          reverse_plan,
+          local_epoch,
+          local_revisions,
+          ready,
+          [&]() noexcept {
+            for (int j = 1; j <= 3; ++j) step(j);
+          },
+          [&]() {
+            if (pair == 0) return proposed_installed() && live_surface_unchanged();
+            /* Exercise exception recovery on the same owned slots and
+             * require the same independent restored-state witnesses. */
+            if (!proposed_installed() || !live_surface_unchanged()) return false;
+            injected = true;
+            throw std::runtime_error("injected SYM01 installed-state failure");
+          },
+          [&]() noexcept {
+            for (int j = 3; j >= 1; --j) step(j);
+          });
+      if (result == PairedExchangeResult::Unsafe) fatal_plan();
+      if (result == PairedExchangeResult::Refused) return false;
+      const auto expected_result = pair == 0 ? PairedExchangeResult::VerifiedAndRestored :
+                                               PairedExchangeResult::FailedAndRestored;
       if (!restore_verified()) return false;
       if (local_revisions.exhausted || local_revisions.channel!=restored_revision.channel ||
-          !verified || !disjoint() || observe_channels()!=admitted_channels)
+          result != expected_result || injected != (pair == 1) || !disjoint() || observe_channels()!=admitted_channels)
         return false;
     }
     for (size_t j=0;j<channel_count;++j)

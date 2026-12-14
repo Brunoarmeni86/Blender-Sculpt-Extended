@@ -141,18 +141,28 @@ int main()
                p.prepared(Channel::Positions,swap.ready()) && p.seal(1,r,swap.ready());
       };
       check(charge(forward,revision) && charge(reverse,forward_revision),"seal pair before stores");
-      check(forward.publish(1,revision,[&]() noexcept {swap.exchange_unchecked();}) &&
-            slot==proposed && *slot==10,"pair installs actual candidate");
-      bool verified=false;
-      try {
-        if (fault==2) throw 1;
-        verified=fault==0;
-      }
-      catch (...) { verified=false; }
-      check(swap.ready() && reverse.publish(1,revision,[&]() noexcept {swap.exchange_unchecked();}) &&
-            slot==old && *slot==1 && revision.channel==restored_revision.channel,
+      auto mismatched_revision = forward_revision;
+      check(mismatched_revision.notify(bit(Channel::Masks)), "build stale reverse revision");
+      ChannelPlan stale_reverse(32, 1, mismatched_revision, mask, all_channels);
+      check(charge(stale_reverse, mismatched_revision), "seal incompatible inverse");
+      const auto ready = [&]() noexcept { return swap.ready(); };
+      const auto exchange = [&]() noexcept { swap.exchange_unchecked(); };
+      const auto verify = [&]() {
+        check(slot == proposed && *slot == 10, "pair installs actual candidate");
+        if (fault == 2) throw 1;
+        return fault == 0;
+      };
+      check(verify_and_restore(forward, stale_reverse, 1, revision, ready,
+                               exchange, verify, exchange) == PairedExchangeResult::Refused &&
+                slot == old && revision.channel[size_t(Channel::Positions)] == 0,
+            "stale inverse refuses before any store");
+      const auto result = verify_and_restore(forward, reverse, 1, revision, ready,
+                                             exchange, verify, exchange);
+      check(slot == old && *slot == 1 && revision.channel == restored_revision.channel,
             "pair restores regardless of verifier");
-      check(verified==(fault==0),"pair distinguishes verifier outcome");
+      check(result == (fault == 0 ? PairedExchangeResult::VerifiedAndRestored :
+                                   PairedExchangeResult::FailedAndRestored),
+            "pair distinguishes verifier outcome");
       for (size_t j=0;j<channel_count;++j)
         check(revision.channel[j]==(j==size_t(Channel::Positions)?2u:0u),"pair protected revisions");
     }

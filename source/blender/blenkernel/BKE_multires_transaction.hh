@@ -125,6 +125,14 @@ class ChannelPlan {
     return plan_.seal(external_validated && current(owner_epoch, revisions) &&
                       prepared_ == writes_);
   }
+  bool prepare_next(uint64_t owner_epoch, const Revisions &revisions, Revisions &next) const
+  {
+    if (plan_.state() != State::Ready || !current(owner_epoch, revisions)) {
+      return false;
+    }
+    next = revisions;
+    return next.notify(writes_);
+  }
   /* Only no-fail exchanges after validation, not a rollback mechanism.
    * Check revision capacity BEFORE publishing any payload. A callback
    * which allocates or mutates outside the declared set violates the
@@ -134,8 +142,8 @@ class ChannelPlan {
   {
     static_assert(std::is_nothrow_invocable_v<Publish>);
     if (plan_.state()!=State::Ready) { return false; }
-    Revisions next = revisions;
-    if (!current(owner_epoch, revisions) || !next.notify(writes_)) {
+    Revisions next;
+    if (!prepare_next(owner_epoch, revisions, next)) {
       plan_.abort();
       return false;
     }
@@ -145,6 +153,45 @@ class ChannelPlan {
   }
   bool abort() { return plan_.abort(); }
 };
+
+enum class PairedExchangeResult { Refused, VerifiedAndRestored, FailedAndRestored, Unsafe };
+
+/* Exercise a sealed forward and reverse plan under the caller's exclusion.
+ * A verifier may throw. If it invalidates a slot, report Unsafe without
+ * attempting to write through that binding. */
+template<typename Ready, typename Install, typename Verify, typename Restore>
+PairedExchangeResult verify_and_restore(ChannelPlan &forward,
+                                        ChannelPlan &reverse,
+                                        uint64_t owner_epoch,
+                                        multires_changes::Revisions &revisions,
+                                        const Ready &ready,
+                                        const Install &install,
+                                        const Verify &verify,
+                                        const Restore &restore)
+{
+  static_assert(std::is_nothrow_invocable_r_v<bool, const Ready &>);
+  multires_changes::Revisions installed, restored;
+  if (!forward.prepare_next(owner_epoch, revisions, installed) ||
+      !reverse.prepare_next(owner_epoch, installed, restored) || !ready() ||
+      !forward.publish(owner_epoch, revisions, install))
+  {
+    return PairedExchangeResult::Refused;
+  }
+  bool verified = false;
+  try {
+    verified = bool(verify());
+  }
+  catch (...) {
+    verified = false;
+  }
+  if (!ready() || !reverse.publish(owner_epoch, revisions, restore) ||
+      revisions.exhausted || revisions.channel != restored.channel)
+  {
+    return PairedExchangeResult::Unsafe;
+  }
+  return verified ? PairedExchangeResult::VerifiedAndRestored :
+                    PairedExchangeResult::FailedAndRestored;
+}
 
 /* Sparse capture/dirty index set. Callers must bind indices to the current
  * topology and supply the correct dependency adjacency before publication. */
