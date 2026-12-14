@@ -24,6 +24,7 @@ MASTER = re.compile(r"\[BSE_SYMMETRY_MASTER_BYTES\] result=EXACT bytes=(\d+) ori
 VIEW = re.compile(r"\[BSE_SYMMETRY_VIEW_WITNESS\] result=UNCHANGED ccg=(\d+) partition=(\d+) owner=(\d+) view=(\d+) pending=0 authority=0")
 REBUILD_SURFACE = re.compile(r"\[BSE_SYMMETRY_REBUILD_SURFACE\] samples=(\d+) positions=([0-9a-f]{16}) normals=([0-9a-f]{16}) original=([01]) authority=0")
 PUBLICATION_PREPARED = "[BSE_SYMMETRY_PUBLICATION_PREPARED] master_stores=0 authority=0"
+ORIGINAL_FORWARD = "[BSE_SYMMETRY_ORIGINAL_FORWARD] result=DETACHED_INSTALLED_DESCRIPTOR master_restored=1 authority=0"
 REBUILD_PHASES = {"rebuild": "private", "original_rebuild": "original"}
 PUBLICATION_FAULTS = {
     "publish": None,
@@ -59,6 +60,9 @@ def digest(path):
 
 def validate_rebuild(phase, lines):
     route = REBUILD_PHASES[phase]
+    forward = [x for x in lines if x.startswith("[BSE_SYMMETRY_ORIGINAL_FORWARD]")]
+    if forward != ([ORIGINAL_FORWARD] * 2 if route == "original" else []):
+        raise RuntimeError("wrong number or scope of original forward witnesses during rebuild")
     if any("BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL" in x for x in lines):
         raise RuntimeError("fatal restore during rebuild")
     marks = ["[BSE_SYMMETRY_REBUILD] phase=" + p for p in ("BEGIN", "REENTERED", "END")]
@@ -105,6 +109,12 @@ def validate_rebuild(phase, lines):
             "normal_fingerprint": first_surface[2], "publication_certified": False}
 
 def validate(phase, lines):
+    if phase not in REBUILD_PHASES:
+        forward = [x for x in lines if x.startswith("[BSE_SYMMETRY_ORIGINAL_FORWARD]")]
+        if forward != ([ORIGINAL_FORWARD] if phase == "original" else []):
+            raise RuntimeError("missing, duplicate or wrong-scope installed descriptor witness")
+        if phase == "original" and ORIGINAL_PLAN in lines and lines.index(ORIGINAL_FORWARD) >= lines.index(ORIGINAL_PLAN):
+            raise RuntimeError("original forward witness must precede the paired plan")
     publication = [line for line in lines if line.startswith("[BSE_SYMMETRY_PUBLICATION_FIXTURE]")]
     if phase in PUBLICATION_FAULTS:
         result = {
@@ -239,6 +249,8 @@ def validate(phase, lines):
     support_receipt["protected_epochs"] = protected
     support_receipt["retired_captures"] = captures
     support_receipt["restore_bytes"] = byte_count
+    if phase == "original":
+        support_receipt["forward_oracle"] = "detached_installed_descriptor_after_restore"
     if phase == "sparse":
         implicit, sparse_stores = one(SPARSE)
         if implicit < 1 or implicit > pages or sparse_stores:

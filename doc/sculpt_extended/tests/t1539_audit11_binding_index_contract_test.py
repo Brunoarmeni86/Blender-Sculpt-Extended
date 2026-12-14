@@ -2070,7 +2070,7 @@ class Contract(unittest.TestCase):
         import sys
         sys.path.insert(0, str(Path("doc/sculpt_extended/tests").resolve()))
         try:
-            from run_full_bse_sym01_corrected_native import validate, SEED, SPARSE_SEED, PLAN, ORIGINAL_PLAN
+            from run_full_bse_sym01_corrected_native import validate, SEED, SPARSE_SEED, PLAN, ORIGINAL_PLAN, ORIGINAL_FORWARD
             private="[BSE_SYMMETRY_PRIVATE_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 master_stores=0 authority=0"
             original="[BSE_SYMMETRY_ORIGINAL_EXCHANGE] result=RESTORED faults=3 pages=2 forward_exact=1 reverse_exact=1 normals_exact=1 original_slots_restored=1 master_stores=1 live_commit=0 authority=0"
             reader="[BSE_SYMMETRY_LIVE_READER] result=UNCHANGED generation=7 bindings=1 overlap=0 retired=0 master_stores=0 authority=0"
@@ -2134,8 +2134,17 @@ class Contract(unittest.TestCase):
             self.assertEqual(validate("sparse",[SPARSE_SEED,private,reader,sparse,restored,lifetime,epochs,view,master,PLAN])["implicit_pages"],1)
             with self.assertRaises(RuntimeError):
                 validate("sparse",[SPARSE_SEED,private,reader])
-            original_evidence=[SEED,original,reader.replace("master_stores=0","master_stores=1"),restored.replace("original=0","original=1"),lifetime,original_epochs,view,original_master]
+            original_evidence=[SEED,ORIGINAL_FORWARD,original,reader.replace("master_stores=0","master_stores=1"),restored.replace("original=0","original=1"),lifetime,original_epochs,view,original_master]
             self.assertEqual(validate("original",original_evidence+[ORIGINAL_PLAN])["master_stores"],1)
+            for bad_forward in (
+                [x for x in original_evidence if x != ORIGINAL_FORWARD] + [ORIGINAL_PLAN],
+                original_evidence + [ORIGINAL_FORWARD, ORIGINAL_PLAN],
+                [x for x in original_evidence if x != ORIGINAL_FORWARD] + [ORIGINAL_PLAN, ORIGINAL_FORWARD],
+            ):
+                with self.assertRaises(RuntimeError):
+                    validate("original", bad_forward)
+            with self.assertRaises(RuntimeError):
+                validate("private",[SEED,private,reader,restored,lifetime,epochs,view,master,PLAN,ORIGINAL_FORWARD])
             for bad in (original_evidence,original_evidence+[PLAN],
                         original_evidence+[ORIGINAL_PLAN,ORIGINAL_PLAN],
                         original_evidence+[ORIGINAL_PLAN.replace("verify_false=1","verify_false=0")],
@@ -2265,7 +2274,7 @@ class Contract(unittest.TestCase):
                         prefix+[ccg_retire,reader_retire]+suffix+["[BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL] authority=0"]):
                 with self.assertRaises(RuntimeError):
                     validate("rebuild",bad)
-            from run_full_bse_sym01_corrected_native import ORIGINAL_PLAN
+            from run_full_bse_sym01_corrected_native import ORIGINAL_PLAN, ORIGINAL_FORWARD
             def original_line(line):
                 if line == PLAN:
                     return ORIGINAL_PLAN
@@ -2274,7 +2283,11 @@ class Contract(unittest.TestCase):
                         "master_stores=0","original_slots_restored=1 master_stores=1 live_commit=0")
                 return line.replace("original=0","original=1").replace(
                     "master_stores=0","master_stores=1").replace("layer_revoked=0","layer_revoked=1")
-            original=[original_line(x) for x in prefix+[ccg_retire,reader_retire]+suffix]
+            original=[]
+            for x in prefix+[ccg_retire,reader_retire]+suffix:
+                if x == PLAN:
+                    original.append(ORIGINAL_FORWARD)
+                original.append(original_line(x))
             result=validate("original_rebuild",original)
             self.assertEqual(result["route"],"original")
             self.assertTrue(result["ccg_surface_fingerprint_equal"])
@@ -2370,6 +2383,20 @@ class Contract(unittest.TestCase):
         sample=source.split("static void eval_displacement(",1)[1].split(
             "bool displacement_raw_layer_response_stable01(",1)[0]
         self.assertNotIn(lock,sample)
+
+    def test_sym01_original_restore_uses_store_boundary(self):
+        src = read("intern/multires_detail_symmetry_preview.hh")
+        block = src.split("static bool symmetry_private_exchange_rehearsal(", 1)[1].split(
+            "bool symmetry_correction_preflight(", 1)[0]
+        self.assertIn("displacement_store_disjoint_fixture_stack(", block)
+        self.assertEqual(block.count("under_store_boundary([&]() noexcept"), 3)
+        self.assertIn("if (live) return capture_installed_descriptor()", block)
+        self.assertIn("std::copy_n(target.disps,candidate.grids,installed_directory.get())", block)
+        forward = block.split("const bool forward=result==RehearsalResult::Verified", 1)[1]
+        self.assertIn("capture(installed_descriptor,actual)", forward)
+        self.assertLess(forward.index("capture(installed_descriptor,actual)"),
+                        forward.index("capture(target,reverse)"))
+        self.assertIn("DETACHED_INSTALLED_DESCRIPTOR master_restored=1", forward)
 
     def test_sym01_numeric_batch_boundary(self):
         token = "displacement_multires_fixture_batch_read()"

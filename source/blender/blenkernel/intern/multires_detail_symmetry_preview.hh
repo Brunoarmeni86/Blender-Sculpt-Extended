@@ -2384,8 +2384,24 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     }
     return false;
   };
+  /* Original stores must participate in the same R03 exclusion as
+   * ORIGINAL_PUBLISH. No graph evaluation, binding or task dispatch is
+   * permitted inside this short, no-fail callback. Private slots need no
+   * original-master store reservation. */
+  const auto under_store_boundary = [&](auto run) {
+    if (!live) return run();
+    using Run = decltype(run);
+    return subdiv::displacement_store_disjoint_fixture_stack(
+        mesh, mmd, *live, observed.generation,
+        [](void *data) noexcept { return (*static_cast<Run *>(data))(); }, &run);
+  };
   using multires_transaction::RehearsalResult;
   using multires_transaction::rehearse_steps;
+  const auto fatal_rehearsal=[]() noexcept {
+    std::fprintf(stderr,"[BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL] authority=0\n");
+    std::fflush(stderr);
+    std::abort();
+  };
   const auto admitted_restore=[&](RehearsalResult result) {
     if (result==RehearsalResult::Fatal) {
       /* A failed binding check means the helper deliberately did not
@@ -2403,18 +2419,63 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
      * owner. Observe readers and channel tokens before exchanging the
      * slots, never while a prefix of stores is installed. */
     if (!disjoint() || observe_channels()!=admitted_channels) return false;
-    const auto result=rehearse_steps(stop,ready,step,[]() -> bool { throw 1; });
-    if (!admitted_restore(result) || result!=RehearsalResult::RolledBack) return false;
+    RehearsalResult result=RehearsalResult::Refused;
+    if (!under_store_boundary([&]() noexcept {
+          if (observe_channels()!=admitted_channels) return false;
+          result=rehearse_steps(stop,ready,step,[]() -> bool { throw 1; });
+          if (result==RehearsalResult::Fatal) fatal_rehearsal();
+          return result!=RehearsalResult::Refused;
+        }) || !admitted_restore(result) || result!=RehearsalResult::RolledBack)
+      return false;
   }
   if (!disjoint() || observe_channels()!=admitted_channels) return false;
-  const auto result=rehearse_steps(3,ready,step,[&]() {
-    Surface actual;
-    return axis_stage_valid(target) && residual_stage_valid(target) &&
-           capture(target,actual) && equal_surface(actual,expected) &&
-           live_surface_unchanged();
-  });
-  if (!admitted_restore(result)) return false;
-  const bool forward=result==RehearsalResult::Verified;
+  /* Record the actual installed descriptor in guarded temporary storage,
+   * without creating an evaluator while original slots are exchanged.
+   * After reversal the exchange owns its replacement pages; unchanged
+   * pages remain borrowed under the caller's existing diagnostic gate.
+   * The independent numeric oracle runs only after the master is restored.
+   * This is a descriptor copy, not a second dense geometry owner. */
+  const auto free_directory=[](MDisps *p) { MEM_SAFE_DELETE(p); };
+  std::unique_ptr<MDisps,decltype(free_directory)> installed_directory(
+      live ? MEM_new_array<MDisps>(candidate.grids,"symmetry installed witness") : nullptr,
+      free_directory);
+  if (live && !installed_directory) return false;
+  MultiresSculptLayer installed_descriptor{};
+  const auto capture_installed_descriptor=[&]() {
+    if (!ready() || target.disps!=original.disps ||
+        target.axis_stage!=proposed.axis_stage || target.residual_stage!=proposed.residual_stage ||
+        target.axis_stage_num!=proposed.axis_stage_num ||
+        target.residual_stage_num!=proposed.residual_stage_num ||
+        !axis_stage_valid(target) || !residual_stage_valid(target)) return false;
+    for (int g=0;g<candidate.grids;++g) {
+      const auto &actual=target.disps[g], &wanted=proposed.disps[g];
+      if (actual.disps!=wanted.disps || actual.hidden!=wanted.hidden ||
+          actual.totdisp!=wanted.totdisp || actual.level!=wanted.level) return false;
+    }
+    installed_descriptor=target;
+    std::copy_n(target.disps,candidate.grids,installed_directory.get());
+    installed_descriptor.disps=installed_directory.get();
+    return true;
+  };
+  if (!disjoint() || observe_channels()!=admitted_channels) return false;
+  Surface actual;
+  RehearsalResult result=RehearsalResult::Refused;
+  if (!under_store_boundary([&]() noexcept {
+        if (observe_channels()!=admitted_channels) return false;
+        result=rehearse_steps(3,ready,step,[&]() {
+          if (live) return capture_installed_descriptor();
+          return axis_stage_valid(target) && residual_stage_valid(target) &&
+                 capture(target,actual) && equal_surface(actual,expected);
+        });
+        if (result==RehearsalResult::Fatal) fatal_rehearsal();
+        return result!=RehearsalResult::Refused;
+      }) || !admitted_restore(result)) return false;
+  const bool forward=result==RehearsalResult::Verified &&
+      (!live || (capture(installed_descriptor,actual) && equal_surface(actual,expected)));
+  if (live && forward) {
+    std::printf("[BSE_SYMMETRY_ORIGINAL_FORWARD] result=DETACHED_INSTALLED_DESCRIPTOR master_restored=1 authority=0\n");
+    std::fflush(stdout);
+  }
   Surface reverse;
   if (live) {
     payload_index_invalidate(live);
@@ -2483,7 +2544,10 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
         return false;
       using multires_transaction::PairedExchangeResult;
       bool fault_exercised = false;
-      const auto result = multires_transaction::verify_and_restore(
+      PairedExchangeResult result=PairedExchangeResult::Refused;
+      if (!under_store_boundary([&]() noexcept {
+        if (observe_channels()!=admitted_channels) return false;
+        result = multires_transaction::verify_and_restore(
           install,
           reverse_plan,
           local_epoch,
@@ -2504,6 +2568,9 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
           [&]() noexcept {
             for (int j = 3; j >= 1; --j) step(j);
           });
+        if (result == PairedExchangeResult::Unsafe) fatal_plan();
+        return result!=PairedExchangeResult::Refused;
+      })) return false;
       if (result == PairedExchangeResult::Unsafe) fatal_plan();
       if (result == PairedExchangeResult::Refused) return false;
       const auto expected_result = pair == 0 ? PairedExchangeResult::VerifiedAndRestored :
