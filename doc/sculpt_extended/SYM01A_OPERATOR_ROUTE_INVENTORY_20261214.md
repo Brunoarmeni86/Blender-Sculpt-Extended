@@ -234,3 +234,9 @@ All 164 contract checks and the ASan/UBSan standalone test passed, including imp
 Branch `fix/sym01-native-allocator-ownership`, parent `b0faab903ee330319fa33634bb6597632462aba9`, checkout `/workspace/bse-head`. D4D8 now rebinds the retained High, Axis and Low exchanges through the existing sparse ownership implementation as a group. If any resolver fails, release all slot addresses and retain all alternate allocations. The reusable rebind performs zero payload stores. It still requires a caller with a verified current owner and a native exclusion boundary.
 
 The 164 source and runner checks passed. The ASan/UBSan standalone test verifies that Low refusal clears already resolved High and Axis bindings, then retries successfully without changing allocation identities or deleter counts. Local LeakSanitizer was disabled. No native build, install or executable was produced and no timing was measured. The SYM01 path still needs to retain its exchange through native view retirement and complete transactional rebuild and rollback.
+
+## SYMFINAL01 — shared native layer exchange
+
+Branch `fix/sym01-native-allocator-ownership`, parent `0c9fe12dffc2905ffdbc2cd8e822cb13d03c1fb3`, checkout `/workspace/bse-head`. D4D8 and SYM01 use the same native High/Axis/Low exchange type, guarded allocator deleters, and sparse binding reservation. This removes the duplicate native allocation adapters and keeps the existing SparseOwnedExchange as the ownership implementation. Slot lifetime and reader exclusion remain obligations of the caller.
+
+Both preceding standalone CI runs 49360645636 and 49361652626 passed. The 164 local source/runner contracts and an isolated GCC C++20 syntax check of the native adapter with actual DNA types passed. No native build, install or executable was produced and no timing was measured. SYM01 still needs to retain this exchange across view retirement and validate forward and reverse rebuild through native reader exclusion.

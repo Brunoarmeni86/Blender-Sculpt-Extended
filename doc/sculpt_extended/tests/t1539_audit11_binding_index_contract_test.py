@@ -2422,7 +2422,14 @@ class Contract(unittest.TestCase):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
         block=src.split("static bool symmetry_private_exchange_rehearsal(",1)[1].split(
             "bool symmetry_correction_preflight(",1)[0]
-        self.assertIn("SparseOwnedExchange<Grid,PageRelease>",block)
+        self.assertIn("NativeLayerExchange exchange;",block)
+        native = read("intern/multires_native_layer_exchange.hh")
+        self.assertIn("SparseOwnedExchange<Grid, PageRelease>",native)
+        self.assertIn("SparseOwnedExchange<MultiresLayerAxisStage, AxisRelease>",native)
+        self.assertIn("SparseOwnedExchange<MultiresLayerResidualStage, LowRelease>",native)
+        self.assertIn(
+            "using RC2OriginalExchange = bke::multires_transaction::NativeLayerExchange;",
+            read("intern/multires.cc"))
         self.assertIn("std::copy_n(original.disps,candidate.grids,slots.directory)",block)
         self.assertIn("MEM_new_array<Grid>(area",block)
         self.assertIn("slots.directory[page.grid].disps=copy",block)

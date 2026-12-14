@@ -2039,13 +2039,11 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
 {
   if (!candidate.binding_matches(object,mesh,mmd) ||
       !symmetry_exchange_ownership_valid(candidate,mesh,mmd)) return false;
-  using Grid=float[3];
-  struct PageRelease { void operator()(Grid *p) const noexcept { if (p) MEM_delete(p); } };
-  struct AxisRelease { void operator()(MultiresLayerAxisStage *p) const noexcept { if (p) MEM_delete(p); } };
-  struct LowRelease { void operator()(MultiresLayerResidualStage *p) const noexcept { if (p) MEM_delete(p); } };
-  using PageSwap=multires_transaction::SparseOwnedExchange<Grid,PageRelease>;
-  using AxisSwap=multires_transaction::SparseOwnedExchange<MultiresLayerAxisStage,AxisRelease>;
-  using LowSwap=multires_transaction::SparseOwnedExchange<MultiresLayerResidualStage,LowRelease>;
+  using multires_transaction::NativeLayerExchange;
+  using Grid = NativeLayerExchange::Grid;
+  using PageSwap = NativeLayerExchange::PageSwap;
+  using AxisSwap = NativeLayerExchange::AxisSwap;
+  using LowSwap = NativeLayerExchange::LowSwap;
   const MultiresSculptLayer original=*candidate.source_layer;
   if (bool(live)!=bool(live_ccg) ||
       (live && (live!=candidate.source_layer || !live_ccg->subdiv))) return false;
@@ -2260,12 +2258,13 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
    * In original rehearsal, the exchange owns the old allocations only
    * during the reversible interval; they are never destroyed there. */
   MultiresSculptLayer &target=live ? *live : slots.layer;
-  PageSwap pages;
-  AxisSwap axis;
-  LowSwap low;
-  if (!pages.reserve(candidate.high.pages.size()) ||
-      !axis.reserve(target.axis_stage || candidate.high.axis ? 1 : 0) ||
-      !low.reserve(target.residual_stage || candidate.terms.data ? 1 : 0))
+  NativeLayerExchange exchange;
+  auto &pages = exchange.pages;
+  auto &axis = exchange.axis;
+  auto &low = exchange.low;
+  if (!exchange.reserve(candidate.high.pages.size(),
+                        target.axis_stage || candidate.high.axis,
+                        target.residual_stage || candidate.terms.data))
   {
     return false;
   }
@@ -2518,9 +2517,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
               static_cast<unsigned long long>(snapshots.size()),
               original.axis_stage_num,original.residual_stage_num,int(live!=nullptr));
   std::fflush(stdout);
-  pages.release_binding();
-  axis.release_binding();
-  low.release_binding();
+  exchange.release_binding();
   size_t implicit_pages=0;
   for (const auto &page : candidate.high.pages) implicit_pages+=page.original==nullptr;
   if (implicit_pages) {

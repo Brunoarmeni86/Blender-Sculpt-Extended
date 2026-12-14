@@ -47,6 +47,7 @@
 #include "BKE_multires_corner_orientation.hh"
 #include "BKE_multires_transaction.hh"
 #include "BKE_multires_sparse_owned_exchange.hh"
+#include "multires_native_layer_exchange.hh"
 #include "BKE_multires_domain.hh"
 #include "BKE_sculpt_facesets_quad_edit_v18.hh"
 #include "BKE_sculpt_facesets_shared_edit.hh"

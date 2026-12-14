@@ -107,6 +107,7 @@
 #include "BKE_multires_region_transaction.hh"
 #include "BKE_multires_transaction.hh"
 #include "BKE_multires_sparse_owned_exchange.hh"
+#include "multires_native_layer_exchange.hh"
 #include "BKE_multires_immutable_page_store.hh"
 #include "BKE_multires_layer_stage.hh"
 #include <vector>
@@ -14412,20 +14413,7 @@ static bool multires_rc2_write_carry_packet(const char *path,
 /* D4D8A0: retain alternate original payloads without retaining native slot
  * addresses across depsgraph evaluation. This is diagnostic escrow, not
  * shared page ownership or authority to resume after a failed rebuild. */
-struct RC2OriginalExchange {
-  using Grid=RC2OwnedCarryProposal::Grid;
-  struct PageRelease { void operator()(Grid *p) const noexcept { MEM_delete(p); } };
-  struct AxisRelease { void operator()(MultiresLayerAxisStage *p) const noexcept { MEM_delete(p); } };
-  struct LowRelease { void operator()(MultiresLayerResidualStage *p) const noexcept { MEM_delete(p); } };
-  using PageSwap=bke::multires_transaction::SparseOwnedExchange<Grid,PageRelease>;
-  using AxisSwap=bke::multires_transaction::SparseOwnedExchange<MultiresLayerAxisStage,AxisRelease>;
-  using LowSwap=bke::multires_transaction::SparseOwnedExchange<MultiresLayerResidualStage,LowRelease>;
-  PageSwap pages;
-  AxisSwap axis;
-  LowSwap low;
-  int next_axis_count=0, next_low_count=0;
-  int old_axis_count=0, old_low_count=0;
-};
+using RC2OriginalExchange = bke::multires_transaction::NativeLayerExchange;
 
 /* D4D8B3-shadow: project actual native High pages into the already
  * existing detached immutable store. No DNA allocator or evaluator borrows
@@ -15376,8 +15364,7 @@ static bool multires_rc2_prepare_original_slots(
   auto &axis=exchange_owner.axis;
   auto &low=exchange_owner.low;
   if (pages.size() || axis.size() || low.size()) return fail("exchange_not_empty");
-  if (!pages.reserve(proposal.pages.size()) || !axis.reserve(old_axis || next_axis_ptr ? 1 : 0) ||
-      !low.reserve(old_low || next_low_ptr ? 1 : 0))
+  if (!exchange_owner.reserve(proposal.pages.size(), old_axis || next_axis_ptr, old_low || next_low_ptr))
   {
     return fail("exchange_capacity");
   }
@@ -16542,9 +16529,7 @@ bool multires_rc2_original_rehearsal(Object &object, Depsgraph *depsgraph, Main 
             !bke::multires_layers::axis_stage_valid(*current_layer) ||
             !bke::multires_layers::residual_stage_valid(*current_layer))
           fatal("reverse_store");
-        retained.pages.release_binding();
-        retained.axis.release_binding();
-        retained.low.release_binding();
+        retained.release_binding();
         if (redo) {
           if (!multires_rc2_carry_geometry_witness(*mesh,*current_mmd,current,forward_bytes,true))
             fatal("pending_reinstall_witness");

@@ -556,6 +556,7 @@ set(SRC
   intern/data_transfer_intern.hh
   intern/lib_intern.hh
   intern/multires_inline.hh
+  intern/multires_native_layer_exchange.hh
   intern/multires_reshape.hh
   intern/multires_unsubdivide.hh
   intern/ocean_intern.h
