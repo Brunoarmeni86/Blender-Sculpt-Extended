@@ -2450,6 +2450,33 @@ class Contract(unittest.TestCase):
                         core.index("result=COMMITTED"))
         self.assertIn("validation_fault_reached = exact_payload && inject_validation", core)
 
+    def test_sym01_legacy_preview_refuses_pending_before_undo_without_flush(self):
+        ops=Path("source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
+        sym=ops.split("static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(",1)[1].split(
+            "static void SCULPT_OT_multires_detail_symmetrize_preview(",1)[0]
+        self.assertLess(sym.index("multires_symmetry_legacy_ready("),
+                        sym.index("BKE_undosys_sculpt_step_pair_memfile("))
+        self.assertLess(sym.index("BKE_undosys_sculpt_step_pair_memfile("),
+                        sym.index("multires_symmetry_legacy_transfer("))
+        self.assertNotIn("sculpt_multires_layer_commit_if_pending(",sym)
+        self.assertNotIn("multires_force_sculpt_rebuild(",sym)
+        core=read("intern/multires.cc")
+        ready=core.split("bool multires_symmetry_legacy_ready(",1)[1].split(
+            "bool multires_symmetry_private_exchange_probe(",1)[0]
+        for marker in ("ccg.dirty.coords", "ccg.dirty.masks", "ccg.dirty.hidden",
+                       "multires_symmetry_empty_footprint(", "multires_publication_recovery_required(",
+                       "ss->multires_ccg_view_valid()"):
+            self.assertIn(marker,ready)
+        transfer=core.split("bool multires_symmetry_legacy_transfer(",1)[1].split(
+            "static bool multires_force_sculpt_rebuild_impl(",1)[0]
+        self.assertLess(transfer.index("UnboundNativeBoundary boundary("),
+                        transfer.index("multires_symmetry_legacy_ready("))
+        self.assertLess(transfer.index("multires_symmetry_legacy_ready("),
+                        transfer.index("if (!transfer("))
+        self.assertLess(transfer.index("if (!transfer("),
+                        transfer.index("multires_retire_sculpt_view_after_flush("))
+        self.assertNotIn("multires_flush_sculpt_updates",transfer)
+
     def test_sym01_original_store_inherits_current_t1539_capability(self):
         gate = read("BKE_multires_mutation_batch.hh")
         self.assertIn("token.state_ != state_", gate.split("bool owns_unbound_exclusive(", 1)[1])
@@ -2649,8 +2676,10 @@ class Contract(unittest.TestCase):
         gate=core.split("bool multires_symmetry_private_exchange_probe(",1)[1].split(
             "static bool multires_flush_visibility_for_extract_impl(",1)[0]
         self.assertLess(gate.index("if (!empty_footprint(*ss,*ccg))"),gate.index("symmetry_correction_original_rehearsal("))
-        self.assertIn("grid.sculpt_dirty_position_sample_flags",gate)
-        self.assertIn("cs.color_grids",gate)
+        footprint=core.split("static bool multires_symmetry_empty_footprint(",1)[1].split(
+            "bool multires_symmetry_legacy_ready(",1)[0]
+        self.assertIn("grid.sculpt_dirty_position_sample_flags",footprint)
+        self.assertIn("cs.color_grids",footprint)
         self.assertIn("pbvh->partition_generation()==partition",gate)
         self.assertIn("now.channel==revisions.channel",gate)
         self.assertIn("ss->needs_flush_to_id==flush_pending",gate)
@@ -2766,7 +2795,8 @@ class Contract(unittest.TestCase):
         sym=ops.split("static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(",1)[1].split(
             "static void SCULPT_OT_multires_detail_symmetrize_preview(",1)[0]
         self.assertLess(sym.index("multires_symmetry_private_exchange_probe("),
-                        sym.index("sculpt_multires_layer_commit_if_pending("))
+                        sym.index("multires_symmetry_legacy_ready("))
+        self.assertNotIn("sculpt_multires_layer_commit_if_pending(",sym)
 
     def test_sym01d3b_source_revocation_and_isolated_others(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()

@@ -76,6 +76,23 @@ bool multires_mask_sync_from_base_preflight(const Mesh &mesh, int level);
 bool multires_mask_sync_from_base(Mesh &mesh, int level);
 bool multires_mask_sync_to_base(Mesh &mesh);
 bool multires_force_sculpt_rebuild(Object *object);
+/** Read-only admission for the experimental uncorrected Multires symmetry
+ * preview. Pending edits must be recorded separately; a refused transfer
+ * must not implicitly publish an earlier stroke. */
+bool multires_symmetry_legacy_ready(Object &object,
+                                   const MultiresModifierData &mmd,
+                                   std::string &error);
+/** Recheck clean admission under the existing optional native boundary,
+ * transfer and retire derived view without a second implicit flush. */
+bool multires_symmetry_legacy_transfer(Object &object,
+                                      const MultiresModifierData &mmd,
+                                      const float3 &origin,
+                                      const float3 &normal,
+                                      float tolerance,
+                                      float source_sign,
+                                      bool respect_mask,
+                                      bool base_surface,
+                                      std::string &error);
 /** Clean idle corrected-symmetry rehearsal under the optional native gate.
  * Does not flush, retire the live view, publish master data or encode Undo. */
 bool multires_symmetry_private_exchange_probe(Object &object,

@@ -12743,6 +12743,49 @@ static bool multires_symmetry_publish_fixture(
     const bke::multires_layers::SymmetryPublicationPayloadWitness &payload_witness,
     const bke::multires_journal::UnboundNativeBoundary &boundary);
 
+/* Shared clean-view admission for both legacy and corrected symmetry.
+ * This is a conservative observation, not a proof of writer participation. */
+static bool multires_symmetry_empty_footprint(const SculptSession &session,const SubdivCCG &grid)
+{
+  std::lock_guard lock(grid.sculpt_dirty_position_grids_mutex);
+  const auto all_clear=[](const auto &flags) {
+    for (int64_t j=0;j<flags.size();++j) if (flags[j]) return false;
+    return true;
+  };
+  const auto &cs=session.change_set;
+  return grid.sculpt_dirty_position_grids.is_empty() &&
+         !grid.sculpt_seam_footprint_invalid &&
+         all_clear(grid.sculpt_dirty_position_grid_flags) &&
+         all_clear(grid.sculpt_dirty_position_sample_flags) &&
+         cs.position_grids.is_empty() && !cs.positions_full && !cs.masks_full &&
+         !cs.visibility_full && !cs.face_sets_full && !cs.topology_changed &&
+         all_clear(cs.mask_grids) && all_clear(cs.visibility_grids) &&
+         all_clear(cs.face_set_grids) && all_clear(cs.color_grids);
+}
+
+bool multires_symmetry_legacy_ready(Object &object,
+                                   const MultiresModifierData &mmd,
+                                   std::string &error)
+{
+  const auto fail=[&](const char *why) { error=why; return false; };
+  if (!BLI_thread_is_main() || object.type!=OB_MESH || object.mode!=OB_MODE_SCULPT ||
+      DEG_is_evaluated_id(&object.id) || !object.runtime ||
+      multires_publication_recovery_required(object) ||
+      bke::multires_layers::correction_stage_present(mmd))
+    return fail("Multires symmetry: unsupported original owner");
+  const auto *ss=object.runtime->sculpt_session;
+  if (!ss || ss->cache || ss->filter_cache || ss->expand_cache || ss->bm ||
+      !ss->pbvh || ss->pbvh->type()!=bke::pbvh::Type::Grids ||
+      ss->multires_modifier!=&mmd || !ss->multires_ccg_view_valid() ||
+      !ss->subdiv_ccg)
+    return fail("Multires symmetry: clean idle grid session required");
+  const auto &ccg=*ss->subdiv_ccg;
+  if (ccg.dirty.coords || ccg.dirty.masks || ccg.dirty.hidden ||
+      !multires_symmetry_empty_footprint(*ss,ccg))
+    return fail("Record pending Multires Sculpt edits before symmetry; no changes applied");
+  return true;
+}
+
 bool multires_symmetry_private_exchange_probe(Object &object,
                                                const MultiresModifierData &mmd,
                                                const float3 &origin,
@@ -12781,22 +12824,7 @@ bool multires_symmetry_private_exchange_probe(Object &object,
   /* Refuse unpublished exact footprints even when a legacy dirty bit
    * failed to reflect them. Hold the existing exclusive diagnostic boundary;
    * this is observation, not synchronization of uninstrumented writers. */
-  const auto empty_footprint=[](const SculptSession &session,const SubdivCCG &grid) {
-    std::lock_guard lock(grid.sculpt_dirty_position_grids_mutex);
-    const auto all_clear=[](const auto &flags) {
-      for (int64_t j=0;j<flags.size();++j) if (flags[j]) return false;
-      return true;
-    };
-    const auto &cs=session.change_set;
-    return grid.sculpt_dirty_position_grids.is_empty() &&
-        !grid.sculpt_seam_footprint_invalid &&
-        all_clear(grid.sculpt_dirty_position_grid_flags) &&
-        all_clear(grid.sculpt_dirty_position_sample_flags) &&
-        cs.position_grids.is_empty() && !cs.positions_full && !cs.masks_full &&
-        !cs.visibility_full && !cs.face_sets_full && !cs.topology_changed &&
-        all_clear(cs.mask_grids) && all_clear(cs.visibility_grids) &&
-        all_clear(cs.face_set_grids) && all_clear(cs.color_grids);
-  };
+  const auto &empty_footprint=multires_symmetry_empty_footprint;
   if (!empty_footprint(*ss,*ccg))
     return fail("Symmetry exchange: pending journal refused");
   const auto *pbvh=ss->pbvh.get();
@@ -19490,6 +19518,35 @@ static void multires_retire_sculpt_view_after_flush(Object *object)
     }
   }
   BKE_sculptsession_free_pbvh(*object);
+}
+
+bool multires_symmetry_legacy_transfer(Object &object,
+                                      const MultiresModifierData &mmd,
+                                      const float3 &origin,
+                                      const float3 &normal,
+                                      const float tolerance,
+                                      const float source_sign,
+                                      const bool respect_mask,
+                                      const bool base_surface,
+                                      std::string &error)
+{
+  using namespace bke::multires_journal;
+  UnboundNativeBoundary boundary(multires_native_boundary_gate(&object));
+  if (!boundary) {
+    error="Multires symmetry: native boundary busy";
+    return false;
+  }
+  /* Recheck AFTER the editor's Undo preparation, and retain the same
+   * optional native reservation through staging, store and retirement.
+   * The transfer owns candidate staging; never flush an unrelated stroke. */
+  if (!multires_symmetry_legacy_ready(object,mmd,error)) return false;
+  const auto transfer=base_surface ? bke::multires_layers::symmetrize_multires_base :
+                                     bke::multires_layers::symmetrize_active_detail;
+  if (!transfer(object,origin,normal,source_sign,tolerance,respect_mask,error)) return false;
+  /* The pre-store view was clean, and transfer has published only the
+   * intended original data. Discard its derived proof without a flush. */
+  multires_retire_sculpt_view_after_flush(&object);
+  return true;
 }
 
 static bool multires_force_sculpt_rebuild_impl(Object *object)

@@ -3351,22 +3351,26 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
                "Symmetry cannot yet transfer corrected Axis/Low layers; no changes applied");
     return OPERATOR_CANCELLED;
   }
+  std::string error;
+  /* This experimental route cannot roll back a separately published
+   * pending stroke if symmetry later refuses. Require a clean view before
+   * Undo pairing rather than implicitly changing the user's master. */
+  if (!multires_symmetry_legacy_ready(*ob,*mmd,error)) {
+    BKE_report(op->reports, RPT_ERROR, error.c_str());
+    return OPERATOR_CANCELLED;
+  }
   if (UndoStack *stack = ED_undo_stack_get()) {
     BKE_undosys_sculpt_step_pair_memfile(stack, C);
     ED_undosys_stack_memfile_id_changed_tag(stack, &ob->id);
     ED_undosys_stack_memfile_id_changed_tag(stack, ob->data);
   }
-  if (!sculpt_multires_layer_commit_if_pending(*ob, *op)) return OPERATOR_CANCELLED;
-  std::string error;
-  const auto transfer = RNA_boolean_get(op->ptr, "base_surface") ?
-      bke::multires_layers::symmetrize_multires_base : bke::multires_layers::symmetrize_active_detail;
-  if (!transfer(*ob, origin, normal,
+  if (!multires_symmetry_legacy_transfer(*ob,*mmd,origin,normal,distance,
         RNA_boolean_get(op->ptr, "positive_source") ? 1.0f : -1.0f,
-        distance, RNA_boolean_get(op->ptr, "respect_mask"), error)) {
+        RNA_boolean_get(op->ptr, "respect_mask"),
+        RNA_boolean_get(op->ptr, "base_surface"),error)) {
     BKE_report(op->reports, RPT_ERROR, error.c_str());
     return OPERATOR_CANCELLED;
   }
-  multires_force_sculpt_rebuild(ob);
   DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY);
   WM_event_add_notifier(C, NC_OBJECT | ND_MODIFIER, ob);
   return OPERATOR_FINISHED;
