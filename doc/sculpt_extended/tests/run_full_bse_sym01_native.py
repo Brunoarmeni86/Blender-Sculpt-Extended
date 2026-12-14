@@ -85,7 +85,12 @@ def oracle(points, faces, axis, sign):
 
 def create_fixture(axis):
     import bpy
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+    require(bpy.app.background and "--factory-startup" in sys.argv and
+            not bpy.data.filepath, "disposable factory-startup process required")
+    # Keep the actual startup registrations alive; a second factory reset
+    # could change the very runtime operator registry being inventoried.
+    for existing in list(bpy.data.objects):
+        bpy.data.objects.remove(existing, do_unlink=True)
     # Do not import/register arbitrary scripts. Observe the actual installed
     # startup integration, and report missing custom operators as failure.
     points, faces = axis_fixture(axis)
@@ -157,7 +162,7 @@ def inventory(obj, scope):
                 entry = {"id": prop.identifier, "type": prop.type,
                          "description": prop.description}
                 try:
-                    if prop.is_array:
+                    if getattr(prop, "is_array", False):
                         entry["default"] = json_value(prop.default_array)
                     elif hasattr(prop, "default"):
                         entry["default"] = json_value(prop.default)
@@ -209,7 +214,7 @@ def standard_case(obj, points, faces, context, direction):
     actual_cycles = Counter(cycle([actual_points[i] for i in f])
                             for f in actual_faces)
     # Dyntopo triangulates. Do not equate different triangulations with
-    # exact quad cycles. Require closed oriented manifold and surface area.
+    # exact quad cycles. Require closed oriented manifold and signed volume.
     if context != "DYNTOPO":
         require(actual_cycles == expected_faces, "oriented quad cycles")
     else:
