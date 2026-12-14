@@ -3377,6 +3377,7 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
    * If a native step requires a companion, a refused encode is not a
    * valid baseline for this topology/payload-changing operation. */
   const Mesh *original_mesh = id_cast<const Mesh *>(ob->data);
+  const ID *original_mesh_id = ob->data;
   const auto object_uid = ob->id.session_uid;
   const auto mesh_uid = original_mesh->id.session_uid;
   const auto modifier_uid = mmd->modifier.persistent_uid;
@@ -3390,7 +3391,7 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
     }
     Object *live = CTX_data_active_object(C);
     if (!live || live != ob || live->id.session_uid != object_uid ||
-        live->type != OB_MESH || live->data != original_mesh ||
+        live->type != OB_MESH || live->data != original_mesh_id ||
         id_cast<const Mesh *>(live->data)->id.session_uid != mesh_uid ||
         ED_undo_stack_get() != stack)
     {

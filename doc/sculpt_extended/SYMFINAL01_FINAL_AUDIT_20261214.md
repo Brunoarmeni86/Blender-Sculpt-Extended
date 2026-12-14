@@ -23,3 +23,7 @@ Baseline before this audit: 1af8e0cfcb9146ca8f1375bc02a9d380af8b2bd6 (standalone
 4. Only after native evidence and ownership/lifetime review, decide whether to promote audited uncorrected functionality to CLEAN. Corrected interactive publication remains disabled; passing disposable fixtures is necessary but not sufficient.
 
 No merge or release authorization is implied by this audit.
+
+### C1 type and pointer lifetime screening
+
+DNA Object::data is ID*, not Mesh*. Capture the original ID address before the encoder and compare that exact typed pointer afterwards; do not form the old mesh member address after potential destruction. Native compilation remains pending.

@@ -2544,7 +2544,7 @@ class Contract(unittest.TestCase):
         pair=legacy.index("BKE_undosys_sculpt_step_pair_memfile(")
         tag=legacy.index("ED_undosys_stack_memfile_id_changed_tag(")
         for marker in ("live != ob", "live->id.session_uid != object_uid",
-                       "live->data != original_mesh", "session_uid != mesh_uid",
+                       "live->data != original_mesh_id", "session_uid != mesh_uid",
                        "ED_undo_stack_get() != stack", "live_mmd != mmd",
                        "persistent_uid != modifier_uid",
                        "multires_symmetry_legacy_ready(*live, *live_mmd, error)"):
