@@ -10,6 +10,7 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -115,6 +116,7 @@ def configure(obj, context):
         mod.levels = level
         mod.sculpt_levels = level
         require(mod.total_levels == 3, "Multires fixture level")
+    phase("MODE_BEGIN_"+context)
     if context == "EDIT":
         require(bpy.ops.object.mode_set(mode="EDIT") == {"FINISHED"},
                 "enter Edit")
@@ -123,21 +125,43 @@ def configure(obj, context):
         require(bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"},
                 "enter Sculpt")
         if context == "DYNTOPO":
+            phase("DYNTOPO_ENABLE_BEGIN")
             require(bpy.ops.sculpt.dynamic_topology_toggle() == {"FINISHED"},
                     "enter Dyntopo")
             require(obj.use_dynamic_topology_sculpting, "Dyntopo actual state")
+            phase("DYNTOPO_ENABLE_END")
     bpy.context.view_layer.update()
     expected = "EDIT" if context == "EDIT" else (
         "OBJECT" if context == "OBJECT" else "SCULPT")
     require(obj.mode == expected, "actual context mismatch")
+    phase("MODE_END_"+context)
 
 
 def json_value(value):
+    # RNA can legitimately expose NaN/infinity defaults. Preserve that
+    # fact explicitly without allowing invalid JSON or hiding the property.
+    if isinstance(value,float) and not math.isfinite(value):
+        return {"nonfinite_float": "nan" if math.isnan(value) else
+                ("+inf" if value>0 else "-inf")}
     if value is None or isinstance(value, (str, bool, int, float)):
         return value
     if isinstance(value, set):
-        return sorted(value)
-    return list(value)
+        value=sorted(value)
+    return [json_value(v) for v in value]
+
+
+def phase(name):
+    print("SYM01_PHASE "+name,flush=True)
+
+
+def initialize_background_undo():
+    import bpy
+    require(bpy.app.background,"background Undo initialization only")
+    phase("UNDO_INIT_BEGIN")
+    bpy.context.preferences.edit.use_global_undo=True
+    require(bpy.ops.ed.undo_push(message="SYM01 diagnostic initial state")
+            == {"FINISHED"}, "explicit Undo initialization")
+    phase("UNDO_INIT_END")
 
 
 def inventory(obj, scope):
@@ -193,6 +217,7 @@ def standard_case(obj, points, faces, context, direction):
     axis = "XYZ".index(direction[-1])
     sign = -1 if direction.startswith("NEGATIVE") else 1
     expected_points, expected_faces = oracle(points, faces, axis, sign)
+    phase("SYMMETRIZE_BEGIN_"+context)
     if context == "EDIT":
         op = bpy.ops.mesh.symmetrize
         require(op.poll(), "Edit operator poll false")
@@ -202,11 +227,14 @@ def standard_case(obj, points, faces, context, direction):
         require(op.poll(), "Sculpt operator poll false")
         bpy.context.scene.tool_settings.sculpt.symmetrize_direction = direction
         result = op(merge_tolerance=0.0001)
+    phase("SYMMETRIZE_END_"+context)
     require(result == {"FINISHED"}, "operator result " + repr(result))
     require(obj.mode == ("EDIT" if context == "EDIT" else "SCULPT"),
             "unexpected mode after operator")
+    phase("OBJECT_FLUSH_BEGIN")
     require(bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"},
             "flush to Object")
+    phase("OBJECT_FLUSH_END")
     bpy.context.view_layer.update()
     actual_points, actual_faces = geometry(obj)
     require(Counter(points) != expected_points, "vacuous oracle")
@@ -278,6 +306,12 @@ def native(argv):
             row.update(inventory(obj, args.scope))
             require(not row["missing_required"], "required operator registration missing")
         else:
+            # Blender intentionally leaves the Undo stack uninitialized in
+            # background. Both native Sculpt symmetrize routes assume it
+            # exists; Dyntopo enable must also record its own begin step.
+            if args.context in ("SCULPT","DYNTOPO"):
+                initialize_background_undo()
+                row["explicit_background_undo_init"]=True
             configure(obj, args.context)
             row.update(standard_case(obj, points, faces, args.context, args.direction))
         row["result"] = "PASS"
@@ -298,7 +332,11 @@ def runner(argv):
     ap.add_argument("--masked", action="store_true",
                     help="include bounded SYM01C cases on installed BSE")
     ap.add_argument("--masked-only", action="store_true")
+    ap.add_argument("--retry-standard", action="store_true",
+                    help="run seven inventory and twelve Sculpt/Dyntopo cases only")
     args = ap.parse_args(argv)
+    if args.retry_standard and (args.masked or args.masked_only or args.inventory_only):
+        ap.error("retry-standard is a separate profile")
     if (args.masked or args.masked_only) and (args.scope != "bse" or args.inventory_only):
         ap.error("masked cases require BSE and cannot combine with inventory-only")
     exe = args.blender.resolve(strict=True)
@@ -322,6 +360,8 @@ def runner(argv):
     if not args.inventory_only:
         cases += [("standard", c, d) for c in ("EDIT", "SCULPT", "DYNTOPO")
                   for d in DIRECTIONS]
+    if args.retry_standard:
+        cases = [case for case in cases if case[0]=="inventory" or case[1]!="EDIT"]
     if args.masked_only:
         cases = []
     if args.masked or args.masked_only:
@@ -335,6 +375,8 @@ def runner(argv):
         receipt, log = out / (label+".json"), out / (label+".log")
         cfg = out / ("config_"+label)
         cfg.mkdir()
+        temp = out / ("temp_"+label)
+        temp.mkdir()
         stage = {"id": label, "result": "FAIL"}
         try:
             cmd = [str(exe), "--background", "--factory-startup", "--disable-autoexec",
@@ -344,7 +386,9 @@ def runner(argv):
             with log.open("wb") as stream:
                 proc = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT,
                                       timeout=180, check=False,
-                                      env=dict(env, BLENDER_USER_CONFIG=str(cfg)))
+                                      env=dict(env, BLENDER_USER_CONFIG=str(cfg),
+                                               TEMP=str(temp), TMP=str(temp),
+                                               TMPDIR=str(temp)))
             stage["exit_code"] = proc.returncode
             if receipt.is_file():
                 row = json.loads(receipt.read_text(encoding="utf-8"))
@@ -359,6 +403,12 @@ def runner(argv):
             stage["result"] = "PASS"
         except Exception as exc:
             stage["error"] = str(exc)
+        if log.is_file():
+            lines=log.read_text(encoding="utf-8",errors="replace").splitlines()
+            stage["last_phase"]=next((l for l in reversed(lines)
+                                      if l.startswith("SYM01_PHASE ")),None)
+        stage["crash_files"]=[str(q.relative_to(out)) for q in sorted(temp.rglob("*"))
+                              if q.is_file() and "crash" in q.name.lower()]
         manifest["stages"].append(stage)
         write(out / "results.json", manifest)
         print(label, stage["result"], flush=True)

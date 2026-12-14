@@ -1954,6 +1954,20 @@ class Contract(unittest.TestCase):
         self.assertIn('not fully_guarded_memory_witness(log)', source)
         self.assertIn('scope="isolated_memory_success_only"', source)
 
+    def test_sym01_json_nonfinite_rna_defaults(self):
+        import sys, json
+        path = Path("doc/sculpt_extended/tests")
+        sys.path.insert(0,str(path.resolve()))
+        try:
+            from run_full_bse_sym01_native import json_value
+            data=json_value([float("nan"),float("inf"),-float("inf"),1.0])
+            self.assertEqual(data,[{"nonfinite_float":"nan"},
+                                   {"nonfinite_float":"+inf"},
+                                   {"nonfinite_float":"-inf"},1.0])
+            json.dumps(data,allow_nan=False)
+        finally:
+            sys.path.pop(0)
+
     def test_sym01_fixture_oracle_and_mask_matrix(self):
         import sys
         path = Path("doc/sculpt_extended/tests")
