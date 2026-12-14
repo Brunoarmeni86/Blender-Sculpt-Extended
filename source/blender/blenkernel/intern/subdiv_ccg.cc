@@ -20,6 +20,7 @@
 #include "BLI_threads.h"
 #include "BKE_subdiv_ccg.hh"
 #include "BKE_multires_layer_smooth_reference.hh"
+#include "BKE_multires_reader_census_stable01.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "subdiv_ccg_eval_schedule_t11.hh"
 #include "subdiv_ccg_layout_s300.hh"
@@ -608,6 +609,7 @@ static bool subdiv_ccg_evaluate_existing_impl(SubdivCCG &subdiv_ccg,
                                                 const bool update_masks,
                                                 LimitBuildS08 *limit_build)
 {
+  const auto fixture_batch = displacement_multires_fixture_batch_read();
   xperf_normal_producer_observe(subdiv_ccg, "FULL_EVAL", subdiv_ccg.faces.size());
   BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg);
   /* LAYER_VISIBLE_CCG_EVAL_TRACE_V2 */
@@ -1866,6 +1868,7 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
     const bool update_masks)
 {
 #ifdef WITH_OPENSUBDIV
+  const auto fixture_batch = displacement_multires_fixture_batch_read();
   /* SHAPEKEY_CCG_PROFILE_V22B */
   const char *shape_key_trace_env = std::getenv("BLENDER_SHAPEKEY_LOCAL_TRACE");
   const bool shape_key_trace = shape_key_trace_env != nullptr &&
@@ -2284,6 +2287,7 @@ std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(Subdiv &subdiv,
 {
   std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> owned_subdiv(&subdiv, bke::subdiv::free);
 #ifdef WITH_OPENSUBDIV
+  const auto fixture_batch = displacement_multires_fixture_batch_read();
   const auto layout = bke::subdiv_ccg_s300::checked_layout(
       settings.resolution, coarse_mesh.corners_num);
   if (!layout.valid) {
@@ -2637,6 +2641,7 @@ Mesh *BKE_subdiv_to_ccg_mesh(Subdiv &subdiv,
                              const SubdivToCCGSettings &settings,
                              const Mesh &coarse_mesh)
 {
+  const auto fixture_batch = displacement_multires_fixture_batch_read();
   blender::bke::sculpt_cold_v01::Scope cold_trace("subdiv.to_ccg_mesh", &coarse_mesh);
   /* The caller transfers ownership even if evaluator initialization fails.
    * BKE_subdiv_to_ccg takes it at the next boundary. */

@@ -193,10 +193,74 @@ static void reader_census_contract()
         "invalid duplicate retirement cannot remove the first retirement record");
 }
 
+static void reader_batch_contract()
+{
+  using blender::bke::multires_journal::ReaderCensus;
+  ReaderCensus census;
+  const auto generation=census.add({{77},true});
+  int stores=0;
+  const auto store=[&]() noexcept { ++stores; return true; };
+  {
+    const auto outer=census.begin_batch();
+    check(census.inspect(generation,{{22},true}).active_batches==1,
+          "batch visible before dispatch");
+    {
+      const auto inner=census.begin_batch();
+      check(census.inspect(generation,{{22},true}).active_batches==2,
+            "nested batch counted");
+      auto writer=std::async(std::launch::async,[&] {
+        return census.store_if_disjoint({{22},true},generation,store);
+      });
+      check(!writer.get() && stores==0,"concurrent store refused, not blocked by worker batch");
+      auto observer=std::async(std::launch::async,[&] {
+        return census.inspect(generation,{{22},true}).active_batches;
+      });
+      check(observer.get()==2,"worker can inspect while parent batch active");
+    }
+    check(!census.store_if_disjoint({{22},true},generation,store) && stores==0,
+          "inner exit cannot release outer");
+  }
+  check(census.store_if_disjoint({{22},true},generation,store) && stores==1,
+        "quiescent disjoint store admitted");
+  try {
+    const auto batch=census.begin_batch();
+    throw 1;
+  }
+  catch (int) {}
+  check(census.inspect(generation,{{22},true}).active_batches==0,
+        "exception releases batch");
+  /* A batch starting during the callback cannot enter until the store
+   * releases its existing registry mutex. */
+  std::promise<void> entered,release,attempted;
+  auto entered_f=entered.get_future();
+  auto release_f=release.get_future();
+  auto attempted_f=attempted.get_future();
+  auto writer=std::async(std::launch::async,[&] {
+    return census.store_if_disjoint({{22},true},generation,[&]() noexcept {
+      entered.set_value();
+      release_f.wait();
+      return true;
+    });
+  });
+  entered_f.wait();
+  auto reader=std::async(std::launch::async,[&] {
+    attempted.set_value();
+    const auto batch=census.begin_batch();
+    return census.inspect(generation,{{22},true}).active_batches;
+  });
+  attempted_f.wait();
+  const bool blocked=reader.wait_for(std::chrono::milliseconds(30))==std::future_status::timeout;
+  release.set_value();
+  check(writer.get() && reader.get()==1 && blocked,"store excludes new batch entry");
+  check(census.inspect(generation,{{22},true}).active_batches==0,
+        "all batch scopes released");
+}
+
 int main()
 {
   transfer_contract();
   reader_census_contract();
+  reader_batch_contract();
   /* Two reader equations share one writer. The exact solution must also
    * preserve the zero-response constraint on the second reader. */
   std::vector<float> coupled;

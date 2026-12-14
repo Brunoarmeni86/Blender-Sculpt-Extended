@@ -2371,6 +2371,29 @@ class Contract(unittest.TestCase):
             "bool displacement_raw_layer_response_stable01(",1)[0]
         self.assertNotIn(lock,sample)
 
+    def test_sym01_numeric_batch_boundary(self):
+        token = "displacement_multires_fixture_batch_read()"
+        ccg = read("intern/subdiv_ccg.cc")
+        for entry, first in (
+            ("static bool subdiv_ccg_evaluate_existing_impl(", "xperf_normal_producer_observe"),
+            ("bool BKE_subdiv_ccg_evaluate_faces_existing(", "SHAPEKEY_CCG_PROFILE_V22B"),
+            ("std::unique_ptr<SubdivCCG> BKE_subdiv_to_ccg(", "checked_layout"),
+            ("Mesh *BKE_subdiv_to_ccg_mesh(", "eval_begin_from_mesh"),
+        ):
+            body = ccg.split(entry, 1)[1]
+            self.assertLess(body.index(token), body.index(first))
+        mesh = read("intern/subdiv_mesh.cc").split("Mesh *subdiv_to_mesh(", 1)[1]
+        self.assertLess(mesh.index(token), mesh.index("eval_begin_from_mesh"))
+        census = read("BKE_multires_reader_census_stable01.hh")
+        self.assertIn("active_batches_ != 0", census)
+        self.assertIn("++active_batches_", census)
+        self.assertIn("--census_->active_batches_", census)
+        disp = read("intern/subdiv_displacement_multires.cc")
+        self.assertIn("receipt.active_batches != 0", disp)
+        sample = disp.split("static void eval_displacement(", 1)[1].split(
+            "bool displacement_raw_layer_response_stable01(", 1)[0]
+        self.assertNotIn(token, sample)
+
     def test_sym01_binding_slot_withdrawal_precedes_destruction(self):
         lock="displacement_lock_multires_fixture_read()"
         detach=read("intern/subdiv_displacement.cc").split("void displacement_detach(",1)[1]

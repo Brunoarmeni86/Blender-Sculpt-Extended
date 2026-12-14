@@ -31,6 +31,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_mesh_mapping.hh"
+#include "BKE_multires_reader_census_stable01.hh"
 #include "BKE_subdiv.hh"
 #include "BKE_subdiv_deform.hh"
 #include "BKE_subdiv_eval.hh"
@@ -1590,6 +1591,7 @@ static void setup_foreach_callbacks(const SubdivMeshContext *subdiv_context,
 
 Mesh *subdiv_to_mesh(Subdiv *subdiv, const ToMeshSettings *settings, const Mesh *coarse_mesh)
 {
+  const auto fixture_batch = displacement_multires_fixture_batch_read();
 
   stats_begin(&subdiv->stats, SUBDIV_STATS_SUBDIV_TO_MESH);
   /* Make sure evaluator is up to date with possible new topology, and that

@@ -293,6 +293,13 @@ std::unique_lock<std::recursive_mutex> displacement_lock_multires_fixture_read()
   return multires_journal::rc2_reader_census_enabled() ?
              rc2_reader_census().lock_binding() : ReaderCensus::BindingLock{};
 }
+ReaderCensus::BatchRead displacement_multires_fixture_batch_read()
+{
+  if (multires_journal::rc2_reader_census_enabled()) {
+    return rc2_reader_census().begin_batch();
+  }
+  return ReaderCensus::BatchRead{};
+}
 static void rc2_census_key(ReaderCensus::Dependencies &d,const void *ptr)
 {
   if (!ptr) return;
@@ -1888,7 +1895,8 @@ bool displacement_observe_disjoint_fixture_stack(const Mesh &mesh,
     const auto reader_binding_lock = displacement_lock_multires_fixture_read();
     auto target = rc2_layer_dependencies(mesh, mmd, layer, true);
     const auto receipt = rc2_reader_census().inspect(0, std::move(target));
-    if (!receipt.valid || !receipt.complete || !receipt.matches.empty() || receipt.readers > 1) {
+    if (!receipt.valid || !receipt.complete || receipt.active_batches != 0 ||
+        !receipt.matches.empty() || receipt.readers > 1) {
       return false;
     }
     r_generation = receipt.sole_generation;

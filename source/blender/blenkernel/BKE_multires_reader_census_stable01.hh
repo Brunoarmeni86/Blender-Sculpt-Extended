@@ -4,6 +4,8 @@
 #include "BKE_multires_lifetime_witness.hh"
 
 #include <algorithm>
+#include <cstdlib>
+#include <limits>
 #include <mutex>
 #include <type_traits>
 #include <unordered_map>
@@ -27,7 +29,7 @@ class ReaderCensus {
   struct Receipt {
     bool valid = false, complete = false, self = false, self_matches = false;
     uint64_t self_id = 0, sole_generation = 0;
-    size_t readers = 0;
+    size_t readers = 0, active_batches = 0;
     std::vector<uint64_t> matches;
   };
 
@@ -37,6 +39,8 @@ class ReaderCensus {
   std::recursive_mutex mutex_;
   std::unordered_map<uint64_t,Dependencies> readers_;
   bool incomplete_ = false;
+  size_t active_batches_ = 0;
+  bool storing_ = false;
   static constexpr size_t reader_limit=256;
   static constexpr size_t key_limit=4u*1024u*1024u;
   size_t keys_=0;
@@ -65,6 +69,42 @@ class ReaderCensus {
     return BindingLock(mutex_);
   }
 
+  /* A synchronous numeric batch announces its entire lifetime under the
+   * same boundary as stores. No mutex is held while its worker tasks run.
+   * This is a conservative process-wide fixture exclusion, not an owner
+   * lease or permission to detach an evaluator during a batch. */
+  class BatchRead {
+    friend class ReaderCensus;
+    ReaderCensus *census_ = nullptr;
+    explicit BatchRead(ReaderCensus *census) : census_(census) {}
+
+   public:
+    BatchRead() = default;
+    BatchRead(const BatchRead &) = delete;
+    BatchRead &operator=(const BatchRead &) = delete;
+    BatchRead(BatchRead &&) = delete;
+    BatchRead &operator=(BatchRead &&) = delete;
+    ~BatchRead()
+    {
+      if (census_) {
+        std::lock_guard lock(census_->mutex_);
+        --census_->active_batches_;
+      }
+    }
+  };
+
+  [[nodiscard]] BatchRead begin_batch()
+  {
+    std::lock_guard lock(mutex_);
+    /* The no-fail store callback must never enter numerical evaluation.
+     * Abort a disposable diagnostic instead of silently admitting reentry. */
+    if (storing_ || active_batches_ == std::numeric_limits<size_t>::max()) {
+      std::abort();
+    }
+    ++active_batches_;
+    return BatchRead(this);
+  }
+
   /* A disposable store may run only while the whole registered set is
    * complete, disjoint and identical to the just-observed set (zero or
    * one generation). Never run graph evaluation inside this callback. */
@@ -74,7 +114,7 @@ class ReaderCensus {
     static_assert(std::is_nothrow_invocable_r_v<bool, const Store &>);
     normalize(target);
     std::lock_guard lock(mutex_);
-    if (incomplete_ || !target.complete || target.keys.empty() ||
+    if (incomplete_ || storing_ || active_batches_ != 0 || !target.complete || target.keys.empty() ||
         readers_.size() != size_t(expected_generation != 0))
     {
       return false;
@@ -87,7 +127,10 @@ class ReaderCensus {
         return false;
       }
     }
-    return store();
+    storing_ = true;
+    const bool result = store();
+    storing_ = false;
+    return result;
   }
 
   uint64_t add(Dependencies d)
@@ -196,6 +239,7 @@ class ReaderCensus {
     r.complete=!incomplete_ && target.complete;
     r.self_id=self;
     r.readers=readers_.size();
+    r.active_batches=active_batches_;
     if (r.readers == 1) r.sole_generation = readers_.begin()->first;
     for (const auto &entry:readers_) {
       r.complete &= entry.second.complete;
@@ -220,3 +264,8 @@ inline bool rc2_reader_census_enabled()
 }
 
 }  // namespace blender::bke::multires_journal
+
+namespace blender::bke::subdiv {
+/* Inert unless the existing process-startup fixture census is enabled. */
+[[nodiscard]] multires_journal::ReaderCensus::BatchRead displacement_multires_fixture_batch_read();
+}  // namespace blender::bke::subdiv
