@@ -2450,6 +2450,38 @@ class Contract(unittest.TestCase):
                         core.index("result=COMMITTED"))
         self.assertIn("validation_fault_reached = exact_payload && inject_validation", core)
 
+    def test_sym01_writer_entry_and_publication_view_witness(self):
+        core=read("intern/multires.cc")
+        entry=core.split("bool multires_sculpt_writer_entry_admitted(",1)[1].split(
+            "bool multires_publication_serialization_blocked(",1)[0]
+        self.assertIn("multires_publication_recovery_required(object)",entry)
+        self.assertIn("gate->idle()",entry)
+        for file, functions in (
+            ("sculpt_expand.cc", ("sculpt_expand_invoke",)),
+            ("sculpt_filter_color.cc", ("sculpt_color_filter_init",)),
+            ("sculpt_face_set.cc", ("create_op_exec","init_op_exec","hr_mask_exec",
+                                    "change_visibility_exec","edit_op_exec","hr_boundary_drag_invoke")),
+            ("sculpt_filter_mesh.cc", ("sculpt_mesh_filter_start",)),
+            ("sculpt_cloth.cc", ("sculpt_cloth_filter_invoke",)),
+        ):
+            src=Path("source/blender/editors/sculpt_paint/mesh",file).read_text()
+            for fn in functions:
+                self.assertIn("multires_sculpt_writer_entry_admitted(",
+                              src.split(fn+"(",1)[1][:1200], fn)
+        publication=core.split("static bool multires_symmetry_publish_fixture(",2)[2].split(
+            "static std::atomic<bool> rc2_live_target_active",1)[0]
+        for marker in ("initial_view_current()", "rebuilt_view_current()",
+                       "multires_pbvh_ccg_lifetime.same_instance(",
+                       "ss->multires_owner.view()!=old_view",
+                       "multires_symmetry_empty_footprint(*ss,*ccg)"):
+            self.assertIn(marker,publication)
+        self.assertLess(publication.index("if (!original_unchanged(prior_writes))"),
+                        publication.index("writes.before_layer_payload_write()"))
+        recovery=publication.split("const bool restored_exact=",1)[1]
+        self.assertIn("multires_recovery_registry.require_recovery(mesh_uid)",recovery)
+        self.assertIn("result=QUARANTINED storage_restored=1 readers_retired=1",recovery)
+        self.assertIn("baseline_storage,true",publication)
+
     def test_sym01_legacy_preview_refuses_pending_before_undo_without_flush(self):
         ops=Path("source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
         sym=ops.split("static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(",1)[1].split(

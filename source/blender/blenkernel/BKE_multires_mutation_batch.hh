@@ -239,6 +239,15 @@ class MutationBatchGate {
   MutationBatchGate(const MutationBatchGate &) = delete;
   MutationBatchGate &operator=(const MutationBatchGate &) = delete;
 
+  /* One observation of all modes, including bound readers. This is
+   * not a reservation: the native main-thread entry caller still owns
+   * serialization and must hold its actual writer scope when required. */
+  bool idle() const
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->mode == Mode::Idle;
+  }
+
   /* Diagnostic observation, not an admission reservation. */
   bool batch_active() const
   {

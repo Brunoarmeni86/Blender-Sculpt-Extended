@@ -601,6 +601,10 @@ static wmOperatorStatus create_op_exec(bContext *C, wmOperator *op)
 {
   const Scene &scene = *CTX_data_scene(C);
   Object &object = *CTX_data_active_object(C);
+  if (!multires_sculpt_writer_entry_admitted(object)) {
+    BKE_report(op->reports, RPT_ERROR, "Multires writer busy or recovery required");
+    return OPERATOR_CANCELLED;
+  }
   Depsgraph &depsgraph = *CTX_data_depsgraph_pointer(C);
 
   const CreateMode mode = CreateMode(RNA_enum_get(op->ptr, "mode"));
@@ -1082,6 +1086,10 @@ static wmOperatorStatus init_op_exec(bContext *C, wmOperator *op)
 {
   const Scene &scene = *CTX_data_scene(C);
   Object &ob = *CTX_data_active_object(C);
+  if (!multires_sculpt_writer_entry_admitted(ob)) {
+    BKE_report(op->reports, RPT_ERROR, "Multires writer busy or recovery required");
+    return OPERATOR_CANCELLED;
+  }
   Depsgraph *depsgraph = CTX_data_depsgraph_pointer(C);
 
   const InitMode mode = InitMode(RNA_enum_get(op->ptr, "mode"));
@@ -1672,6 +1680,10 @@ static void hr_average_visible_masks(SubdivCCG &ccg, const CCGKey &key)
 static wmOperatorStatus hr_mask_exec(bContext *C, wmOperator *op)
 {
   Object &object = *CTX_data_active_object(C);
+  if (!multires_sculpt_writer_entry_admitted(object)) {
+    BKE_report(op->reports, RPT_ERROR, "Multires writer busy or recovery required");
+    return OPERATOR_CANCELLED;
+  }
   Depsgraph &depsgraph = *CTX_data_ensure_evaluated_depsgraph(C);
   BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
   if (!hr_tools_valid(object)) {
@@ -2115,6 +2127,10 @@ static wmOperatorStatus change_visibility_exec(bContext *C, wmOperator *op)
 {
   const Scene &scene = *CTX_data_scene(C);
   Object &object = *CTX_data_active_object(C);
+  if (!multires_sculpt_writer_entry_admitted(object)) {
+    BKE_report(op->reports, RPT_ERROR, "Multires writer busy or recovery required");
+    return OPERATOR_CANCELLED;
+  }
   SculptSession &ss = *object.runtime->sculpt_session;
   Depsgraph &depsgraph = *CTX_data_depsgraph_pointer(C);
 
@@ -3521,6 +3537,10 @@ static wmOperatorStatus l0_boundary_edit_v17(bContext *C, wmOperator *op, const 
 
 static wmOperatorStatus edit_op_exec(bContext *C, wmOperator *op)
 {
+  if (!multires_sculpt_writer_entry_admitted(*CTX_data_active_object(C))) {
+    BKE_report(op->reports, RPT_ERROR, "Multires writer busy or recovery required");
+    return OPERATOR_CANCELLED;
+  }
   if (l0_boundary_v17_requested(*CTX_data_active_object(C))) {
     const EditMode mode = EditMode(RNA_enum_get(op->ptr, "mode"));
     if (ELEM(mode, EditMode::Grow, EditMode::Shrink, EditMode::SmoothBoundaryHR,
@@ -3755,6 +3775,10 @@ static wmOperatorStatus hr_boundary_drag_invoke(bContext *C, wmOperator *op, con
 {
   if (!hr_boundary_drag_poll(C)) { return OPERATOR_CANCELLED; }
   Object *object = CTX_data_active_object(C);
+  if (!multires_sculpt_writer_entry_admitted(*object)) {
+    BKE_report(op->reports, RPT_ERROR, "Multires writer busy or recovery required");
+    return OPERATOR_CANCELLED;
+  }
   const auto &ss = *object->runtime->sculpt_session;
   auto *drag = MEM_new_zeroed<HRBoundaryDrag>(__func__);
   drag->object = object;

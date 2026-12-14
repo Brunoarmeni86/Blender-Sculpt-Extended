@@ -21,6 +21,7 @@
 #include "BKE_layer.hh"
 #include "BKE_mesh.hh"
 #include "BKE_object_types.hh"
+#include "BKE_multires.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
 
@@ -535,6 +536,10 @@ static int sculpt_color_filter_init(bContext *C, wmOperator *op)
 {
   const Scene &scene = *CTX_data_scene(C);
   Object &ob = *CTX_data_active_object(C);
+  if (!multires_sculpt_writer_entry_admitted(ob)) {
+    BKE_report(op->reports, RPT_ERROR, "Multires writer busy or recovery required");
+    return OPERATOR_CANCELLED;
+  }
   Sculpt &sd = *CTX_data_tool_settings(C)->sculpt;
   View3D *v3d = CTX_wm_view3d(C);
 

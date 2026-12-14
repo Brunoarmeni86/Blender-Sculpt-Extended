@@ -170,14 +170,16 @@ int main()
   }
   {
     Gate g;
+    check(g.idle());
     auto batch = g.try_begin_unbound_probe();
+    check(!g.idle());
     UnboundNativeBoundary denied(&g);
     check(!denied && bool(batch));
     batch = {};
     UnboundNativeBoundary admitted(&g);
     Gate other;
     UnboundNativeBoundary other_boundary(&other);
-    check(bool(admitted) && admitted.owns_unbound(g) &&
+    check(!g.idle() && bool(admitted) && admitted.owns_unbound(g) &&
           !admitted.owns_unbound(other) && other_boundary.owns_unbound(other));
     check(!denied.owns_unbound(g));
   }

@@ -126,6 +126,10 @@ bool multires_try_set_sculpt_level(Object &object, MultiresModifierData &mmd, in
 /** Runtime quarantine after an unverified regional rollback. Mesh identity
  * is original session UID; serialization is conservatively process-wide.
  * No reset until an independent recovery procedure is implemented. */
+/** Main-thread admission of new Sculpt writers before setup/Undo. Uses
+ * the existing recovery quarantine and optional T1539 gate. Not a lease
+ * for modal or worker access. */
+bool multires_sculpt_writer_entry_admitted(Object &object);
 bool multires_publication_recovery_required(const Mesh &mesh);
 bool multires_publication_recovery_required(const Object &object);
 bool multires_publication_serialization_blocked();

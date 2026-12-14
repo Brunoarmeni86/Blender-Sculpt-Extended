@@ -12677,6 +12677,13 @@ bool multires_publication_recovery_required(const Object &object)
   return multires_publication_recovery_required(*mesh);
 }
 
+bool multires_sculpt_writer_entry_admitted(Object &object)
+{
+  if (multires_publication_recovery_required(object)) return false;
+  auto *gate=multires_native_boundary_gate(&object);
+  return !gate || gate->idle();
+}
+
 bool multires_publication_serialization_blocked()
 {
   return multires_recovery_registry.serialization_blocked();
@@ -16315,8 +16322,19 @@ static bool multires_symmetry_publish_fixture(
   auto *const mesh_id = &mesh.id;
   const auto old_ccg = initial.sculpt_lifetime_witness.observe().lock();
   const auto *old_pbvh = bke::object::pbvh_get(object);
+  const auto *initial_session=object.runtime->sculpt_session;
+  const auto owner_key=initial_session->multires_owner.key();
+  const auto owner_epoch=initial_session->multires_owner.epoch();
+  const auto old_view=initial_session->multires_owner.view();
+  if (!old_pbvh || !owner_key.valid() || !owner_epoch || !old_view ||
+      !(owner_key==bke::multires_owner::Key{object_uid,mesh_uid,modifier_uid}) ||
+      !initial_session->multires_pbvh_ccg_lifetime.same_instance(
+          &initial,initial.sculpt_lifetime_witness)) return false;
+  const auto old_partition=old_pbvh->partition_generation();
+  const auto old_revisions=old_pbvh->channel_revisions();
+  if (!old_partition || old_revisions.exhausted) return false;
   bke::subdiv::MultiresReaderObservation old_reader;
-  std::vector<unsigned char> companion, baseline;
+  std::vector<unsigned char> companion, baseline, baseline_storage;
   std::vector<std::pair<uint64_t, int>> corners;
   const auto disjoint = [](const bke::subdiv::MultiresReaderObservation &r) {
     return r.registered && r.complete && r.generation && r.bindings == 1 &&
@@ -16327,7 +16345,10 @@ static bool multires_symmetry_publish_fixture(
       !disjoint(old_reader) ||
       !multires_rc2_carry_geometry_witness(mesh, mmd, initial, companion, false,
                                           nullptr, nullptr, true, true, false, true) ||
-      !multires_symmetry_master_bytes(mesh, mmd, initial, baseline, false))
+      !multires_symmetry_master_bytes(mesh, mmd, initial, baseline, false) ||
+      !multires_rc2_carry_geometry_witness(mesh,mmd,initial,baseline_storage,false,
+                                           nullptr,nullptr,false,true,false) ||
+      baseline_storage.empty())
   {
     return false;
   }
@@ -16403,12 +16424,36 @@ static bool multires_symmetry_publish_fixture(
     auto *pbvh = bke::object::pbvh_get(object);
     if (!current_layer() || !ss || !pbvh || pbvh->type() != bke::pbvh::Type::Grids ||
         ss->multires_modifier != &mmd || !ss->multires_ccg_view_valid() ||
-        !ss->subdiv_ccg || !ss->subdiv_ccg->subdiv)
+        !ss->subdiv_ccg || !ss->subdiv_ccg->subdiv ||
+        !(ss->multires_owner.key()==owner_key) || ss->multires_owner.epoch()!=owner_epoch ||
+        !ss->multires_owner.view() || ss->cache || ss->filter_cache || ss->expand_cache || ss->bm ||
+        !ss->multires_pbvh_ccg_lifetime.same_instance(
+            ss->subdiv_ccg,ss->subdiv_ccg->sculpt_lifetime_witness))
     {
       return nullptr;
     }
     auto *ccg = ss->subdiv_ccg;
-    return !ccg->dirty.coords && !ccg->dirty.masks && !ccg->dirty.hidden ? ccg : nullptr;
+    return !ccg->dirty.coords && !ccg->dirty.masks && !ccg->dirty.hidden &&
+           multires_symmetry_empty_footprint(*ss,*ccg) ? ccg : nullptr;
+  };
+  /* Use the existing owner/view ledger, not another generation counter.
+   * Check the old view under the store veto without taking a CCG journal
+   * mutex. Full footprint and byte witnesses are checked beforehand. */
+  const auto initial_view_current=[&]() {
+    if (!owns_boundary() || !old_ccg->alive.load(std::memory_order_acquire)) return false;
+    const auto *ss=object.runtime->sculpt_session;
+    if (ss->subdiv_ccg!=&initial || ss->pbvh.get()!=old_pbvh ||
+        !(ss->multires_owner.key()==owner_key) || ss->multires_owner.epoch()!=owner_epoch ||
+        ss->multires_owner.view()!=old_view || ss->cache || ss->filter_cache ||
+        ss->expand_cache || ss->bm || initial.dirty.coords || initial.dirty.masks ||
+        initial.dirty.hidden || old_pbvh->partition_generation()!=old_partition) return false;
+    const auto revisions=old_pbvh->channel_revisions();
+    return !revisions.exhausted && revisions.channel==old_revisions.channel;
+  };
+  const auto rebuilt_view_current=[&]() {
+    const auto *ss=object.runtime ? object.runtime->sculpt_session : nullptr;
+    return ss && owns_boundary() && ss->multires_owner.view() &&
+           ss->multires_owner.view()!=old_view;
   };
   const auto surface_matches = [&](const SubdivCCG &ccg,
                                    Span<float3> positions, Span<float3> normals) {
@@ -16438,7 +16483,8 @@ static bool multires_symmetry_publish_fixture(
     std::abort();
   };
   const char *fault = std::getenv("BLENDER_MULTIRES_SYMMETRY_PUBLICATION_FAULT");
-  const bool inject_validation = fault && std::strcmp(fault, "VALIDATION") == 0;
+  const bool inject_quarantine = fault && std::strcmp(fault, "RECOVERY") == 0;
+  const bool inject_validation = inject_quarantine || (fault && std::strcmp(fault, "VALIDATION") == 0);
   const bool inject_install = fault && std::strcmp(fault, "INSTALLED") == 0;
   const bool inject_rebuild = fault && std::strcmp(fault, "REBUILD") == 0;
   const bool inject_before_store = fault && std::strcmp(fault, "BEFORE_STORE") == 0;
@@ -16474,7 +16520,7 @@ static bool multires_symmetry_publish_fixture(
   };
   const auto original_unchanged = [&](const auto &expected_writes) {
     bke::subdiv::MultiresReaderObservation still_bound;
-    if (view() != &initial || bke::object::pbvh_get(object) != old_pbvh ||
+    if (!initial_view_current() || view() != &initial || bke::object::pbvh_get(object) != old_pbvh ||
         !old_ccg->alive.load(std::memory_order_acquire) ||
         !exchange.ready_for(*layer, exchange.old_axis_count, exchange.old_low_count) ||
         !surface_matches(initial, baseline_positions, baseline_normals) ||
@@ -16495,9 +16541,11 @@ static bool multires_symmetry_publish_fixture(
     std::fflush(stdout);
     return false;
   }
+  if (!original_unchanged(prior_writes)) return false;
   auto installed_writes = prior_writes;
   if (!store_under_reader_boundary(*layer, old_reader.generation, [&]() noexcept {
-        if (!exchange.ready_for(*layer, exchange.old_axis_count, exchange.old_low_count) ||
+        if (!initial_view_current() || current_layer()!=layer ||
+            !exchange.ready_for(*layer, exchange.old_axis_count, exchange.old_low_count) ||
             writes.correction_observations() != prior_writes)
         {
           return false;
@@ -16542,7 +16590,7 @@ static bool multires_symmetry_publish_fixture(
     auto *ccg = view();
     auto *active = current_layer();
     bke::subdiv::MultiresReaderObservation reader;
-    if (ccg && active && !old_ccg->alive.load(std::memory_order_acquire) &&
+    if (ccg && active && rebuilt_view_current() && !old_ccg->alive.load(std::memory_order_acquire) &&
         retired(old_reader.generation) &&
         bke::subdiv::displacement_observe_multires_readers_rc2(
             *ccg->subdiv, mesh, mmd, *active, reader, true) && disjoint(reader))
@@ -16621,16 +16669,34 @@ static bool multires_symmetry_publish_fixture(
     ccg = view();
     bke::subdiv::MultiresReaderObservation restored_reader;
     active = current_layer();
-    if (!matches_publication(before_reverse, reversed_writes) ||
-        writes.correction_observations() != reversed_writes || !ccg || !active ||
+    /* Escrow may be destroyed only after the actual original pointers and
+     * persistent bytes are restored, and all prior readers retired. A
+     * surface/revision failure AFTER that proof can use existing quarantine
+     * instead of killing the process. Ambiguous owners still fail fatally
+     * in this disposable experiment. */
+    if (!ccg || !active || !rebuilt_view_current() ||
         (forward_generation && !retired(forward_generation)) ||
         !retired(old_reader.generation) ||
         !bke::subdiv::displacement_observe_multires_readers_rc2(
             *ccg->subdiv, mesh, mmd, *active, restored_reader, true) || !disjoint(restored_reader) ||
-        !surface_matches(*ccg, baseline_positions, baseline_normals) ||
-        !multires_symmetry_master_bytes(mesh, mmd, *ccg, baseline, true))
+        !multires_rc2_carry_geometry_witness(mesh,mmd,*ccg,baseline_storage,true,
+                                             nullptr,nullptr,false,true,false))
     {
       fatal();
+    }
+    const bool restored_exact=matches_publication(before_reverse, reversed_writes) &&
+        writes.correction_observations() == reversed_writes &&
+        surface_matches(*ccg, baseline_positions, baseline_normals) &&
+        multires_symmetry_master_bytes(mesh, mmd, *ccg, baseline, true);
+    if (!restored_exact || inject_quarantine) {
+      multires_recovery_registry.require_recovery(mesh_uid);
+      object.runtime->sculpt_session->multires_publication_recovery.require_recovery();
+      BKE_modifier_set_error(&object,&mmd.modifier,
+                             "Multires symmetry recovery required; Save and edits blocked");
+      std::printf("[BSE_SYMMETRY_PUBLICATION_FIXTURE] result=QUARANTINED storage_restored=1 readers_retired=1 synthetic=%d authority=0\n",
+                  int(inject_quarantine && restored_exact));
+      std::fflush(stdout);
+      return false;
     }
     std::printf("[BSE_SYMMETRY_PUBLICATION_FIXTURE] result=ROLLED_BACK validation_fault=%d install_fault=%d rebuild_fault=%d authority=0\n",
                 int(validation_fault_reached), int(install_fault_reached), int(rebuild_fault_reached));

@@ -2556,8 +2556,8 @@ static wmOperatorStatus sculpt_mesh_filter_start(bContext *C, wmOperator *op)
 {
   const Scene &scene = *CTX_data_scene(C);
   Object &ob = *CTX_data_active_object(C);
-  if (multires_publication_recovery_required(ob)) {
-    BKE_report(op->reports, RPT_ERROR, "Multires recovery required after failed rollback");
+  if (!multires_sculpt_writer_entry_admitted(ob)) {
+    BKE_report(op->reports, RPT_ERROR, "Multires writer busy or recovery required");
     return OPERATOR_CANCELLED;
   }
   Depsgraph *depsgraph = CTX_data_depsgraph_pointer(C);

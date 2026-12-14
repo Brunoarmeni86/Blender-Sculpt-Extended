@@ -7,6 +7,7 @@
  */
 #include <cstdlib>
 #include "sculpt_expand.hh"
+#include "BKE_multires.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_sculpt_facesets_rc1.hh"
 #include "BKE_sculpt_facesets_visibility_rc2.hh"
@@ -2938,9 +2939,13 @@ static bool any_nonzero_mask(const Object &object)
 
 static wmOperatorStatus sculpt_expand_invoke(bContext *C, wmOperator *op, const wmEvent *event)
 {
+  Object &ob = *CTX_data_active_object(C);
+  if (!multires_sculpt_writer_entry_admitted(ob)) {
+    BKE_report(op->reports, RPT_ERROR, "Multires writer busy or recovery required");
+    return OPERATOR_CANCELLED;
+  }
   const Scene &scene = *CTX_data_scene(C);
   Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
-  Object &ob = *CTX_data_active_object(C);
   SculptSession &ss = *ob.runtime->sculpt_session;
   Mesh *mesh = id_cast<Mesh *>(ob.data);
   const char *rc10=std::getenv("BLENDER_FACESETS_TOOLS_RC10");
