@@ -144,6 +144,8 @@ def kernel_case(obj, name):
         return {"changed": count, "topology_mask_flags_exact": True,
                 "source_exact": True, "protected_exact": True,
                 "method": method}
+    finally:
+        bm.free()
 
 
 def persistent_state(obj):
