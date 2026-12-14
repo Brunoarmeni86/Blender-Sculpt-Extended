@@ -3,8 +3,8 @@
 
 Run with ordinary Python, not the user's running Blender. Every case starts
 a separate factory-startup process. No production code, project files or
-preferences are changed. This does not certify masked transfer, Undo, or
-Multires layer publication.
+preferences are changed. Optional matrix lanes test bounded masked transfer,
+standard Edit/Sculpt history and legacy Multires; corrected publication is separate.
 """
 import argparse
 from collections import Counter
@@ -289,6 +289,110 @@ def standard_case(obj, points, faces, context, direction):
             "undo_certified": False, "channels_certified": False}
 
 
+def standard_undo_case(obj, points, faces, context, direction):
+    """Actual operator-owned Undo/Redo, without leaving Edit or Sculpt."""
+    import bpy
+    require(context in ("EDIT", "SCULPT"), "standard Undo context")
+    mesh = obj.data
+    specs = (("sym01_history_point", "FLOAT", "POINT"),
+             ("sym01_history_edge", "FLOAT", "EDGE"),
+             ("sym01_history_face", "INT", "FACE"))
+    for name, kind, domain in specs:
+        mesh.attributes.new(name, kind, domain)
+    mesh.uv_layers.new(name="sym01_history_uv")
+    mesh.color_attributes.new(name="sym01_history_color", type="FLOAT_COLOR",
+                              domain="POINT")
+    # All allocations precede RNA data access.
+    for name, kind, _ in specs:
+        for i, item in enumerate(mesh.attributes[name].data):
+            item.value = i + 1 if kind == "INT" else (i + 1) / 64.
+    for i, item in enumerate(mesh.uv_layers["sym01_history_uv"].data):
+        item.uv = ((i + 1) / 64., .25)
+    for i, item in enumerate(mesh.color_attributes["sym01_history_color"].data):
+        item.color = ((i + 1) / 32., .25, .75, 1.)
+    name = obj.name
+    mode = "EDIT" if context == "EDIT" else "SCULPT"
+
+    def snapshot(current):
+        m = current.data
+        coords = tuple(tuple(v.co) for v in m.vertices)
+        require(len(set(coords)) == len(coords), "duplicate fixture coordinates")
+        # Canonicalize by geometry, not index order; keep directed face cycles
+        # and associate corner UVs with their actual face corners.
+        edges = tuple(sorted(tuple(sorted(coords[i] for i in e.vertices)) for e in m.edges))
+        polygons = tuple(sorted(cycle([coords[i] for i in f.vertices]) for f in m.polygons))
+        attributes = []
+        for attr_name, kind, domain in specs:
+            attr = m.attributes.get(attr_name)
+            require(attr is not None and attr.domain == domain and attr.data_type == kind,
+                    "history channel absent: " + attr_name)
+            keys = (coords if domain == "POINT" else
+                    tuple(tuple(sorted(coords[i] for i in e.vertices)) for e in m.edges)
+                    if domain == "EDGE" else
+                    tuple(cycle([coords[i] for i in f.vertices]) for f in m.polygons))
+            require(len(keys) == len(attr.data), "history attribute cardinality")
+            attributes.append(tuple(sorted((key, item.value)
+                                           for key, item in zip(keys, attr.data))))
+        uv = m.uv_layers.get("sym01_history_uv")
+        color = m.color_attributes.get("sym01_history_color")
+        require(uv is not None and color is not None, "history UV/color absent")
+        require(len(uv.data) == len(m.loops) and len(color.data) == len(coords),
+                "history UV/color cardinality")
+        corners = tuple(sorted(cycle([(coords[m.loops[i].vertex_index],
+                                       tuple(uv.data[i].uv)) for i in f.loop_indices])
+                               for f in m.polygons))
+        colors = tuple(sorted((co, tuple(item.color)) for co, item in zip(coords, color.data)))
+        return (tuple(sorted(coords)), edges, polygons, tuple(attributes), corners, colors)
+
+    def current_state():
+        current = bpy.context.active_object
+        require(current is not None and current.name == name and current.mode == mode,
+                "Undo changed active owner or mode")
+        if mode == "EDIT":
+            require(current.update_from_editmode(), "synchronize edit geometry for read")
+        return snapshot(current)
+
+    original = snapshot(obj)
+    bpy.context.preferences.edit.undo_steps = 32
+    bpy.context.preferences.edit.undo_memory_limit = 0
+    initialize_background_undo()
+    configure(obj, context)
+    require(current_state() == original, "mode entry changed persistent fixture")
+    require(bpy.ops.ed.undo_push(message="SYM01 standard pre-operation baseline") ==
+            {"FINISHED"}, "record native history baseline")
+    axis = "XYZ".index(direction[-1])
+    sign = -1 if direction.startswith("NEGATIVE") else 1
+    expected_points, expected_faces = oracle(points, faces, axis, sign)
+    phase("STANDARD_UNDO_FORWARD_BEGIN")
+    if context == "EDIT":
+        result = bpy.ops.mesh.symmetrize(direction=direction, threshold=.0001)
+    else:
+        bpy.context.scene.tool_settings.sculpt.symmetrize_direction = direction
+        result = bpy.ops.sculpt.symmetrize(merge_tolerance=.0001)
+    require(result == {"FINISHED"}, "standard history operator result")
+    bpy.context.view_layer.update()
+    after = current_state()
+    require(after != original and Counter(after[0]) == expected_points and
+            Counter(after[2]) == expected_faces, "non-vacuous exact reflected geometry")
+    # No extra Undo push after the operation, and no mode change.
+    for n in range(2):
+        phase("STANDARD_UNDO_" + str(n))
+        require(bpy.ops.ed.undo.poll() and bpy.ops.ed.undo() == {"FINISHED"},
+                "actual standard Undo")
+        bpy.context.view_layer.update()
+        require(current_state() == original, "standard Undo persistent state mismatch")
+        phase("STANDARD_REDO_" + str(n))
+        require(bpy.ops.ed.redo.poll() and bpy.ops.ed.redo() == {"FINISHED"},
+                "actual standard Redo")
+        bpy.context.view_layer.update()
+        require(current_state() == after, "standard Redo persistent state mismatch")
+    phase("STANDARD_HISTORY_EXACT")
+    return {"standard_history_exact": True, "undo_cycles": 2, "redo_cycles": 2,
+            "reflected_geometry_exact": True, "mode_preserved": True,
+            "history_channels": ["point_float", "edge_float", "face_int", "corner_uv", "point_color"],
+            "forward_attribute_mapping_certified": False}
+
+
 def native(argv):
     import bpy
     # Blender --python does not guarantee the script directory on sys.path.
@@ -296,7 +400,7 @@ def native(argv):
     ap = argparse.ArgumentParser()
     from full_bse_sym01_mask_native import MASK_CASES, MATRIX_MASK_CASES
     from full_bse_sym01_multires_matrix_native import MULTIRES_CASES
-    ap.add_argument("--native-case", required=True, choices=("inventory", "standard") + MASK_CASES + MATRIX_MASK_CASES + MULTIRES_CASES)
+    ap.add_argument("--native-case", required=True, choices=("inventory", "standard", "standard_undo") + MASK_CASES + MATRIX_MASK_CASES + MULTIRES_CASES)
     ap.add_argument("--context", required=True, choices=CONTEXTS)
     ap.add_argument("--direction", choices=DIRECTIONS, default="NEGATIVE_X")
     ap.add_argument("--scope", required=True, choices=("bse", "stock"))
@@ -317,6 +421,8 @@ def native(argv):
         elif args.native_case in MASK_CASES or args.native_case in MATRIX_MASK_CASES:
             from full_bse_sym01_mask_native import run
             row.update(run(obj,args.native_case,args.context,args.direction))
+        elif args.native_case == "standard_undo":
+            row.update(standard_undo_case(obj, points, faces, args.context, args.direction))
         elif args.native_case == "inventory":
             configure(obj, args.context)
             row.update(inventory(obj, args.scope))
@@ -352,6 +458,7 @@ def operator_matrix_cases():
     cases += [(k, c, d) for k in MATRIX_OPERATOR_CASES for c in ("EDIT", "SCULPT")
               for d in DIRECTIONS]
     from full_bse_sym01_multires_matrix_native import cases as multires_cases
+    cases += [("standard_undo", c, d) for c in ("EDIT", "SCULPT") for d in DIRECTIONS]
     return cases + multires_cases()
 
 
@@ -445,6 +552,15 @@ def runner(argv):
                 require((row.get("case"),row.get("context"),row.get("direction"))
                         == (kind,context,direction), "receipt identity")
                 require(row.get("result") == "PASS", row.get("error", "native receipt"))
+                if kind == "standard_undo":
+                    require(row.get("standard_history_exact") is True and
+                            row.get("undo_cycles") == 2 and row.get("redo_cycles") == 2 and
+                            row.get("mode_preserved") is True and
+                            row.get("reflected_geometry_exact") is True and
+                            row.get("history_channels") == ["point_float", "edge_float", "face_int",
+                                                            "corner_uv", "point_color"],
+                            "missing standard Undo/Redo evidence")
+                    stage["standard_history_exact"] = True
                 if kind.startswith("multires_"):
                     from full_bse_sym01_multires_matrix_native import MULTIRES_CASES
                     require(kind in MULTIRES_CASES and row.get("mode_preserved") is True
@@ -496,6 +612,12 @@ def runner(argv):
         len(undo_stages) == (24 if args.opmatrix else 4) and all(s["result"] == "PASS" and
             s.get("masked_undo_redo_exact") is True and not s["crash_files"]
             for s in undo_stages))
+    history = [s for s in manifest["stages"] if s["id"].startswith("standard_undo_")]
+    manifest["native_undo_certified"] = (
+        args.opmatrix and manifest["binary_unchanged"] and manifest["consistent_build_hash"] and
+        len(history) == 12 and all(s["result"] == "PASS" and
+            s.get("standard_history_exact") is True and not s["crash_files"] for s in history))
+    manifest["native_undo_scope"] = ["EDIT", "SCULPT"] if args.opmatrix else []
     manifest["result"] = "PASS" if (manifest["binary_unchanged"] and
         manifest["consistent_build_hash"] and len(manifest["stages"]) == len(cases)
         and all(s["result"] == "PASS" and not s["crash_files"] for s in manifest["stages"])) else "FAIL"
