@@ -1,0 +1,20 @@
+name: SEP14 detached qualification contracts
+on:
+  push:
+    branches:
+      - experiment/sep14-final-qualification
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -B doc/sculpt_extended/tests/t1539_sep14_contract_test.py
+      - run: python -B doc/sculpt_extended/tests/t1539_audit11_binding_index_contract_test.py
