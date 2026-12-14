@@ -1,0 +1,355 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""SYM01A/B: isolated runtime RNA inventory and signed-axis topology baseline.
+
+Run with ordinary Python, not the user's running Blender. Every case starts
+a separate factory-startup process. No production code, project files or
+preferences are changed. This does not certify masked transfer, Undo, or
+Multires layer publication.
+"""
+import argparse
+from collections import Counter
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import traceback
+
+DIRECTIONS = tuple(sign + "_" + axis for axis in "XYZ"
+                   for sign in ("NEGATIVE", "POSITIVE"))
+CONTEXTS = ("OBJECT", "EDIT", "SCULPT", "DYNTOPO",
+            "MULTIRES_L0", "MULTIRES_L1", "MULTIRES_L3")
+STANDARD = {"mesh.symmetrize", "sculpt.symmetrize"}
+CUSTOM = {"mesh.symmetrize_reference_preview",
+          "mesh.symmetrize_reference_shape_preview",
+          "sculpt.symmetrize_reference_multires_detail",
+          "sculpt.multires_detail_symmetrize_preview"}
+
+
+def require(ok, label):
+    if not ok:
+        raise RuntimeError(label)
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write(path, value):
+    path.write_text(json.dumps(value, indent=2, allow_nan=False),
+                    encoding="utf-8")
+
+
+def axis_fixture(axis):
+    # Closed asymmetric box, two quad strips sharing an exact plane ring.
+    # Rotate cyclically (orientation-preserving) to exercise all axes.
+    points = []
+    for x in (-1.0, 0.0, 1.5):
+        for y, z in ((-1., -1.), (1., -1.), (1., 1.), (-1., 1.)):
+            co = [0., 0., 0.]
+            for j, v in enumerate((x, y, z)):
+                co[(axis + j) % 3] = v
+            points.append(tuple(co))
+    faces = [(0, 3, 2, 1)]
+    for offset in (0, 4):
+        for i in range(4):
+            j = (i + 1) % 4
+            faces.append((offset+i, offset+j, offset+j+4, offset+i+4))
+    faces.append((8, 9, 10, 11))
+    return points, faces
+
+
+def cycle(face):
+    return min(tuple(face[i:] + face[:i]) for i in range(len(face)))
+
+
+def reflect(point, axis):
+    return tuple(-v if i == axis else v for i, v in enumerate(point))
+
+
+def oracle(points, faces, axis, sign):
+    source = [p for p in points if p[axis] * sign >= 0.]
+    target = [reflect(p, axis) for p in source if p[axis] != 0.]
+    original_faces = [[points[i] for i in f] for f in faces
+                      if all(points[i][axis]*sign >= 0 for i in f)]
+    reflected_faces = [[reflect(p, axis) for p in reversed(f)]
+                       for f in original_faces]
+    return Counter(source + target), Counter(cycle(f) for f in
+                                              original_faces + reflected_faces)
+
+
+def create_fixture(axis):
+    import bpy
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    # Do not import/register arbitrary scripts. Observe the actual installed
+    # startup integration, and report missing custom operators as failure.
+    points, faces = axis_fixture(axis)
+    mesh = bpy.data.meshes.new("SYM01_DIAGNOSTIC")
+    mesh.from_pydata(points, [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new("SYM01_DIAGNOSTIC", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    return obj, points, faces
+
+
+def configure(obj, context):
+    import bpy
+    if context.startswith("MULTIRES_"):
+        mod = obj.modifiers.new("SYM01_DIAGNOSTIC_MULTIRES", "MULTIRES")
+        for _ in range(3):
+            require(bpy.ops.object.multires_subdivide(modifier=mod.name)
+                    == {"FINISHED"}, "Multires subdivision")
+        level = int(context[-1])
+        mod.levels = level
+        mod.sculpt_levels = level
+        require(mod.total_levels == 3, "Multires fixture level")
+    if context == "EDIT":
+        require(bpy.ops.object.mode_set(mode="EDIT") == {"FINISHED"},
+                "enter Edit")
+        bpy.ops.mesh.select_all(action="SELECT")
+    elif context != "OBJECT":
+        require(bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"},
+                "enter Sculpt")
+        if context == "DYNTOPO":
+            require(bpy.ops.sculpt.dynamic_topology_toggle() == {"FINISHED"},
+                    "enter Dyntopo")
+            require(obj.use_dynamic_topology_sculpting, "Dyntopo actual state")
+    bpy.context.view_layer.update()
+    expected = "EDIT" if context == "EDIT" else (
+        "OBJECT" if context == "OBJECT" else "SCULPT")
+    require(obj.mode == expected, "actual context mismatch")
+
+
+def json_value(value):
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, set):
+        return sorted(value)
+    return list(value)
+
+
+def inventory(obj, scope):
+    import bpy
+    rows = {}
+    for namespace in ("mesh", "sculpt"):
+        module = getattr(bpy.ops, namespace)
+        for name in sorted(dir(module)):
+            if not any(term in name.lower() for term in
+                       ("symmetr", "symref", "reference_native")):
+                continue
+            op = getattr(module, name)
+            rna = op.get_rna_type()
+            row = {"rna": rna.identifier, "properties": [], "poll": None}
+            try:
+                row["poll"] = bool(op.poll())
+            except Exception as exc:
+                row["poll_error"] = repr(exc)
+            for prop in rna.properties:
+                if prop.identifier == "rna_type":
+                    continue
+                entry = {"id": prop.identifier, "type": prop.type,
+                         "description": prop.description}
+                try:
+                    if prop.is_array:
+                        entry["default"] = json_value(prop.default_array)
+                    elif hasattr(prop, "default"):
+                        entry["default"] = json_value(prop.default)
+                except (AttributeError, TypeError, ValueError):
+                    entry["default_unavailable"] = True
+                if prop.type == "ENUM":
+                    entry["enum_items"] = [i.identifier for i in prop.enum_items]
+                row["properties"].append(entry)
+            rows[namespace + "." + name] = row
+    required = STANDARD | (CUSTOM if scope == "bse" else set())
+    missing = sorted(required - set(rows))
+    return {"operators": rows, "missing_required": missing,
+            "object_mode": obj.mode, "dyntopo": obj.use_dynamic_topology_sculpting,
+            "multires": [{"total": m.total_levels, "sculpt": m.sculpt_levels,
+                          "base_mesh": m.use_sculpt_base_mesh}
+                         for m in obj.modifiers if m.type == "MULTIRES"]}
+
+
+def geometry(obj):
+    mesh = obj.data
+    points = [tuple(v.co) for v in mesh.vertices]
+    faces = [list(p.vertices) for p in mesh.polygons]
+    return points, faces
+
+
+def standard_case(obj, points, faces, context, direction):
+    import bpy
+    axis = "XYZ".index(direction[-1])
+    sign = -1 if direction.startswith("NEGATIVE") else 1
+    expected_points, expected_faces = oracle(points, faces, axis, sign)
+    if context == "EDIT":
+        op = bpy.ops.mesh.symmetrize
+        require(op.poll(), "Edit operator poll false")
+        result = op(direction=direction, threshold=0.0001)
+    else:
+        op = bpy.ops.sculpt.symmetrize
+        require(op.poll(), "Sculpt operator poll false")
+        bpy.context.scene.tool_settings.sculpt.symmetrize_direction = direction
+        result = op(merge_tolerance=0.0001)
+    require(result == {"FINISHED"}, "operator result " + repr(result))
+    require(obj.mode == ("EDIT" if context == "EDIT" else "SCULPT"),
+            "unexpected mode after operator")
+    require(bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"},
+            "flush to Object")
+    bpy.context.view_layer.update()
+    actual_points, actual_faces = geometry(obj)
+    require(Counter(points) != expected_points, "vacuous oracle")
+    require(Counter(actual_points) == expected_points, "reflected vertex multiset")
+    actual_cycles = Counter(cycle([actual_points[i] for i in f])
+                            for f in actual_faces)
+    # Dyntopo triangulates. Do not equate different triangulations with
+    # exact quad cycles. Require closed oriented manifold and surface area.
+    if context != "DYNTOPO":
+        require(actual_cycles == expected_faces, "oriented quad cycles")
+    else:
+        require(len(actual_faces) == 20 and all(len(f) == 3 for f in actual_faces),
+                "Dyntopo triangle count")
+        for f in actual_faces:
+            coords = [actual_points[i] for i in f]
+            require(any(all(q[a] == coords[0][a] for q in coords) and
+                        coords[0][a] in (min(p[a] for p in expected_points),
+                                          max(p[a] for p in expected_points))
+                        for a in range(3)), "Dyntopo off-surface triangle")
+        volume = 0.0
+        for f in actual_faces:
+            a, b, c = (actual_points[i] for i in f)
+            volume += (a[0]*(b[1]*c[2]-b[2]*c[1]) +
+                       a[1]*(b[2]*c[0]-b[0]*c[2]) +
+                       a[2]*(b[0]*c[1]-b[1]*c[0])) / 6.0
+        expected_volume = 8.0 * (1.0 if sign < 0 else 1.5)
+        require(abs(volume-expected_volume) < 1e-6,
+                "Dyntopo oriented volume")
+    edges = Counter()
+    for f in actual_faces:
+        for i, a in enumerate(f):
+            b = f[(i+1) % len(f)]
+            edges[(a,b)] += 1
+    require(all(n == 1 and edges[(b,a)] == 1
+                for (a,b), n in edges.items()), "oriented manifold")
+    return {"vertices": len(actual_points), "faces": len(actual_faces),
+            "reflected_vertices_exact": True, "source_retained": True,
+            "oriented_manifold": True,
+            "oriented_quad_cycles_exact": context != "DYNTOPO",
+            "undo_certified": False, "channels_certified": False}
+
+
+def native(argv):
+    import bpy
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--native-case", required=True, choices=("inventory", "standard"))
+    ap.add_argument("--context", required=True, choices=CONTEXTS)
+    ap.add_argument("--direction", choices=DIRECTIONS, default="NEGATIVE_X")
+    ap.add_argument("--scope", required=True, choices=("bse", "stock"))
+    ap.add_argument("--receipt", required=True, type=Path)
+    args = ap.parse_args(argv)
+    build_hash = bpy.app.build_hash
+    row = {"result": "FAIL", "case": args.native_case, "context": args.context,
+           "direction": args.direction,
+           "version": bpy.app.version_string,
+           "build_hash": build_hash.decode("ascii", "replace")
+                         if isinstance(build_hash, bytes) else str(build_hash)}
+    try:
+        axis = "XYZ".index(args.direction[-1])
+        obj, points, faces = create_fixture(axis)
+        configure(obj, args.context)
+        if args.native_case == "inventory":
+            row.update(inventory(obj, args.scope))
+            require(not row["missing_required"], "required operator registration missing")
+        else:
+            row.update(standard_case(obj, points, faces, args.context, args.direction))
+        row["result"] = "PASS"
+    except Exception as exc:
+        row["error"] = repr(exc)
+        row["traceback"] = traceback.format_exc()
+    write(args.receipt, row)
+    require(row["result"] == "PASS", row.get("error", "native case"))
+
+
+def runner(argv):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--blender", type=Path, required=True)
+    ap.add_argument("--expected-binary", required=True)
+    ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument("--scope", choices=("bse", "stock"), default="bse")
+    ap.add_argument("--inventory-only", action="store_true")
+    args = ap.parse_args(argv)
+    exe = args.blender.resolve(strict=True)
+    out = args.output.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    initial = digest(exe)
+    manifest = {"schema": "bse.sym01-native/1", "result": "INCOMPLETE",
+                "blender": str(exe), "binary_sha256": initial,
+                "script_sha256": digest(__file__), "scope": args.scope,
+                "stages": [], "native_undo_certified": False,
+                "masked_geometry_certified": False, "multires_publication_certified": False}
+    write(out / "results.json", manifest)
+    require(initial == args.expected_binary.lower(), "binary hash mismatch")
+    # Isolate prior experimental diagnostic lanes, preserve installed default
+    # feature initialization and record precisely which inherited keys changed.
+    removed = sorted(k for k in os.environ if k.upper().startswith(
+        ("BLENDER_MULTIRES_", "BLENDER_SCULPT_", "BSE_RC2_", "BSE_")))
+    env = {k:v for k,v in os.environ.items() if k not in removed}
+    manifest["removed_environment_keys"] = removed
+    cases = [("inventory", c, "NEGATIVE_X") for c in CONTEXTS]
+    if not args.inventory_only:
+        cases += [("standard", c, d) for c in ("EDIT", "SCULPT", "DYNTOPO")
+                  for d in DIRECTIONS]
+    manifest["planned_cases"] = len(cases)
+    for kind, context, direction in cases:
+        label = kind + "_" + context + "_" + direction
+        receipt, log = out / (label+".json"), out / (label+".log")
+        cfg = out / ("config_"+label)
+        cfg.mkdir()
+        stage = {"id": label, "result": "FAIL"}
+        try:
+            cmd = [str(exe), "--background", "--factory-startup", "--disable-autoexec",
+                   "--python-exit-code", "1", "--python", str(Path(__file__).resolve()),
+                   "--", "--native-case", kind, "--context", context, "--direction", direction,
+                   "--scope", args.scope, "--receipt", str(receipt)]
+            with log.open("wb") as stream:
+                proc = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT,
+                                      timeout=180, check=False,
+                                      env=dict(env, BLENDER_USER_CONFIG=str(cfg)))
+            stage["exit_code"] = proc.returncode
+            if receipt.is_file():
+                row = json.loads(receipt.read_text(encoding="utf-8"))
+                stage["receipt"] = receipt.name
+                stage["build_hash"] = row.get("build_hash")
+                require((row.get("case"),row.get("context"),row.get("direction"))
+                        == (kind,context,direction), "receipt identity")
+                require(row.get("result") == "PASS", row.get("error", "native receipt"))
+            else:
+                raise RuntimeError("native receipt missing")
+            require(proc.returncode == 0, "native exit " + str(proc.returncode))
+            stage["result"] = "PASS"
+        except Exception as exc:
+            stage["error"] = str(exc)
+        manifest["stages"].append(stage)
+        write(out / "results.json", manifest)
+        print(label, stage["result"], flush=True)
+    manifest["binary_unchanged"] = digest(exe) == initial
+    builds = {s.get("build_hash") for s in manifest["stages"]}
+    manifest["consistent_build_hash"] = len(builds) == 1 and None not in builds
+    manifest["result"] = "PASS" if (manifest["binary_unchanged"] and
+        manifest["consistent_build_hash"] and len(manifest["stages"]) == len(cases)
+        and all(s["result"] == "PASS" for s in manifest["stages"])) else "FAIL"
+    write(out / "results.json", manifest)
+    return 0 if manifest["result"] == "PASS" else 1
+
+
+if __name__ == "__main__":
+    if "--" in sys.argv and "--native-case" in sys.argv:
+        native(sys.argv[sys.argv.index("--")+1:])
+    else:
+        sys.exit(runner(sys.argv[1:]))
