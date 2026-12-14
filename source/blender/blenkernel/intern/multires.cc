@@ -12761,7 +12761,7 @@ bool multires_symmetry_private_exchange_probe(Object &object,
   };
   if (!empty_footprint(*ss,*ccg))
     return fail("Symmetry exchange: pending journal refused");
-  const auto *pbvh=ss->pbvh;
+  const auto *pbvh=ss->pbvh.get();
   const auto owner=ss->multires_owner.key();
   const auto epoch=ss->multires_owner.epoch(),view=ss->multires_owner.view();
   const auto partition=pbvh->partition_generation();
@@ -12781,7 +12781,7 @@ bool multires_symmetry_private_exchange_probe(Object &object,
     return fail("Symmetry exchange: incomplete view witness");
   const auto same_view=[&]() {
     if (object.runtime!=object_runtime || object.runtime->sculpt_session!=ss ||
-        object.data!=&mesh->id || ss->subdiv_ccg!=ccg || ss->pbvh!=pbvh ||
+        object.data!=&mesh->id || ss->subdiv_ccg!=ccg || ss->pbvh.get()!=pbvh ||
         ss->multires_modifier!=&mmd || !ss->multires_ccg_view_valid() ||
         !(ss->multires_owner.key()==owner) || ss->multires_owner.epoch()!=epoch ||
         ss->multires_owner.view()!=view || !ccg_state->alive.load(std::memory_order_acquire))
