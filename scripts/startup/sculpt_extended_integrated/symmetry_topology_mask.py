@@ -5,6 +5,10 @@ from mathutils.kdtree import KDTree
 def reconstruct(bm, transform, direction, threshold, protect=True, selected=False):
     """Transactional caller-owned BMesh. A masked face and its boundary remain exact."""
     mask=bm.verts.layers.float.get('.sculpt_mask')
+    if protect and mask:
+        import math
+        if any(not math.isfinite(v[mask]) for v in bm.verts):
+            raise ValueError('Non-finite mask; no changes were applied')
     # A small mask value is a soft transfer weight, not permission to freeze an entire polygon.
     # Preserve fully masked faces exactly and send partial masks through the weighted shape
     # transfer path until the constrained topology-transition solver is validated.
@@ -22,15 +26,16 @@ def reconstruct(bm, transform, direction, threshold, protect=True, selected=Fals
         spec=importlib.util.spec_from_file_location('verified_topology',Path(__file__).with_name('symmetry_shape_v2.py'))
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
         axis='XYZ'.index(direction[-1]);source_sign=-1 if direction.startswith('-') else 1
-        saved_mask={v:v[mask] for v in bm.verts} if mask else {}
-        if mask:
-            for v in frozen_vertices:v[mask]=1
+        # Protection is independent of the existence or contents of a mask
+        # layer. Never mutate the caller's mask to encode frozen topology.
         try:
-            changed,_=module.transfer(bm,transform,axis,source_sign,max(threshold,.1),selected)
+            changed,_=module.transfer(
+                bm,transform,axis,source_sign,max(threshold,.1),selected,
+                respect_mask=protect,protected_vertices=frozen_vertices)
+        except module.TransferRefusal:
+            raise
         except module.CorrespondenceError as ex:
             raise ValueError('The two sides have different topology; mask stitching is not yet supported and no changes were made') from ex
-        finally:
-            for v,value in saved_mask.items():v[mask]=value
         if any(v.co!=co for v,co in positions.items()):
             raise ValueError('Protected region validation failed; no changes were made')
         return changed, 'shape'

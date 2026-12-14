@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Bounded SYM01C kernel and installed-operator witnesses; invoked by SYM01 runner."""
+import importlib.util
+import math
+from pathlib import Path
+import struct
+import sys
+
+MASK_CASES = ("mask_source_half", "mask_destination_half", "mask_full",
+              "frozen_without_mask", "frozen_ignore_mask", "hidden_source",
+              "nonfinite_mask", "shape_operator_half", "topology_operator_half")
+
+
+def require(ok, label):
+    if not ok:
+        raise RuntimeError(label)
+
+
+def installed_module(name):
+    import bpy
+    # Require the startup integration itself; do not silently substitute a
+    # repository copy for the implementation under test.
+    package = sys.modules.get("sculpt_extended_integrated")
+    require(package is not None and getattr(package, "__file__", None),
+            "installed Sculpt Extended startup package absent")
+    path = Path(package.__file__).resolve().with_name(name + ".py")
+    require(path.is_file(), "installed helper absent " + name)
+    spec = importlib.util.spec_from_file_location("sym01_" + name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def bm_state(bm):
+    bm.verts.index_update()
+    mask = bm.verts.layers.float.get(".sculpt_mask")
+    return (tuple(tuple(v.co) for v in bm.verts),
+            tuple(tuple(v.index for v in f.verts) for f in bm.faces),
+            tuple(struct.pack("<f", v[mask]) for v in bm.verts) if mask else None,
+            tuple((v.hide, v.select) for v in bm.verts),
+            tuple((f.hide, f.select) for f in bm.faces))
+
+
+def expected_positions(before, weight, frozen=()):
+    # Test fixture source is X=-1, destination X=1.5, seam X=0.
+    return tuple((p[0] + (1.-p[0])*weight, p[1], p[2])
+                 if p[0]>0 and i not in frozen else p
+                 for i,p in enumerate(before))
+
+
+def kernel_case(obj, name):
+    import bmesh
+    from mathutils import Matrix
+    shape = installed_module("symmetry_shape_v2")
+    topology = installed_module("symmetry_topology_mask")
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(obj.data)
+        bm.verts.ensure_lookup_table()
+        bm.faces.ensure_lookup_table()
+        bm.verts.index_update()
+        selected = name.startswith("frozen_")
+        protect = name != "frozen_ignore_mask"
+        mask = None
+        if name != "frozen_without_mask":
+            mask = bm.verts.layers.float.new(".sculpt_mask")
+            for v in bm.verts:
+                if name in ("mask_full","frozen_ignore_mask"):
+                    v[mask] = 1.
+                elif name == "mask_source_half":
+                    v[mask] = .5 if v.co.x < 0 else 0.
+                elif name == "mask_destination_half":
+                    v[mask] = .5 if v.co.x > 0 else 0.
+                elif name == "hidden_source":
+                    v[mask] = .5 if v.co.x > 0 else 0.
+                else:
+                    v[mask] = 0.
+        frozen = set()
+        if selected:
+            for f in bm.faces:
+                f.select = True
+            for v in bm.verts:
+                v.select = True
+            face = next(f for f in bm.faces if
+                        sum(v.co.x > 0 for v in f.verts) == 2 and
+                        all(v.co.x >= 0 for v in f.verts))
+            face.select = False
+            frozen = {v.index for v in face.verts}
+            require(sum(bm.verts[i].co.x > 0 for i in frozen) == 2,
+                    "frozen fixture")
+        if name == "hidden_source":
+            next(v for v in bm.verts if v.co.x < 0).hide = True
+        if name == "nonfinite_mask":
+            next(v for v in bm.verts if v.co.x > 0)[mask] = float("nan")
+        before = bm_state(bm)
+        if name in ("hidden_source", "nonfinite_mask"):
+            marker = "hidden" if name == "hidden_source" else "Non-finite mask"
+            for execute in (
+                lambda: topology.reconstruct(bm, Matrix.Identity(4),
+                                             "-X", .1, True, False),
+                lambda: shape.transfer_checked(bm, Matrix.Identity(4), 0, -1,
+                                               .1, False, "AUTO")):
+                try:
+                    execute()
+                except ValueError as exc:
+                    require(marker in str(exc), "unexpected refusal " + str(exc))
+                    require("different topology" not in str(exc),
+                            "unsafe fallback classification")
+                else:
+                    raise RuntimeError("invalid input accepted")
+                require(bm_state(bm) == before, "refusal mutated data")
+            return {"refused_unchanged": True, "fallback_not_admitted": True}
+        count, method = topology.reconstruct(bm, Matrix.Identity(4),
+                                             "-X", .1, protect, selected)
+        after = bm_state(bm)
+        weight = 1. if selected else (0. if name == "mask_full" else .5)
+        expected = expected_positions(before[0], weight, frozen)
+        require(method == "shape" and after[0] == expected, "mask geometry")
+        require(after[1:] == before[1:], "topology/mask/flags changed")
+        expected_count = sum(a != b for a,b in zip(before[0], expected))
+        require(count == expected_count, "changed vertex count")
+        return {"changed": count, "topology_mask_flags_exact": True,
+                "source_exact": True, "protected_exact": True,
+                "method": method}
+
+
+def persistent_state(obj):
+    m = obj.data
+    mask = m.attributes.get(".sculpt_mask")
+    mark = m.attributes.get("sym01_point")
+    color = m.color_attributes.get("sym01_color")
+    uv = m.uv_layers.get("sym01_uv")
+    face = m.attributes.get("sym01_face")
+    require(all(x is not None for x in (mask,mark,color,uv,face)),
+            "fixture channel missing")
+    return (tuple(tuple(v.co) for v in m.vertices),
+            tuple(tuple(p.vertices) for p in m.polygons),
+            tuple(x.value for x in mask.data), tuple(x.value for x in mark.data),
+            tuple(tuple(x.color) for x in color.data),
+            tuple(tuple(x.uv) for x in uv.data), tuple(x.value for x in face.data))
+
+
+def operator_case(obj, name, context):
+    import bpy
+    from run_full_bse_sym01_native import configure
+    m = obj.data
+    mask = m.attributes.new(".sculpt_mask","FLOAT","POINT")
+    mark = m.attributes.new("sym01_point","FLOAT","POINT")
+    color = m.color_attributes.new(name="sym01_color",type="FLOAT_COLOR",domain="POINT")
+    uv = m.uv_layers.new(name="sym01_uv")
+    face = m.attributes.new("sym01_face","INT","FACE")
+    for v in m.vertices:
+        mask.data[v.index].value = .5 if v.co.x > 0 else 0.
+        mark.data[v.index].value = v.index / 16.
+        color.data[v.index].color = (v.index/16., .25, .75, 1.)
+    for i, item in enumerate(uv.data):
+        item.uv = (i/64., .5)
+    for i, item in enumerate(face.data):
+        item.value = i+1
+    before = persistent_state(obj)
+    settings = obj.sculpt_symref_preview
+    settings.edit_direction = "-X"
+    settings.edit_selected_only = False
+    configure(obj, context)
+    if name == "shape_operator_half":
+        op = bpy.ops.mesh.symmetrize_reference_shape_preview
+        kwargs = dict(space="LOCAL",method="TOPOLOGY",distance=.1)
+    else:
+        op = bpy.ops.mesh.symmetrize_reference_preview
+        kwargs = dict(space="LOCAL",respect_mask=True)
+    require(op.poll(), "operator poll")
+    require(op("EXEC_DEFAULT", **kwargs) == {"FINISHED"}, "operator result")
+    require(obj.mode == ("EDIT" if context=="EDIT" else "SCULPT"),
+            "operator mode not restored")
+    require(bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}, "flush Object")
+    bpy.context.view_layer.update()
+    after = persistent_state(obj)
+    require(after[0] == expected_positions(before[0], .5), "weighted geometry")
+    require(after[1:] == before[1:], "persistent topology or channel changed")
+    return {"changed":4, "source_exact":True, "topology_mask_channels_exact":True,
+            "channels":["mask","point_float","point_color","corner_uv","face_int"],
+            "undo_certified":False, "space":"LOCAL"}
+
+
+def run(obj, name, context):
+    require(name in MASK_CASES, "unknown mask case")
+    return (operator_case(obj,name,context) if name.endswith("operator_half")
+            else kernel_case(obj,name))

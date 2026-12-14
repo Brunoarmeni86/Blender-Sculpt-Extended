@@ -251,8 +251,11 @@ def standard_case(obj, points, faces, context, direction):
 
 def native(argv):
     import bpy
+    # Blender --python does not guarantee the script directory on sys.path.
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
     ap = argparse.ArgumentParser()
-    ap.add_argument("--native-case", required=True, choices=("inventory", "standard"))
+    from full_bse_sym01_mask_native import MASK_CASES
+    ap.add_argument("--native-case", required=True, choices=("inventory", "standard") + MASK_CASES)
     ap.add_argument("--context", required=True, choices=CONTEXTS)
     ap.add_argument("--direction", choices=DIRECTIONS, default="NEGATIVE_X")
     ap.add_argument("--scope", required=True, choices=("bse", "stock"))
@@ -267,11 +270,15 @@ def native(argv):
     try:
         axis = "XYZ".index(args.direction[-1])
         obj, points, faces = create_fixture(axis)
-        configure(obj, args.context)
-        if args.native_case == "inventory":
+        if args.native_case in MASK_CASES:
+            from full_bse_sym01_mask_native import run
+            row.update(run(obj,args.native_case,args.context))
+        elif args.native_case == "inventory":
+            configure(obj, args.context)
             row.update(inventory(obj, args.scope))
             require(not row["missing_required"], "required operator registration missing")
         else:
+            configure(obj, args.context)
             row.update(standard_case(obj, points, faces, args.context, args.direction))
         row["result"] = "PASS"
     except Exception as exc:
@@ -288,7 +295,12 @@ def runner(argv):
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--scope", choices=("bse", "stock"), default="bse")
     ap.add_argument("--inventory-only", action="store_true")
+    ap.add_argument("--masked", action="store_true",
+                    help="include bounded SYM01C cases on installed BSE")
+    ap.add_argument("--masked-only", action="store_true")
     args = ap.parse_args(argv)
+    if (args.masked or args.masked_only) and (args.scope != "bse" or args.inventory_only):
+        ap.error("masked cases require BSE and cannot combine with inventory-only")
     exe = args.blender.resolve(strict=True)
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -310,6 +322,13 @@ def runner(argv):
     if not args.inventory_only:
         cases += [("standard", c, d) for c in ("EDIT", "SCULPT", "DYNTOPO")
                   for d in DIRECTIONS]
+    if args.masked_only:
+        cases = []
+    if args.masked or args.masked_only:
+        from full_bse_sym01_mask_native import MASK_CASES
+        manifest["mask_probe_sha256"] = digest(Path(__file__).with_name("full_bse_sym01_mask_native.py"))
+        cases += [(kind,c,"NEGATIVE_X") for kind in MASK_CASES
+                  for c in (("EDIT","SCULPT") if kind.endswith("operator_half") else ("OBJECT",))]
     manifest["planned_cases"] = len(cases)
     for kind, context, direction in cases:
         label = kind + "_" + context + "_" + direction

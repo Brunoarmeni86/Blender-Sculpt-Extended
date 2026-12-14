@@ -16,6 +16,10 @@ class CorrespondenceError(ValueError):
     pass
 
 
+class TransferRefusal(CorrespondenceError):
+    """Invalid or protected input, not a request for a different solver."""
+
+
 def topology_pairs(bm, coordinates, tolerance):
     """Seed in unchanged regions, then propagate reversed face connectivity.
 
@@ -27,7 +31,7 @@ def topology_pairs(bm, coordinates, tolerance):
     vertices=list(bm.verts);faces=list(bm.faces)
     if not vertices:return []
     if not all(all(math.isfinite(c) for c in p) for p in coordinates):
-        raise CorrespondenceError('Invalid coordinates; no changes were applied')
+        raise TransferRefusal('Invalid coordinates; no changes were applied')
     tree=KDTree(len(vertices))
     for i,p in enumerate(coordinates):tree.insert(p,i)
     tree.balance()
@@ -187,8 +191,10 @@ def topology_sides(bm, mirror, coordinates, axis):
     return sides
 
 
-def transfer(bm, transform, axis, source_sign, tolerance, selected_only):
+def transfer(bm, transform, axis, source_sign, tolerance, selected_only,
+             *, respect_mask=True, protected_vertices=()):
     vertices=list(bm.verts)
+    protected=set(protected_vertices)
     coordinates=[transform @ v.co for v in vertices]
     # Permute the chosen axis to X for the connectivity solver; no coordinates are modified.
     ordered=[p.copy() for p in coordinates]
@@ -196,17 +202,19 @@ def transfer(bm, transform, axis, source_sign, tolerance, selected_only):
         for p in ordered:p[0],p[axis]=p[axis],p[0]
     mirror=topology_pairs(bm,ordered,tolerance)
     sides=topology_sides(bm,mirror,coordinates,axis)
-    mask=bm.verts.layers.float.get('.sculpt_mask')
+    mask=bm.verts.layers.float.get('.sculpt_mask') if respect_mask else None
+    if mask and any(not math.isfinite(v[mask]) for v in vertices):
+        raise TransferRefusal('Non-finite mask; no changes were applied')
     inverse=transform.inverted();changes=[];skipped=0
     for i,v in enumerate(vertices):
         j=mirror[i]
         if j!=i and sides[i]*source_sign>=0:continue
         v=vertices[i]
-        if v.hide or (selected_only and not v.select):continue
+        if v.hide or (selected_only and not v.select) or v in protected or vertices[j] in protected:continue
         weight=1-max(0,min(1,max(v[mask],vertices[j][mask]))) if mask else 1
         if weight==0:continue
         if j!=i and vertices[j].hide:
-            raise CorrespondenceError('Source is hidden; no changes were applied')
+            raise TransferRefusal('Source is hidden; no changes were applied')
         point=coordinates[j].copy();point[axis]=0 if j==i else -point[axis]
         target=inverse@point
         value=v.co.lerp(target,weight)
@@ -219,6 +227,9 @@ def transfer_checked(bm, transform, axis, source_sign, tolerance, selected_only,
     bm.verts.ensure_lookup_table();bm.verts.index_update();bm.faces.ensure_lookup_table();bm.faces.index_update()
     vertices=list(bm.verts)
     before=[v.co.copy() for v in vertices]
+    mask=bm.verts.layers.float.get('.sculpt_mask')
+    if mask and any(not math.isfinite(v[mask]) for v in vertices):
+        raise TransferRefusal('Non-finite mask; no changes were applied')
     working=bm.copy()
     try:
         for original,copy in zip(before,working.verts):
@@ -227,6 +238,8 @@ def transfer_checked(bm, transform, axis, source_sign, tolerance, selected_only,
         try:
             if method=='SURFACE':raise CorrespondenceError('Surface method requested')
             count,skipped=transfer(working,transform,axis,source_sign,tolerance,selected_only)
+        except TransferRefusal:
+            raise
         except CorrespondenceError:
             if method=='TOPOLOGY':raise
             chosen='fitted surface'
