@@ -2096,6 +2096,46 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   };
   if (!live_surface_unchanged()) return false;
 
+  /* A shallow DNA copy only preserves addresses. Comparing a restored
+   * original page to that same address cannot detect a byte mutation.
+   * Keep independent, bounded pre-store witnesses of every exchanged
+   * payload (including null identity), before any ownership adoption. */
+  constexpr size_t snapshot_budget=32ULL*1024*1024;
+  size_t snapshot_bytes=0;
+  struct PageWitness {
+    int grid;
+    std::vector<unsigned char> bytes;
+  };
+  std::vector<PageWitness> snapshots;
+  snapshots.reserve(candidate.high.pages.size());
+  std::vector<unsigned char> axis_bytes,low_bytes;
+  const auto snapshot=[&](const void *ptr,size_t bytes,std::vector<unsigned char> &out) {
+    if (!ptr) return bytes==0;
+    if (!bytes || bytes>snapshot_budget-snapshot_bytes || MEM_allocN_len(ptr)<bytes)
+      return false;
+    out.resize(bytes);
+    std::memcpy(out.data(),ptr,bytes);
+    snapshot_bytes+=bytes;
+    return true;
+  };
+  const size_t page_bytes=size_t(area)*sizeof(Grid);
+  for (const auto &page : candidate.high.pages) {
+    if (page.grid<0 || page.grid>=candidate.grids ||
+        !page.replacement || MEM_allocN_len(page.replacement)<page_bytes)
+      return false;
+    snapshots.push_back({page.grid,{}});
+    if (!snapshot(page.original,page.original?page_bytes:0,snapshots.back().bytes))
+      return false;
+  }
+  if (!snapshot(original.axis_stage,size_t(original.axis_stage_num)*sizeof(MultiresLayerAxisStage),axis_bytes) ||
+      !snapshot(original.residual_stage,size_t(original.residual_stage_num)*sizeof(MultiresLayerResidualStage),low_bytes))
+    return false;
+  const auto bytes_match=[](const void *ptr,const std::vector<unsigned char> &bytes) {
+    if (bytes.empty()) return ptr==nullptr;
+    return ptr && MEM_allocN_len(ptr)>=bytes.size() &&
+           std::memcmp(ptr,bytes.data(),bytes.size())==0;
+  };
+
   if (!live) {
     slots.directory=MEM_new_array<MDisps>(candidate.grids,"symmetry private directory");
     if (!slots.directory) return false;
@@ -2123,13 +2163,13 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
       slots.layer.axis_stage=MEM_new_array<MultiresLayerAxisStage>(
           original.axis_stage_num,"symmetry private original Axis");
       if (!slots.layer.axis_stage) return false;
-      std::copy_n(original.axis_stage,original.axis_stage_num,slots.layer.axis_stage);
+      std::memcpy(slots.layer.axis_stage,axis_bytes.data(),axis_bytes.size());
     }
     if (original.residual_stage_num) {
       slots.layer.residual_stage=MEM_new_array<MultiresLayerResidualStage>(
           original.residual_stage_num,"symmetry private original Low");
       if (!slots.layer.residual_stage) return false;
-      std::copy_n(original.residual_stage,original.residual_stage_num,slots.layer.residual_stage);
+      std::memcpy(slots.layer.residual_stage,low_bytes.data(),low_bytes.size());
     }
   }
   /* All real original slots remain installed until admission and sealing.
@@ -2174,24 +2214,21 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   const auto restored=[&]() {
     if (!ready() || target.axis_stage_num!=original.axis_stage_num ||
         target.residual_stage_num!=original.residual_stage_num) return false;
-    for (const auto &page : candidate.high.pages) {
-      if (live && target.disps[page.grid].disps!=page.original) return false;
-      if (bool(target.disps[page.grid].disps)!=bool(page.original)) return false;
-      if (page.original && std::memcmp(target.disps[page.grid].disps,page.original,
-                                      size_t(area)*sizeof(Grid))!=0) return false;
-    }
     if (live && (target.axis_stage!=original.axis_stage ||
                  target.residual_stage!=original.residual_stage ||
                  target.disps!=original.disps)) return false;
-    if (original.axis_stage_num &&
-        std::memcmp(target.axis_stage,original.axis_stage,
-                    size_t(original.axis_stage_num)*sizeof(MultiresLayerAxisStage))!=0)
-      return false;
-    if (original.residual_stage_num &&
-        std::memcmp(target.residual_stage,original.residual_stage,
-                    size_t(original.residual_stage_num)*sizeof(MultiresLayerResidualStage))!=0)
-      return false;
-    return true;
+    for (size_t j=0;j<candidate.high.pages.size();++j) {
+      const auto &page=candidate.high.pages[j];
+      if (snapshots[j].grid!=page.grid) return false;
+      if (live && target.disps[page.grid].disps!=page.original) return false;
+      if (bool(target.disps[page.grid].disps)!=bool(page.original)) return false;
+      if (!bytes_match(target.disps[page.grid].disps,snapshots[j].bytes) ||
+          !bytes_match(page.original,snapshots[j].bytes)) return false;
+    }
+    return bytes_match(target.axis_stage,axis_bytes) &&
+           bytes_match(target.residual_stage,low_bytes) &&
+           bytes_match(original.axis_stage,axis_bytes) &&
+           bytes_match(original.residual_stage,low_bytes);
   };
   if (!restored() || !candidate.source_witness.matches(mesh) || !disjoint()) return false;
   /* Revoke observations before any real writable acquisition. Cache
@@ -2238,6 +2275,13 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   if (!forward || !capture(target,reverse) || !equal_surface(reverse,baseline) ||
       (!live && !candidate.source_witness.matches(mesh)) ||
       !live_surface_unchanged() || !disjoint()) return false;
+  if (!restore_verified()) return false;
+  std::printf("[BSE_SYMMETRY_RESTORE_BYTES] result=EXACT bytes=%llu pages=%llu "
+              "axis=%d low=%d original=%d authority=0\n",
+              static_cast<unsigned long long>(snapshot_bytes),
+              static_cast<unsigned long long>(snapshots.size()),
+              original.axis_stage_num,original.residual_stage_num,int(live!=nullptr));
+  std::fflush(stdout);
   pages.release_binding();
   axis.release_binding();
   low.release_binding();

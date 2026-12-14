@@ -2129,6 +2129,21 @@ class Contract(unittest.TestCase):
         self.assertIn("symmetry_correction_original_rehearsal(",gate)
         self.assertNotIn("DEG_id_tag_update(",gate)
 
+    def test_sym01_original_restore_uses_independent_pre_store_bytes(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        block=src.split("static bool symmetry_private_exchange_rehearsal(",1)[1].split(
+            "bool symmetry_correction_preflight(",1)[0]
+        self.assertIn("snapshot_budget=32ULL*1024*1024",block)
+        self.assertIn("std::memcpy(out.data(),ptr,bytes)",block)
+        self.assertIn("snapshot(page.original,page.original?page_bytes:0",block)
+        self.assertIn("bytes_match(target.disps[page.grid].disps,snapshots[j].bytes)",block)
+        self.assertIn("bytes_match(page.original,snapshots[j].bytes)",block)
+        self.assertIn("bytes_match(original.axis_stage,axis_bytes)",block)
+        self.assertIn("bytes_match(original.residual_stage,low_bytes)",block)
+        self.assertLess(block.index("snapshot(original.axis_stage"),block.index("PageSwap::Pointer next("))
+        self.assertIn("BSE_SYMMETRY_RESTORE_BYTES",block)
+        self.assertNotIn("std::memcmp(target.disps[page.grid].disps,page.original",block)
+
     def test_sym01_native_borrowed_descriptor_allocator_provenance(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
         binder=Path("source/blender/blenkernel/intern/subdiv_displacement_multires.cc").read_text()
