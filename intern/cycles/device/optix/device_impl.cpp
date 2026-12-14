@@ -1316,6 +1316,24 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
 
   optix_assert(optixAccelComputeMemoryUsage(context, &options, &build_input, 1, &sizes));
 
+  /* Device-wide snapshots are diagnostic only. They are not reservations or
+   * allocator high-water marks; other CUDA contexts may change these values. */
+  const auto cinc_memory_snapshot = [&](const char *phase) {
+    if (LOG_IS_ON(LOG_LEVEL_DEBUG)) {
+      size_t free_bytes = 0, total_bytes = 0;
+      const CUresult result = cuMemGetInfo(&free_bytes, &total_bytes);
+      if (result == CUDA_SUCCESS) {
+        LOG_DEBUG << "CINC_BVH memory phase=" << phase << " free=" << free_bytes
+                  << " total=" << total_bytes;
+      }
+      else {
+        LOG_DEBUG << "CINC_BVH memory phase=" << phase
+                  << " query_error=" << static_cast<int>(result);
+      }
+    }
+  };
+  cinc_memory_snapshot("before_build_alloc");
+
   /* Requested bytes, not a device-wide memory measurement. No extra CUDA sync. */
   LOG_DEBUG << "CINC_BVH plan operation=" << static_cast<int>(operation)
             << " input=" << static_cast<int>(build_input.type)
@@ -1344,6 +1362,8 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
   else {
     assert(out_data.device_pointer && out_data.device_size >= sizes.outputSizeInBytes);
   }
+
+  cinc_memory_snapshot("build_buffers_live");
 
   /* Finally build the acceleration structure. */
   OptixAccelEmitDesc compacted_size_prop = {};
@@ -1379,6 +1399,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
     /* Temporary memory is no longer needed, so free it now to make space. */
     temp_mem.free();
 
+    cinc_memory_snapshot("scratch_released");
     LOG_DEBUG << "CINC_BVH compact plan original=" << sizes.outputSizeInBytes
               << " candidate=" << compacted_size;
 
@@ -1393,6 +1414,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
         return !have_error();
       }
 
+      cinc_memory_snapshot("compact_buffers_live");
       optix_assert(optixAccelCompact(context,
                                      nullptr,
                                      out_handle,
@@ -1410,6 +1432,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
       /* Original acceleration structure memory is freed when 'compacted_data' goes out of scope.
        */
     }
+    cinc_memory_snapshot("after_compaction_scope");
   }
 
   return !have_error();
