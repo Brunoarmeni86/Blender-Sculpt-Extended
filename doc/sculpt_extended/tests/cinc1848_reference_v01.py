@@ -39,24 +39,35 @@ def relief(height, bound, slope_bound, ray_tangent, footprint, tolerance=1e-8):
     if min(bound, slope_bound, footprint) < 0 or tolerance <= 0:
         raise ValueError("invalid bounds")
     if bound == 0:
+        h = height(0.0)
+        if not math.isfinite(h) or h != 0:
+            raise ValueError("height violates supplied bound")
         return "flat", 0.0
     if slope_bound * abs(ray_tangent) >= 1:
         return "fallback", 0.0
     if bound * abs(ray_tangent) <= footprint * 0.125 and bound <= tolerance:
         return "subpixel", 0.0
-    def residual(z):
-        h = height(ray_tangent * z)
+    def sample(z):
+        q = ray_tangent * z
+        if not math.isfinite(q):
+            raise ValueError("nonfinite projected coordinate")
+        h = height(q)
         if not math.isfinite(h) or abs(h) > bound:
             raise ValueError("height violates supplied bound")
-        return z - h
+        return h
     lo, hi = -bound, bound
-    if residual(lo) > 0 or residual(hi) < 0:
+    if lo > sample(lo) or hi < sample(hi):
         return "fallback", 0.0
     for _ in range(128):
-        mid = lo + (hi-lo)*0.5
-        if hi-lo <= 2*tolerance:
+        mid = lo*0.5 + hi*0.5
+        h = sample(mid)
+        # Numerical acceptance, conditional on the caller's global bounds.
+        # Avoid overflow in residual subtraction and interval width.
+        if mid == h or hi*0.5-lo*0.5 <= tolerance:
             return "resolved", mid
-        if residual(mid) < 0:
+        if mid == lo or mid == hi:
+            return "fallback", 0.0
+        if mid < h:
             lo = mid
         else:
             hi = mid
@@ -100,10 +111,13 @@ def relief_chart(height, bound, gradient_bound, direction, footprint, tolerance=
         raise ValueError("invalid chart direction")
     dx, dy = direction
     norm = math.hypot(dx, dy)
+    if not math.isfinite(norm):
+        raise ValueError("nonfinite chart norm")
     if norm == 0:
         return relief(lambda _: height(0.0, 0.0), bound, gradient_bound,
                       0.0, footprint, tolerance)
-    return relief(lambda q: height(q*dx/norm, q*dy/norm),
+    ux, uy = dx/norm, dy/norm
+    return relief(lambda q: height(q*ux, q*uy),
                   bound, gradient_bound, norm, footprint, tolerance)
 
 class ChartTests(unittest.TestCase):
@@ -121,6 +135,36 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(relief_chart(lambda x,y: 0.,1.,1.,(1.,1.),0.)[0],"fallback")
     def test_normal_ray(self):
         self.assertAlmostEqual(relief_chart(lambda x,y:.1,.2,0.,(0.,0.),.1)[1],.1,places=7)
+
+# V04: workspace model for UPDATE (already-live output), no persistent cache.
+def scratch_requirement(build, update, operation):
+    if any(type(x) is not int or x < 0 for x in (build,update)):
+        raise ValueError("invalid scratch size")
+    if operation not in ("build","update"):
+        raise ValueError("invalid operation")
+    required = update if operation == "update" else build
+    allocation = ((required+7)//8)*8+8
+    if allocation > (1<<64)-1:
+        raise ValueError("64-bit size overflow")
+    return required, allocation
+
+class AuditTests(unittest.TestCase):
+    def test_scratch_operation(self):
+        self.assertEqual(scratch_requirement(1024,65,"update"),(65,80))
+        self.assertEqual(scratch_requirement(1024,65,"build"),(1024,1032))
+        self.assertEqual(scratch_requirement(5,0,"update"),(0,8))
+        with self.assertRaises(ValueError):
+            scratch_requirement((1<<64)-1,0,"build")
+    def test_flat_and_invalid_midpoint(self):
+        with self.assertRaises(ValueError):
+            relief(lambda x: 1,0,0,0,0)
+        with self.assertRaises(ValueError):
+            relief(lambda x: 2 if x==0 else .5,1,0,1,0,2)
+    def test_large_finite_interval(self):
+        self.assertEqual(relief(lambda x: 0.,1e308,0.,0.,0.),("resolved",0.))
+    def test_chart_overflow(self):
+        with self.assertRaises(ValueError):
+            relief_chart(lambda x,y: 0.,1.,0.,(1.7e308,1.7e308),0.)
 
 if __name__ == "__main__":
     unittest.main()
