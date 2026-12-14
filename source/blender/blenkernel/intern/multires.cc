@@ -12727,6 +12727,7 @@ bool multires_symmetry_private_exchange_probe(Object &object,
   UnboundNativeBoundary boundary(gate);
   if (!boundary || !multires_native_ccg_witness_valid(&object))
     return fail("Symmetry exchange: native boundary refused");
+  const auto *object_runtime=object.runtime;
   const auto *ss=object.runtime->sculpt_session;
   auto *mesh=BKE_mesh_from_object(&object);
   const auto *layer=bke::multires_layers::active(mmd);
@@ -12739,6 +12740,74 @@ bool multires_symmetry_private_exchange_probe(Object &object,
   if (!ccg->subdiv || ccg->dirty.coords || ccg->dirty.masks || ccg->dirty.hidden ||
       ccg->level!=mmd.totlvl)
     return fail("Symmetry exchange: pending edits or level mismatch");
+  /* Refuse unpublished exact footprints even when a legacy dirty bit
+   * failed to reflect them. Hold the existing exclusive diagnostic boundary;
+   * this is observation, not synchronization of uninstrumented writers. */
+  const auto empty_footprint=[](const SculptSession &session,const SubdivCCG &grid) {
+    std::lock_guard lock(grid.sculpt_dirty_position_grids_mutex);
+    const auto all_clear=[](const auto &flags) {
+      for (int64_t j=0;j<flags.size();++j) if (flags[j]) return false;
+      return true;
+    };
+    const auto &cs=session.change_set;
+    return grid.sculpt_dirty_position_grids.is_empty() &&
+        !grid.sculpt_seam_footprint_invalid &&
+        all_clear(grid.sculpt_dirty_position_grid_flags) &&
+        all_clear(grid.sculpt_dirty_position_sample_flags) &&
+        cs.position_grids.is_empty() && !cs.positions_full && !cs.masks_full &&
+        !cs.visibility_full && !cs.face_sets_full && !cs.topology_changed &&
+        all_clear(cs.mask_grids) && all_clear(cs.visibility_grids) &&
+        all_clear(cs.face_set_grids) && all_clear(cs.color_grids);
+  };
+  if (!empty_footprint(*ss,*ccg))
+    return fail("Symmetry exchange: pending journal refused");
+  const auto *pbvh=ss->pbvh;
+  const auto owner=ss->multires_owner.key();
+  const auto epoch=ss->multires_owner.epoch(),view=ss->multires_owner.view();
+  const auto partition=pbvh->partition_generation();
+  const auto revisions=pbvh->channel_revisions();
+  const auto ccg_state=ccg->sculpt_lifetime_witness.observe().lock();
+  const auto *subdiv=ccg->subdiv;
+  const auto *positions=ccg->positions.data();
+  const auto *normals=ccg->normals.data();
+  const auto samples=ccg->positions.size(),normal_count=ccg->normals.size();
+  const bool flush_pending=ss->needs_flush_to_id;
+  if (!owner.valid() || owner.object!=object.id.session_uid ||
+      owner.mesh!=mesh->id.session_uid || owner.modifier!=mmd.modifier.persistent_uid ||
+      !epoch || !view || !partition || revisions.exhausted ||
+      !ccg_state || !ccg_state->generation ||
+      !ccg_state->alive.load(std::memory_order_acquire) || !samples ||
+      normal_count!=samples)
+    return fail("Symmetry exchange: incomplete view witness");
+  const auto same_view=[&]() {
+    if (object.runtime!=object_runtime || object.runtime->sculpt_session!=ss ||
+        object.data!=&mesh->id || ss->subdiv_ccg!=ccg || ss->pbvh!=pbvh ||
+        ss->multires_modifier!=&mmd || !ss->multires_ccg_view_valid() ||
+        !(ss->multires_owner.key()==owner) || ss->multires_owner.epoch()!=epoch ||
+        ss->multires_owner.view()!=view || !ccg_state->alive.load(std::memory_order_acquire))
+      return false;
+    const auto now=pbvh->channel_revisions();
+    return pbvh->partition_generation()==partition && !now.exhausted &&
+        now.channel==revisions.channel && ccg->subdiv==subdiv &&
+        ccg->positions.data()==positions && ccg->normals.data()==normals &&
+        ccg->positions.size()==samples && ccg->normals.size()==normal_count &&
+        !ccg->dirty.coords && !ccg->dirty.masks && !ccg->dirty.hidden &&
+        ss->needs_flush_to_id==flush_pending && !ss->cache && !ss->filter_cache &&
+        !ss->expand_cache && !ss->bm && bke::multires_layers::active(mmd)==layer &&
+        empty_footprint(*ss,*ccg);
+  };
+  /* Synthetic refusal control only: no journal or geometry is modified. */
+  const char *pending_probe=std::getenv("BLENDER_MULTIRES_SYMMETRY_PENDING_PROBE");
+  const char *pending_fixture=std::getenv("T1539_AUDIT11_FIXTURE");
+  if (G.background && pending_fixture && std::strcmp(pending_fixture,"1")==0 &&
+      std::strcmp(object.id.name+2,"SYM01_CORRECTED_DISPOSABLE")==0 &&
+      pending_probe && std::strcmp(pending_probe,"1")==0) {
+    if (!same_view()) return fail("Symmetry exchange: pending control witness changed");
+    std::printf("[BSE_SYMMETRY_PENDING_CONTROL] result=REFUSED synthetic=1 "
+                "master_stores=0 authority=0\n");
+    std::fflush(stdout);
+    return fail("Symmetry exchange: synthetic pending control refused");
+  }
   bke::subdiv::MultiresReaderObservation before,after;
   if (!bke::subdiv::displacement_observe_multires_readers_rc2(
           *ccg->subdiv,*mesh,mmd,*layer,before,true) ||
@@ -12767,13 +12836,19 @@ bool multires_symmetry_private_exchange_probe(Object &object,
   else if (!bke::multires_layers::symmetry_correction_preflight(
                object,*mesh,mmd,origin,normal,tolerance,source_sign,respect_mask,false,error))
     return false;
-  if (object.runtime->sculpt_session!=ss || ss->subdiv_ccg!=ccg ||
-      !ss->pbvh || !ss->multires_ccg_view_valid() ||
+  if (!same_view() ||
       !bke::subdiv::displacement_observe_multires_readers_rc2(
           *ccg->subdiv,*mesh,mmd,*layer,after,true) ||
       !after.registered || !after.complete || after.generation!=before.generation ||
-      after.bindings!=before.bindings || after.matching!=before.matching)
+      after.bindings!=before.bindings || after.matching!=before.matching ||
+      after.self_matches!=before.self_matches || after.same_mesh!=before.same_mesh ||
+      after.same_modifier!=before.same_modifier)
     return fail("Symmetry exchange: live reader observation changed");
+  std::printf("[BSE_SYMMETRY_VIEW_WITNESS] result=UNCHANGED ccg=%llu partition=%llu "
+              "owner=%llu view=%llu pending=0 authority=0\n",
+              static_cast<unsigned long long>(ccg_state->generation),
+              static_cast<unsigned long long>(partition),
+              static_cast<unsigned long long>(epoch),static_cast<unsigned long long>(view));
   std::printf("[BSE_SYMMETRY_LIVE_READER] result=UNCHANGED generation=%llu "
               "bindings=%llu overlap=%llu retired=0 master_stores=%d authority=0\n",
               static_cast<unsigned long long>(after.generation),

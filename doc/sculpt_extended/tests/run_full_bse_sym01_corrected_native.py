@@ -18,6 +18,8 @@ SEED = "[BSE_SYM01_SEED] result=SEEDED active_pages=40 other_pages=1 axis=1 low=
 SPARSE_SEED = SEED.replace("active_pages=40", "active_pages=1")
 SPARSE = re.compile(r"\[BSE_SYMMETRY_SPARSE_EXCHANGE\] result=RESTORED implicit=(\d+) null_restored=1 master_stores=([01]) authority=0")
 RESTORE_BYTES = re.compile(r"\[BSE_SYMMETRY_RESTORE_BYTES\] result=EXACT bytes=(\d+) pages=(\d+) axis=(\d+) low=(\d+) original=([01]) authority=0")
+VIEW = re.compile(r"\[BSE_SYMMETRY_VIEW_WITNESS\] result=UNCHANGED ccg=(\d+) partition=(\d+) owner=(\d+) view=(\d+) pending=0 authority=0")
+PENDING = "[BSE_SYMMETRY_PENDING_CONTROL] result=REFUSED synthetic=1 master_stores=0 authority=0"
 EPOCHS = re.compile(r"\[BSE_SYMMETRY_CHANNEL_EPOCHS\] result=UNCHANGED protected=(\d+) layer_revoked=([01]) original=([01]) authority=0")
 LIFETIME = re.compile(r"\[BSE_SYMMETRY_CAPTURE_LIFETIME\] result=RETIRED captures=(\d+) distinct=(\d+) readers=(\d+) ccg=(\d+) authority=0")
 PRIVATE = re.compile(r"\[BSE_SYMMETRY_PRIVATE_EXCHANGE\] result=RESTORED faults=3 pages=(\d+) forward_exact=1 reverse_exact=1 normals_exact=1 master_stores=0 authority=0")
@@ -49,8 +51,16 @@ def validate(phase, lines):
         raise RuntimeError("fixture seed missing or duplicate")
     if any("BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL" in x for x in lines):
         raise RuntimeError("fatal restore")
+    if phase == "pending":
+        if lines.count(PENDING) != 1 or not any("synthetic pending control refused" in x for x in lines):
+            raise RuntimeError("missing synthetic pending refusal")
+        if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME, EPOCHS, VIEW)):
+            raise RuntimeError("unexpected admitted exchange on pending control")
+        return {"expected_refusal": True, "synthetic_pending": True}
+    if PENDING in lines:
+        raise RuntimeError("unexpected pending control")
     if phase == "refused":
-        if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME, EPOCHS)):
+        if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME, EPOCHS, VIEW)):
             raise RuntimeError("unexpected admitted exchange on refused control")
         if not any("native diagnostic gate required" in x for x in lines):
             raise RuntimeError("wrong refusal reason")
@@ -66,7 +76,7 @@ def validate(phase, lines):
             seeds, closure, raw, visits, rounds = one(BOUNDARY)
             if boundary < 1 or seeds != boundary or closure < seeds or raw < 1 or visits < 1 or not 1 <= rounds <= 8:
                 raise RuntimeError("incomplete boundary closure")
-            if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME, EPOCHS)):
+            if any(p.fullmatch(x) for x in lines for p in (PRIVATE, ORIGINAL, READER, RESTORE_BYTES, LIFETIME, EPOCHS, VIEW)):
                 raise RuntimeError("boundary solver must remain refused")
             if not any("shared boundary solver required" in x for x in lines):
                 raise RuntimeError("wrong boundary refusal reason")
@@ -118,6 +128,11 @@ def validate(phase, lines):
     protected, revoked, epoch_original = one(EPOCHS)
     if (protected, revoked, epoch_original) != (7, int(phase == "original"), int(phase == "original")):
         raise RuntimeError("invalid multichannel revocation witness")
+    ccg, partition, owner, view = one(VIEW)
+    if min(ccg, partition, owner, view) < 1:
+        raise RuntimeError("invalid view identity witness")
+    support_receipt.update(ccg_generation=ccg, pbvh_partition=partition,
+                           owner_epoch=owner, owner_view=view)
     support_receipt["protected_epochs"] = protected
     support_receipt["retired_captures"] = captures
     support_receipt["restore_bytes"] = byte_count
@@ -148,7 +163,7 @@ def main():
               "undo_certified": False, "removed_environment_keys": removed,
               "runner_sha256": digest(__file__), "worker_sha256": digest(worker)}
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    for phase in ("prepare", "private", "original", "refused", "support", "boundary", "sparse",
+    for phase in ("prepare", "private", "original", "refused", "pending", "support", "boundary", "sparse",
                   "seam_low", "seam_high"):
         env = dict(clean, BSE_SYM01_ROOT=str(root), BSE_SYM01_PHASE=phase,
                    BLENDER_SCULPT_SYMMETRY_REFERENCE_V01="1")
@@ -175,6 +190,8 @@ def main():
                            "ORIGINAL_RESTORE" if phase == "original" else "1"))
             if phase != "refused":
                 env["BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539"] = "1"
+            if phase == "pending":
+                env["BLENDER_MULTIRES_SYMMETRY_PENDING_PROBE"] = "1"
             if phase in ("support", "boundary", "seam_low", "seam_high"):
                 env["BLENDER_MULTIRES_SYMMETRY_CORRECTION_SUPPORT"] = "1"
                 env["BSE_SYM01_SUPPORT_EXTRA"] = "INTERIOR" if phase == "support" else "BOUNDARY"
@@ -226,7 +243,7 @@ def main():
     build_hashes = {row.get("native", {}).get("build_hash") for row in report["phases"].values()}
     report["consistent_build_hash"] = len(build_hashes) == 1 and None not in build_hashes
     report["result"] = "PASS" if (report["binary_unchanged"] and report["consistent_build_hash"] and
-        len(report["phases"]) == 9 and all(
+        len(report["phases"]) == 10 and all(
         row["result"] == "PASS" for row in report["phases"].values())) else "FAIL"
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))

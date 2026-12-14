@@ -2078,33 +2078,45 @@ class Contract(unittest.TestCase):
             lifetime="[BSE_SYMMETRY_CAPTURE_LIFETIME] result=RETIRED captures=4 distinct=8 readers=4 ccg=4 authority=0"
             epochs="[BSE_SYMMETRY_CHANNEL_EPOCHS] result=UNCHANGED protected=7 layer_revoked=0 original=0 authority=0"
             original_epochs=epochs.replace("layer_revoked=0 original=0","layer_revoked=1 original=1")
-            self.assertEqual(validate("private",[SEED,private,reader,restored,lifetime,epochs])["restore_bytes"],640)
-            for bad in ([SEED,private,reader,restored], [SEED,private,reader,restored,lifetime,lifetime,epochs],
-                        [SEED,private,reader,restored,lifetime.replace("distinct=8","distinct=7"),epochs],
-                        [SEED,private,reader,restored,lifetime.replace("ccg=4","ccg=3"),epochs]):
+            view="[BSE_SYMMETRY_VIEW_WITNESS] result=UNCHANGED ccg=11 partition=12 owner=13 view=14 pending=0 authority=0"
+            pending="[BSE_SYMMETRY_PENDING_CONTROL] result=REFUSED synthetic=1 master_stores=0 authority=0"
+            self.assertTrue(validate("pending",[SEED,pending,"Error: Symmetry exchange: synthetic pending control refused"])["synthetic_pending"])
+            with self.assertRaises(RuntimeError):
+                validate("pending",[SEED,pending,pending,"Error: Symmetry exchange: synthetic pending control refused"])
+            with self.assertRaises(RuntimeError):
+                validate("pending",[SEED,pending,view,"Error: Symmetry exchange: synthetic pending control refused"])
+            self.assertEqual(validate("private",[SEED,private,reader,restored,lifetime,epochs,view])["restore_bytes"],640)
+            for bad in ([SEED,private,reader,restored], [SEED,private,reader,restored,lifetime,lifetime,epochs,view],
+                        [SEED,private,reader,restored,lifetime.replace("distinct=8","distinct=7"),epochs,view],
+                        [SEED,private,reader,restored,lifetime.replace("ccg=4","ccg=3"),epochs,view]):
                 with self.assertRaises(RuntimeError):
                     validate("private",bad)
             with self.assertRaises(RuntimeError):
                 validate("refused",[SEED,"Error: Symmetry exchange: native diagnostic gate required",lifetime])
-            for bad in ([SEED,private,reader,lifetime,epochs], [SEED,private,reader,restored,restored,lifetime,epochs],
-                        [SEED,private,reader,restored.replace("pages=2","pages=1"),lifetime,epochs],
-                        [SEED,private,reader,restored.replace("bytes=640","bytes=0"),lifetime,epochs],
-                        [SEED,private,reader,restored.replace("original=0","original=1"),lifetime,epochs]):
+            for bad in ([SEED,private,reader,lifetime,epochs,view], [SEED,private,reader,restored,restored,lifetime,epochs,view],
+                        [SEED,private,reader,restored.replace("pages=2","pages=1"),lifetime,epochs,view],
+                        [SEED,private,reader,restored.replace("bytes=640","bytes=0"),lifetime,epochs,view],
+                        [SEED,private,reader,restored.replace("original=0","original=1"),lifetime,epochs,view]):
                 with self.assertRaises(RuntimeError):
                     validate("private",bad)
             for bad in ([SEED,private,reader,restored,lifetime],
-                        [SEED,private,reader,restored,lifetime,epochs,epochs],
-                        [SEED,private,reader,restored,lifetime,original_epochs],
-                        [SEED,private,reader,restored,lifetime,epochs.replace("protected=7","protected=6")]):
+                        [SEED,private,reader,restored,lifetime,epochs,epochs,view],
+                        [SEED,private,reader,restored,lifetime,original_epochs,view],
+                        [SEED,private,reader,restored,lifetime,epochs.replace("protected=7","protected=6"),view]):
                 with self.assertRaises(RuntimeError):
                     validate("private",bad)
             with self.assertRaises(RuntimeError):
                 validate("refused",[SEED,"Error: Symmetry exchange: native diagnostic gate required",epochs])
+            for bad in ([SEED,private,reader,restored,lifetime,epochs],
+                        [SEED,private,reader,restored,lifetime,epochs,view,view],
+                        [SEED,private,reader,restored,lifetime,epochs,view.replace("partition=12","partition=0")]):
+                with self.assertRaises(RuntimeError):
+                    validate("private",bad)
             sparse="[BSE_SYMMETRY_SPARSE_EXCHANGE] result=RESTORED implicit=1 null_restored=1 master_stores=0 authority=0"
-            self.assertEqual(validate("sparse",[SPARSE_SEED,private,reader,sparse,restored,lifetime,epochs])["implicit_pages"],1)
+            self.assertEqual(validate("sparse",[SPARSE_SEED,private,reader,sparse,restored,lifetime,epochs,view])["implicit_pages"],1)
             with self.assertRaises(RuntimeError):
                 validate("sparse",[SPARSE_SEED,private,reader])
-            self.assertEqual(validate("original",[SEED,original,reader.replace("master_stores=0","master_stores=1"),restored.replace("original=0","original=1"),lifetime,original_epochs])["master_stores"],1)
+            self.assertEqual(validate("original",[SEED,original,reader.replace("master_stores=0","master_stores=1"),restored.replace("original=0","original=1"),lifetime,original_epochs,view])["master_stores"],1)
             for bad in ([SEED,private], [SEED,private,private,reader],
                         [SEED,private.replace("pages=2","pages=0"),reader],
                         [SEED,private,reader,original]):
@@ -2116,7 +2128,7 @@ class Contract(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 validate("refused",[SEED,private,reader])
             support="[BSE_SYMMETRY_SUPPORT] result=PLANNED materialized=40 nonzero_high=2 additional_high=1 keys=6 boundary=0 master_stores=0 authority=0"
-            self.assertEqual(validate("support",[SEED,support,private,reader,restored,lifetime,epochs])["keys"],6)
+            self.assertEqual(validate("support",[SEED,support,private,reader,restored,lifetime,epochs,view])["keys"],6)
             boundary=support.replace("boundary=0","boundary=2")
             closure="[BSE_SYMMETRY_BOUNDARY_CLOSURE] result=BASELINE_EXACT seeds=2 closure=16 raw=16 visits=32 rounds=2 master_stores=0 authority=0"
             refusal="Error: Correction symmetry support: shared boundary solver required"
@@ -2182,6 +2194,21 @@ class Contract(unittest.TestCase):
         self.assertLess(exchange.index("symmetry_exchange_ownership_valid(candidate,mesh,mmd)"),
                         exchange.index("capture(original,baseline)"))
         self.assertNotIn("MEM_SAFE_DELETE",block)
+
+    def test_sym01_pending_and_live_view_boundary(self):
+        core=read("intern/multires.cc")
+        gate=core.split("bool multires_symmetry_private_exchange_probe(",1)[1].split(
+            "static bool multires_flush_visibility_for_extract_impl(",1)[0]
+        self.assertLess(gate.index("if (!empty_footprint(*ss,*ccg))"),gate.index("symmetry_correction_original_rehearsal("))
+        self.assertIn("grid.sculpt_dirty_position_sample_flags",gate)
+        self.assertIn("cs.color_grids",gate)
+        self.assertIn("pbvh->partition_generation()==partition",gate)
+        self.assertIn("now.channel==revisions.channel",gate)
+        self.assertIn("ss->needs_flush_to_id==flush_pending",gate)
+        self.assertIn("ss->multires_owner.view()!=view",gate)
+        self.assertIn("if (!same_view() ||",gate)
+        self.assertIn("BSE_SYMMETRY_PENDING_CONTROL",gate)
+        self.assertNotIn("DEG_id_tag_update(",gate)
 
     def test_sym01_cache_and_multichannel_observation(self):
         src=read("intern/multires_sculpt_layers.cc")
