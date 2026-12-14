@@ -12,9 +12,9 @@ import math
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
+from full_bse_sym01_process import run_native
 from run_full_bse_sym01_native import build_hash_matches
 
 SEED = "[BSE_SYM01_SEED] result=SEEDED active_pages=40 other_pages=1 axis=1 low=1 level=3 scope=FILE_LOAD"
@@ -42,6 +42,7 @@ PUBLICATION_FAULTS = {
     "publish_recovery": "RECOVERY",
     "publish_undo": None,
     "publish_undo_fault": None,
+    "publish_reader_batch": "READER_BATCH",
 }
 PHASES = ("prepare", "private", "original", "refused", "pending", "rebuild",
           "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high",
@@ -132,6 +133,7 @@ def validate(phase, lines):
         result = {
             "publish": "COMMITTED",
             "publish_before_store": "REFUSED_BEFORE_STORE",
+            "publish_reader_batch": "READER_BATCH_REFUSED reopened=1 master_stores=0",
             "publish_rollback": "ROLLED_BACK validation_fault=1 install_fault=0 rebuild_fault=0",
             "publish_install_fault": "ROLLED_BACK validation_fault=0 install_fault=1 rebuild_fault=0",
             "publish_rebuild_fault": "ROLLED_BACK validation_fault=0 install_fault=0 rebuild_fault=1",
@@ -386,16 +388,16 @@ def main():
             if phase != "prepare" and before != prepared_hash:
                 raise RuntimeError("prepared fixture differs from campaign anchor")
             with (root / (phase + ".log")).open("wb") as stream:
-                proc = subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT,
-                                      timeout=args.timeout, check=False)
-            row["returncode"] = proc.returncode
+                exit_code = run_native(command, stream=stream, env=env, timeout=args.timeout,
+                                       telemetry=row.setdefault("process", {}))
+            row["returncode"] = exit_code
             native = json.loads((root / (phase + ".json")).read_text(encoding="utf-8"))
             row["native"] = native
             if native.get("phase") != phase or not native.get("build_hash"):
                 raise RuntimeError("native receipt identity missing or mismatched")
             if args.expected_build_hash and not build_hash_matches(native["build_hash"],args.expected_build_hash):
                 raise RuntimeError("native source revision mismatch")
-            if proc.returncode or native["result"] != "PASS":
+            if exit_code or native["result"] != "PASS":
                 raise RuntimeError("worker failed")
             row["receipts"] = validate(phase, (root / (phase + ".log")).read_text(
                 encoding="utf-8", errors="replace").splitlines())

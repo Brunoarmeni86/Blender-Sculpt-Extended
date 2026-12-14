@@ -3236,17 +3236,17 @@ bool symmetrize_active_detail(Object &object,
   }
   const double publish_start = trace ? BLI_time_now_seconds() : 0.0;
   int64_t changed = 0;
+  size_t retired_count = 0;
   for (const int g : IndexRange(layer->grids_num)) {
     if (failure_per_grid[g] == 1) return fail("Degenerate destination surface frame");
     if (failure_per_grid[g] == 2) return fail("Degenerate source surface frame");
     if (failure_per_grid[g] == 3) return fail("Non-finite layer displacement; nothing transferred");
     changed += changed_per_grid[g];
+    if (staged[g].data && layer->disps[g].disps) {
+      ++retired_count;
+    }
   }
   if (!changed) return fail("No unmasked destination detail to change");
-  size_t retired_count = 0;
-  for (const int g : IndexRange(layer->grids_num)) {
-    if (staged[g].data) ++retired_count;
-  }
   if (!retired.reserve(retired_count)) return fail("Cannot reserve old layer page escrow");
   /* Candidate preparation is complete. Record the original payload writer
    * before exchanging the staged pages; this is an observation, not a lease. */
@@ -3319,7 +3319,6 @@ bool symmetrize_multires_base(Object &object,
   if (!native) return fail("Native Multires grids are missing");
   std::vector<MDisps *> payloads;
   payloads.push_back(const_cast<MDisps *>(native)); /* Read only until publication. */
-  std::vector<MultiresSculptLayer *> layers;
   for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
     if (layer.base_deltas) {
       if (layer.base_verts_num != mesh->verts_num ||
@@ -3333,7 +3332,7 @@ bool symmetrize_multires_base(Object &object,
     }
     if (!layer.disps) continue;
     if (layer.level != level || layer.grids_num != mesh->corners_num) return fail("Incompatible retained layer grids");
-    payloads.push_back(layer.disps); layers.push_back(&layer);
+    payloads.push_back(layer.disps);
   }
   for (const MDisps *payload : payloads) {
     if (MEM_allocN_len(payload)<size_t(mesh->corners_num)*sizeof(MDisps))
@@ -3437,7 +3436,22 @@ bool symmetrize_multires_base(Object &object,
   if(!old_eval.init(*mesh,*mmd,positions) || !new_eval.init(*mesh,*mmd,new_positions))return fail("Cannot initialize base surface evaluators");
   struct Payload { float(*data)[3]=nullptr;~Payload(){if(data)MEM_delete(data);} };
   const int grids=mesh->corners_num;
-  std::unique_ptr<Payload[]> staged(new Payload[payloads.size()*grids]);
+  if (grids <= 0 ||
+      payloads.size() > std::numeric_limits<size_t>::max() / sizeof(Payload) / size_t(grids))
+  {
+    return fail("Base symmetry staging dimensions exceed addressable storage");
+  }
+  const size_t stage_count = payloads.size() * size_t(grids);
+  if (stage_count > uint64_t(std::numeric_limits<int64_t>::max()) / uint64_t(area)) {
+    return fail("Base symmetry sample count exceeds the supported range");
+  }
+  std::unique_ptr<Payload[]> staged;
+  try {
+    staged = std::make_unique<Payload[]>(stage_count);
+  }
+  catch (const std::bad_alloc &) {
+    return fail("Cannot allocate base symmetry staging directory");
+  }
   Array<int64_t> changed_per_grid(grids,0);
   Array<int> failure_per_grid(grids,0);
   const float inv=1.0f/(side-1);
@@ -3463,7 +3477,7 @@ bool symmetrize_multires_base(Object &object,
         failure_per_grid[g]=1;break;
       }
       const float3x3 inverse=math::invert(new_t);
-      for(int k=0;k<int(payloads.size());k++) {
+      for (size_t k = 0; k < payloads.size(); ++k) {
         const MDisps &grid=payloads[k][g];
         const float3 old_value=grid.disps?float3(grid.disps[i]):float3(0.0f);
         if(k>0 && (!grid.disps || !cage_changed))continue;
@@ -3495,7 +3509,7 @@ bool symmetrize_multires_base(Object &object,
         else value=inverse*(old_t*old_value);
         if(!finite(value)){failure_per_grid[g]=2;break;}
         if(value==old_value)continue;
-        Payload &stage=staged[size_t(k)*size_t(grids)+size_t(g)];
+        Payload &stage = staged[k * size_t(grids) + size_t(g)];
         if(!stage.data){stage.data=MEM_new_array_zeroed<float[3]>(area,"staged symmetrized base");if(grid.disps)std::memcpy(stage.data,grid.disps,size_t(area)*sizeof(float3));}
         copy_v3_v3(stage.data[i],value);changed_per_grid[g]++;
       }
@@ -3524,8 +3538,9 @@ bool symmetrize_multires_base(Object &object,
   if(!native_write)return fail("Cannot acquire writable native grids");
   payloads[0]=native_write;
   if (payloads.size()>1) mesh->runtime->multires_master_writes.before_layer_payload_write();
-  for(int k=0;k<int(payloads.size());k++)for(int g=0;g<grids;g++) {
-    Payload &stage=staged[size_t(k)*size_t(grids)+size_t(g)];if(!stage.data)continue;
+  for (size_t k = 0; k < payloads.size(); ++k) for (int g = 0; g < grids; ++g) {
+    Payload &stage = staged[k * size_t(grids) + size_t(g)];
+    if (!stage.data) continue;
     std::swap(stage.data,payloads[k][g].disps);
     retired.adopt(stage.data);
     payloads[k][g].level=level;payloads[k][g].totdisp=area;

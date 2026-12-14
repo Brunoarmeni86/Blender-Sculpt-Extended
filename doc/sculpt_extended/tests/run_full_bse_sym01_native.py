@@ -14,7 +14,6 @@ import math
 import os
 import re
 from pathlib import Path
-import subprocess
 import sys
 import traceback
 
@@ -484,6 +483,7 @@ def operator_matrix_cases():
 
 
 def runner(argv):
+    from full_bse_sym01_process import run_native
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--blender", type=Path, required=True)
     ap.add_argument("--expected-binary", required=True)
@@ -582,11 +582,11 @@ def runner(argv):
                 prep = [str(exe),"--background","--factory-startup","--disable-autoexec",
                         "--python-exit-code","1","--python",str(worker)]
                 with (out / (label+"_prepare.log")).open("wb") as stream:
-                    p = subprocess.run(prep,stdout=stream,stderr=subprocess.STDOUT,
-                                       timeout=180,check=False,env=prep_env)
+                    preparation_exit = run_native(prep, stream=stream, env=prep_env, timeout=180,
+                                                  telemetry=stage.setdefault("prepare_process", {}))
                 prepared = temp / "prepared.blend"
                 preparation = json.loads((temp/"prepare.json").read_text(encoding="utf-8"))
-                require(p.returncode==0 and preparation.get("result")=="PASS" and
+                require(preparation_exit==0 and preparation.get("result")=="PASS" and
                         prepared.is_file(),"detail preparation failed")
                 input_hash = digest(prepared)
                 stage["fixture_sha256"] = input_hash
@@ -598,9 +598,9 @@ def runner(argv):
                 case_env.update(BSE_SYM01_CORRECTED_SEED="HIGH_ONLY",
                                 T1539_AUDIT11_FIXTURE="1",BSE_RC2_CORRECTED_EVAL="1")
             with log.open("wb") as stream:
-                proc = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT,
-                                      timeout=180, check=False, env=case_env)
-            stage["exit_code"] = proc.returncode
+                exit_code = run_native(cmd, stream=stream, env=case_env, timeout=180,
+                                       telemetry=stage.setdefault("process", {}))
+            stage["exit_code"] = exit_code
             if receipt.is_file():
                 row = json.loads(receipt.read_text(encoding="utf-8"))
                 stage["receipt"] = receipt.name
@@ -624,6 +624,7 @@ def runner(argv):
                                 stage["prepare_build_hash"]==row.get("build_hash") and
                                 row.get("other_evaluated_exact") is True and
                                 row.get("live_grid_mask_samples_exact") is True and
+                                row.get("refused") is kind.endswith(("_full","_hidden","_zero")) and
                                 row.get("live_grid_samples",0)>0,"missing High-only fixture evidence")
                         from full_bse_sym01_extended_matrix_native import detail_fingerprint_evidence
                         stage.update(detail_fingerprint_evidence(log.read_text(encoding="utf-8",errors="replace").splitlines(),kind.rsplit("_",1)[1]))
@@ -682,7 +683,7 @@ def runner(argv):
                             "missing weighted transfer evidence")
             else:
                 raise RuntimeError("native receipt missing")
-            require(proc.returncode == 0, "native exit " + str(proc.returncode))
+            require(exit_code == 0, "native exit " + str(exit_code))
             stage["result"] = "PASS"
         except Exception as exc:
             stage["error"] = str(exc)
@@ -723,7 +724,7 @@ def runner(argv):
     manifest["native_undo_scope"] = ["EDIT", "SCULPT"] if args.opmatrix else []
     manifest["extension_groups"] = {}
     if args.opmatrix:
-        for group,count in (("D",23),("E",6),("F",20)):
+        for group,count in (("D",23),("E",12),("F",20)):
             stages = [s for s in manifest["stages"] if s.get("extension_group")==group]
             manifest["extension_groups"][group] = {"expected":count,"observed":len(stages),
                 "pass":manifest["binary_unchanged"] and manifest["consistent_build_hash"] and

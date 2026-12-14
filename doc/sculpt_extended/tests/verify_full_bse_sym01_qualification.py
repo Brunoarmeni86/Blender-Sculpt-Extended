@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+from full_bse_sym01_extended_matrix_native import D_CASES, E_CASES, F_CASES
 from run_full_bse_sym01_native import build_hash_matches, operator_matrix_cases
 from run_full_bse_sym01_corrected_native import PHASES
 
@@ -20,7 +21,8 @@ def validate(ordinary, corrected, source, binary):
                 report.get("binary_unchanged") is True and
                 report.get("consistent_build_hash") is True and
                 report.get("source_revision_verified") is True,"campaign identity/result")
-    expected = ["_".join(row) for row in operator_matrix_cases()]
+    matrix = operator_matrix_cases()
+    expected = ["_".join(row) for row in matrix]
     stages = ordinary["stages"]
     require(ordinary.get("scope")=="bse" and ordinary.get("opmatrix") is True and
             ordinary.get("planned_cases")==len(expected) and
@@ -30,23 +32,33 @@ def validate(ordinary, corrected, source, binary):
             ordinary.get("masked_operator_undo_certified") is True,"ordinary history coverage")
     groups=ordinary.get("extension_groups",{})
     require(set(groups)=={"D","E","F"},"missing extension groups")
-    for name,count in (("D",23),("E",6),("F",20)):
+    for name,count in (("D",23),("E",12),("F",20)):
         require(groups[name]=={"expected":count,"observed":count,"pass":True},
                 "extension group "+name)
-    require(all(s.get("result")=="PASS" and s.get("crash_files")==[] and
+    require(all(s.get("result")=="PASS" and s.get("exit_code")==0 and s.get("crash_files")==[] and
                 build_hash_matches(s.get("build_hash"),source) for s in stages),
             "OPMATRIX native stage failure")
-    for s in stages:
-        if s["id"].startswith("detail_high_"):
-            require(s.get("fixture_unchanged") is True and
-                    s.get("prepare_build_hash")==s.get("build_hash"),
-                    "High-only fixture identity")
+    membership = {case: group for group, names in (("D", D_CASES), ("E", E_CASES), ("F", F_CASES))
+                  for case in names}
+    for (case, _, _), stage in zip(matrix, stages):
+        require(stage.get("extension_group")==membership.get(case), "extension lane identity")
+        if case in E_CASES:
+            require(stage.get("fixture_unchanged") is True and
+                    stage.get("prepare_build_hash")==stage.get("build_hash") and
+                    stage.get("retained_high_l0_hash_exact") is True and
+                    stage.get("original_grid_mask_hash_exact") is True and
+                    stage.get("active_high_hash_changed") is (not case.endswith(("_full","_hidden","_zero"))),
+                    "High-only fixture identity or channel evidence")
+        if case=="standard_undo":
+            require(stage.get("standard_history_exact") is True, "standard history lane evidence")
+        if case.endswith("_operator_undo"):
+            require(stage.get("masked_undo_redo_exact") is True, "masked history lane evidence")
     phases=corrected["phases"]
     require(set(phases)==set(PHASES) and corrected.get("prepared_unchanged") is True and
             re.fullmatch(r"[0-9a-f]{64}",corrected.get("prepared_sha256","")) is not None,
             "corrected phase coverage or input identity")
-    require(all(row.get("result")=="PASS" and row.get("crash_files")==[] and
-                row.get("native",{}).get("phase")==name and
+    require(all(row.get("result")=="PASS" and row.get("returncode")==0 and row.get("crash_files")==[] and
+                row.get("native",{}).get("phase")==name and row["native"].get("result")=="PASS" and
                 build_hash_matches(row["native"].get("build_hash"),source) and
                 (name=="prepare" or row.get("input_unchanged") is True)
                 for name,row in phases.items()),"corrected native phase failure")

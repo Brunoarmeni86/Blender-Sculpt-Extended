@@ -12,7 +12,8 @@ D_CASES = tuple("reference_" + route + "_" + scenario for route in ROUTES
                     "reference_topology_hidden_destination") + tuple(
                         "reference_rebuild_"+s for s in ("translated","rotated","combined"))
 E_CASES = tuple("detail_high_" + route + "_" + scenario
-                for route in ("native", "reference") for scenario in ("unmasked", "half", "full"))
+                for route in ("native", "reference")
+                for scenario in ("unmasked", "half", "full", "hidden", "zero", "negative"))
 F_CASES = ("dyntopo_history", "dyntopo_refuse_shape", "dyntopo_refuse_topology",
            "topology_transition", "topology_band_local", "topology_band_reference",
            "topology_band_open")
@@ -218,8 +219,17 @@ def detail_case(obj, kind):
     other=next(x for x in m.sculpt_layers if x.name=="SYM01_OTHER")
     require(active.name=="SYM01_ACTIVE" and all(x.residual_stage_count==0 for x in m.sculpt_layers),
             "legacy-only layer stack")
+    require(active.visible and other.visible and (active.strength,other.strength)==(1.,1.),
+            "visible unit-strength fixture layers")
+    if scenario=="hidden":
+        active.visible=False
+    elif scenario=="zero":
+        active.strength=0.
+    elif scenario=="negative":
+        active.strength=-1.
+    visibility=active.visible
     weights=(active.strength,other.strength)
-    require(weights==(1.,1.),"unit fixture layer strengths")
+    refused=scenario in ("full","hidden","zero")
     # Read independent evaluated layers, not a second invocation of the transfer kernel.
     def evaluated(a,o):
         active.strength=a
@@ -228,10 +238,19 @@ def detail_case(obj, kind):
         data=obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
         return tuple(tuple(v.co) for v in data.vertices)
     def lanes():
-        base=evaluated(0.,0.)
-        only_active=evaluated(1.,0.)
-        only_other=evaluated(0.,1.)
+        require(active.visible is visibility and (active.strength,other.strength)==weights,
+                "active layer visibility or weights changed")
         both=evaluated(*weights)
+        try:
+            if not visibility:
+                active.visible=True
+            base=evaluated(0.,0.)
+            only_active=evaluated(1.,0.)
+            only_other=evaluated(0.,1.)
+        finally:
+            if not visibility:
+                active.visible=False
+            evaluated(*weights)
         require(len(base)==len(only_active)==len(only_other)==len(both)>40,"evaluated lanes")
         return base,only_active,only_other,both
     base,old,old_other,old_both=lanes()
@@ -251,7 +270,7 @@ def detail_case(obj, kind):
             label=label,include_layer_payloads=True,include_surface=False)=={"FINISHED"},
             "read-only original master fingerprint "+label)
     before=snapshot(obj)
-    if scenario=="unmasked":
+    if scenario not in ("half","full"):
         fingerprint("OPMATRIX_E_BEFORE")
     initialize_background_undo()
     settings=obj.sculpt_symref_preview
@@ -262,7 +281,7 @@ def detail_case(obj, kind):
     obj.sculpt_symmetry_reference_valid=True
     obj.sculpt_symmetry_routing_valid=True
     require(bpy.ops.object.mode_set(mode="SCULPT")=={"FINISHED"},"enter detail Sculpt")
-    if scenario!="unmasked":
+    if scenario in ("half","full"):
         require(bpy.ops.paint.mask_flood_fill(mode="VALUE",value=.5 if scenario=="half" else 1.)
                 =={"FINISHED"},"actual grid-mask flood")
         require(bpy.ops.object.mode_set(mode="OBJECT")=={"FINISHED"},"flush grid mask")
@@ -272,7 +291,7 @@ def detail_case(obj, kind):
     bpy.context.view_layer.update()
     obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
     root=Path(tempfile.mkdtemp(prefix="sym01-grid-mask-"))
-    expected_mask={"unmasked":0.,"half":.5,"full":1.}[scenario]
+    expected_mask={"half":.5,"full":1.}.get(scenario,0.)
     def live_grid_mask(label):
         path=root/(label+".bin")
         os.environ["BLENDER_MULTIRES_SURFACE_AUDIT03"]="1"
@@ -311,7 +330,7 @@ def detail_case(obj, kind):
     except RuntimeError as exc:
         error=str(exc)
         result={"CANCELLED"}
-    require(result==({"CANCELLED"} if scenario=="full" else {"FINISHED"}),
+    require(result==({"CANCELLED"} if refused else {"FINISHED"}),
             "legacy detail outcome "+repr(result)+" "+error)
     require(obj.mode=="SCULPT","detail mode preserved")
     bpy.context.view_layer.update()
@@ -324,9 +343,11 @@ def detail_case(obj, kind):
     require(new_base==base and new_other==old_other,"base or independent other layer changed")
     require(all(before[k]==after[k] for k in ("cage","faces","mask","layers","levels")),
             "legacy detail metadata changed")
-    if scenario=="full":
-        require(("No unmasked destination" in error or "fully masked" in error.lower()) and
-                after==before and new==old and new_both==old_both,"full-mask detail refusal")
+    if refused:
+        expected_reason = ("No unmasked destination", "fully masked") if scenario=="full" else (
+            "visible, non-zero-strength Multires detail layer",)
+        require(any(reason.lower() in error.lower() for reason in expected_reason) and
+                after==before and new==old and new_both==old_both,"exact detail refusal")
     else:
         weight=.5 if scenario=="half" else 1.
         changed=0
@@ -340,10 +361,15 @@ def detail_case(obj, kind):
             require(near(new[i],expected,5e-5),"independent mirrored active detail mismatch")
             changed+=not near(new[i],old[i],1e-4)
         require(changed>0 and new_both!=old_both,"nonvacuous destination detail")
+        if scenario=="negative":
+            for i in range(len(base)):
+                expected_delta=tuple(-(new[i][k]-old[i][k]) for k in range(3))
+                actual_delta=tuple(new_both[i][k]-old_both[i][k] for k in range(3))
+                require(near(actual_delta,expected_delta,5e-5),"negative strength contribution")
     return {"extension_exact":True,"extension_group":"E","other_evaluated_exact":True,
             "live_grid_mask_samples_exact":True,"live_grid_samples":len(masks_before),
             "grid_mask_bytes_certified":False,"active_high_bytes_certified":False,
-            "refused":scenario=="full","installed_script_provenance":script_provenance()}
+            "refused":refused,"installed_script_provenance":script_provenance()}
 
 
 def dyntopo_case(obj,points,faces,kind,direction):
@@ -662,7 +688,8 @@ def detail_fingerprint_evidence(lines, scenario):
             "retained original layer payload fingerprint changed")
     old,new=(z["layers"]["SYM01_ACTIVE"] for z in (a,b))
     require(all(old[k]==new[k] for k in old if k!="grids_hash"),"active metadata/L0 changed")
-    require((old["grids_hash"]==new["grids_hash"])==(scenario=="full"),
+    refused=scenario in ("full","hidden","zero")
+    require((old["grids_hash"]==new["grids_hash"]) is refused,
             "active High fingerprint change/refusal")
     return {"retained_high_l0_hash_exact":True,"original_grid_mask_hash_exact":True,
-            "active_high_hash_changed":scenario!="full"}
+            "active_high_hash_changed":not refused}

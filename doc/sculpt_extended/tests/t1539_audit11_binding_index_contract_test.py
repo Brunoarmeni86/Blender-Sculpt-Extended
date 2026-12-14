@@ -2560,6 +2560,18 @@ class Contract(unittest.TestCase):
         self.assertLess(transfer.index("if (!transfer("),
                         transfer.index("multires_retire_sculpt_view_after_flush("))
 
+    def test_sym01_base_staging_checks_dimensions_before_allocation(self):
+        src = read("intern/multires_detail_symmetry_preview.hh")
+        base = src.split("bool symmetrize_multires_base(", 1)[1]
+        checks = ("numeric_limits<size_t>::max() / sizeof(Payload) / size_t(grids)",
+                  "numeric_limits<int64_t>::max()",
+                  "std::make_unique<Payload[]>(stage_count)",
+                  "before_displacement_write()")
+        self.assertEqual(sorted(base.index(check) for check in checks),
+                         [base.index(check) for check in checks])
+        self.assertIn("catch (const std::bad_alloc &)", base)
+        self.assertNotIn("int(payloads.size())", base)
+
     def test_sym01_final_legacy_undo_owner_revalidation(self):
         ops=Path("source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
         legacy=ops.split("const Mesh *original_mesh = id_cast<const Mesh *>(ob->data);",1)[1].split(
@@ -2755,6 +2767,13 @@ class Contract(unittest.TestCase):
             refusal = prefix + "REFUSED_BEFORE_STORE authority=0"
             self.assertEqual(validate("publish_before_store", [SEED, PUBLICATION_PREPARED, refusal])["fixture_result"],
                              "REFUSED_BEFORE_STORE")
+            reader = prefix + "READER_BATCH_REFUSED reopened=1 master_stores=0 authority=0"
+            self.assertEqual(validate("publish_reader_batch", [SEED, PUBLICATION_PREPARED, reader])["fixture_result"],
+                             "READER_BATCH_REFUSED reopened=1 master_stores=0")
+            for bad in ([SEED, PUBLICATION_PREPARED, refusal],
+                        [SEED, PUBLICATION_PREPARED, reader, reader]):
+                with self.assertRaises(RuntimeError):
+                    validate("publish_reader_batch", bad)
             self.assertEqual(validate("publish", [SEED, PUBLICATION_PREPARED, PUBLICATION_PAYLOAD, commit])["fixture_result"],
                              "COMMITTED")
             self.assertTrue(validate("publish", [SEED, PUBLICATION_PREPARED, PUBLICATION_PAYLOAD, commit])["active_payload_exact"])
@@ -3071,19 +3090,27 @@ class Contract(unittest.TestCase):
                 self.assertFalse(build_hash_matches(bad,source))
             shared=dict(result="PASS",expected_build_hash=source,binary_unchanged=True,
                         consistent_build_hash=True,source_revision_verified=True)
-            stages=[dict(id="_".join(c),result="PASS",crash_files=[],build_hash=short,
-                         fixture_unchanged=True,prepare_build_hash=short)
+            from full_bse_sym01_extended_matrix_native import D_CASES, E_CASES, F_CASES
+            membership={case:g for g,names in (("D",D_CASES),("E",E_CASES),("F",F_CASES))
+                        for case in names}
+            stages=[dict(id="_".join(c),result="PASS",exit_code=0,crash_files=[],build_hash=short,
+                         fixture_unchanged=True,prepare_build_hash=short,
+                         extension_group=membership.get(c[0]),
+                         standard_history_exact=True,masked_undo_redo_exact=True,
+                         retained_high_l0_hash_exact=True,original_grid_mask_hash_exact=True,
+                         active_high_hash_changed=not c[0].endswith(("_full","_hidden","_zero")))
                     for c in operator_matrix_cases()]
             ordinary=dict(shared,binary_sha256=binary,scope="bse",opmatrix=True,
                           planned_cases=len(stages),stages=stages,native_undo_certified=True,
                           masked_operator_undo_certified=True,
                           extension_groups={g:dict(expected=n,observed=n,**{"pass":True})
-                                            for g,n in (("D",23),("E",6),("F",20))})
+                                            for g,n in (("D",23),("E",12),("F",20))})
             corrected=dict(shared,blender_sha256=binary,prepared_unchanged=True,
                            prepared_sha256="b"*64,bounded_corrected_undo_certified=True,
                            bounded_corrected_persistence_certified=True,
-                           phases={p:dict(result="PASS",crash_files=[],input_unchanged=True,
-                                          native=dict(phase=p,build_hash=short)) for p in PHASES})
+                           phases={p:dict(result="PASS",returncode=0,crash_files=[],input_unchanged=True,
+                                          native=dict(result="PASS",phase=p,build_hash=short))
+                                   for p in PHASES})
             self.assertEqual(validate(ordinary,corrected,source,binary)["result"],"PASS")
             a=copy.deepcopy(ordinary);a["stages"].pop()
             with self.assertRaises(ValueError):validate(a,corrected,source,binary)
@@ -3091,6 +3118,15 @@ class Contract(unittest.TestCase):
             with self.assertRaises(ValueError):validate(a,corrected,source,binary)
             a=copy.deepcopy(ordinary);a["stages"][0]["build_hash"]="f"*12
             with self.assertRaises(ValueError):validate(a,corrected,source,binary)
+            a=copy.deepcopy(ordinary)
+            next(x for x in a["stages"] if x["id"].startswith("detail_high_native_hidden_"))[
+                "active_high_hash_changed"]=True
+            with self.assertRaises(ValueError):validate(a,corrected,source,binary)
+            a=copy.deepcopy(ordinary)
+            next(x for x in a["stages"] if x["extension_group"]=="E")["extension_group"]="F"
+            with self.assertRaises(ValueError):validate(a,corrected,source,binary)
+            b=copy.deepcopy(corrected);b["phases"]["publish_undo"]["returncode"]=7
+            with self.assertRaises(ValueError):validate(ordinary,b,source,binary)
             b=copy.deepcopy(corrected);b["phases"]["publish_undo"]["input_unchanged"]=False
             with self.assertRaises(ValueError):validate(ordinary,b,source,binary)
             b=copy.deepcopy(corrected);b["blender_sha256"]="c"*64
@@ -3101,7 +3137,8 @@ class Contract(unittest.TestCase):
             self.assertIn("--scope bse --opmatrix",workflow)
             self.assertIn("verify_full_bse_sym01_qualification.py",workflow)
             for name in ("run_full_bse_sym01_native.py","run_full_bse_sym01_corrected_native.py",
-                         "full_bse_sym01_extended_matrix_native.py","verify_full_bse_sym01_qualification.py"):
+                         "full_bse_sym01_extended_matrix_native.py","verify_full_bse_sym01_qualification.py",
+                         "full_bse_sym01_process.py"):
                 compile((path/name).read_text(encoding="utf-8"),name,"exec")
         finally:
             sys.path.pop(0)
@@ -3129,13 +3166,13 @@ class Contract(unittest.TestCase):
                     self.assertNotEqual(cycle(list(next(iter(f)))),
                                         cycle(list(reversed(next(iter(f))))))
             matrix = operator_matrix_cases()
-            self.assertEqual(len(matrix), 208)
+            self.assertEqual(len(matrix), 214)
             from full_bse_sym01_extended_matrix_native import (cases as extension_cases,
                 D_CASES,E_CASES,F_CASES,transform,near)
             ext=extension_cases()
-            self.assertEqual(len(ext),49)
+            self.assertEqual(len(ext),55)
             self.assertEqual([sum(k in group for k,_,_ in ext)
-                              for group in (D_CASES,E_CASES,F_CASES)],[23,6,20])
+                              for group in (D_CASES,E_CASES,F_CASES)],[23,12,20])
             self.assertTrue(set(ext).issubset(set(matrix)))
             p=transform((1.,2.,3.),0.,(.25,-.375,.5))
             self.assertEqual(p,(1.25,1.625,3.5))

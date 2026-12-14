@@ -16570,12 +16570,13 @@ static bool multires_symmetry_publish_fixture(
   const bool inject_install = fault && std::strcmp(fault, "INSTALLED") == 0;
   const bool inject_rebuild = fault && std::strcmp(fault, "REBUILD") == 0;
   const bool inject_before_store = fault && std::strcmp(fault, "BEFORE_STORE") == 0;
+  const bool inject_reader_batch = fault && std::strcmp(fault, "READER_BATCH") == 0;
   const int fault_group = !fault ? 0 :
                           std::strcmp(fault, "HIGH") == 0 ? 1 :
                           std::strcmp(fault, "AXIS") == 0 ? 2 :
                           std::strcmp(fault, "LOW") == 0 ? 3 : 0;
   if (fault && !inject_validation && !inject_install && !inject_rebuild && !inject_before_store &&
-      !fault_group)
+      !inject_reader_batch && !fault_group)
   {
     return false;
   }
@@ -16624,6 +16625,31 @@ static bool multires_symmetry_publish_fixture(
     return false;
   }
   if (!original_unchanged(prior_writes)) return false;
+  if (inject_reader_batch) {
+    /* Use the actual store admission path and a no-op callback. A broken
+     * boundary can let this probe enter the callback without writing pages. */
+    bool entered = false;
+    const auto observe_entry = [&]() noexcept {
+      entered = true;
+      return true;
+    };
+    {
+      const auto batch = bke::subdiv::displacement_multires_fixture_batch_read();
+      if (store_under_reader_boundary(*layer, old_reader.generation, observe_entry) || entered) {
+        return false;
+      }
+    }
+    if (!store_under_reader_boundary(*layer, old_reader.generation, observe_entry) || !entered ||
+        !original_unchanged(prior_writes))
+    {
+      return false;
+    }
+    exchange.release_binding();
+    std::printf("[BSE_SYMMETRY_PUBLICATION_FIXTURE] "
+                "result=READER_BATCH_REFUSED reopened=1 master_stores=0 authority=0\n");
+    std::fflush(stdout);
+    return false;
+  }
   auto installed_writes = prior_writes;
   if (!store_under_reader_boundary(*layer, old_reader.generation, [&]() noexcept {
         if (!initial_view_current() || current_layer()!=layer ||
