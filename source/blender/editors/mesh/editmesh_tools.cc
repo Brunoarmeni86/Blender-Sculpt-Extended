@@ -7271,12 +7271,13 @@ static bool mesh_separate_copy_disconnected_probe(BMesh &source,
  * Candidates are discarded even on success: this is not publication. */
 static const char *mesh_separate_prepare_selected_probe(
     Object &object, BMesh &live_bm, Main &main,
-    std::unique_ptr<SeparatePreparedPair> *prepared = nullptr)
+    std::unique_ptr<SeparatePreparedPair> *prepared = nullptr,
+    const bool connected_topology = false)
 try
 {
   using namespace bke::multires_layers;
   const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_PREPARE_V01");
-  if (!flag || flag[0] != '1' || flag[1] != '\0') {
+  if (!connected_topology && (!flag || flag[0] != '1' || flag[1] != '\0')) {
     return nullptr;
   }
   auto *mmd = reinterpret_cast<MultiresModifierData *>(
@@ -7531,6 +7532,37 @@ try
   /* Source-only refusal is safe: no candidate owning allocation exists yet. */
   if (!separate_source_ownership_valid(*mesh, *mmd, &live_pages)) {
     return "Separate preparation refused aliased source ownership";
+  }
+
+  /* SEP14A: reuse the complete original Mesh/BMesh/companion admission
+   * above, including the live page census, before creating any candidate.
+   * This explicit lane proves only face closure and cage correspondence,
+   * not changed limit frames, corrected HR surfaces or publication. */
+  if (connected_topology) {
+    if (!G.background || prepared || mmd->totlvl > 7 ||
+        live_bm.totfacesel <= 0 || live_bm.totfacesel >= live_bm.totface)
+    {
+      return "SEP14 connected topology refused";
+    }
+    const size_t baseline = MEM_get_memory_in_use();
+    MEM_reset_peak_memory();
+    bool ok = false;
+    {
+      BMeshCreateParams params{};
+      params.use_toolflags = false;
+      std::unique_ptr<BMesh, decltype(&BM_mesh_free)> first(
+          BM_mesh_create(&bm_mesh_allocsize_default, &params), BM_mesh_free);
+      std::unique_ptr<BMesh, decltype(&BM_mesh_free)> second(
+          BM_mesh_create(&bm_mesh_allocsize_default, &params), BM_mesh_free);
+      ok = first && second &&
+           mesh_separate_copy_disconnected_probe(live_bm, *first, *second, true);
+    }
+    std::fprintf(stderr,
+                 "[BSE_SEP14_MEMORY] baseline=%zu peak=%zu end=%zu level=%d layers=%d detached=1 result=%s publish=0\n",
+                 baseline, MEM_get_peak_memory(), MEM_get_memory_in_use(), mmd->totlvl,
+                 int(mmd->sculpt_layers.count()), ok ? "MATCH" : "REFUSED");
+    return ok ? "SEP14 connected topology validated; publication refused" :
+                "SEP14 connected topology refused";
   }
 
   const auto free_mesh = [](Mesh *value) { BKE_id_free(nullptr, value); };
@@ -8539,59 +8571,6 @@ catch (...) {
   return false;
 }
 
-/* SEP14A: detached topology-only connected-cut probe, before checkpoint
- * or Main publication. Idle admission is observational, not a reader lease.
- * Do not interpret matching cage cycles as matching corrected HR surfaces. */
-static bool mesh_separate_connected_topology_probe(bContext *C, Object &object)
-try
-{
-  using namespace bke::multires_layers;
-  const auto *mmd = reinterpret_cast<const MultiresModifierData *>(
-      BKE_modifiers_findby_type(&object, eModifierType_Multires));
-  const auto *mesh = id_cast<const Mesh *>(object.data);
-  if (!mmd || !mesh || !has_persistent_companions(*mmd) ||
-      !mesh_separate_checkpoint_idle(C, object) ||
-      !mesh->runtime || !mesh->runtime->edit_mesh || !mesh->runtime->edit_mesh->bm ||
-      mesh->key || CustomData_external_test(&mesh->corner_data, CD_MDISPS) ||
-      mmd->totlvl < 1 || mmd->totlvl > 7 || mmd->sculpt_layers.count() > 8)
-  {
-    return false;
-  }
-  BMesh &bm = *mesh->runtime->edit_mesh->bm;
-  const int64_t side = (int64_t(1) << (mmd->totlvl - 1)) + 1;
-  if (bm.totloop <= 0 || int64_t(bm.totloop) * side * side > 1048576 ||
-      bm.totfacesel <= 0 || bm.totfacesel >= bm.totface)
-  {
-    return false;
-  }
-  const auto inventory = inspect_storage(*mmd, *mesh, true);
-  if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
-      !separate_source_ownership_valid(*mesh, *mmd))
-  {
-    return false;
-  }
-  const size_t baseline = MEM_get_memory_in_use();
-  MEM_reset_peak_memory();
-  bool ok = false;
-  {
-    BMeshCreateParams params{};
-    params.use_toolflags = false;
-    std::unique_ptr<BMesh, decltype(&BM_mesh_free)> first(
-        BM_mesh_create(&bm_mesh_allocsize_default, &params), BM_mesh_free);
-    std::unique_ptr<BMesh, decltype(&BM_mesh_free)> second(
-        BM_mesh_create(&bm_mesh_allocsize_default, &params), BM_mesh_free);
-    ok = first && second && mesh_separate_copy_disconnected_probe(bm, *first, *second, true);
-  }
-  std::fprintf(stderr,
-               "[BSE_SEP14_MEMORY] baseline=%zu peak=%zu end=%zu level=%d layers=%d detached=1 result=%s publish=0\n",
-               baseline, MEM_get_peak_memory(), MEM_get_memory_in_use(), mmd->totlvl,
-               int(mmd->sculpt_layers.count()), ok ? "MATCH" : "REFUSED");
-  return ok;
-}
-catch (...) {
-  return false;
-}
-
 static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
 {
   Main *bmain = CTX_data_main(C);
@@ -8600,15 +8579,24 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
   const int type = RNA_enum_get(op->ptr, "type");
   const char *sep14 = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CONNECTED_TOPOLOGY_V01");
   if (sep14 && sep14[0] == '1' && sep14[1] == '\0') {
-    bool ok = false;
+    const char *receipt = "SEP14 connected topology refused";
     if (G.background && ED_operator_editmesh(C) && type == MESH_SEPARATE_SELECTED) {
       const Vector<Base *> bases = BKE_view_layer_array_from_bases_in_edit_mode_unique_data(
           *bmain, scene, view_layer, CTX_wm_view3d(C));
-      if (bases.size() == 1) ok = mesh_separate_connected_topology_probe(C, *bases[0]->object);
+      if (bases.size() == 1 && mesh_separate_checkpoint_idle(C, *bases[0]->object)) {
+        BMEditMesh *em = BKE_editmesh_from_object(bases[0]->object);
+        if (em && em->bm && em->bm->totfacesel > 0 && em->bm->totfacesel < em->bm->totface) {
+          if (const char *detail = mesh_separate_prepare_selected_probe(
+                  *bases[0]->object, *em->bm, *bmain, nullptr, true))
+          {
+            receipt = detail;
+          }
+        }
+      }
     }
-    BKE_report(op->reports, RPT_ERROR, ok ?
-                   "SEP14 connected topology validated; publication refused" :
-                   "SEP14 connected topology refused");
+    /* Every explicit SEP14 request terminates here, even if admission
+     * refused or incompatible publication flags are present. */
+    BKE_report(op->reports, RPT_ERROR, receipt);
     return OPERATOR_CANCELLED;
   }
   const char *snapshot = BLI_getenv("BLENDER_MULTIRES_SEPARATE_PERSISTED_V01");
