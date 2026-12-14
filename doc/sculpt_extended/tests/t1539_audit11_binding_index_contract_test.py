@@ -1954,6 +1954,30 @@ class Contract(unittest.TestCase):
         self.assertIn('not fully_guarded_memory_witness(log)', source)
         self.assertIn('scope="isolated_memory_success_only"', source)
 
+    def test_sep13e5f2b1_normal_stage_and_phase_parser(self):
+        import sys
+        path = Path("doc/sculpt_extended/tests")
+        sys.path.insert(0, str(path.resolve()))
+        try:
+            from run_full_bse_separate_child_session import child_block, verify_stage_words
+            text = "BSE_CHILD_BEGIN 1\na\nBSE_CHILD_END 1\nBSE_CHILD_BEGIN 17\nb\nBSE_CHILD_END 17"
+            self.assertEqual(child_block(text, 1), "a")
+            self.assertEqual(child_block(text, 17), "b")
+            pre = "0"*19200
+            post = pre[:9600] + "3f800000" + pre[9608:]
+            block = "\n".join(f"[BSE_SEPARATE_SESSION_{k}] {v}" for k,v in
+                              (("PRE_WORDS",pre),("POST_WORDS",post),("WORDS",post)))
+            self.assertEqual(verify_stage_words(block, pre, 1), 1)
+            with self.assertRaises(RuntimeError):
+                verify_stage_words(block.replace("[BSE_SEPARATE_SESSION_WORDS] "+post,
+                                                 "[BSE_SEPARATE_SESSION_WORDS] "+pre), pre, 1)
+            with self.assertRaises(RuntimeError):
+                verify_stage_words(block, post, 1)
+        finally:
+            sys.path.pop(0)
+        src = Path("source/blender/modifiers/intern/MOD_multires.cc").read_text()
+        self.assertIn("BKE_subdiv_ccg_update_normals(*full, full->faces.index_range(), nullptr, false)", src)
+
     def test_sep13e5f2b_child_session(self):
         src = Path("source/blender/modifiers/intern/MOD_multires.cc").read_text()
         block = src.split("static bool separate_session_ccg_oracle(", 1)[1].split(

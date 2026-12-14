@@ -1628,6 +1628,27 @@ try
   std::printf("[BSE_SEPARATE_SESSION_ORACLE] result=%s region=%d samples=%d positions_diff=%d normals_diff=%d axis_changed=%d low_changed=%d axis_outside=%d targets=%d publish=0\n",
               valid ? "MATCH" : "FAIL", region, samples, mismatch, normal_mismatch,
               axis_changed, low_changed, axis_outside, int(targets_changed));
+  /* The modifier oracle runs before Sculpt's initial PBVH normal update.
+   * For children, independently predict that second stage using the
+   * private already-stitched reference. Never mutate the live CCG here. */
+  if (valid && child) {
+    const auto emit = [](const char *label, const SubdivCCG &ref) {
+      std::printf("%s ", label);
+      for (const auto *values : {&ref.positions, &ref.normals}) {
+        for (const float3 &v : *values) {
+          for (int a = 0; a < 3; ++a) {
+            uint32_t bits;
+            std::memcpy(&bits, &v[a], sizeof(bits));
+            std::printf("%08x", unsigned(bits));
+          }
+        }
+      }
+      std::printf("\n");
+    };
+    emit("[BSE_SEPARATE_SESSION_PRE_WORDS]", *full);
+    BKE_subdiv_ccg_update_normals(*full, full->faces.index_range(), nullptr, false);
+    emit("[BSE_SEPARATE_SESSION_POST_WORDS]", *full);
+  }
   std::fflush(stdout);
   return valid;
 }
