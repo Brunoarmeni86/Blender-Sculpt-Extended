@@ -319,6 +319,10 @@ def native(argv):
             require(not row["missing_required"], "required operator registration missing")
             if args.scope=="bse":
                 row["multires_plane_defaults_exact"]=check_multires_plane_defaults(row["operators"])
+                if args.context.startswith("MULTIRES_"):
+                    require(row["operators"]["sculpt.symmetrize"]["poll"] is False,
+                            "standard Sculpt topology Symmetrize admitted Multires")
+                    row["standard_topology_multires_refused"]=True
         else:
             # Blender intentionally leaves the Undo stack uninitialized in
             # background. Both native Sculpt symmetrize routes assume it

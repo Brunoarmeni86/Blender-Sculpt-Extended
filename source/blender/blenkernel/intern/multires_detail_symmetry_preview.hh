@@ -1019,6 +1019,27 @@ bool symmetry_correction_preflight(const Object &object,
   }
 }
 
+/* SYM01D: Both legacy routes read the original mask directory. A valid
+ * level alone is not proof of an allocated lattice. Validate every
+ * descriptor before any interpolation or fully-masked grid scan. */
+static bool symmetry_mask_storage_valid(const GridPaintMask *masks, const int grids)
+{
+  if (!masks) return true;
+  if (grids < 0 || MEM_allocN_len(masks) < size_t(grids) * sizeof(GridPaintMask)) {
+    return false;
+  }
+  for (int g = 0; g < grids; g++) {
+    const GridPaintMask &mask = masks[g];
+    if (!mask.data) continue; /* Sparse implicit zero. */
+    if (mask.level < 1 || mask.level > 13) return false;
+    const int side = subdiv::grid_size_from_level(mask.level);
+    if (MEM_allocN_len(mask.data) < size_t(side) * size_t(side) * sizeof(float)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool symmetrize_active_detail(Object &object,
                              const float3 &origin,
                              const float3 &normal,
@@ -1062,6 +1083,9 @@ bool symmetrize_active_detail(Object &object,
       std::abs(math::length(normal) - 1.0f) > 1e-4f)
   {
     return fail("Invalid symmetry plane or correspondence distance");
+  }
+  if (!compatible(*mmd, *mesh)) {
+    return fail("Incompatible Multires layer stack");
   }
   const int side = subdiv::grid_size_from_level(layer->level), area = side * side;
   if (MEM_allocN_len(layer->disps) < size_t(layer->grids_num) * sizeof(MDisps)) {
@@ -1124,6 +1148,9 @@ bool symmetrize_active_detail(Object &object,
   }
   const GridPaintMask *masks = respect_mask ? static_cast<const GridPaintMask *>(
       CustomData_get_layer(&mesh->corner_data, CD_GRID_PAINT_MASK)) : nullptr;
+  if (!symmetry_mask_storage_valid(masks, mesh->corners_num)) {
+    return fail("Invalid Multires mask storage");
+  }
   if (respect_mask && !masks) {
     const VArray<float> point_masks = mesh->attributes().lookup_or_default<float>(
         ".sculpt_mask", AttrDomain::Point, 0.0f).varray;
@@ -1350,7 +1377,7 @@ bool symmetrize_active_detail(Object &object,
     solve_ms = (BLI_time_now_seconds() - solve_start) * 1000.0;
   }
   const double publish_start = trace ? BLI_time_now_seconds() : 0.0;
-  int changed = 0;
+  int64_t changed = 0;
   for (const int g : IndexRange(layer->grids_num)) {
     if (failure_per_grid[g] == 1) return fail("Degenerate destination surface frame");
     if (failure_per_grid[g] == 2) return fail("Degenerate source surface frame");
@@ -1358,7 +1385,9 @@ bool symmetrize_active_detail(Object &object,
     changed += changed_per_grid[g];
   }
   if (!changed) return fail("No unmasked destination detail to change");
-  /* Publication cannot fail: allocations and all correspondence checks finished above. */
+  /* Candidate preparation is complete. Record the original payload writer
+   * before exchanging the staged pages; this is an observation, not a lease. */
+  mesh->runtime->multires_master_writes.before_layer_payload_write();
   weight_hot_delta_cache_invalidate(layer);
   payload_index_invalidate(layer);
   for (const int g : IndexRange(layer->grids_num)) {
@@ -1372,7 +1401,7 @@ bool symmetrize_active_detail(Object &object,
     const int64_t pair_samples = int64_t(active_pairs) * int64_t(area);
     std::printf(
         "[SYMMETRY_DETAIL_PROFILE] grids=%d occupied=%d pairs=%d active_pairs=%d self=%d area=%d "
-        "pair_samples=%lld changed=%d occupancy=%.3fms topology=%.3fms evaluator=%.3fms solve=%.3fms "
+        "pair_samples=%lld changed=%lld occupancy=%.3fms topology=%.3fms evaluator=%.3fms solve=%.3fms "
         "publish=%.3fms total=%.3fms\n",
         layer->grids_num,
         occupied_grids,
@@ -1381,7 +1410,7 @@ bool symmetrize_active_detail(Object &object,
         self_grids,
         area,
         static_cast<long long>(pair_samples),
-        changed,
+        static_cast<long long>(changed),
         occupancy_ms,
         topology_ms,
         evaluator_ms,
@@ -1416,6 +1445,7 @@ bool symmetrize_multires_base(Object &object,
   if (!finite(origin) || !finite(normal) || std::abs(math::length(normal)-1.0f)>1e-4f ||
       (source_sign != 1.0f && source_sign != -1.0f) ||
       !std::isfinite(tolerance) || tolerance <= 0) return fail("Invalid symmetry plane");
+  if (!compatible(*mmd, *mesh)) return fail("Incompatible Multires layer stack");
   const int level=mmd->totlvl, side=subdiv::grid_size_from_level(level), area=side*side;
   const MDisps *native=static_cast<const MDisps *>(CustomData_get_layer(&mesh->corner_data,CD_MDISPS));
   if (!native) return fail("Native Multires grids are missing");
@@ -1456,6 +1486,9 @@ bool symmetrize_multires_base(Object &object,
           *mesh, origin, normal, tolerance, vertex_map, corner_map, error)) return false;
 
   const GridPaintMask *masks=respect_mask ? static_cast<const GridPaintMask *>(CustomData_get_layer(&mesh->corner_data,CD_GRID_PAINT_MASK)) : nullptr;
+  if (!symmetry_mask_storage_valid(masks, mesh->corners_num)) {
+    return fail("Invalid Multires mask storage");
+  }
   const VArray<float> point_masks=mesh->attributes().lookup_or_default<float>(".sculpt_mask",AttrDomain::Point,0.0f).varray;
   const auto mask_at = [&](int g,float u,float v) {
     if (!masks || !masks[g].data) return 0.0f;
@@ -1529,11 +1562,15 @@ bool symmetrize_multires_base(Object &object,
   struct Payload { float(*data)[3]=nullptr;~Payload(){if(data)MEM_delete(data);} };
   const int grids=mesh->corners_num;
   std::unique_ptr<Payload[]> staged(new Payload[payloads.size()*grids]);
-  Array<int> changed_per_grid(grids,0),failure_per_grid(grids,0);
+  Array<int64_t> changed_per_grid(grids,0);
+  Array<int> failure_per_grid(grids,0);
   const float inv=1.0f/(side-1);
   threading::parallel_for(IndexRange(grids),1,[&](const IndexRange range){
    for(const int g:range) {
-    if(respect_mask && masks && masks[g].data && masks[g].level>=1 && masks[g].level<=13) {
+    /* A protected grid can be skipped only with an unchanged cage. If the
+     * cage moved, its old world-space base and retained layer contributions
+     * must be re-expressed in the new tangent frame even at mask=1. */
+    if(!cage_changed && respect_mask && masks && masks[g].data && masks[g].level>=1 && masks[g].level<=13) {
       const int mask_side=subdiv::grid_size_from_level(masks[g].level);bool fully_masked=true;
       for(int i=0;i<mask_side*mask_side && fully_masked;i++)fully_masked=masks[g].data[i]>=1.0f;
       if(fully_masked)continue;
@@ -1565,26 +1602,30 @@ bool symmetrize_multires_base(Object &object,
         else value=inverse*(old_t*old_value);
         if(!finite(value)){failure_per_grid[g]=2;break;}
         if(value==old_value)continue;
-        Payload &stage=staged[k*grids+g];
+        Payload &stage=staged[size_t(k)*size_t(grids)+size_t(g)];
         if(!stage.data){stage.data=MEM_new_array_zeroed<float[3]>(area,"staged symmetrized base");if(grid.disps)std::memcpy(stage.data,grid.disps,size_t(area)*sizeof(float3));}
         copy_v3_v3(stage.data[i],value);changed_per_grid[g]++;
       }
     }
    }
   });
-  int changed=0;for(int g=0;g<grids;g++){
+  int64_t changed=0;for(int g=0;g<grids;g++){
     if(failure_per_grid[g]==1)return fail("Degenerate new cage tangent frame");
     if(failure_per_grid[g]==2)return fail("Non-finite rebased displacement; no base changes applied");
     changed+=changed_per_grid[g];
   }
 
   if(!changed && !cage_changed)return fail("No unmasked base changes");
-  /* All expensive work and validation have finished. Publish one transaction. */
+  /* All expensive work and validation have finished. This legacy publication
+   * remains separate from the corrected-layer transaction. Observe each
+   * participating original writer before acquiring writable displacement. */
+  mesh->runtime->multires_master_writes.before_displacement_write();
   MDisps *native_write=static_cast<MDisps *>(CustomData_get_layer_for_write(&mesh->corner_data,CD_MDISPS,grids));
   if(!native_write)return fail("Cannot acquire writable native grids");
   payloads[0]=native_write;
+  if (payloads.size()>1) mesh->runtime->multires_master_writes.before_layer_payload_write();
   for(int k=0;k<int(payloads.size());k++)for(int g=0;g<grids;g++) {
-    Payload &stage=staged[k*grids+g];if(!stage.data)continue;
+    Payload &stage=staged[size_t(k)*size_t(grids)+size_t(g)];if(!stage.data)continue;
     std::swap(stage.data,payloads[k][g].disps);payloads[k][g].level=level;payloads[k][g].totdisp=area;
   }
   mesh->vert_positions_for_write().copy_from(new_positions);mesh->tag_positions_changed();

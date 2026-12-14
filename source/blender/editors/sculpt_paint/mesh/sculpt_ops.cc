@@ -3286,7 +3286,7 @@ static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(bContext *C, wmOp
   Object *ob = CTX_data_active_object(C);
   if (!ob || !sculpt_multires_layer_modifier(*ob)) return OPERATOR_CANCELLED;
   const SculptSession *session = ob->runtime->sculpt_session;
-  if (!session || session->cache || session->filter_cache || session->bm) {
+  if (!session || session->cache || session->filter_cache || session->expand_cache || session->bm) {
     BKE_report(op->reports, RPT_ERROR, "Finish the stroke/filter before symmetrizing Multires");
     return OPERATOR_CANCELLED;
   }
@@ -4154,13 +4154,25 @@ static void SCULPT_OT_optimize(wmOperatorType *ot)
 /** \name Symmetrize Operator
  * \{ */
 
+/* Standard BMesh topology replacement has no remap for the original
+ * Multires master, including when its current Sculpt level is zero. */
+static bool sculpt_symmetrize_has_multires_payload(const Object &ob)
+{
+  for (const ModifierData &md : ob.modifiers) {
+    if (md.type != eModifierType_Multires) continue;
+    const auto &mmd = reinterpret_cast<const MultiresModifierData &>(md);
+    if (mmd.totlvl > 0 || !mmd.sculpt_layers.is_empty()) return true;
+  }
+  return false;
+}
+
 static bool no_multires_poll(bContext *C)
 {
   Object *ob = CTX_data_active_object(C);
   if (!ob) {
     return false;
   }
-  if (ob->type != OB_MESH) {
+  if (ob->type != OB_MESH || sculpt_symmetrize_has_multires_payload(*ob)) {
     return false;
   }
   const bke::pbvh::Tree *pbvh = bke::object::pbvh_get(*ob);
@@ -4180,6 +4192,18 @@ static wmOperatorStatus symmetrize_exec(bContext *C, wmOperator *op)
   SculptSession &ss = *ob.runtime->sculpt_session;
   const bke::pbvh::Tree *pbvh = bke::object::pbvh_get(ob);
   const float dist = RNA_float_get(op->ptr, "merge_tolerance");
+
+  /* Background scripts must explicitly initialize Undo; the native geometry
+   * and Dyntopo undo implementations assume a live stack. Refuse rather
+   * than dereference a null stack. Interactive semantics are unchanged. */
+  if (!ED_undo_stack_get()) {
+    BKE_report(op->reports, RPT_ERROR, "Initialize Undo before Sculpt Symmetrize");
+    return OPERATOR_CANCELLED;
+  }
+  if (sculpt_symmetrize_has_multires_payload(ob)) {
+    BKE_report(op->reports, RPT_ERROR, "Use Multires symmetry to preserve existing detail");
+    return OPERATOR_CANCELLED;
+  }
 
   if (!pbvh) {
     return OPERATOR_CANCELLED;

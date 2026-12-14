@@ -1954,6 +1954,34 @@ class Contract(unittest.TestCase):
         self.assertIn('not fully_guarded_memory_witness(log)', source)
         self.assertIn('scope="isolated_memory_success_only"', source)
 
+    def test_sym01d_legacy_multires_mask_and_master_write_guards(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        validator=src.split("static bool symmetry_mask_storage_valid(",1)[1].split(
+            "bool symmetrize_active_detail(",1)[0]
+        self.assertIn("MEM_allocN_len(masks)",validator)
+        self.assertIn("MEM_allocN_len(mask.data)",validator)
+        self.assertIn("mask.level < 1 || mask.level > 13",validator)
+        detail,base=src.split("bool symmetrize_active_detail(",1)[1].split(
+            "bool symmetrize_multires_base(",1)
+        for block in (detail,base):
+            self.assertLess(block.index("compatible(*mmd, *mesh)"),
+                            block.index("build_topological_mirror_map("))
+            self.assertLess(block.index("symmetry_mask_storage_valid(masks, mesh->corners_num)"),
+                            block.index("mask_at ="))
+            self.assertLess(block.index("before_layer_payload_write()"),
+                            block.index("std::swap(stage"))
+        self.assertLess(base.index("before_displacement_write()"),
+                        base.index("CustomData_get_layer_for_write("))
+        self.assertIn("if(!cage_changed && respect_mask && masks",base)
+        self.assertIn("staged[size_t(k)*size_t(grids)+size_t(g)]",base)
+        ops=Path("source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
+        sym=ops.split("static bool sculpt_symmetrize_has_multires_payload(",1)[1].split(
+            "static void SCULPT_OT_symmetrize(",1)[0]
+        self.assertIn("mmd.totlvl > 0 || !mmd.sculpt_layers.is_empty()",sym)
+        self.assertLess(sym.index("if (!ED_undo_stack_get())"),sym.index("undo::push_begin("))
+        self.assertLess(sym.index("if (sculpt_symmetrize_has_multires_payload(ob))"),
+                        sym.index("BKE_mesh_mirror_apply_mirror_on_axis("))
+
     def test_sym01_multires_plane_defaults_lifetime_and_inventory(self):
         import sys
         path = Path("doc/sculpt_extended/tests")
