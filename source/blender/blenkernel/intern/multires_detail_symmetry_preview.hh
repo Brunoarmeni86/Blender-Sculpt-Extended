@@ -1200,7 +1200,9 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   using LowSwap=multires_transaction::SparseOwnedExchange<MultiresLayerResidualStage,LowRelease>;
   const MultiresSculptLayer original=*candidate.source_layer;
   if (bool(live)!=bool(live_ccg) ||
-      (live && (live!=candidate.source_layer || !live_ccg->subdiv))) return false;
+      (live && (live!=candidate.source_layer || !live_ccg->subdiv ||
+                !corrected_identity_storage_valid(mmd,mesh) ||
+                !separate_source_ownership_valid(mesh,mmd,nullptr)))) return false;
   /* This census is a diagnostic revocation witness, not a read lease. */
   subdiv::MultiresReaderObservation observed;
   const auto disjoint=[&]() {
@@ -1292,35 +1294,40 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   proposed.residual_stage=candidate.terms.data;
   proposed.residual_stage_num=candidate.next_low_count;
   if (!capture(original,baseline) || !capture(proposed,expected)) return false;
+  const auto live_surface_unchanged=[&]() {
+    return !live || (exact(live_ccg->positions,baseline.positions) &&
+                     exact(live_ccg->normals,baseline.normals));
+  };
+  if (!live_surface_unchanged()) return false;
 
   if (!live) {
-  slots.directory.assign(original.disps,original.disps+candidate.grids);
-  slots.owned.reserve(candidate.high.pages.size());
-  slots.layer=original;
-  slots.layer.disps=slots.directory.data();
-  slots.layer.axis_stage=nullptr;
-  slots.layer.residual_stage=nullptr;
-  for (const auto &page : candidate.high.pages) {
-    if (!page.original || !page.replacement ||
-        MEM_allocN_len(page.original)<size_t(area)*sizeof(Grid)) return false;
-    auto *copy=MEM_new_array<Grid>(area,"symmetry private original page");
-    if (!copy) return false;
-    std::memcpy(copy,page.original,size_t(area)*sizeof(Grid));
-    slots.directory[page.grid].disps=copy;
-    slots.owned.push_back(page.grid);
-  }
-  if (original.axis_stage_num) {
-    slots.layer.axis_stage=MEM_new_array<MultiresLayerAxisStage>(
-        original.axis_stage_num,"symmetry private original Axis");
-    if (!slots.layer.axis_stage) return false;
-    std::copy_n(original.axis_stage,original.axis_stage_num,slots.layer.axis_stage);
-  }
-  if (original.residual_stage_num) {
-    slots.layer.residual_stage=MEM_new_array<MultiresLayerResidualStage>(
-        original.residual_stage_num,"symmetry private original Low");
-    if (!slots.layer.residual_stage) return false;
-    std::copy_n(original.residual_stage,original.residual_stage_num,slots.layer.residual_stage);
-  }
+    slots.directory.assign(original.disps,original.disps+candidate.grids);
+    slots.owned.reserve(candidate.high.pages.size());
+    slots.layer=original;
+    slots.layer.disps=slots.directory.data();
+    slots.layer.axis_stage=nullptr;
+    slots.layer.residual_stage=nullptr;
+    for (const auto &page : candidate.high.pages) {
+      if (!page.original || !page.replacement ||
+          MEM_allocN_len(page.original)<size_t(area)*sizeof(Grid)) return false;
+      auto *copy=MEM_new_array<Grid>(area,"symmetry private original page");
+      if (!copy) return false;
+      std::memcpy(copy,page.original,size_t(area)*sizeof(Grid));
+      slots.directory[page.grid].disps=copy;
+      slots.owned.push_back(page.grid);
+    }
+    if (original.axis_stage_num) {
+      slots.layer.axis_stage=MEM_new_array<MultiresLayerAxisStage>(
+          original.axis_stage_num,"symmetry private original Axis");
+      if (!slots.layer.axis_stage) return false;
+      std::copy_n(original.axis_stage,original.axis_stage_num,slots.layer.axis_stage);
+    }
+    if (original.residual_stage_num) {
+      slots.layer.residual_stage=MEM_new_array<MultiresLayerResidualStage>(
+          original.residual_stage_num,"symmetry private original Low");
+      if (!slots.layer.residual_stage) return false;
+      std::copy_n(original.residual_stage,original.residual_stage_num,slots.layer.residual_stage);
+    }
   }
   /* All real original slots remain installed until admission and sealing.
    * In original rehearsal, the exchange owns the old allocations only
@@ -1391,30 +1398,43 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     payload_index_invalidate(live);
     weight_hot_delta_cache_invalidate(live);
   }
+  /* If original ownership cannot be proven restored, follow STABLE01's
+   * disposable rehearsal policy: do not unwind unknown owners or save. */
+  const auto restore_verified=[&]() {
+    if (restored()) return true;
+    if (live) {
+      std::fprintf(stderr,"[BSE_SYMMETRY_ORIGINAL_RESTORE_FATAL] authority=0\n");
+      std::fflush(stderr);
+      std::abort();
+    }
+    return false;
+  };
   /* Simulated fault after each group; never evaluate an intermediate state. */
   for (int stop=1;stop<=3;++stop) {
     for (int stage=1;stage<=stop;++stage) step(stage);
     for (int stage=stop;stage>=1;--stage) step(stage);
-    if (!restored()) return false;
+    if (!restore_verified()) return false;
   }
   for (int stage=1;stage<=3;++stage) step(stage);
   bool forward=false;
   try {
     Surface actual;
     forward=ready() && axis_stage_valid(target) && residual_stage_valid(target) &&
-            capture(target,actual) && equal_surface(actual,expected);
+            capture(target,actual) && equal_surface(actual,expected) &&
+            live_surface_unchanged();
   }
   catch (...) { forward=false; }
   /* Reversal also runs after a failed/throwing forward evaluation. */
   for (int stage=3;stage>=1;--stage) step(stage);
-  if (!restored()) return false;
+  if (!restore_verified()) return false;
   Surface reverse;
   if (live) {
     payload_index_invalidate(live);
     weight_hot_delta_cache_invalidate(live);
   }
   if (!forward || !capture(target,reverse) || !equal_surface(reverse,baseline) ||
-      (!live && !candidate.source_witness.matches(mesh)) || !disjoint()) return false;
+      (!live && !candidate.source_witness.matches(mesh)) ||
+      !live_surface_unchanged() || !disjoint()) return false;
   pages.release_binding();
   axis.release_binding();
   low.release_binding();
