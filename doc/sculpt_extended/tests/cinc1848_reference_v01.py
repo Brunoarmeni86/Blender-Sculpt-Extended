@@ -4,6 +4,9 @@ No external source code or constants. Run with Python 3 -m unittest or directly.
 """
 from dataclasses import dataclass
 import math
+import json
+import re
+import sys
 import unittest
 
 @dataclass(frozen=True)
@@ -166,5 +169,87 @@ class AuditTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             relief_chart(lambda x,y: 0.,1.,0.,(1.7e308,1.7e308),0.)
 
+# V04 native diagnostic reader. One Blender process per trace file.
+# Device-wide free-memory snapshots are observations, not allocator accounting.
+def parse_trace(lines):
+    builds = {}
+    pattern = re.compile(r"CINC_BVH id=(\d+) device=(-?\d+) (.*)")
+    for line in lines:
+        match = pattern.search(line)
+        if not match:
+            continue
+        seq,device,body = match.groups()
+        key=(int(seq),int(device))
+        if key[0]==0:
+            continue
+        row=builds.setdefault(key,{"id":key[0],"device":key[1],
+                                   "snapshots":{},"issues":[]})
+        fields=dict(re.findall(r"([a-z_]+)=(-?\d+|[a-z_]+)",body))
+        def ints(*keys):
+            return {k:int(fields[k]) for k in keys}
+        if body.startswith("memory phase="):
+            phase=fields["phase"]
+            if phase in row["snapshots"]:
+                raise ValueError("duplicate phase; use one process per trace")
+            if "query_error" in fields:
+                row["snapshots"][phase]={"query_error":int(fields["query_error"])}
+            else:
+                memory=ints("free","total")
+                if not 0<=memory["free"]<=memory["total"]:
+                    raise ValueError("invalid device memory snapshot")
+                row["snapshots"][phase]=memory
+        elif body.startswith("plan "):
+            if "plan" in row:
+                raise ValueError("duplicate build ID")
+            plan=ints("scratch","update_scratch","selected_scratch","scratch_allocation","output")
+            plan["mode"]=fields["mode"]
+            required,allocation=scratch_requirement(plan["scratch"],plan["update_scratch"],plan["mode"])
+            if (plan["selected_scratch"],plan["scratch_allocation"])!=(required,allocation):
+                row["issues"].append("workspace size mismatch")
+            row["plan"]=plan
+            row["scratch_delta_vs_full_build"]=plan["scratch"]-plan["selected_scratch"]
+        elif body.startswith("live "):
+            row["live"]=ints("scratch","output")
+        elif body.startswith("compact plan "):
+            row["compact_plan"]=ints("original","candidate")
+        elif body.startswith("compact completed "):
+            row["compacted_bytes"]=int(fields["bytes"])
+        elif "allocation unavailable" in body:
+            row["allocation_failure"]=body
+    for row in builds.values():
+        snapshots=row["snapshots"]
+        used=[v["total"]-v["free"] for v in snapshots.values() if "free" in v]
+        row["observed_device_used_max"]=max(used,default=None)
+        if "plan" not in row:
+            row["issues"].append("missing plan")
+        elif "live" in row and row["live"]["scratch"]<row["plan"]["scratch_allocation"]:
+            row["issues"].append("live scratch smaller than request")
+        row["build_observed_complete"]="build_complete_scratch_live" in snapshots
+    return sorted(builds.values(),key=lambda x:(x["id"],x["device"]))
+
+class TraceTests(unittest.TestCase):
+    def test_update_trace(self):
+        lines=[
+            "LOG CINC_BVH id=1 device=0 memory phase=before_build_alloc free=1000 total=2000",
+            "CINC_BVH id=1 device=0 plan operation=1 mode=update input=0 scratch=1024 update_scratch=65 selected_scratch=65 scratch_allocation=80 output=512 motion_keys=1",
+            "CINC_BVH id=1 device=0 live scratch=80 output=512",
+            "CINC_BVH id=1 device=0 memory phase=build_complete_scratch_live free=900 total=2000",
+            "CINC_BVH id=2 device=1 memory phase=before_build_alloc query_error=1"]
+        a,b=parse_trace(lines)
+        self.assertEqual(a["scratch_delta_vs_full_build"],959)
+        self.assertEqual(a["observed_device_used_max"],1100)
+        self.assertTrue(a["build_observed_complete"])
+        self.assertEqual(a["issues"],[])
+        self.assertIn("missing plan",b["issues"])
+        with self.assertRaises(ValueError):
+            parse_trace(lines+lines[:1])
+    def test_bad_request(self):
+        row=parse_trace(["CINC_BVH id=1 device=0 plan operation=1 mode=update input=0 scratch=1024 update_scratch=65 selected_scratch=1024 scratch_allocation=1032 output=512"])[0]
+        self.assertIn("workspace size mismatch",row["issues"])
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv)==3 and sys.argv[1]=="--trace":
+        with open(sys.argv[2],encoding="utf-8",errors="replace") as stream:
+            print(json.dumps(parse_trace(stream),indent=2))
+    else:
+        unittest.main()
