@@ -186,8 +186,13 @@ static void free_runtime_data(void *runtime_data_v)
 static void free_data(ModifierData *md)
 {
   MultiresModifierData *mmd = reinterpret_cast<MultiresModifierData *>(md);
+  /* Runtime Subdiv bindings may borrow the modifier's layer descriptors.
+   * Retire the runtime-owned readers before freeing their payload owners.
+   * This is not a barrier for separately owned evaluated CCGs. */
+  void *runtime = mmd->modifier.runtime;
+  mmd->modifier.runtime = nullptr;
+  free_runtime_data(runtime);
   bke::multires_layers::clear(*mmd);
-  free_runtime_data(mmd->modifier.runtime);
 }
 
 

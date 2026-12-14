@@ -973,6 +973,16 @@ class Contract(unittest.TestCase):
             self.assertIn("MEM_allocN_len(layer.disps)",section)
             self.assertIn("MEM_allocN_len(grid.disps)",section)
             self.assertLess(section.index("MEM_allocN_len(grid.disps)"),section.index("grid.disps[i]"))
+    def test_multires_runtime_retired_before_layer_owners_and_compaction_cache(self):
+        mod=Path("source/blender/modifiers/intern/MOD_multires.cc").read_text()
+        free=mod.split("static void free_data(",1)[1].split("static bool depends_on_time(",1)[0]
+        self.assertLess(free.index("mmd->modifier.runtime = nullptr"),free.index("free_runtime_data(runtime)"))
+        self.assertLess(free.index("free_runtime_data(runtime)"),free.index("multires_layers::clear(*mmd)"))
+        src=read("intern/multires_sculpt_layers.cc")
+        compact=src.split("int64_t compact_legacy_zero_payloads(",1)[1].split("bool payload_grids(",1)[0]
+        self.assertLess(compact.index("if (compacted_grids == 0)"),compact.index("weight_hot_delta_cache_invalidate()"))
+        self.assertLess(compact.index("weight_hot_delta_cache_invalidate()"),compact.index("MEM_SAFE_DELETE(layer.disps[grid_index].disps)"))
+        self.assertEqual(compact.count("weight_hot_delta_cache_invalidate()"),1)
     def test_native_bake_preparation_and_edit_transaction_admission(self):
         editor=Path("source/blender/editors/object/object_bake.cc").read_text()
         render=Path("source/blender/render/intern/multires_bake.cc").read_text()
@@ -2074,10 +2084,10 @@ class Contract(unittest.TestCase):
                     validate("private",bad)
             with self.assertRaises(RuntimeError):
                 validate("refused",[SEED,"Error: Symmetry exchange: native diagnostic gate required",lifetime])
-            for bad in ([SEED,private,reader], [SEED,private,reader,restored,restored],
-                        [SEED,private,reader,restored.replace("pages=2","pages=1")],
-                        [SEED,private,reader,restored.replace("bytes=640","bytes=0")],
-                        [SEED,private,reader,restored.replace("original=0","original=1")]):
+            for bad in ([SEED,private,reader,lifetime], [SEED,private,reader,restored,restored,lifetime],
+                        [SEED,private,reader,restored.replace("pages=2","pages=1"),lifetime],
+                        [SEED,private,reader,restored.replace("bytes=640","bytes=0"),lifetime],
+                        [SEED,private,reader,restored.replace("original=0","original=1"),lifetime]):
                 with self.assertRaises(RuntimeError):
                     validate("private",bad)
             sparse="[BSE_SYMMETRY_SPARSE_EXCHANGE] result=RESTORED implicit=1 null_restored=1 master_stores=0 authority=0"

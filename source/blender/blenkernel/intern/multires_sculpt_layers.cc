@@ -5,6 +5,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <vector>
 #include <type_traits>
@@ -418,15 +419,18 @@ int64_t compact_legacy_zero_payloads(MultiresModifierData &mmd, int *r_compacted
       if (!zero_payloads[grid_index]) {
         continue;
       }
+      /* Revoke all cached observations before the first destructive store,
+       * not after processing the entire stack. A later layer allocation
+       * may fail after earlier pages have already been released. */
+      if (compacted_grids == 0) {
+        weight_hot_delta_cache_invalidate();
+      }
       MEM_SAFE_DELETE(layer.disps[grid_index].disps);
       compacted_grids++;
       released_bytes += int64_t(area) * int64_t(sizeof(float[3]));
     }
   }
 
-  if (compacted_grids > 0) {
-    weight_hot_delta_cache_invalidate();
-  }
   if (r_compacted_grids) {
     *r_compacted_grids = compacted_grids;
   }
