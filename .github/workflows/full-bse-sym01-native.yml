@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - integration/full-bse-convergence
+      - fix/sym01-native-allocator-ownership
     paths:
       - ".github/workflows/full-bse-sym01-native.yml"
 
@@ -23,7 +24,7 @@ jobs:
       CC: gcc-14
       CXX: g++-14
     steps:
-      - name: Check out exact integration revision
+      - name: Check out exact qualification revision
         uses: actions/checkout@v4
         with:
           lfs: false
