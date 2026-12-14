@@ -7092,7 +7092,8 @@ static bool mesh_separate_native_transfer_probe(
  * diagnostic. No private candidate is promoted to the live Edit Mesh. */
 static bool mesh_separate_copy_disconnected_probe(BMesh &source,
                                                  BMesh &remaining,
-                                                 BMesh &separated)
+                                                 BMesh &separated,
+                                                 const bool allow_shared = false)
 {
   if (source.lnor_spacearr || source.uv_select_sync_valid ||
       CustomData_has_layer_named(&source.ldata, CD_PROP_INT16_2D, "custom_normal") ||
@@ -7112,9 +7113,14 @@ static bool mesh_separate_copy_disconnected_probe(BMesh &source,
   std::unordered_map<const BMEdge *, int> edge_part;
   vertex_part.reserve(source.totvert);
   edge_part.reserve(source.totedge);
-  const auto claim = [](auto &map, const auto *elem, int side) {
-    const auto [it, inserted] = map.emplace(elem, side);
-    return inserted || it->second == side;
+  /* Per-side closure, not exclusive ownership of point/edge IDs.
+   * The original disconnected lane still refuses a shared element. */
+  const auto claim = [allow_shared](auto &map, const auto *elem, int side) {
+    const int bit = 1 << side;
+    const auto [it, inserted] = map.emplace(elem, bit);
+    if (!inserted && !(it->second & bit) && !allow_shared) return false;
+    it->second |= bit;
+    return true;
   };
   BMIter iter;
   BMFace *face;
@@ -7158,18 +7164,25 @@ static bool mesh_separate_copy_disconnected_probe(BMesh &source,
   BM_ITER_MESH (vert, &iter, &source, BM_VERTS_OF_MESH) {
     const auto it = vertex_part.find(vert);
     if (it == vertex_part.end() ||
-        int(BM_elem_flag_test(vert, BM_ELEM_SELECT) != 0) != it->second) return false;
-    parts[it->second].verts.push_back(vert);
+        bool(BM_elem_flag_test(vert, BM_ELEM_SELECT)) != bool(it->second & 2)) return false;
+    for (int side = 0; side < 2; side++) {
+      if (it->second & (1 << side)) parts[side].verts.push_back(vert);
+    }
     restore.verts.emplace_back(vert, BM_elem_index_get(vert));
   }
   BMEdge *edge;
   BM_ITER_MESH (edge, &iter, &source, BM_EDGES_OF_MESH) {
     const auto it = edge_part.find(edge);
     if (it == edge_part.end() ||
-        int(BM_elem_flag_test(edge, BM_ELEM_SELECT) != 0) != it->second) return false;
-    parts[it->second].edges.push_back(edge);
+        bool(BM_elem_flag_test(edge, BM_ELEM_SELECT)) != bool(it->second & 2)) return false;
+    for (int side = 0; side < 2; side++) {
+      if (it->second & (1 << side)) parts[side].edges.push_back(edge);
+    }
     restore.edges.emplace_back(edge, BM_elem_index_get(edge));
   }
+  const size_t shared_verts = parts[0].verts.size() + parts[1].verts.size() - vertex_part.size();
+  const size_t shared_edges = parts[0].edges.size() + parts[1].edges.size() - edge_part.size();
+  if (allow_shared && !shared_verts) return false;
   for (int side = 0; side < 2; side++) {
     BMesh &dst = side == 0 ? remaining : separated;
     Part &part = parts[side];
@@ -7187,6 +7200,66 @@ static bool mesh_separate_copy_disconnected_probe(BMesh &source,
     {
       return false;
     }
+  }
+  if (allow_shared) {
+    /* Independent face-cycle and coordinate witness. A corner is owned by
+     * exactly one side, whereas a boundary point may appear on both sides.
+     * No assumption about limit surface equivalence or tangent frames. */
+    using namespace bke::multires_layers;
+    const int source_vid = CustomData_get_offset_named(&source.vdata, CD_PROP_INT32,
+                                                        vertex_id_attribute);
+    const int source_cid = CustomData_get_offset_named(&source.ldata, CD_PROP_INT32,
+                                                        corner_id_attribute);
+    if (source_vid < 0 || source_cid < 0) return false;
+    struct CornerWitness {
+      const BMLoop *loop;
+      int side;
+    };
+    std::unordered_map<int, CornerWitness> expected;
+    expected.reserve(source.totloop);
+    for (int side = 0; side < 2; side++) {
+      for (BMFace *f : parts[side].faces) {
+        const BMLoop *l = BM_FACE_FIRST_LOOP(f);
+        const BMLoop *start = l;
+        do {
+          const int id = BM_ELEM_CD_GET_INT(l, source_cid);
+          if (id <= 0 || !expected.emplace(id, CornerWitness{l, side}).second) return false;
+          l = l->next;
+        } while (l != start);
+      }
+    }
+    for (int side = 0; side < 2; side++) {
+      BMesh &dst = side == 0 ? remaining : separated;
+      const int vid = CustomData_get_offset_named(&dst.vdata, CD_PROP_INT32,
+                                                  vertex_id_attribute);
+      const int cid = CustomData_get_offset_named(&dst.ldata, CD_PROP_INT32,
+                                                  corner_id_attribute);
+      if (vid < 0 || cid < 0) return false;
+      BMIter faces_iter;
+      BMFace *f;
+      BM_ITER_MESH (f, &faces_iter, &dst, BM_FACES_OF_MESH) {
+        const BMLoop *l = BM_FACE_FIRST_LOOP(f);
+        const BMLoop *start = l;
+        do {
+          const auto it = expected.find(BM_ELEM_CD_GET_INT(l, cid));
+          if (it == expected.end() || it->second.side != side) return false;
+          const BMLoop *original = it->second.loop;
+          if (f->len != original->f->len ||
+              BM_ELEM_CD_GET_INT(l->next, cid) != BM_ELEM_CD_GET_INT(original->next, source_cid) ||
+              BM_ELEM_CD_GET_INT(l->v, vid) != BM_ELEM_CD_GET_INT(original->v, source_vid) ||
+              std::memcmp(l->v->co, original->v->co, sizeof(float[3])) != 0)
+          {
+            return false;
+          }
+          expected.erase(it);
+          l = l->next;
+        } while (l != start);
+      }
+    }
+    if (!expected.empty()) return false;
+    std::fprintf(stderr,
+                 "[BSE_SEP14_TOPOLOGY] shared_verts=%zu shared_edges=%zu corners=%d oriented_exact=1 cage_exact=1 publish=0\n",
+                 shared_verts, shared_edges, source.totloop);
   }
   return true;
 }
@@ -8466,12 +8539,78 @@ catch (...) {
   return false;
 }
 
+/* SEP14A: detached topology-only connected-cut probe, before checkpoint
+ * or Main publication. Idle admission is observational, not a reader lease.
+ * Do not interpret matching cage cycles as matching corrected HR surfaces. */
+static bool mesh_separate_connected_topology_probe(bContext *C, Object &object)
+try
+{
+  using namespace bke::multires_layers;
+  const auto *mmd = reinterpret_cast<const MultiresModifierData *>(
+      BKE_modifiers_findby_type(&object, eModifierType_Multires));
+  const auto *mesh = id_cast<const Mesh *>(object.data);
+  if (!mmd || !mesh || !has_persistent_companions(*mmd) ||
+      !mesh_separate_checkpoint_idle(C, object) ||
+      !mesh->runtime || !mesh->runtime->edit_mesh || !mesh->runtime->edit_mesh->bm ||
+      mesh->key || CustomData_external_test(&mesh->corner_data, CD_MDISPS) ||
+      mmd->totlvl < 1 || mmd->totlvl > 7 || mmd->sculpt_layers.count() > 8)
+  {
+    return false;
+  }
+  BMesh &bm = *mesh->runtime->edit_mesh->bm;
+  const int64_t side = (int64_t(1) << (mmd->totlvl - 1)) + 1;
+  if (bm.totloop <= 0 || int64_t(bm.totloop) * side * side > 1048576 ||
+      bm.totfacesel <= 0 || bm.totfacesel >= bm.totface)
+  {
+    return false;
+  }
+  const auto inventory = inspect_storage(*mmd, *mesh, true);
+  if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
+      !separate_source_ownership_valid(*mesh, *mmd))
+  {
+    return false;
+  }
+  const size_t baseline = MEM_get_memory_in_use();
+  MEM_reset_peak_memory();
+  bool ok = false;
+  {
+    BMeshCreateParams params{};
+    params.use_toolflags = false;
+    std::unique_ptr<BMesh, decltype(&BM_mesh_free)> first(
+        BM_mesh_create(&bm_mesh_allocsize_default, &params), BM_mesh_free);
+    std::unique_ptr<BMesh, decltype(&BM_mesh_free)> second(
+        BM_mesh_create(&bm_mesh_allocsize_default, &params), BM_mesh_free);
+    ok = first && second && mesh_separate_copy_disconnected_probe(bm, *first, *second, true);
+  }
+  std::fprintf(stderr,
+               "[BSE_SEP14_MEMORY] baseline=%zu peak=%zu end=%zu level=%d layers=%d detached=1 result=%s publish=0\n",
+               baseline, MEM_get_peak_memory(), MEM_get_memory_in_use(), mmd->totlvl,
+               int(mmd->sculpt_layers.count()), ok ? "MATCH" : "REFUSED");
+  return ok;
+}
+catch (...) {
+  return false;
+}
+
 static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
 {
   Main *bmain = CTX_data_main(C);
   Scene *scene = CTX_data_scene(C);
   ViewLayer *view_layer = CTX_data_view_layer(C);
   const int type = RNA_enum_get(op->ptr, "type");
+  const char *sep14 = BLI_getenv("BLENDER_MULTIRES_SEPARATE_CONNECTED_TOPOLOGY_V01");
+  if (sep14 && sep14[0] == '1' && sep14[1] == '\0') {
+    bool ok = false;
+    if (G.background && ED_operator_editmesh(C) && type == MESH_SEPARATE_SELECTED) {
+      const Vector<Base *> bases = BKE_view_layer_array_from_bases_in_edit_mode_unique_data(
+          *bmain, scene, view_layer, CTX_wm_view3d(C));
+      if (bases.size() == 1) ok = mesh_separate_connected_topology_probe(C, *bases[0]->object);
+    }
+    BKE_report(op->reports, RPT_ERROR, ok ?
+                   "SEP14 connected topology validated; publication refused" :
+                   "SEP14 connected topology refused");
+    return OPERATOR_CANCELLED;
+  }
   const char *snapshot = BLI_getenv("BLENDER_MULTIRES_SEPARATE_PERSISTED_V01");
   if (snapshot && snapshot[0] == '1' && snapshot[1] == '\0' &&
       type == MESH_SEPARATE_LOOSE) {
