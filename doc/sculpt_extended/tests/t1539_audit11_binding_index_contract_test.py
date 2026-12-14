@@ -2536,6 +2536,30 @@ class Contract(unittest.TestCase):
                         transfer.index("multires_retire_sculpt_view_after_flush("))
         self.assertNotIn("multires_flush_sculpt_updates",transfer)
 
+    def test_sym01_legacy_retired_pages_outlive_local_sculpt_view(self):
+        header = read("BKE_multires_sculpt_layers.hh")
+        self.assertIn("LegacySymmetryRetiredPages(const LegacySymmetryRetiredPages &) = delete", header)
+        src = read("intern/multires_detail_symmetry_preview.hh")
+        detail = src.split("bool symmetrize_active_detail(", 1)[1].split(
+            "bool symmetrize_multires_base(", 1)[0]
+        base = src.split("bool symmetrize_multires_base(", 1)[1]
+        for body, writer, exchange, adopt in (
+            (detail, "before_layer_payload_write()", "std::swap(staged[g].data",
+             "retired.adopt(staged[g].data)"),
+            (base, "before_displacement_write()", "std::swap(stage.data",
+             "retired.adopt(stage.data)"),
+        ):
+            self.assertLess(body.index("retired.reserve(retired_count)"), body.index(writer))
+            self.assertLess(body.index(writer), body.index(exchange))
+            self.assertLess(body.index(exchange), body.index(adopt))
+        core = read("intern/multires.cc")
+        transfer = core.split("bool multires_symmetry_legacy_transfer(", 1)[1].split(
+            "static bool multires_force_sculpt_rebuild_impl(", 1)[0]
+        self.assertLess(transfer.index("LegacySymmetryRetiredPages retired;"),
+                        transfer.index("if (!transfer("))
+        self.assertLess(transfer.index("if (!transfer("),
+                        transfer.index("multires_retire_sculpt_view_after_flush("))
+
     def test_sym01_final_legacy_undo_owner_revalidation(self):
         ops=Path("source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
         legacy=ops.split("const Mesh *original_mesh = id_cast<const Mesh *>(ob->data);",1)[1].split(

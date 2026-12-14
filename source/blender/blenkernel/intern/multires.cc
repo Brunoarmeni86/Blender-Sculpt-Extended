@@ -19714,7 +19714,11 @@ bool multires_symmetry_legacy_transfer(Object &object,
   if (!multires_symmetry_legacy_ready(object,mmd,error)) return false;
   const auto transfer=base_surface ? bke::multires_layers::symmetrize_multires_base :
                                      bke::multires_layers::symmetrize_active_detail;
-  if (!transfer(object,origin,normal,source_sign,tolerance,respect_mask,error)) return false;
+  /* The kernel transfers detached pages to this outer owner. Its local
+   * evaluators retire before returning, while the old pages remain alive
+   * until the Sculpt view retirement below has completed. */
+  bke::multires_layers::LegacySymmetryRetiredPages retired;
+  if (!transfer(object,origin,normal,source_sign,tolerance,respect_mask,error,retired)) return false;
   /* The pre-store view was clean, and transfer has published only the
    * intended original data. Discard its derived proof without a flush. */
   multires_retire_sculpt_view_after_flush(&object);

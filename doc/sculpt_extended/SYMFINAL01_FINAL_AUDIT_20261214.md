@@ -27,3 +27,7 @@ No merge or release authorization is implied by this audit.
 ### C1 type and pointer lifetime screening
 
 DNA Object::data is ID*, not Mesh*. Capture the original ID address before the encoder and compare that exact typed pointer afterwards; do not form the old mesh member address after potential destruction. Native compilation remains pending.
+
+### D1–D2 — legacy detached-page escrow
+
+The active detail and base transfer kernels now reserve detached-page bookkeeping before publication and hand the old allocations to a non-copyable outer owner. Local correspondence evaluators finish destruction before the kernel returns; the owner persists through `multires_retire_sculpt_view_after_flush` while the existing boundary remains held. No descriptor addresses are retained in the escrow. The old staging destructors no longer release the exchanged pages. This fixes ordering for the synchronous local Sculpt view; it does not prove that other CoW/depsgraph readers are absent or establish exclusion for uninstrumented writers. Native compiler, lifetime/fault tests and D3 global reader admission remain outstanding. Corrected interactive publication remains disabled.

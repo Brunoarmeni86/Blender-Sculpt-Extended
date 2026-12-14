@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 #include "BLI_array.hh"
 #include "BLI_span.hh"
 #include "BLI_function_ref.hh"
@@ -96,8 +97,24 @@ bool symmetry_correction_original_rehearsal(Object &object,
                                             const multires_journal::UnboundNativeBoundary &boundary,
                                             const SymmetryPublicationProbe *publish = nullptr);
 
-bool symmetrize_active_detail(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error);
-bool symmetrize_multires_base(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error);
+/* Legacy page escrow: owns detached allocations, never descriptor addresses.
+ * The native caller must keep this alive through retirement of its old
+ * Sculpt view. This is not a reader lease or global depsgraph barrier. */
+class LegacySymmetryRetiredPages {
+  std::vector<float (*)[3]> pages_;
+
+ public:
+  LegacySymmetryRetiredPages() = default;
+  LegacySymmetryRetiredPages(const LegacySymmetryRetiredPages &) = delete;
+  LegacySymmetryRetiredPages &operator=(const LegacySymmetryRetiredPages &) = delete;
+  ~LegacySymmetryRetiredPages();
+  bool reserve(size_t count);
+  /* Requires pre-reserved space for every exchanged page. */
+  void adopt(float (*&page)[3]) noexcept;
+};
+
+bool symmetrize_active_detail(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error, LegacySymmetryRetiredPages &retired);
+bool symmetrize_multires_base(Object &object, const float3 &origin, const float3 &normal, float source_sign, float tolerance, bool respect_mask, std::string &error, LegacySymmetryRetiredPages &retired);
 
 /* Zero is reserved for new BMesh elements. V2 avoids interpreting legacy zero-based IDs as
  * the first surviving corner. Seed these attributes before converting the mesh to BMesh. */

@@ -2853,13 +2853,42 @@ static bool symmetry_tangent_frame_valid(const float3x3 &basis)
   return std::isfinite(determinant) && std::abs(determinant) >= 1e-10f;
 }
 
+LegacySymmetryRetiredPages::~LegacySymmetryRetiredPages()
+{
+  for (auto *page : pages_) {
+    MEM_delete(page);
+  }
+}
+
+bool LegacySymmetryRetiredPages::reserve(const size_t count)
+{
+  if (!pages_.empty() || count > pages_.max_size()) return false;
+  try {
+    pages_.reserve(count);
+    return true;
+  }
+  catch (...) {
+    return false;
+  }
+}
+
+void LegacySymmetryRetiredPages::adopt(float (*&page)[3]) noexcept
+{
+  if (page) {
+    BLI_assert(pages_.size() < pages_.capacity());
+    pages_.push_back(page);
+    page = nullptr;
+  }
+}
+
 bool symmetrize_active_detail(Object &object,
                              const float3 &origin,
                              const float3 &normal,
                              const float source_sign,
                              const float tolerance,
                              const bool respect_mask,
-                             std::string &error)
+                             std::string &error,
+                             LegacySymmetryRetiredPages &retired)
 {
   const bool trace = []() {
     const char *value = BLI_getenv("BLENDER_LAYER_RESP_TRACE");
@@ -3214,6 +3243,11 @@ bool symmetrize_active_detail(Object &object,
     changed += changed_per_grid[g];
   }
   if (!changed) return fail("No unmasked destination detail to change");
+  size_t retired_count = 0;
+  for (const int g : IndexRange(layer->grids_num)) {
+    if (staged[g].data) ++retired_count;
+  }
+  if (!retired.reserve(retired_count)) return fail("Cannot reserve old layer page escrow");
   /* Candidate preparation is complete. Record the original payload writer
    * before exchanging the staged pages; this is an observation, not a lease. */
   mesh->runtime->multires_master_writes.before_layer_payload_write();
@@ -3222,6 +3256,7 @@ bool symmetrize_active_detail(Object &object,
   for (const int g : IndexRange(layer->grids_num)) {
     if (!staged[g].data) continue;
     std::swap(staged[g].data, layer->disps[g].disps);
+    retired.adopt(staged[g].data);
     layer->disps[g].level = layer->level;
     layer->disps[g].totdisp = area;
   }
@@ -3258,7 +3293,8 @@ bool symmetrize_multires_base(Object &object,
                              const float source_sign,
                              const float tolerance,
                              const bool respect_mask,
-                             std::string &error)
+                             std::string &error,
+                             LegacySymmetryRetiredPages &retired)
 {
   auto fail = [&](const char *message) { error = message; return false; };
   const auto finite = [](const float3 &v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
@@ -3473,6 +3509,13 @@ bool symmetrize_multires_base(Object &object,
   }
 
   if(!changed && !cage_changed)return fail("No unmasked base changes");
+  size_t retired_count = 0;
+  for (size_t k = 0; k < payloads.size(); ++k) {
+    for (int g = 0; g < grids; ++g) {
+      if (staged[k * size_t(grids) + size_t(g)].data) ++retired_count;
+    }
+  }
+  if (!retired.reserve(retired_count)) return fail("Cannot reserve old base page escrow");
   /* All expensive work and validation have finished. This legacy publication
    * remains separate from the corrected-layer transaction. Observe each
    * participating original writer before acquiring writable displacement. */
@@ -3483,7 +3526,9 @@ bool symmetrize_multires_base(Object &object,
   if (payloads.size()>1) mesh->runtime->multires_master_writes.before_layer_payload_write();
   for(int k=0;k<int(payloads.size());k++)for(int g=0;g<grids;g++) {
     Payload &stage=staged[size_t(k)*size_t(grids)+size_t(g)];if(!stage.data)continue;
-    std::swap(stage.data,payloads[k][g].disps);payloads[k][g].level=level;payloads[k][g].totdisp=area;
+    std::swap(stage.data,payloads[k][g].disps);
+    retired.adopt(stage.data);
+    payloads[k][g].level=level;payloads[k][g].totdisp=area;
   }
   mesh->vert_positions_for_write().copy_from(new_positions);mesh->tag_positions_changed();
   weight_hot_delta_cache_invalidate();payload_index_invalidate();
