@@ -367,3 +367,14 @@ jobs:
           name: STABLE01_SHARED_INFRASTRUCTURE
           path: /tmp/STABLE01_SHARED_INFRASTRUCTURE.json
           if-no-files-found: warn
+
+  symfinal01-windows-launcher:
+    if: github.ref_name == 'fix/sym01-native-allocator-ownership'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: doc/sculpt_extended/tests
+      - name: Test Windows PowerShell 5.1 process exit and redirected streams
+        shell: powershell
+        run: ./doc/sculpt_extended/tests/Test-SYMFINAL01-Launcher.ps1

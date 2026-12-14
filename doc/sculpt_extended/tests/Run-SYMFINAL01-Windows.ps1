@@ -37,7 +37,7 @@ $result = [ordered]@{
     commands = $commands
 }
 
-# Start-Process joins ArgumentList. Pass one string escaped with the Windows
+# ProcessStartInfo.Arguments receives one string escaped with the Windows
 # CRT rules, with no intermediate shell.
 function Quote-Argument([string] $Value) {
     if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') { return $Value }
@@ -58,19 +58,29 @@ function Invoke-Logged {
     $stderr = Join-Path $evidence "$Name.stderr.log"
     Write-Host "SYMFINAL01 $Name"
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    $start = @{
-        FilePath = $Exe
-        ArgumentList = (($Arguments | ForEach-Object { Quote-Argument $_ }) -join ' ')
-        WorkingDirectory = $At
-        WindowStyle = 'Hidden'
-        PassThru = $true
-        RedirectStandardOutput = $stdout
-        RedirectStandardError = $stderr
-    }
-    try { $process = Start-Process @start }
-    catch { throw "${Name}: could not start $Exe. $($_.Exception.Message)" }
+    # Own the process from creation. Start-Process -PassThru can return a
+    # Process whose ExitCode is null for a fast child on Windows PowerShell.
+    # Drain both redirected streams concurrently to avoid pipe deadlocks.
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = $Exe
+    $info.Arguments = (($Arguments | ForEach-Object { Quote-Argument $_ }) -join ' ')
+    $info.WorkingDirectory = $At
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $process = New-Object Diagnostics.Process
+    $process.StartInfo = $info
+    $outFile = $null
+    $errFile = $null
+    $code = $null
     $peak = $null
     try {
+        $outFile = [IO.File]::Create($stdout)
+        $errFile = [IO.File]::Create($stderr)
+        if (-not $process.Start()) { throw 'Process did not start.' }
+        $outCopy = $process.StandardOutput.BaseStream.CopyToAsync($outFile)
+        $errCopy = $process.StandardError.BaseStream.CopyToAsync($errFile)
         while (-not $process.WaitForExit(300)) {
             try {
                 $process.Refresh()
@@ -80,17 +90,26 @@ function Invoke-Logged {
             catch [InvalidOperationException] {}
             catch [ComponentModel.Win32Exception] {}
         }
+        $process.WaitForExit()
+        $outCopy.GetAwaiter().GetResult()
+        $errCopy.GetAwaiter().GetResult()
         $code = $process.ExitCode
+        if ($null -eq $code) { throw 'Child exit code is unavailable.' }
+    }
+    catch {
+        throw "${Name}: process execution or log collection failed. $($_.Exception.Message)"
     }
     finally {
         $timer.Stop()
+        if ($null -ne $outFile) { $outFile.Dispose() }
+        if ($null -ne $errFile) { $errFile.Dispose() }
         $commands.Add([ordered]@{
             step = $Name
             exe = $Exe
             arguments = $Arguments
             seconds = [Math]::Round($timer.Elapsed.TotalSeconds, 3)
             direct_process_peak_working_set_bytes = $peak
-            exit_code = if ($process.HasExited) { $process.ExitCode } else { $null }
+            exit_code = $code
         })
         $process.Dispose()
     }
