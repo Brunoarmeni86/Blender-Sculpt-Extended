@@ -6,6 +6,7 @@ on:
     paths:
       - 'doc/sculpt_extended/tests/cinc1848_reference_v01.py'
       - 'doc/sculpt_extended/tests/cinc1848_relief_gpu_v03.cu'
+      - 'doc/sculpt_extended/tests/run_cinc1848_native.ps1'
       - '.github/workflows/cinc1848-bse-reference.yml'
   workflow_dispatch:
 permissions:
@@ -26,3 +27,10 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -x c++ doc/sculpt_extended/tests/cinc1848_relief_gpu_v03.cu -o /tmp/cinc_relief_test
           /tmp/cinc_relief_test
+      - name: Native runner PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'doc/sculpt_extended/tests/run_cinc1848_native.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { $errors | Out-String | Write-Host; throw 'Native runner syntax errors' }
