@@ -265,6 +265,33 @@ static bool build_topological_mirror_map(const Mesh &mesh,
  * oracle passes. Unchanged directory pages and hidden bitmaps are borrowed.
  * The sparse page ledger, Axis and Low arrays are the only owned payloads.
  * This is a synchronous diagnostic handoff, NOT a writer lease. */
+/* Reuse the master writer observations as revocation witnesses. Equal
+ * tokens (including unobserved zero) are not a content or lifetime proof. */
+struct SymmetrySourceWitness {
+  const void *runtime=nullptr;
+  std::array<multires_owner::WriteObservation,6> writes{};
+  bool captured=false;
+
+  bool capture(const Mesh &mesh)
+  {
+    if (!mesh.runtime) return false;
+    runtime=mesh.runtime.get();
+    writes=mesh.runtime->multires_master_writes.correction_observations();
+    captured=std::all_of(writes.begin(),writes.end(),[](const auto &w) {
+      return w.usable_private();
+    });
+    return captured;
+  }
+  bool matches(const Mesh &mesh) const
+  {
+    if (!captured || !mesh.runtime || mesh.runtime.get()!=runtime) return false;
+    const auto now=mesh.runtime->multires_master_writes.correction_observations();
+    return std::equal(writes.begin(),writes.end(),now.begin(),[](const auto &a,const auto &b) {
+      return b.usable_private() && a==b;
+    });
+  }
+};
+
 struct SymmetryPreparedCandidate {
   struct Page {
     int grid;
@@ -297,6 +324,8 @@ struct SymmetryPreparedCandidate {
   const int *source_corner_ids=nullptr;
   int uid=0, level=0, grids=0, axis_count=0, low_count=0, next_low_count=0;
   size_t changed_samples=0;
+  size_t isolated_other_layers=0;
+  SymmetrySourceWitness source_witness;
 
   SymmetryPreparedCandidate() = default;
   SymmetryPreparedCandidate(const SymmetryPreparedCandidate &) = delete;
@@ -307,7 +336,8 @@ struct SymmetryPreparedCandidate {
   bool binding_matches(const Object &object, const Mesh &mesh,
                        const MultiresModifierData &mmd) const
   {
-    if (&object!=source_object || &mesh!=source_mesh || &mmd!=source_modifier ||
+    if (!source_witness.matches(mesh) ||
+        &object!=source_object || &mesh!=source_mesh || &mmd!=source_modifier ||
         object.data!=&mesh.id || mmd.sculpt_corner_ids!=source_corner_ids ||
         mmd.sculpt_corner_ids_num!=grids || mesh.corners_num!=grids ||
         mmd.totlvl!=level || active(mmd)!=source_layer || !source_layer ||
@@ -379,6 +409,9 @@ static bool symmetry_correction_prepare(const Object &object,
   if (!base_surface && (!selected || !(selected->flag & MULTIRES_SCULPT_LAYER_VISIBLE) ||
                        !std::isfinite(selected->strength) || std::abs(selected->strength)<1e-8f))
     return fail("Correction symmetry preflight: no eligible active layer");
+  SymmetrySourceWitness source_witness;
+  if (!source_witness.capture(mesh))
+    return fail("Correction symmetry preflight: exhausted source observation");
   try {
     std::vector<int> uids;
     for (const auto &layer : mmd.sculpt_layers) uids.push_back(layer.sculpt_uid);
@@ -597,13 +630,24 @@ static bool symmetry_correction_prepare(const Object &object,
                                  MDisps *high_directory=nullptr,
                                  MultiresLayerAxisStage *axis_replacement=nullptr,
                                  int axis_count=-1,
-                                 Array<float3> *whole=nullptr) {
+                                 Array<float3> *whole=nullptr,
+                                 const MultiresSculptLayer *only_other=nullptr) {
           MultiresModifierData shadow=dna::shallow_copy(mmd);
           Array<MultiresSculptLayer> stack(mmd.sculpt_layers.count());
-          int index=0, matched=0;
+          int index=0, matched=0, isolated=0;
+          if (only_other && (!mute || !clear_axis || !clear_low || only_other==selected))
+            return false;
           for (const auto &entry : mmd.sculpt_layers) {
             auto &dst=stack[index++];
             dst=entry;
+            if (only_other && &entry==only_other) ++isolated;
+            if (only_other && &entry!=only_other && &entry!=selected) {
+              dst.strength=0.0f;
+              dst.axis_stage=nullptr;
+              dst.axis_stage_num=0;
+              dst.residual_stage=nullptr;
+              dst.residual_stage_num=0;
+            }
             if (&entry!=selected) continue;
             ++matched;
             if (mute) dst.strength=0.0f;
@@ -625,7 +669,7 @@ static bool symmetry_correction_prepare(const Object &object,
               dst.residual_stage_num=replacement_count;
             }
           }
-          if (matched!=1 || index!=stack.size()) return false;
+          if (matched!=1 || index!=stack.size() || (only_other && isolated!=1)) return false;
           for (int j=0;j<stack.size();++j) {
             stack[j].prev=j?&stack[j-1]:nullptr;
             stack[j].next=j+1<stack.size()?&stack[j+1]:nullptr;
@@ -1027,6 +1071,26 @@ static bool symmetry_correction_prepare(const Object &object,
               if (changed_whole!=changed)
                 return fail("Correction symmetry whole trial: unexpected change count");
               if (high_trial) {
+                /* The composed other-only lane can conceal cancellation
+                 * between layers. Independently evaluate each retained layer
+                 * with its original strength/visibility and correction terms.
+                 * This is a bounded diagnostic, not a production dense pass. */
+                before=Array<float3>();after=Array<float3>();
+                for (const auto &other : mmd.sculpt_layers) {
+                  if (&other==selected) continue;
+                  if (!capture(true,true,true,scratch,nullptr,-1,nullptr,nullptr,-1,
+                               &before,&other) ||
+                      !capture(true,true,true,scratch,terms.data,int(candidate.size()),
+                               high.directory,high.axis,high.axis_count,&after,&other) ||
+                      before.size()!=after.size())
+                    return fail("Correction symmetry whole trial: isolated other layer refused");
+                  for (int64_t slot=0;slot<before.size();++slot)
+                    if (!response::exact(f3(before[slot]),f3(after[slot])))
+                      return fail("Correction symmetry whole trial: isolated other layer mismatch");
+                  ++staged->isolated_other_layers;
+                  before=Array<float3>();after=Array<float3>();
+                }
+                staged->source_witness=source_witness;
                 staged->source_object=&object;
                 staged->source_mesh=&mesh;
                 staged->source_modifier=&mmd;
@@ -1051,7 +1115,7 @@ static bool symmetry_correction_prepare(const Object &object,
                           static_cast<long long>(total),
                           static_cast<unsigned long long>(changed_whole),
                           static_cast<unsigned long long>(outside),
-                          static_cast<long long>(before.size()));
+                          static_cast<long long>(total));
               std::fflush(stdout);
             }
             if (high_trial) {
@@ -1137,11 +1201,12 @@ bool symmetry_correction_preflight(const Object &object,
     }
     std::printf("[BSE_SYMMETRY_CORRECTION_HANDOFF] result=DETACHED_READY "
                 "uid=%d level=%d pages=%llu axis=%d low=%d samples=%llu "
-                "master_stores=0 authority=0\n",
+                "isolated_others=%llu master_stores=0 authority=0\n",
                 candidate->uid,candidate->level,
                 static_cast<unsigned long long>(candidate->high.pages.size()),
                 candidate->high.axis_count,candidate->next_low_count,
-                static_cast<unsigned long long>(candidate->changed_samples));
+                static_cast<unsigned long long>(candidate->changed_samples),
+                static_cast<unsigned long long>(candidate->isolated_other_layers));
     std::fflush(stdout);
   }
   /* Until an exclusive owner boundary and rollback are implemented, the

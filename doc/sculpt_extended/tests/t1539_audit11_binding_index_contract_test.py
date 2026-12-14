@@ -1982,6 +1982,24 @@ class Contract(unittest.TestCase):
         self.assertLess(sym.index("if (sculpt_symmetrize_has_multires_payload(ob))"),
                         sym.index("BKE_mesh_mirror_apply_mirror_on_axis("))
 
+    def test_sym01d3b_source_revocation_and_isolated_others(self):
+        src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
+        witness=src.split("struct SymmetrySourceWitness {",1)[1].split(
+            "struct SymmetryPreparedCandidate {",1)[0]
+        self.assertIn("correction_observations()",witness)
+        self.assertIn("w.usable_private()",witness)
+        self.assertIn("b.usable_private() && a==b",witness)
+        self.assertIn("mesh.runtime.get()!=runtime",witness)
+        self.assertIn("!source_witness.matches(mesh)",src)
+        self.assertLess(src.index("source_witness.capture(mesh)"),
+                        src.index("std::vector<int> uids;"))
+        self.assertIn("const MultiresSculptLayer *only_other=nullptr",src)
+        self.assertIn("&entry!=only_other && &entry!=selected",src)
+        self.assertIn("Correction symmetry whole trial: isolated other layer mismatch",src)
+        self.assertLess(src.index("++staged->isolated_other_layers"),
+                        src.index("staged->changed_samples=changed_whole"))
+        self.assertIn("isolated_others=%llu master_stores=0 authority=0",src)
+
     def test_sym01d3_detached_candidate_handoff_is_not_publication(self):
         src=Path("source/blender/blenkernel/intern/multires_detail_symmetry_preview.hh").read_text()
         owner,rest=src.split("struct SymmetryPreparedCandidate {",1)[1].split(
