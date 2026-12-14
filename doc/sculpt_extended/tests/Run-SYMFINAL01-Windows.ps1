@@ -91,8 +91,9 @@ function Invoke-Logged {
             catch [ComponentModel.Win32Exception] {}
         }
         $process.WaitForExit()
-        $outCopy.GetAwaiter().GetResult()
-        $errCopy.GetAwaiter().GetResult()
+        # Keep the function's success stream reserved for the integer exit code.
+        $null = $outCopy.GetAwaiter().GetResult()
+        $null = $errCopy.GetAwaiter().GetResult()
         $code = $process.ExitCode
         if ($null -eq $code) { throw 'Child exit code is unavailable.' }
     }

@@ -69,3 +69,7 @@ When enabled on the operational branch, the extracted multipass bake harness fai
 #### Windows launcher follow-up — first user report
 
 Report `SYMFINAL01_20261214_232330_896_00f4f6138968.zip` contains only the preflight manifest and vswhere stdout/stderr. Visual Studio 2022 BuildTools was found; stderr is empty. The recorded exit code is null and the launcher rejected the command before CUDA, source pin, configuration or compilation. No executable hash or native results exist. The process wrapper now owns a System.Diagnostics.Process directly, drains both output pipes concurrently, waits for completion and records the actual exit code once. Missing exit codes still fail closed. Added a Windows PowerShell 5.1 standalone regression covering fast success, nonzero and required failure, and large output on both pipes. The report indicates approximately 51.2 GiB free; build capacity is not yet demonstrated. No native Blender source changes in this follow-up.
+
+#### Windows launcher follow-up — scalar exit code
+
+The Windows PowerShell regression on `b7066a97696bc0ad78a86f1f666ac16849657326` failed at the quick-process return-value assertion. The redirected stream tasks can surface completion values in PowerShell's success stream alongside the process exit code. Discard both task completion values explicitly and assert that the return is a single integer for success, failure and full-pipe cases. Run the same tests under Windows PowerShell 5.1 and PowerShell 7. Blender source and native qualification remain unchanged.

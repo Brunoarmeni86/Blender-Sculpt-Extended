@@ -18,7 +18,8 @@ $run = Join-Path ([IO.Path]::GetTempPath()) ('symfinal01 launcher ' + [guid]::Ne
 $null = New-Item -ItemType Directory -Path $run
 $evidence = $run
 $commands = New-Object 'System.Collections.Generic.List[object]'
-$exe = Join-Path $PSHOME 'powershell.exe'
+$exeName = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } else { 'pwsh.exe' }
+$exe = Join-Path $PSHOME $exeName
 function Child-Args([string] $Body) {
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Body))
     return @('-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded)
@@ -27,7 +28,7 @@ try {
     for ($i = 0; $i -lt 3; ++$i) {
         $name = "quick-$i"
         $code = Invoke-Logged $name $exe (Child-Args '[Console]::Out.WriteLine("OK"); exit 0')
-        if ($null -eq $code -or $code -ne 0 -or $commands[$commands.Count-1].exit_code -ne 0) {
+        if ($code -isnot [int] -or $code -ne 0 -or $commands[$commands.Count-1].exit_code -ne 0) {
             throw 'Successful child exit code was lost.'
         }
         if ((Get-Content (Join-Path $evidence "$name.stdout.log") -Raw).Trim() -ne 'OK') {
@@ -35,17 +36,20 @@ try {
         }
     }
     $code = Invoke-Logged 'nonzero' $exe (Child-Args '[Console]::Error.WriteLine("ERR"); exit 7') -AllowFailure
-    if ($code -ne 7 -or $commands[$commands.Count-1].exit_code -ne 7) { throw 'Nonzero exit lost.' }
+    if ($code -isnot [int] -or $code -ne 7 -or $commands[$commands.Count-1].exit_code -ne 7) { throw 'Nonzero exit lost.' }
     if ((Get-Content (Join-Path $evidence 'nonzero.stderr.log') -Raw).Trim() -ne 'ERR') { throw 'Stderr lost.' }
     $refused = $false
     try { $null = Invoke-Logged 'required' $exe (Child-Args 'exit 9') }
     catch { $refused = $_.Exception.Message -like '*exit code 9*' }
     if (-not $refused) { throw 'Required failure was not rejected.' }
     $code = Invoke-Logged 'pipes' $exe (Child-Args '[Console]::Out.Write("x" * 131072); [Console]::Error.Write("y" * 131072); exit 0')
-    if ($code -ne 0 -or (Get-Item (Join-Path $evidence 'pipes.stdout.log')).Length -ne 131072 -or
+    if ($code -isnot [int] -or $code -ne 0 -or (Get-Item (Join-Path $evidence 'pipes.stdout.log')).Length -ne 131072 -or
         (Get-Item (Join-Path $evidence 'pipes.stderr.log')).Length -ne 131072) { throw 'Pipe drain failed.' }
     Write-Host 'SYMFINAL01_LAUNCHER_PROCESS_PASS'
 }
 finally {
-    Remove-Item -LiteralPath $run -Recurse -Force
+    Get-ChildItem -LiteralPath $run -File -Filter '*.log' | ForEach-Object {
+        Remove-Item -LiteralPath $_.FullName
+    }
+    [IO.Directory]::Delete($run)
 }

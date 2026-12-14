@@ -378,3 +378,6 @@ jobs:
       - name: Test Windows PowerShell 5.1 process exit and redirected streams
         shell: powershell
         run: ./doc/sculpt_extended/tests/Test-SYMFINAL01-Launcher.ps1
+      - name: Test PowerShell 7 process exit and redirected streams
+        shell: pwsh
+        run: ./doc/sculpt_extended/tests/Test-SYMFINAL01-Launcher.ps1
