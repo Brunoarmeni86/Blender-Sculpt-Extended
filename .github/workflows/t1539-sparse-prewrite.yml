@@ -30,6 +30,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Check committed changes for whitespace errors
+        run: git diff --check HEAD^ HEAD
       - name: FIX02-B1 compensated binary32 candidate (strict FP)
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -fno-fast-math -ffp-contract=off -I source/blender/blenkernel doc/sculpt_extended/tests/stable01_fp32_compensated_test.cc -o /tmp/fix02_fp32
@@ -256,7 +260,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: FULL BSE native baker extracted raster guards and native probe syntax
-        if: github.ref_name == 'integration/full-bse-convergence'
+        if: github.ref_name == 'integration/full-bse-convergence' || github.ref_name == 'fix/sym01-native-allocator-ownership'
         run: |
           python tests/python/sculpt_extended_multires_bake_raster_guard_test.py
           python doc/sculpt_extended/tests/full_bse_bake_owner_test.py
@@ -305,6 +309,11 @@ jobs:
           $file = (Resolve-Path 'doc/sculpt_extended/tests/run_t1539_audit11_full.ps1').Path
           $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
           if ($errors.Count) { $errors | Format-List; exit 1 }
+          if ($env:GITHUB_REF_NAME -eq 'fix/sym01-native-allocator-ownership') {
+            $file = (Resolve-Path 'doc/sculpt_extended/tests/Run-SYMFINAL01-Windows.ps1').Path
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { $errors | Format-List; exit 1 }
+          }
           & 'doc/sculpt_extended/tests/validate_t1539_audit08.ps1' -SelfTest
           Write-Host 'AUDIT04_POWERSHELL_PARSE_PASS'
       - name: Inventory actual checked-out writer and boundary candidates

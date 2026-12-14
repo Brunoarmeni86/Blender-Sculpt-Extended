@@ -1983,7 +1983,7 @@ class Contract(unittest.TestCase):
         self.assertLess(base.index("before_displacement_write()"),
                         base.index("CustomData_get_layer_for_write("))
         self.assertIn("if(!cage_changed && respect_mask && masks",base)
-        self.assertIn("staged[size_t(k)*size_t(grids)+size_t(g)]",base)
+        self.assertGreaterEqual(base.count("staged[k * size_t(grids) + size_t(g)]"), 3)
         ops=Path("source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
         sym=ops.split("static bool sculpt_symmetrize_has_multires_payload(",1)[1].split(
             "static void SCULPT_OT_symmetrize(",1)[0]
