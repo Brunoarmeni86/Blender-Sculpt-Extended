@@ -8,6 +8,9 @@ from pathlib import Path
 import sys
 import bpy
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run_full_bse_sym01_corrected_native import PUBLICATION_FAULTS
+
 ROOT = Path(os.environ["BSE_SYM01_ROOT"])
 PHASE = os.environ["BSE_SYM01_PHASE"]
 REPORT = ROOT / (PHASE + ".json")
@@ -34,7 +37,6 @@ def finish(result, label):
     check(result == {"FINISHED"}, label)
 
 def prepare():
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     from run_full_bse_sym01_native import create_fixture, configure, initialize_background_undo
     obj, _, _ = create_fixture(0)
     # Exact reflection cage, not the asymmetric standard topology fixture.
@@ -88,7 +90,7 @@ def probe():
     before = metadata(obj)
     check(len(before) == 2 and before[1][0] == "SYM01_ACTIVE" and
           before[1][2] == 1, "decoded corrected fixture")
-    publication = PHASE in ("publish", "publish_rollback", "publish_install_fault", "publish_rebuild_fault", "publish_before_store")
+    publication = PHASE in PUBLICATION_FAULTS
     if publication:
         bpy.context.preferences.edit.use_global_undo = False
         bpy.context.view_layer.update()
@@ -171,7 +173,7 @@ try:
     if PHASE == "prepare":
         check(not bpy.data.filepath, "factory startup")
         prepare()
-    elif PHASE in ("private", "original", "refused", "pending", "rebuild", "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high", "publish", "publish_rollback", "publish_install_fault", "publish_rebuild_fault", "publish_before_store"):
+    elif PHASE in ("private", "original", "refused", "pending", "rebuild", "original_rebuild", "support", "boundary", "sparse", "seam_low", "seam_high", *PUBLICATION_FAULTS):
         probe()
     else:
         raise RuntimeError("unknown phase " + PHASE)

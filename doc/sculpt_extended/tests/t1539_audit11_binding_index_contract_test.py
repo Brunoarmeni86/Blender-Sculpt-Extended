@@ -2364,6 +2364,15 @@ class Contract(unittest.TestCase):
                              "COMMITTED")
             self.assertEqual(validate("publish_rollback", [SEED, PUBLICATION_PREPARED, rollback])["fixture_result"],
                              "ROLLED_BACK validation_fault=1 install_fault=0 rebuild_fault=0")
+            for group, name in enumerate(("high", "axis", "low"), 1):
+                phase = f"publish_{name}_fault"
+                result = f"GROUP_RESTORED group={group}"
+                receipt = prefix + result + " authority=0"
+                self.assertEqual(validate(phase, [SEED, PUBLICATION_PREPARED, receipt])["fixture_result"],
+                                 result)
+                with self.assertRaises(RuntimeError):
+                    validate(phase, [SEED, PUBLICATION_PREPARED,
+                                     receipt.replace(f"group={group}", "group=0")])
             for phase, lines in (
                 ("publish", [SEED, commit, PUBLICATION_PREPARED]),
                 ("publish", [SEED, PUBLICATION_PREPARED, commit, commit]),

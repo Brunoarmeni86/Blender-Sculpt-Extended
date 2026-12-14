@@ -58,15 +58,31 @@ struct NativeLayerExchange {
 
   /* The caller holds exclusion and has just checked the bound slots and
    * counts. The same operation restores the previous owned payload. */
+  void exchange_group_unchecked(const int group,
+                               MultiresSculptLayer &layer,
+                               int &alternate_axis,
+                               int &alternate_low) noexcept
+  {
+    if (group == 1) {
+      if (pages.size()) pages.exchange_unchecked();
+    }
+    if (group == 2) {
+      if (axis.size()) axis.exchange_unchecked();
+      std::swap(layer.axis_stage_num, alternate_axis);
+    }
+    if (group == 3) {
+      if (low.size()) low.exchange_unchecked();
+      std::swap(layer.residual_stage_num, alternate_low);
+    }
+  }
+
   void exchange_unchecked(MultiresSculptLayer &layer,
                           int &alternate_axis,
                           int &alternate_low) noexcept
   {
-    if (pages.size()) pages.exchange_unchecked();
-    if (axis.size()) axis.exchange_unchecked();
-    if (low.size()) low.exchange_unchecked();
-    std::swap(layer.axis_stage_num, alternate_axis);
-    std::swap(layer.residual_stage_num, alternate_low);
+    for (int group = 1; group <= 3; ++group) {
+      exchange_group_unchecked(group, layer, alternate_axis, alternate_low);
+    }
   }
 };
 

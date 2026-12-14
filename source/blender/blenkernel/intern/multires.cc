@@ -16370,7 +16370,19 @@ static bool multires_symmetry_publish_fixture(
   const bool inject_install = fault && std::strcmp(fault, "INSTALLED") == 0;
   const bool inject_rebuild = fault && std::strcmp(fault, "REBUILD") == 0;
   const bool inject_before_store = fault && std::strcmp(fault, "BEFORE_STORE") == 0;
-  if (fault && !inject_validation && !inject_install && !inject_rebuild && !inject_before_store) {
+  const int fault_group = !fault ? 0 :
+                          std::strcmp(fault, "HIGH") == 0 ? 1 :
+                          std::strcmp(fault, "AXIS") == 0 ? 2 :
+                          std::strcmp(fault, "LOW") == 0 ? 3 : 0;
+  if (fault && !inject_validation && !inject_install && !inject_rebuild && !inject_before_store &&
+      !fault_group)
+  {
+    return false;
+  }
+  if (fault_group && (!exchange.pages.size() ||
+                      (fault_group >= 2 && !exchange.axis.size()) ||
+                      (fault_group >= 3 && !exchange.low.size())))
+  {
     return false;
   }
   int alternate_axis = exchange.next_axis_count;
@@ -16388,9 +16400,7 @@ static bool multires_symmetry_publish_fixture(
     }
     return true;
   };
-  if (inject_before_store) {
-    /* The payload and its rollback are ready. Refuse before publishing a
-     * master write token or retiring any view, then certify the refusal. */
+  const auto original_unchanged = [&](const auto &expected_writes) {
     bke::subdiv::MultiresReaderObservation still_bound;
     if (view() != &initial || bke::object::pbvh_get(object) != old_pbvh ||
         !old_ccg->alive.load(std::memory_order_acquire) ||
@@ -16400,10 +16410,14 @@ static bool multires_symmetry_publish_fixture(
         !bke::subdiv::displacement_observe_multires_readers_rc2(
             *initial.subdiv, mesh, mmd, *layer, still_bound, true) ||
         !disjoint(still_bound) || still_bound.generation != old_reader.generation ||
-        writes.correction_observations() != prior_writes)
+        writes.correction_observations() != expected_writes)
     {
       return false;
     }
+    return true;
+  };
+  if (inject_before_store) {
+    if (!original_unchanged(prior_writes)) return false;
     exchange.release_binding();
     std::printf("[BSE_SYMMETRY_PUBLICATION_FIXTURE] result=REFUSED_BEFORE_STORE authority=0\n");
     std::fflush(stdout);
@@ -16419,10 +16433,30 @@ static bool multires_symmetry_publish_fixture(
         writes.before_layer_payload_write();
         installed_writes = writes.correction_observations();
         if (!matches_publication(prior_writes, installed_writes)) return false;
-        exchange.exchange_unchecked(*layer, alternate_axis, alternate_low);
+        if (fault_group) {
+          /* Never allow a reader or graph consumer between partial stores
+           * and their reverse. This path does not retire any live view. */
+          for (int i = 1; i <= fault_group; ++i) {
+            exchange.exchange_group_unchecked(i, *layer, alternate_axis, alternate_low);
+          }
+          for (int i = fault_group; i >= 1; --i) {
+            exchange.exchange_group_unchecked(i, *layer, alternate_axis, alternate_low);
+          }
+        }
+        else {
+          exchange.exchange_unchecked(*layer, alternate_axis, alternate_low);
+        }
         return true;
       }))
   {
+    return false;
+  }
+  if (fault_group) {
+    if (!original_unchanged(installed_writes)) fatal();
+    exchange.release_binding();
+    std::printf("[BSE_SYMMETRY_PUBLICATION_FIXTURE] result=GROUP_RESTORED group=%d authority=0\n",
+                fault_group);
+    std::fflush(stdout);
     return false;
   }
   exchange.release_binding();
