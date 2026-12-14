@@ -2481,11 +2481,12 @@ class Contract(unittest.TestCase):
         sys.path.insert(0,str(path.resolve()))
         try:
             from run_full_bse_sym01_native import axis_fixture, oracle, DIRECTIONS, cycle
-            from full_bse_sym01_mask_native import MASK_CASES, expected_positions
+            from full_bse_sym01_mask_native import MASK_CASES, MASK_OPERATOR_CASES, MASK_UNDO_CASES, expected_positions
             self.assertEqual(len(DIRECTIONS),6)
-            self.assertEqual(len(MASK_CASES),12)
-            self.assertEqual(sum(2 if k.endswith("operator_half") else 1
-                                 for k in MASK_CASES),14)
+            self.assertEqual(len(MASK_CASES),14)
+            self.assertEqual(sum(2 if k in MASK_OPERATOR_CASES else 1
+                                 for k in MASK_CASES),18)
+            self.assertEqual(MASK_UNDO_CASES,{"shape_operator_undo","topology_operator_undo"})
             for axis in range(3):
                 points, faces = axis_fixture(axis)
                 for sign in (-1,1):

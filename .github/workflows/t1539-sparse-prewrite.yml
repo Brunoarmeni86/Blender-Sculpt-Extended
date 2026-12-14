@@ -232,6 +232,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1539_faceset_subdivision_map_test.cc -o /tmp/faceset_subdivision_map
           /tmp/faceset_subdivision_map
+      - name: Sparse owned exchange and heterogeneous reversal
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/rc2_sparse_owned_exchange_test.cc -o /tmp/symmetry_exchange
+          /tmp/symmetry_exchange
       - name: Post-copy publication transaction
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I source/blender/blenkernel doc/sculpt_extended/tests/t1538_publication_transaction_test.cc -o /tmp/publication

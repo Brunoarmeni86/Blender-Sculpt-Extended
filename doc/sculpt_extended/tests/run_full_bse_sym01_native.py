@@ -365,7 +365,8 @@ def runner(argv):
                 "blender": str(exe), "binary_sha256": initial,
                 "script_sha256": digest(__file__), "scope": args.scope,
                 "stages": [], "native_undo_certified": False,
-                "masked_geometry_certified": False, "multires_publication_certified": False}
+                "masked_geometry_certified": False, "masked_operator_undo_certified": False,
+                "multires_publication_certified": False}
     write(out / "results.json", manifest)
     require(initial == args.expected_binary.lower(), "binary hash mismatch")
     # Isolate prior experimental diagnostic lanes, preserve installed default
@@ -383,10 +384,10 @@ def runner(argv):
     if args.masked_only:
         cases = []
     if args.masked or args.masked_only:
-        from full_bse_sym01_mask_native import MASK_CASES
+        from full_bse_sym01_mask_native import MASK_CASES, MASK_OPERATOR_CASES
         manifest["mask_probe_sha256"] = digest(Path(__file__).with_name("full_bse_sym01_mask_native.py"))
         cases += [(kind,c,"NEGATIVE_X") for kind in MASK_CASES
-                  for c in (("EDIT","SCULPT") if kind.endswith("operator_half") else ("OBJECT",))]
+                  for c in (("EDIT","SCULPT") if kind in MASK_OPERATOR_CASES else ("OBJECT",))]
     manifest["planned_cases"] = len(cases)
     for kind, context, direction in cases:
         label = kind + "_" + context + "_" + direction
@@ -415,6 +416,12 @@ def runner(argv):
                 require((row.get("case"),row.get("context"),row.get("direction"))
                         == (kind,context,direction), "receipt identity")
                 require(row.get("result") == "PASS", row.get("error", "native receipt"))
+                if kind.endswith("_operator_undo"):
+                    require(row.get("undo_certified") is True and row.get("redo_certified") is True
+                            and row.get("topology_mask_channels_exact") is True
+                            and row.get("source_exact") is True and row.get("changed") == 4,
+                            "missing exact masked Undo/Redo evidence")
+                    stage["masked_undo_redo_exact"] = True
             else:
                 raise RuntimeError("native receipt missing")
             require(proc.returncode == 0, "native exit " + str(proc.returncode))
@@ -433,6 +440,12 @@ def runner(argv):
     manifest["binary_unchanged"] = digest(exe) == initial
     builds = {s.get("build_hash") for s in manifest["stages"]}
     manifest["consistent_build_hash"] = len(builds) == 1 and None not in builds
+    undo_stages = [s for s in manifest["stages"] if "_operator_undo_" in s["id"]]
+    manifest["masked_operator_undo_certified"] = (
+        manifest["binary_unchanged"] and manifest["consistent_build_hash"] and
+        len(undo_stages) == 4 and all(s["result"] == "PASS" and
+            s.get("masked_undo_redo_exact") is True and not s["crash_files"]
+            for s in undo_stages))
     manifest["result"] = "PASS" if (manifest["binary_unchanged"] and
         manifest["consistent_build_hash"] and len(manifest["stages"]) == len(cases)
         and all(s["result"] == "PASS" for s in manifest["stages"])) else "FAIL"

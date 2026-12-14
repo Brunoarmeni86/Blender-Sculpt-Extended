@@ -9,7 +9,10 @@ import sys
 MASK_CASES = ("mask_source_half", "mask_destination_half", "mask_full",
               "frozen_without_mask", "frozen_ignore_mask", "hidden_source",
               "nonfinite_mask", "shape_operator_half", "topology_operator_half",
-              "surface_bad_width", "surface_hidden_source", "surface_orphan")
+              "surface_bad_width", "surface_hidden_source", "surface_orphan",
+              "shape_operator_undo", "topology_operator_undo")
+MASK_OPERATOR_CASES = frozenset(k for k in MASK_CASES if "_operator_" in k)
+MASK_UNDO_CASES = frozenset(k for k in MASK_OPERATOR_CASES if k.endswith("_undo"))
 
 
 def require(ok, label):
@@ -208,7 +211,8 @@ def persistent_state(obj):
 
 def operator_case(obj, name, context):
     import bpy
-    from run_full_bse_sym01_native import configure
+    from run_full_bse_sym01_native import configure, initialize_background_undo, phase
+    undo = name in MASK_UNDO_CASES
     m = obj.data
     mask = m.attributes.new(".sculpt_mask","FLOAT","POINT")
     mark = m.attributes.new("sym01_point","FLOAT","POINT")
@@ -234,8 +238,26 @@ def operator_case(obj, name, context):
     settings = obj.sculpt_symref_preview
     settings.edit_direction = "-X"
     settings.edit_selected_only = False
+    if undo:
+        initialize_background_undo()
     configure(obj, context)
-    if name == "shape_operator_half":
+    mode = "EDIT" if context=="EDIT" else "SCULPT"
+    object_name = obj.name
+
+    def current_state():
+        # Undo may replace the whole ID graph. Never read old RNA handles.
+        current = bpy.context.active_object
+        require(current is not None and current.name == object_name and current.mode == mode,
+                "active owner or mode changed")
+        if mode == "EDIT":
+            require(current.update_from_editmode(), "read current edit mesh")
+        return persistent_state(current)
+
+    if undo:
+        require(current_state() == before, "initial mode entry altered fixture")
+        require(bpy.ops.ed.undo_push(message="SYM01 masked operator baseline") == {"FINISHED"},
+                "record explicit pre-operation baseline")
+    if name.startswith("shape_operator_"):
         op = bpy.ops.mesh.symmetrize_reference_shape_preview
         kwargs = dict(space="LOCAL",method="TOPOLOGY",distance=.1)
     else:
@@ -243,8 +265,27 @@ def operator_case(obj, name, context):
         kwargs = dict(space="LOCAL",respect_mask=True)
     require(op.poll(), "operator poll")
     require(op("EXEC_DEFAULT", **kwargs) == {"FINISHED"}, "operator result")
-    require(obj.mode == ("EDIT" if context=="EDIT" else "SCULPT"),
-            "operator mode not restored")
+    if undo:
+        # Keep the original mode throughout Undo/Redo; leaving Sculpt or
+        # Edit first could insert a different Undo step. No post-op push:
+        # the registered operator itself must supply the actual step.
+        after = current_state()
+        require(after[0] == expected_positions(before[0], .5) and after != before,
+                "non-vacuous weighted forward geometry")
+        require(after[1:] == before[1:], "forward channels changed")
+        phase("MASK_UNDO_BEGIN")
+        require(bpy.ops.ed.undo.poll() and bpy.ops.ed.undo() == {"FINISHED"}, "operator Undo")
+        bpy.context.view_layer.update()
+        require(current_state() == before, "Undo geometry or channels differ")
+        phase("MASK_REDO_BEGIN")
+        require(bpy.ops.ed.redo.poll() and bpy.ops.ed.redo() == {"FINISHED"}, "operator Redo")
+        bpy.context.view_layer.update()
+        require(current_state() == after, "Redo geometry or channels differ")
+        phase("MASK_REDO_END")
+        return {"changed": 4, "source_exact": True, "topology_mask_channels_exact": True,
+                "channels": ["mask","point_float","point_color","corner_uv","face_int"],
+                "undo_certified": True, "redo_certified": True, "space": "LOCAL"}
+    require(obj.mode == mode, "operator mode not restored")
     require(bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}, "flush Object")
     bpy.context.view_layer.update()
     after = persistent_state(obj)
@@ -261,7 +302,7 @@ def run(obj, name, context):
     if name.startswith("surface_"):
         row=surface_case(obj,name)
     else:
-        row = (operator_case(obj,name,context) if name.endswith("operator_half")
+        row = (operator_case(obj,name,context) if name in MASK_OPERATOR_CASES
                else kernel_case(obj,name))
     row["installed_script_provenance"] = provenance
     return row
