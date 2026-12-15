@@ -2519,22 +2519,64 @@ try
       if (!std::isfinite(hp[i][k]) || !std::isfinite(fp[i][k])) return refuse("nonfinite_mesh");
     changed_vertices+=!exact(hp[i],fp[i]);
   }
+  /* B4: a second independent High-only CCG isolates pre-existing
+   * shared-boundary rounding from the Axis/Low response. This is diagnostic
+   * attribution only; the strict absolute comparison below still decides. */
+  auto high_reference_lane=make_descriptor(false);
+  if (!high_reference_lane ||
+      !eval_begin_from_mesh(high_reference_lane.get(),&mesh,SUBDIV_EVALUATOR_TYPE_CPU))
+    return refuse("high_reference_evaluator");
+  auto high_reference=BKE_subdiv_to_ccg(
+      *high_reference_lane.release(),ccg_settings,mesh,nullptr,false);
+  if (!high_reference || high_reference->level!=3 || high_reference->grid_size!=side ||
+      high_reference->grids_num!=40 ||
+      high_reference->positions.size()!=reference->positions.size() ||
+      high_reference->normals.size()!=reference->normals.size())
+    return refuse("high_reference_layout");
+  Array<float3> high_raw=high_reference->positions;
+  BKE_subdiv_ccg_update_normals(*high_reference,high_reference->faces.index_range(),nullptr,false);
+  for (const int64_t i : high_raw.index_range()) {
+    if (!exact(high_raw[i],high_reference->positions[i]))
+      return refuse("high_reference_stage_coordinates");
+  }
   int mismatched_slots=0, shared_mismatches=0, first_slot=-1;
-  double max_abs=0.0;
+  int baseline_mismatches=0, response_mismatches=0, unchanged_mismatches=0;
+  int changed_ccg_slots=0, changed_mesh_slots=0;
+  std::vector<uint8_t> mismatch_vertices(fp.size(),0);
+  double max_abs=0.0, max_baseline_abs=0.0, max_response_abs=0.0;
   for (int slot=0;slot<int(vertex_by_slot.size());++slot) {
     const int vertex=vertex_by_slot[slot];
     if (!fp.index_range().contains(vertex)) return refuse("uncovered_grid");
     const auto &a=reference->positions[slot], &b=fp[vertex];
+    const auto &ha=high_reference->positions[slot], &hb=hp[vertex];
+    const bool ccg_changed=!exact(a,ha), mesh_changed=!exact(b,hb);
+    changed_ccg_slots+=ccg_changed;
+    changed_mesh_slots+=mesh_changed;
+    baseline_mismatches+=!exact(ha,hb);
+    bool response_mismatch=false;
     for (int k=0;k<3;++k) {
-      if (!std::isfinite(a[k])) return refuse("nonfinite_reference");
+      if (!std::isfinite(a[k]) || !std::isfinite(ha[k]))
+        return refuse("nonfinite_reference");
       max_abs=std::max(max_abs,std::abs(double(a[k])-double(b[k])));
+      max_baseline_abs=std::max(max_baseline_abs,std::abs(double(ha[k])-double(hb[k])));
+      const double delta_ccg=double(a[k])-double(ha[k]);
+      const double delta_mesh=double(b[k])-double(hb[k]);
+      response_mismatch|=delta_ccg!=delta_mesh;
+      max_response_abs=std::max(max_response_abs,std::abs(delta_ccg-delta_mesh));
     }
+    response_mismatches+=response_mismatch;
     if (!exact(a,b)) {
       ++mismatched_slots;
+      mismatch_vertices[vertex]=1;
+      unchanged_mismatches+=!ccg_changed && !mesh_changed;
       shared_mismatches+=aliases[vertex]>1;
       if (first_slot<0) first_slot=slot;
     }
   }
+  std::printf("[BSE_SYM02_B4_ATTRIBUTION] route=%s baseline_mismatch_slots=%d response_mismatch_slots=%d unchanged_mismatch_slots=%d mismatch_vertices=%d changed_ccg_slots=%d changed_mesh_slots=%d max_baseline_abs=%.17g max_response_abs=%.17g publish=0 authority=0\n",
+              render?"RENDER":"OBJECT",baseline_mismatches,response_mismatches,
+              unchanged_mismatches,int(std::count(mismatch_vertices.begin(),mismatch_vertices.end(),uint8_t(1))),
+              changed_ccg_slots,changed_mesh_slots,max_baseline_abs,max_response_abs);
   std::printf("[BSE_SYM02_EVAL_CONTEXT] route=%s render_flag=%d level=3 topology_exact=1 publish=0 authority=0\n",
               render?"RENDER":"OBJECT",int(bool(ctx.flag & MOD_APPLY_RENDER)));
   std::printf("[BSE_SYM02_OBJECT_ORACLE] result=%s vertices=%d faces=%d samples=%d changed_vertices=%d mismatch_slots=%d shared_mismatch_slots=%d first_slot=%d max_abs=%.17g publish=0 authority=0\n",
