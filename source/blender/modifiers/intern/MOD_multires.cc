@@ -2352,7 +2352,8 @@ catch (...) {
  * contracts of the Object/Render/Bake routes have been demonstrated. */
 static void sym02_corrected_object_oracle(MultiresModifierData &mmd,
                                           const ModifierEvalContext &ctx,
-                                          Mesh &mesh)
+                                          Mesh &mesh,
+                                          const bool render)
 try
 {
   using namespace bke::subdiv;
@@ -2365,8 +2366,9 @@ try
   if (!G.background || !q09_corrected_fixture(mmd) || !fixture || std::strcmp(fixture,"1") ||
       std::strcmp(ctx.object->id.name+2,"SYM01_CORRECTED_DISPOSABLE") ||
       ctx.object->mode!=OB_MODE_OBJECT ||
-      (ctx.flag & (MOD_APPLY_RENDER | MOD_APPLY_ORCO | MOD_APPLY_TO_ORIGINAL)) ||
-      mmd.totlvl!=3 || mmd.lvl!=3 || mmd.sculptlvl!=3 ||
+      (ctx.flag & (MOD_APPLY_ORCO | MOD_APPLY_TO_ORIGINAL)) ||
+      bool(ctx.flag & MOD_APPLY_RENDER)!=render ||
+      mmd.totlvl!=3 || (render ? mmd.renderlvl : mmd.lvl)!=3 || mmd.sculptlvl!=3 ||
       mesh.verts_num!=12 || mesh.faces_num!=10 || mesh.corners_num!=40 ||
       mmd.sculpt_layers.count()!=2 || !correction_stage_present(mmd) ||
       mmd.sculpt_displacement_enabled || mmd.sculpt_shrinkwrap_enabled ||
@@ -2388,7 +2390,7 @@ try
   BKE_multires_subdiv_settings_init(&settings,&mmd);
   ToMeshSettings mesh_settings{};
   BKE_multires_subdiv_mesh_settings_init(&mesh_settings,DEG_get_evaluated_scene(ctx.depsgraph),
-                                       ctx.object,&mmd,false,
+                                       ctx.object,&mmd,render,
                                        bool(ctx.flag & MOD_APPLY_IGNORE_SIMPLIFY),false);
   if (mesh_settings.resolution!=resolution) return refuse("resolution");
   using Descriptor=std::unique_ptr<Subdiv,decltype(&bke::subdiv::free)>;
@@ -2483,6 +2485,16 @@ try
   if (!topology || !foreach_subdiv_geometry(topology.get(),&traversal,&mesh_settings,&mesh) ||
       !mapping.valid.load(std::memory_order_relaxed))
     return refuse("topology");
+  /* Keep the same ordered topology as well as positions. No geometric
+   * nearest-neighbour matching can conceal a changed loop or edge. */
+  for (const int i : high->edges().index_range())
+    if (high->edges()[i]!=full->edges()[i]) return refuse("edge_topology");
+  for (const int i : high->faces().index_range())
+    if (high->faces()[i].start()!=full->faces()[i].start() ||
+        high->faces()[i].size()!=full->faces()[i].size()) return refuse("face_topology");
+  for (const int i : high->corner_edges().index_range())
+    if (high->corner_edges()[i]!=full->corner_edges()[i] ||
+        high->corner_verts()[i]!=full->corner_verts()[i]) return refuse("corner_topology");
   const auto hp=high->vert_positions(), fp=full->vert_positions();
   std::vector<int> vertex_by_slot(40*area,-1), aliases(fp.size(),0);
   for (const int face : faces.index_range()) {
@@ -2523,6 +2535,8 @@ try
       if (first_slot<0) first_slot=slot;
     }
   }
+  std::printf("[BSE_SYM02_EVAL_CONTEXT] route=%s render_flag=%d level=3 topology_exact=1 publish=0 authority=0\n",
+              render?"RENDER":"OBJECT",int(bool(ctx.flag & MOD_APPLY_RENDER)));
   std::printf("[BSE_SYM02_OBJECT_ORACLE] result=%s vertices=%d faces=%d samples=%d changed_vertices=%d mismatch_slots=%d shared_mismatch_slots=%d first_slot=%d max_abs=%.17g publish=0 authority=0\n",
               !changed_vertices?"VACUOUS":mismatched_slots?"MISMATCH":"EXACT",
               full->verts_num,full->faces_num,40*area,changed_vertices,mismatched_slots,
@@ -2676,8 +2690,11 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   if (q09_corrected_fixture(*mmd) && bke::multires_layers::correction_stage_present(*mmd) &&
       (!(ctx->object->mode & OB_MODE_SCULPT) || for_orco || for_render || sculpt_base_mesh)) {
     const char *object_oracle=std::getenv("BSE_SYM02_OBJECT_ORACLE");
-    if (object_oracle && std::strcmp(object_oracle,"1")==0) {
-      sym02_corrected_object_oracle(*mmd,*ctx,*mesh);
+    if (object_oracle && std::strcmp(object_oracle,"1")==0 && !for_render && !for_orco) {
+      sym02_corrected_object_oracle(*mmd,*ctx,*mesh,false);
+    }
+    else if (object_oracle && std::strcmp(object_oracle,"RENDER")==0 && for_render && !for_orco) {
+      sym02_corrected_object_oracle(*mmd,*ctx,*mesh,true);
     }
     BKE_modifier_set_error(ctx->object, md, "Q09 corrected fixture supports exact Sculpt CCG only");
     return result;
