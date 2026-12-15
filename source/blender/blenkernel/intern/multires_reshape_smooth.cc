@@ -226,6 +226,12 @@ struct MultiresSubdivideSmoothCacheV03 {
   const bke::subdiv::Subdiv *original_base_v08 = nullptr;
   const bke::subdiv::Subdiv *original_reshape_v08 = nullptr;
   bool original_xyz_valid_v08 = false;
+  /* V08-C retains the complete first original detail surface, not a layer
+   * output. Combined V05 normally leaves this existing V03 storage empty. */
+  const bke::subdiv::Subdiv *detail_base_v08 = nullptr;
+  const bke::subdiv::Subdiv *detail_reshape_v08 = nullptr;
+  bool detail_stable_v08 = false;
+  bool detail_valid_v08 = false;
 
   void clear_original_xyz_v08()
   {
@@ -263,6 +269,9 @@ struct MultiresSubdivideLeaseV03 {
   bool base_hit = false;
   bool keep_base = false;
   bool completed = false;
+  bool detail_capture_v08 = false;
+  bool detail_shadow_v08 = false;
+  bool detail_hit_v08 = false;
 
   MultiresSubdivideLeaseV03(MultiresReshapeSmoothContext &work, const bool with_details)
       : work(work)
@@ -309,9 +318,56 @@ struct MultiresSubdivideLeaseV03 {
                 !subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_COMBINED_V05") &&
                 subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_BASE_PHASE_V03") &&
                 bytes <= subdivide_base_budget_v03();
+    /* V08-C: start with the full base surface, then reuse only in the same
+     * detached transaction. Regional output selection remains unchanged.
+     * Reserve at most 384 MiB of detail payload + descriptors; XYZ uses
+     * its separate 128 MiB cap. Never build from partial regional output. */
+    const bool detail_requested = r.detached_subdivision_v01 &&
+        (with_details || r.regional_source_layer_v03) &&
+        subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_DETAIL_CACHE_V08");
+    if (detail_requested && !r.orig.mdisps && !r.orig.grid_paint_masks &&
+        !r.need_free_subdiv && r.top.level == r.reshape.level + 1 &&
+        work.smoothing_type == MultiresSubdivideModeType::CatmullClark &&
+        subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_COARSE_REUSE_V02") &&
+        subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_COMBINED_V05") &&
+        subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_REGIONAL_V03") &&
+        subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_GRID_OWNER_V06") &&
+        bytes > 0 && bytes <= int64_t(384) * 1024 * 1024) {
+      if (!topology_hit && with_details && !r.regional_source_layer_v03 &&
+          !r.regional_active_v03 && !cache->detail_valid_v08) {
+        detail_capture_v08 = true;
+        keep_base = true;
+      }
+      else if (topology_hit && r.regional_source_layer_v03 && cache->detail_valid_v08 &&
+               cache->detail_base_v08 == r.subdiv &&
+               cache->detail_reshape_v08 == work.reshape_subdiv &&
+               cache->detail_stable_v08 == work.stable_detail_transport &&
+               cache->saved->base_surface_grids.size() == r.num_grids) {
+        const int area = r.top.grid_size * r.top.grid_size;
+        bool full = true;
+        for (const SurfaceGrid &grid : cache->saved->base_surface_grids) {
+          if (grid.points.size() != area) {
+            full = false;
+            break;
+          }
+        }
+        if (full) {
+          detail_shadow_v08 = subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_DETAIL_VERIFY_V08");
+          detail_hit_v08 = !detail_shadow_v08;
+          keep_base = detail_hit_v08;
+        }
+      }
+    }
     if (keep_base) {
       std::swap(work.base_surface_grids, cache->saved->base_surface_grids);
       base_hit = !work.base_surface_grids.is_empty();
+    }
+    if (detail_requested && std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+      std::printf("[SUBDIVIDE_DETAIL_CACHE_V08] state=%s retained_mib=%.3f\n",
+                  detail_capture_v08 ? "BUILD" : (detail_hit_v08 ? "HIT" :
+                  (detail_shadow_v08 ? "SHADOW" : "BYPASS")),
+                  detail_capture_v08 || detail_hit_v08 || detail_shadow_v08 ?
+                      double(bytes) / (1024.0 * 1024.0) : 0.0);
     }
     if (std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
       std::printf("[SUBDIVIDE_SHARED_V03] topology=%s base=%s retained_mib=%.3f\n",
@@ -320,6 +376,33 @@ struct MultiresSubdivideLeaseV03 {
                   keep_base ? double(bytes) / (1024.0 * 1024.0) : 0.0);
     }
   }
+  /* Shadow mode compares the freshly encoded active grids before decode.
+   * It never substitutes the reference data, even when comparison succeeds. */
+  void verify_detail_v08()
+  {
+    if (!detail_shadow_v08) {
+      return;
+    }
+    const auto &r = *work.reshape_context;
+    int checked = 0, mismatches = 0;
+    for (int g = 0; g < r.num_grids; ++g) {
+      if (r.regional_active_v03 && !r.regional_output_grids_v03[g]) {
+        continue;
+      }
+      ++checked;
+      const auto &actual = work.base_surface_grids[g].points;
+      const auto &expected = cache->saved->base_surface_grids[g].points;
+      if (actual.size() != expected.size() ||
+          std::memcmp(actual.data(), expected.data(), size_t(actual.size()) * sizeof(SurfacePoint)) != 0) {
+        ++mismatches;
+      }
+    }
+    std::printf("[SUBDIVIDE_DETAIL_VERIFY_V08] grids=%d mismatches=%d\n", checked, mismatches);
+    if (mismatches != 0) {
+      cache->detail_valid_v08 = false;
+    }
+  }
+
   ~MultiresSubdivideLeaseV03()
   {
     if (!cache) {
@@ -330,9 +413,18 @@ struct MultiresSubdivideLeaseV03 {
        * buffer on exception. The work context owns and frees its resources. */
       cache->saved.reset();
       cache->clear_original_xyz_v08();
+      cache->detail_valid_v08 = false;
+      cache->detail_base_v08 = nullptr;
+      cache->detail_reshape_v08 = nullptr;
       work.active_cache_v08 = nullptr;
       cache->busy = false;
       return;
+    }
+    if (detail_capture_v08) {
+      cache->detail_base_v08 = work.reshape_context->subdiv;
+      cache->detail_reshape_v08 = work.reshape_subdiv;
+      cache->detail_stable_v08 = work.stable_detail_transport;
+      cache->detail_valid_v08 = true;
     }
     std::swap(work.geometry, cache->saved->geometry);
     std::swap(work.loose_base_edges, cache->saved->loose_base_edges);
@@ -1779,8 +1871,8 @@ static void subdivide_regional_smooth_v03(MultiresReshapeSmoothContext *work)
   }
   phase("evaluator_create");
   if (subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_COMBINED_V05")) {
-    std::printf("[SUBDIVIDE_COMBINED_TOPOLOGY_V05] hit=%d base_cache=0\n",
-                int(shared.topology_hit));
+    std::printf("[SUBDIVIDE_COMBINED_TOPOLOGY_V05] hit=%d base_cache=%d\n",
+                int(shared.topology_hit), int(shared.detail_hit_v08));
   }
   const bool regional_active = subdivide_regional_prepare_v03(work);
   phase("regional_prepare");
@@ -1791,12 +1883,15 @@ static void subdivide_regional_smooth_v03(MultiresReshapeSmoothContext *work)
   phase("mask_interpolation");
   /* Unit-layer masks are discarded by compact Subdivide; the base surface's
    * complete mask propagation and final publication remain unchanged. */
-  base_surface_grids_allocate(work);
-  phase("detail_allocate");
-  reshape_subdiv_refine_orig(work);
-  phase("original_refine");
-  evaluate_base_surface_grids(work);
-  phase("detail_encode");
+  if (!shared.base_hit) {
+    base_surface_grids_allocate(work);
+    phase("detail_allocate");
+    reshape_subdiv_refine_orig(work);
+    phase("original_refine");
+    evaluate_base_surface_grids(work);
+    phase("detail_encode");
+    shared.verify_detail_v08();
+  }
   reshape_subdiv_refine_final(work);
   phase("edited_refine");
   evaluate_higher_grid_positions_with_details(work);
