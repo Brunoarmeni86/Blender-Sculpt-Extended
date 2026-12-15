@@ -261,7 +261,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: FULL BSE native baker extracted raster guards and native probe syntax
-        if: github.ref_name == 'integration/full-bse-convergence' || github.ref_name == 'fix/sym01-native-allocator-ownership'
+        if: github.ref_name == 'integration/full-bse-convergence' || github.ref_name == 'fix/sym01-native-allocator-ownership' || github.ref_name == 'fix/symfinal02-production-admission'
         run: |
           python tests/python/sculpt_extended_multires_bake_raster_guard_test.py
           python doc/sculpt_extended/tests/full_bse_bake_owner_test.py
@@ -370,7 +370,7 @@ jobs:
           if-no-files-found: warn
 
   symfinal01-windows-launcher:
-    if: github.ref_name == 'fix/sym01-native-allocator-ownership'
+    if: github.ref_name == 'fix/sym01-native-allocator-ownership' || github.ref_name == 'fix/symfinal02-production-admission'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
