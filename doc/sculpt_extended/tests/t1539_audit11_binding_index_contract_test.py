@@ -4123,4 +4123,54 @@ class Contract(unittest.TestCase):
         self.assertIn("if (!single_init && !reused)",low)
         self.assertNotIn("->evaluator =",low)
 
+
+    def test_symfinal01_history_uses_top_level_python_undo(self):
+        # The source of the compiled binary defaults the Python Undo argument
+        # to false. WM adds suppression depth for that default, so an apparent
+        # GUI timer callback is not enough. Keep the actual native call policy.
+        import ast
+        root = Path("doc/sculpt_extended/tests")
+
+        def calls(filename, function, operator):
+            tree = ast.parse((root / filename).read_text(encoding="utf-8"))
+            fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == function)
+            return [n for n in ast.walk(fn) if isinstance(n, ast.Call) and
+                    ast.unparse(n.func) == operator]
+
+        def explicit(filename, function, operator, wanted):
+            found = calls(filename, function, operator)
+            self.assertTrue(found, (filename, function, operator))
+            self.assertTrue(any(len(c.args) >= 2 and
+                                ast.unparse(c.args[0]) in ("'EXEC_DEFAULT'", '"EXEC_DEFAULT"') and
+                                ast.unparse(c.args[1]) == wanted for c in found),
+                            (filename, function, operator, wanted))
+
+        runner = "run_full_bse_sym01_native.py"
+        for op in ("bpy.ops.mesh.symmetrize", "bpy.ops.sculpt.symmetrize",
+                   "bpy.ops.ed.undo", "bpy.ops.ed.redo"):
+            explicit(runner, "standard_undo_case", op, "True")
+        explicit("full_bse_sym01_mask_native.py", "operator_case", "op", "undo")
+        extended = "full_bse_sym01_extended_matrix_native.py"
+        explicit(extended, "dyntopo_case", "bpy.ops.sculpt.symmetrize", "True")
+        explicit(runner, "configure", "bpy.ops.sculpt.dynamic_topology_toggle", "history")
+        corrected = "full_bse_sym01_corrected_native.py"
+        explicit(corrected, "logical_snapshot", "bpy.ops.sculpt.multires_sym01_snapshot_probe", "anchor")
+        explicit(corrected, "probe", "op", "undo_fixture")
+        gui = "symfinal01_native02_gui.py"
+        for op in ("bpy.ops.mesh.symmetrize", "bpy.ops.sculpt.symmetrize",
+                   "bpy.ops.mesh.symmetrize_reference_shape_preview",
+                   "bpy.ops.mesh.symmetrize_reference_preview"):
+            explicit(gui, "main", op, "not args.suppress_undo")
+        for filename in (runner, "run_full_bse_sym01_corrected_native.py"):
+            src = (root / filename).read_text(encoding="utf-8")
+            self.assertIn("DIAGNOSTIC_PASS", src)
+            self.assertIn("--history-only", src)
+        # Verify the original native depth contract, not a bypass.
+        py = Path("source/blender/python/intern/bpy_operator_function.cc").read_text()
+        wm = Path("source/blender/windowmanager/intern/wm_event_system.cc").read_text()
+        mem = Path("source/blender/editors/undo/memfile_undo.cc").read_text()
+        self.assertIn("bool C_undo = false;", py)
+        self.assertIn("if (!is_undo && wm)", wm)
+        self.assertIn("wm->op_undo_depth!=(anchor?0:1)", mem)
+
 if __name__ == "__main__": unittest.main()
