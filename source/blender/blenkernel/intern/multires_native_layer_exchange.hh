@@ -39,6 +39,30 @@ struct NativeLayerExchange {
     low.release_binding();
   }
 
+  /* Transfer all three groups as one externally serialized ownership
+   * operation. Check every group before the first nonallocating move.
+   * The destination must be a new escrow, not an installed layer.
+   * No live slot or evaluator is touched, and a transfer is not proof
+   * that unknown aliases can safely be destroyed. */
+  bool transfer_unbound_to(NativeLayerExchange &destination) noexcept
+  {
+    if (this == &destination || destination.next_axis_count || destination.next_low_count ||
+        destination.old_axis_count || destination.old_low_count ||
+        !pages.can_transfer_unbound_to(destination.pages) ||
+        !axis.can_transfer_unbound_to(destination.axis) ||
+        !low.can_transfer_unbound_to(destination.low)) return false;
+    /* With caller exclusion all preconditions remain true: disjoint
+     * member objects, no callbacks and no allocations between groups. */
+    pages.transfer_unbound_to(destination.pages);
+    axis.transfer_unbound_to(destination.axis);
+    low.transfer_unbound_to(destination.low);
+    std::swap(next_axis_count,destination.next_axis_count);
+    std::swap(next_low_count,destination.next_low_count);
+    std::swap(old_axis_count,destination.old_axis_count);
+    std::swap(old_low_count,destination.old_low_count);
+    return true;
+  }
+
   bool reserve(const std::size_t page_count, const bool has_axis, const bool has_low)
   {
     return pages.reserve(page_count) && axis.reserve(has_axis ? 1 : 0) &&
