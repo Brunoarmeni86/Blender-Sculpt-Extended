@@ -341,6 +341,8 @@ def main():
         tmp.mkdir()
         env.update(BLENDER_USER_CONFIG=str(cfg), TEMP=str(tmp), TMP=str(tmp), TMPDIR=str(tmp))
         command = [str(blender), "--background", "--factory-startup", "--disable-autoexec"]
+        if args.history_only:
+            command += ["--log", "undo,undo.*", "--log-level", "debug"]
         if phase != "prepare":
             command.append(str(root / "prepared.blend"))
             env.update(BSE_SYM01_CORRECTED_SEED="1", T1539_AUDIT11_FIXTURE="1",
