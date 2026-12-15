@@ -1486,7 +1486,24 @@ static void multires_subdivide_prune_zero_v01(MDisps *grids,
   MultiresSubdivisionPhaseTimer timer("prune_exact_zero_v01", "layer", level, count);
   std::atomic<int64_t> released{0};
   const int side = bke::subdiv::grid_size_from_level(level);
-  const bool fused = count > 0 && zero_candidates.size() == count;
+  bool fused = count > 0 && zero_candidates.size() == count;
+  if (fused && multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_ZERO_SCAN_VERIFY_V10")) {
+    /* Independent legacy oracle before any release. A mismatch falls back
+     * for the whole layer and is a native qualification failure. */
+    std::atomic<int> mismatches{0};
+    multires_subdivide_grids_v01(count, side * side, [&](const int grid) {
+      const bool expected = bke::multires_layers::subdivide_work_v01::exactly_zero(
+          grids[grid].disps, grids[grid].totdisp);
+      const bool observed = grids[grid].disps != nullptr && zero_candidates[grid] != 0;
+      if (expected != observed) {
+        mismatches.fetch_add(1, std::memory_order_relaxed);
+      }
+    });
+    const int mismatch_count = mismatches.load(std::memory_order_relaxed);
+    std::printf("[SUBDIVIDE_ZERO_SCAN_VERIFY_V10] grids=%d mismatches=%d fallback=%d\n",
+                count, mismatch_count, int(mismatch_count != 0));
+    fused = mismatch_count == 0;
+  }
   multires_subdivide_grids_v01(count, side * side, [&](const int grid) {
     /* Preserve legacy null-grid semantics; receipts are consumed only after
      * successful staging and the existing pre-prune audit trace. */
