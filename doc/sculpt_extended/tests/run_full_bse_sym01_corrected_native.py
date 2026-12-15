@@ -382,9 +382,10 @@ def main():
                     env["BLENDER_MULTIRES_SYMMETRY_PUBLICATION_FAULT"] = fault
             if phase != "refused":
                 env["BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539"] = "1"
+            if phase in PUBLICATION_FAULTS and phase != "publish_recovery":
+                env["BSE_SYM01_LOGICAL_SNAPSHOT"] = "1"
             if phase in ("publish_undo", "publish_undo_fault"):
                 env["BSE_SYM01_UNDO_FIXTURE"] = "1"
-                env["BSE_SYM01_LOGICAL_SNAPSHOT"] = "1"
                 if phase == "publish_undo_fault":
                     env["BSE_SYM01_UNDO_LATE_FAULT"] = "1"
             if phase == "pending":
@@ -431,6 +432,12 @@ def main():
                 if not any(line.startswith(admission + " surface_exact=1 authority=0") for line in lines):
                     raise RuntimeError("missing NATIVE03 stage admission witness")
             row["receipts"] = validate(phase, lines)
+            if phase in PUBLICATION_FAULTS and phase not in ("publish_undo", "publish_undo_fault", "publish_recovery"):
+                if not (native.get("publication_sculpt_exact") is True and
+                        native.get("object_evaluation_scope") == "Q09_COARSE_FALLBACK_ONLY"):
+                    raise RuntimeError("missing exact Sculpt publication/rollback mode roundtrip witness")
+                if phase == "publish" and native.get("publication_sculpt_persistence_exact") is not True:
+                    raise RuntimeError("missing exact reopened Sculpt publication witness")
             if phase == "publish_undo" and not (
                     native.get("undo_native_exact") is True and native.get("persistence_exact") is True):
                 raise RuntimeError("missing logical Undo/Redo or file-reopen comparison")
