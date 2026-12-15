@@ -2796,6 +2796,16 @@ class Contract(unittest.TestCase):
             late_lines = [SEED,anchor,anchor,mode,PUBLICATION_PREPARED,PUBLICATION_PAYLOAD,
                           failure,late,mode]
             self.assertTrue(validate("publish_undo_fault",late_lines)["active_payload_exact"])
+            # The real native writer counts matching chunks, not fault events.
+            self.assertTrue(validate("publish_undo_fault",
+                [x.replace("late_matches=1 history_exact=1","late_matches=25 history_exact=1")
+                 for x in late_lines])["active_payload_exact"])
+            for invalid in ("0", "-1", "x"):
+                with self.assertRaises(RuntimeError):
+                    validate("publish_undo_fault",
+                        [x.replace("late_matches=1 history_exact=1",
+                                   "late_matches="+invalid+" history_exact=1") for x in late_lines])
+
             quarantine = prefix + "QUARANTINED storage_restored=1 readers_retired=1 synthetic=1 authority=0"
             self.assertTrue(validate("publish_recovery",[SEED,PUBLICATION_PREPARED,
                                                          PUBLICATION_PAYLOAD,quarantine])["active_payload_exact"])
