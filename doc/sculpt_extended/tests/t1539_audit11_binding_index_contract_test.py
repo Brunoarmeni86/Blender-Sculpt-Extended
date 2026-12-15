@@ -4225,4 +4225,29 @@ class Contract(unittest.TestCase):
         self.assertIn("if args.history_only or args.surface_stage:", runner)
         self.assertIn('report["result"] = "DIAGNOSTIC_PASS" if success else "DIAGNOSTIC_FAIL"', runner)
 
+
+    def test_symfinal01_n04_publication_witness_and_rebuild_fault(self):
+        worker = (Path("doc/sculpt_extended/tests") /
+                  "full_bse_sym01_corrected_native.py").read_text(encoding="utf-8")
+        runner = (Path("doc/sculpt_extended/tests") /
+                  "run_full_bse_sym01_corrected_native.py").read_text(encoding="utf-8")
+        self.assertIn('publication_base = logical_snapshot("publication_base")', worker)
+        self.assertIn('observed = logical_snapshot("publication_result")', worker)
+        self.assertIn('logical_snapshot("publication_reentered") == observed', worker)
+        self.assertIn('logical_snapshot("publication_reopen") == observed', worker)
+        self.assertIn('Q09_COARSE_FALLBACK_ONLY', worker)
+        self.assertIn('native.get("publication_sculpt_persistence_exact") is not True', runner)
+        self.assertIn('native.get("publication_sculpt_exact") is True', runner)
+        native = read("intern/multires.cc")
+        block = native.split("static bool multires_symmetry_publish_fixture(", 1)[1]
+        rebuild = block.split("const auto rebuild =", 1)[1].split("const auto view =", 1)[0]
+        self.assertLess(rebuild.index("multires_retire_sculpt_view_after_flush"),
+                        rebuild.index("if (fail_before_pbvh)"))
+        self.assertLess(rebuild.index("if (fail_before_pbvh)"),
+                        rebuild.index("BKE_scene_graph_evaluated_ensure"))
+        self.assertIn("!object.runtime->sculpt_session->pbvh", rebuild)
+        self.assertIn("AFTER_RETIRE_BEFORE_GRAPH pbvh=0", rebuild)
+        self.assertIn("missing exact pre-graph fault boundary receipt", runner)
+        self.assertIn("displacement_observe_disjoint_fixture_stack", block)
+
 if __name__ == "__main__": unittest.main()
