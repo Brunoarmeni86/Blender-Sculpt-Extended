@@ -74,7 +74,7 @@ def main():
               'build_hash': bpy.app.build_hash.decode(), 'script_sha256': digest(__file__), 'mode': args.mode,
               'route': args.route, 'direction': args.direction, 'baseline_push': args.baseline_push,
               'event_source': 'GUI timer with real VIEW_3D context; not physical keyboard events', 'states': {}, 'checks': {}}
-    stages = iter(['setup', 'mode', 'select', 'baseline', 'push', 'forward', 'after',
+    stages = iter(['setup', 'mode', 'select', 'baseline', 'push', 'read_push', 'forward', 'after',
                    'undo1', 'read_undo1', 'redo1', 'read_redo1', 'undo2', 'read_undo2', 'redo2', 'read_redo2', 'finish'])
 
     def context():
@@ -94,13 +94,15 @@ def main():
         report['states'][label] = row
         require(obj is not None and obj.name == name and obj.type == 'MESH', 'active owner mismatch')
         row['mesh'] = read_mesh_state(obj, capture_mesh)
-        report['checks'][label+'_mode'] = obj.mode == args.mode
+        report['checks'][label+'_mode'] = (obj.mode == args.mode and
+            bpy.context.mode == ('EDIT_MESH' if args.mode == 'EDIT' else 'SCULPT'))
         return row['mesh']
 
     def same(a, b):
         return all(a[k] == b[k] for k in ('coords', 'edges', 'faces', 'channels'))
 
     def finish():
+        report['checks']['all_history_states'] = set(report['states']) >= {'before', 'after', 'undo1', 'redo1', 'undo2', 'redo2'}
         report['binary_unchanged'] = digest(binary) == args.expected_binary.lower()
         report['result'] = 'PASS' if report['binary_unchanged'] and report['checks'] and all(report['checks'].values()) else 'FAIL'
         with args.out.open('x', encoding='utf-8') as f:
@@ -144,6 +146,8 @@ def main():
                 elif stage == 'push':
                     if args.baseline_push:
                         require(bpy.ops.ed.undo_push(message='SYM01 GUI baseline') == {'FINISHED'}, 'baseline push')
+                elif stage == 'read_push':
+                    if args.baseline_push:
                         report['checks']['baseline_push_exact'] = same(record('after_push'), report['states']['before']['mesh'])
                 elif stage == 'forward':
                     if args.route == 'standard':
