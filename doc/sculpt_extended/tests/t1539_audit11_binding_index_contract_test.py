@@ -4288,4 +4288,32 @@ class Contract(unittest.TestCase):
         self.assertIn('row["batch_sidecar"] = validate_batch_sidecar(sidecar)', runner)
         self.assertIn("T1539 D4 trace reported a write failure", runner)
 
+
+    def test_symfinal02_object_oracle_never_publishes(self):
+        src = Path("source/blender/modifiers/intern/MOD_multires.cc").read_text()
+        block = src.split("static void sym02_corrected_object_oracle(", 1)[1].split(
+            "static Mesh *modify_mesh(", 1)[0]
+        for marker in ("!G.background", "!q09_corrected_fixture(mmd)",
+                       "T1539_AUDIT11_FIXTURE", "SYM01_CORRECTED_DISPOSABLE",
+                       "MOD_APPLY_RENDER | MOD_APPLY_ORCO | MOD_APPLY_TO_ORIGINAL",
+                       "mesh.corners_num!=40", "displacement_multires_fixture_batch_read()",
+                       "displacement_bind_staged_corrections", "apply_bound_shared_residuals",
+                       "foreach_subdiv_geometry", "map.full_corners[loop_i]!=vertex_i",
+                       "ccg_stage_coordinates", "uncovered_vertex", "uncovered_grid",
+                       "changed_vertices+=!exact", "mismatched_slots", "shared_mismatches",
+                       "publish=0 authority=0"):
+            self.assertIn(marker, block)
+        self.assertNotIn("return full.release()", block)
+        self.assertNotIn("multires_bind_ccg_view", block)
+        self.assertNotIn("exchange_unchecked", block)
+        route = src.split("static Mesh *modify_mesh(", 1)[1]
+        entry = route.index("sym02_corrected_object_oracle(*mmd,*ctx,*mesh)")
+        fallback = route.index("Q09 corrected fixture supports exact Sculpt CCG only", entry)
+        self.assertLess(entry, fallback)
+        self.assertIn("return result;", route[fallback:fallback+160])
+        editor = Path("source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc").read_text()
+        operator = editor.split("static wmOperatorStatus sculpt_multires_detail_symmetrize_exec(",1)[1]
+        self.assertIn("publish_fixture=G.background", operator)
+        self.assertIn("Symmetry cannot yet transfer corrected Axis/Low layers; no changes applied", operator)
+
 if __name__ == "__main__": unittest.main()
