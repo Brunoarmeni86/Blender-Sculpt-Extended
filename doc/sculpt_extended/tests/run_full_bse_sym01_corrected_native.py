@@ -159,9 +159,19 @@ def validate(phase, lines):
         if phase in ("publish_undo", "publish_undo_fault"):
             success = phase == "publish_undo"
             prefix = "[BSE_SYMMETRY_UNDO_DECISION] anchor=0 committed="
-            terminal = (prefix + "1 late_matches=0 history_exact=0" if success else
-                        prefix + "0 late_matches=1 history_exact=1")
-            if decisions != [anchor] * (1 if success else 2) + [terminal]:
+            anchor_count = 1 if success else 2
+            if len(decisions) != anchor_count + 1 or decisions[:-1] != [anchor] * anchor_count:
+                raise RuntimeError("incorrect terminal MemFile decision or anchor count")
+            terminal = decisions[-1]
+            # writefile.cc records the actual future_stage.match_count(), not
+            # the number of injected failures. A positive count is mandatory;
+            # exact old history and actual Redo remain independent checks.
+            if success:
+                valid_terminal = terminal == prefix + "1 late_matches=0 history_exact=0"
+            else:
+                valid_terminal = re.fullmatch(re.escape(prefix) +
+                    r"0 late_matches=[1-9][0-9]* history_exact=1", terminal) is not None
+            if not valid_terminal:
                 raise RuntimeError("incorrect terminal MemFile decision or anchor count")
             if not lines.index(PUBLICATION_PAYLOAD) < lines.index(terminal) < lines.index(expected):
                 raise RuntimeError("terminal Undo not inside verified publication")
