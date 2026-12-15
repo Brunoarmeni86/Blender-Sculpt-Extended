@@ -584,6 +584,9 @@ def runner(argv):
                    "--python-exit-code", "1", "--python", str(Path(__file__).resolve()),
                    "--", "--native-case", kind, "--context", context, "--direction", direction,
                    "--scope", args.scope, "--receipt", str(receipt)]
+            if args.history_only:
+                # The existing binary already exposes native Undo encode/decode logs.
+                cmd[4:4] = ["--log", "undo,undo.*", "--log-level", "debug"]
             case_env = dict(env, BLENDER_USER_CONFIG=str(cfg), TEMP=str(temp),
                             TMP=str(temp), TMPDIR=str(temp))
             if kind.startswith(("multires_", "reference_", "detail_high_", "dyntopo_refuse_", "topology_band_")):
