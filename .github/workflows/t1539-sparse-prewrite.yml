@@ -21,6 +21,7 @@ on:
       - experiment/stable01-smooth-classic-recovery
       - fix/stable01-clean-staged-equivalence
       - fix/sym01-native-allocator-ownership
+      - fix/symfinal02-production-admission
       - integration/full-bse-convergence
   workflow_dispatch:
 permissions:
