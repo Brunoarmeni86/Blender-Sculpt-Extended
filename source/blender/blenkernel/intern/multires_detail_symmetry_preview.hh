@@ -2052,12 +2052,17 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
                                                 const SymmetryPublicationProbe *publish=nullptr,
                                                 const multires_journal::UnboundNativeBoundary *boundary=nullptr)
 {
-  /* NATIVE03: bounded original fixture only. Default remains the raw
-   * oracle; the explicit POST_FULL trial cannot qualify production.
-   * Neither mode writes the original CCG, Mask or master payload. */
+  /* NATIVE05: the original fixture compares the independently rebuilt
+   * surface at the same post-PBVH stage as the Sculpt view. NATIVE04
+   * proved this stage on all 24 bounded corrected phases. Private-only
+   * rehearsal remains raw; TRACE remains the explicit negative control.
+   * No production admission is added and no live CCG is modified. */
   const char *stage_env=std::getenv("BSE_SYM01_N03_SURFACE_STAGE");
-  const bool post_full=live && stage_env && std::strcmp(stage_env,"POST_FULL")==0;
-  const bool trace=post_full || (live && stage_env && std::strcmp(stage_env,"TRACE")==0);
+  const bool raw_control=live && stage_env && std::strcmp(stage_env,"TRACE")==0;
+  const bool post_full=live && !raw_control;
+  const bool trace=post_full || raw_control;
+  if (live && stage_env && std::strcmp(stage_env,"TRACE")!=0 &&
+      std::strcmp(stage_env,"POST_FULL")!=0) return false;
   const auto refuse=[&](const char *reason) {
     if (trace) {
       std::fprintf(stderr,"[BSE_SYM01_N03_REFUSAL] stage=%s authority=0\n",reason);
@@ -2208,7 +2213,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
        * full-face pass only on this private CCG, without Mask averaging.
        * Keep an independent raw witness; never use the live view as scratch.
        * Apply the same stage to all captures, including installed/reverse.
-       * The experimental stage refuses any coordinate restitch difference,
+       * The matched stage refuses any coordinate restitch difference,
        * so it cannot hide a change outside the raw solver footprint. */
       Surface raw;
       raw.positions=full->positions;
