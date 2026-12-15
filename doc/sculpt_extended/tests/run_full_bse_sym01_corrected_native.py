@@ -66,6 +66,32 @@ def digest(path):
             h.update(chunk)
     return h.hexdigest()
 
+def validate_batch_sidecar(path):
+    """T1539 D4 trace is diagnostic evidence, never a writer capability."""
+    path = Path(path)
+    if not path.is_file() or not 0 < path.stat().st_size <= 4 * 1024 * 1024:
+        raise RuntimeError("missing, empty or oversized T1539 D4 sidecar")
+    data = path.read_bytes()
+    # Windows CRT text writes may use CRLF. All other fields are ASCII.
+    text = data.decode("ascii")
+    if not text.endswith("\n"):
+        raise RuntimeError("truncated T1539 D4 sidecar")
+    rows = text.splitlines()
+    if len(rows) < 2 or rows[-1] != f"END,{len(rows)-1}":
+        raise RuntimeError("missing, duplicate or wrong T1539 D4 footer")
+    counts = {}
+    refusals = 0
+    for ordinal, row in enumerate(rows[:-1], 1):
+        m = re.fullmatch(r"D4,([1-9][0-9]*),([A-Za-z0-9_]+),([01]),0", row)
+        if not m or int(m[1]) != ordinal:
+            raise RuntimeError("invalid or out-of-order T1539 D4 record")
+        counts[m[2]] = counts.get(m[2], 0) + 1
+        refusals += int(m[3])
+    return {"records": len(rows)-1, "refusals": refusals, "phases": counts,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "writer_authority": False}
+
+
 def validate_rebuild(phase, lines):
     route = REBUILD_PHASES[phase]
     forward = [x for x in lines if x.startswith("[BSE_SYMMETRY_ORIGINAL_FORWARD]")]
@@ -360,6 +386,7 @@ def main():
             command += ["--log", "undo,undo.*", "--log-level", "debug"]
         if args.surface_stage:
             env["BSE_SYM01_N03_SURFACE_STAGE"] = args.surface_stage
+        sidecar = None
         if phase != "prepare":
             command.append(str(root / "prepared.blend"))
             env.update(BSE_SYM01_CORRECTED_SEED="1", T1539_AUDIT11_FIXTURE="1",
@@ -382,6 +409,8 @@ def main():
                     env["BLENDER_MULTIRES_SYMMETRY_PUBLICATION_FAULT"] = fault
             if phase != "refused":
                 env["BLENDER_MULTIRES_MUTATION_BATCH_PROBE_T1539"] = "1"
+                sidecar = root / (phase + ".d4.csv")
+                env["BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539"] = str(sidecar)
             if phase in PUBLICATION_FAULTS and phase != "publish_recovery":
                 env["BSE_SYM01_LOGICAL_SNAPSHOT"] = "1"
             if phase in ("publish_undo", "publish_undo_fault"):
@@ -426,6 +455,10 @@ def main():
                 raise RuntimeError("worker failed")
             lines = (root / (phase + ".log")).read_text(
                 encoding="utf-8", errors="replace").splitlines()
+            if any("T1539 D4 sidecar write failed" in line for line in lines):
+                raise RuntimeError("T1539 D4 trace reported a write failure")
+            if sidecar is not None:
+                row["batch_sidecar"] = validate_batch_sidecar(sidecar)
             # Default qualification must demonstrate the same stage as the
             # verified POST_FULL experiment, not merely omit its environment.
             admission = "[BSE_SYM01_N03_ADMISSION] stage=" + (
