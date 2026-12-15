@@ -2052,20 +2052,9 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
                                                 const SymmetryPublicationProbe *publish=nullptr,
                                                 const multires_journal::UnboundNativeBoundary *boundary=nullptr)
 {
-  /* NATIVE02: diagnostics only; never grant a rejected transaction authority.
-   * The original branch is already restricted to the disposable fixture. */
-  const char *trace_flag=std::getenv("BSE_SYM01_N02_TRACE");
-  const bool trace=live && trace_flag && std::strcmp(trace_flag,"1")==0;
-  const auto refuse=[&](const char *reason) {
-    if (trace) {
-      std::fprintf(stderr,"[BSE_SYM01_N02_REFUSAL] stage=%s authority=0\n",reason);
-      std::fflush(stderr);
-    }
-    return false;
-  };
-  if (live && !symmetry_original_boundary_current(object,boundary)) return refuse("boundary");
-  if (!candidate.binding_matches(object,mesh,mmd)) return refuse("candidate_binding");
-  if (!symmetry_exchange_ownership_valid(candidate,mesh,mmd)) return refuse("candidate_ownership");
+  if (live && !symmetry_original_boundary_current(object,boundary)) return false;
+  if (!candidate.binding_matches(object,mesh,mmd) ||
+      !symmetry_exchange_ownership_valid(candidate,mesh,mmd)) return false;
   using multires_transaction::NativeLayerExchange;
   using Grid = NativeLayerExchange::Grid;
   using PageSwap = NativeLayerExchange::PageSwap;
@@ -2089,7 +2078,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     observed=std::move(now);
     return true;
   };
-  if (!disjoint()) return refuse("reader_census");
+  if (!disjoint()) return false;
   const int side=subdiv::grid_size_from_level(candidate.level), area=side*side;
   if (int64_t(candidate.grids)*area>131072 ||
       bool(original.axis_stage)!=bool(original.axis_stage_num) ||
@@ -2117,42 +2106,6 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
    * This observes destruction under the diagnostic boundary, not a lease. */
   std::array<uint64_t,8> capture_generations{};
   size_t retired_captures=0;
-  const auto trace_delta=[&](const char *stage,const char *channel,
-                             const Array<float3> &actual,const Array<float3> &reference) {
-    if (actual.size()!=reference.size()) {
-      std::fprintf(stderr,"[BSE_SYM01_N02_SURFACE] stage=%s channel=%s actual=%lld reference=%lld extent=0 authority=0\n",
-                   stage,channel,static_cast<long long>(actual.size()),
-                   static_cast<long long>(reference.size()));
-      return;
-    }
-    uint64_t changed=0,nonfinite=0;
-    int64_t first=-1;
-    int component=-1;
-    uint32_t actual_bits=0,reference_bits=0;
-    for (int64_t j=0;j<actual.size();++j) {
-      for (int k=0;k<3;++k) {
-        const float x=actual[j][k],y=reference[j][k];
-        const bool finite=std::isfinite(x) && std::isfinite(y);
-        nonfinite+=!finite;
-        if (!finite || std::memcmp(&x,&y,sizeof(float))!=0) {
-          ++changed;
-          if (first<0) {
-            first=j;
-            component=k;
-            std::memcpy(&actual_bits,&x,sizeof(float));
-            std::memcpy(&reference_bits,&y,sizeof(float));
-          }
-        }
-      }
-    }
-    std::fprintf(stderr,"[BSE_SYM01_N02_SURFACE] stage=%s channel=%s samples=%lld component_diff=%llu nonfinite=%llu first_grid=%lld first_sample=%lld component=%d actual=%08x reference=%08x authority=0\n",
-                 stage,channel,static_cast<long long>(actual.size()),
-                 static_cast<unsigned long long>(changed),static_cast<unsigned long long>(nonfinite),
-                 static_cast<long long>(first<0?-1:first/area),
-                 static_cast<long long>(first<0?-1:first%area),component,
-                 unsigned(actual_bits),unsigned(reference_bits));
-    std::fflush(stderr);
-  };
   const auto capture=[&](const MultiresSculptLayer &replacement,Surface &surface) {
     /* On ORIGINAL_RESTORE this is called only after the store boundary
      * has reversed the master. Never create an evaluator under that lock. */
@@ -2205,38 +2158,14 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     if (std::find(capture_generations.begin(),end,reader.generation)!=end ||
         std::find(capture_generations.begin(),end,ccg_state->generation)!=end)
       return false;
-    bool preserved_raw=false;
-    if (trace && retired_captures==0) {
-      /* Compare both stages on the first independent original CCG only.
-       * Keep its raw arrays for the unchanged existing exact gate.
-       * The disposable private CCG is retired below; no live grid/mask
-       * or master is written, and no diagnostic grants admission. */
-      trace_delta("PRE","positions",live_ccg->positions,full->positions);
-      trace_delta("PRE","normals",live_ccg->normals,full->normals);
-      try {
-        Array<float3> raw_positions(full->positions),raw_normals(full->normals);
-        surface.positions=std::move(raw_positions);
-        surface.normals=std::move(raw_normals);
-        preserved_raw=true;
-        BKE_subdiv_ccg_update_normals(*full,full->faces.index_range(),nullptr,false);
-        trace_delta("POST_FULL","positions",live_ccg->positions,full->positions);
-        trace_delta("POST_FULL","normals",live_ccg->normals,full->normals);
-      }
-      catch (...) {
-        std::fprintf(stderr,"[BSE_SYM01_N02_SURFACE] stage=POST_FULL result=INCOMPLETE authority=0\n");
-      }
-      std::fflush(stderr);
-    }
-    if (!preserved_raw) {
-      surface.positions=std::move(full->positions);
-      surface.normals=std::move(full->normals);
-    }
+    surface.positions=std::move(full->positions);
+    surface.normals=std::move(full->normals);
     full.reset(); /* Retire all private readers before a descriptor exchange. */
     bool registered=true,complete=false;
     if (ccg_state->alive.load(std::memory_order_acquire) ||
         !subdiv::displacement_reader_generation_rc2(reader.generation,registered,complete) ||
         registered || !complete)
-      return refuse("capture_retirement");
+      return false;
     capture_generations[2*retired_captures]=reader.generation;
     capture_generations[2*retired_captures+1]=ccg_state->generation;
     ++retired_captures;
@@ -2262,13 +2191,12 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
   proposed.axis_stage_num=candidate.high.axis_count;
   proposed.residual_stage=candidate.terms.data;
   proposed.residual_stage_num=candidate.next_low_count;
-  if (!capture(original,baseline)) return refuse("capture_original");
-  if (!capture(proposed,expected)) return refuse("capture_proposed");
+  if (!capture(original,baseline) || !capture(proposed,expected)) return false;
   const auto live_surface_unchanged=[&]() {
     return !live || (exact(live_ccg->positions,baseline.positions) &&
                      exact(live_ccg->normals,baseline.normals));
   };
-  if (!live_surface_unchanged()) return refuse("live_surface_raw");
+  if (!live_surface_unchanged()) return false;
 
   /* A shallow DNA copy only preserves addresses. Comparing a restored
    * original page to that same address cannot detect a byte mutation.
@@ -2417,9 +2345,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
            bytes_match(original.axis_stage,axis_bytes) &&
            bytes_match(original.residual_stage,low_bytes);
   };
-  if (!restored()) return refuse("original_restore_witness");
-  if (!candidate.source_witness.matches(mesh)) return refuse("source_witness");
-  if (!disjoint()) return refuse("post_seal_readers");
+  if (!restored() || !candidate.source_witness.matches(mesh) || !disjoint()) return false;
   /* Observe all eight channels independently of the payload byte witness.
    * Exhaustion is not an unobserved zero. No epoch is a publication ticket. */
   const auto observe_channels=[&]() {
@@ -2436,9 +2362,9 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     });
   };
   if (!multires_owner::master_generation_probe_enabled() || !usable(prior_channels))
-    return refuse("channel_epoch_admission");
+    return false;
   if (publish) {
-    if (!live || !restored() || !disjoint() || observe_channels()!=prior_channels) return refuse("publication_admission");
+    if (!live || !restored() || !disjoint() || observe_channels()!=prior_channels) return false;
     /* A surface match cannot prove the identity of High/Axis/Low terms.
      * Snapshot the full active proposed layer, including unchanged and
      * implicit pages, before ANY original store. Share the existing bounded
@@ -2485,8 +2411,7 @@ static bool symmetry_private_exchange_rehearsal(SymmetryPreparedCandidate &candi
     };
     /* Positive control on the complete proposal and negative control on the
      * actual original. An equal or vacuous witness cannot certify a commit. */
-    if (!payload_matches(proposed)) return refuse("proposed_payload_positive");
-    if (payload_matches(*live)) return refuse("proposed_payload_negative");
+    if (!payload_matches(proposed) || payload_matches(*live)) return false;
     const SymmetryPublicationPayloadWitness payload_witness(payload_matches);
     exchange.old_axis_count = original.axis_stage_num;
     exchange.old_low_count = original.residual_stage_num;
