@@ -319,18 +319,25 @@ def operator_case(obj, name, context, direction="NEGATIVE_X"):
         require(after[0] == expected_positions(before[0], .5, axis=axis, sign=sign) and after != before,
                 "non-vacuous weighted forward geometry")
         require(after[1:] == before[1:], "forward channels changed")
-        phase("MASK_UNDO_BEGIN")
-        require(bpy.ops.ed.undo.poll() and bpy.ops.ed.undo("EXEC_DEFAULT", True) == {"FINISHED"}, "operator Undo")
-        bpy.context.view_layer.update()
-        require(current_state() == before, "Undo geometry or channels differ")
-        phase("MASK_REDO_BEGIN")
-        require(bpy.ops.ed.redo.poll() and bpy.ops.ed.redo("EXEC_DEFAULT", True) == {"FINISHED"}, "operator Redo")
-        bpy.context.view_layer.update()
-        require(current_state() == after, "Redo geometry or channels differ")
-        phase("MASK_REDO_END")
+        # Match the standard and Dyntopo history contracts: two real cycles.
+        # Keep the original strict persistent state comparison.
+        from symfinal01_native02_history_trace import require_equal
+        labels = ("coordinates", "oriented_index_topology", "mask", "point_float",
+                  "point_color", "corner_uv", "face_int")
+        for n in range(2):
+            phase("MASK_UNDO_BEGIN_" + str(n))
+            require(bpy.ops.ed.undo.poll() and bpy.ops.ed.undo("EXEC_DEFAULT", True) == {"FINISHED"}, "operator Undo")
+            bpy.context.view_layer.update()
+            require_equal(before, current_state(), labels, "masked Undo " + str(n))
+            phase("MASK_REDO_BEGIN_" + str(n))
+            require(bpy.ops.ed.redo.poll() and bpy.ops.ed.redo("EXEC_DEFAULT", True) == {"FINISHED"}, "operator Redo")
+            bpy.context.view_layer.update()
+            require_equal(after, current_state(), labels, "masked Redo " + str(n))
+            phase("MASK_REDO_END_" + str(n))
         return {"changed": 4, "source_exact": True, "topology_mask_channels_exact": True,
                 "channels": ["mask","point_float","point_color","corner_uv","face_int"],
-                "undo_certified": True, "redo_certified": True, "space": "LOCAL"}
+                "undo_certified": True, "redo_certified": True, "space": "LOCAL",
+                "undo_cycles": 2, "redo_cycles": 2}
     require(obj.mode == mode, "operator mode not restored")
     require(bpy.ops.object.mode_set(mode="OBJECT") == {"FINISHED"}, "flush Object")
     bpy.context.view_layer.update()
