@@ -46,6 +46,7 @@
 #  include "opensubdiv_topology_refiner.hh"
 #  include <opensubdiv/far/patchTableFactory.h>
 #  include "multires_subdivide_support_v03.hh"
+#  include "multires_subdivide_grid_order_v06.hh"
 #endif
 #include "opensubdiv_evaluator_capi.hh"
 
@@ -146,6 +147,7 @@ struct MultiresReshapeSmoothContext : NonCopyable, NonMovable {
 
     Array<int> corner_vertices;
     Array<int> face_grid_indices;
+    multires_subdivide_grid_order_v06::GridOrder grid_order_v06;
 
     /* Face topology of subdivision level. */
     Array<int> face_offsets;
@@ -543,33 +545,74 @@ static void foreach_toplevel_grid_coord(
   const float inner_grid_size_1_inv = 1.0f / float(inner_grid_size - 1);
 
   const OffsetIndices<int> faces = reshape_smooth_context->geometry.faces();
-  threading::parallel_for(faces.index_range(), 1, [&](const IndexRange range) {
-    for (const int face_index : range) {
-      const IndexRange face = faces[face_index];
-      if (reshape_context->regional_active_v03 &&
-          !reshape_context->regional_output_grids_v03[get_face_grid_index(reshape_smooth_context, face)])
-      {
-        continue;
+  const auto visit_face = [&](const int face_index) {
+    const IndexRange face = faces[face_index];
+    if (reshape_context->regional_active_v03 &&
+        !reshape_context->regional_output_grids_v03[get_face_grid_index(reshape_smooth_context, face)])
+    {
+      return;
+    }
+    const std::array<std::optional<GridCoord>, 4> face_grid_coords = grid_coords_from_face_verts(
+        reshape_smooth_context, face);
+
+    for (int y = 0; y < inner_grid_size; ++y) {
+      const float ptex_v = float(y) * inner_grid_size_1_inv;
+      for (int x = 0; x < inner_grid_size; ++x) {
+        const float ptex_u = float(x) * inner_grid_size_1_inv;
+        PTexCoord ptex_coord;
+        ptex_coord.ptex_face_index = face_index;
+        ptex_coord.u = ptex_u;
+        ptex_coord.v = ptex_v;
+        const GridCoord grid_coord = interpolate_grid_coord(
+            Span(face_grid_coords), ptex_u, ptex_v);
+        callback(&ptex_coord, &grid_coord);
       }
-      std::array<std::optional<GridCoord>, 4> face_grid_coords = grid_coords_from_face_verts(
-          reshape_smooth_context, face);
+    }
+  };
 
-      for (int y = 0; y < inner_grid_size; ++y) {
-        const float ptex_v = float(y) * inner_grid_size_1_inv;
-        for (int x = 0; x < inner_grid_size; ++x) {
-          const float ptex_u = float(x) * inner_grid_size_1_inv;
-
-          PTexCoord ptex_coord;
-          ptex_coord.ptex_face_index = face_index;
-          ptex_coord.u = ptex_u;
-          ptex_coord.v = ptex_v;
-
-          const GridCoord grid_coord = interpolate_grid_coord(
-              Span(face_grid_coords), ptex_u, ptex_v);
-
-          callback(&ptex_coord, &grid_coord);
+  /* Adjacent reshape faces within a single original grid visit the same
+   * output elements at shared edges/corners. The face-parallel traversal
+   * can write those elements concurrently, including the three-component
+   * tangent detail. Keep native per-grid serial face order, but run
+   * independent grids in parallel. Do not change non-detached reshape,
+   * arithmetic, sample count or default routing in this experimental lane. */
+  if (reshape_context->detached_subdivision_v01 &&
+      subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_GRID_OWNER_V06"))
+  {
+    auto &geometry = reshape_smooth_context->geometry;
+    auto &order = geometry.grid_order_v06;
+    if (!order.ready()) {
+      if (geometry.face_grid_indices.size() != faces.size() ||
+          !order.build(geometry.face_grid_indices.data(),
+                       std::size_t(faces.size()),
+                       reshape_context->num_grids))
+      {
+        throw MultiresReshapeEvaluatorFailure{};
+      }
+      if (std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+        std::printf("[SUBDIVIDE_GRID_OWNER_V06] state=BUILD grids=%d faces=%zu bytes=%zu\n",
+                    reshape_context->num_grids,
+                    order.faces.size(),
+                    (order.faces.capacity() + order.offsets.capacity()) * sizeof(int));
+      }
+    }
+    threading::parallel_for(IndexRange(reshape_context->num_grids), 1, [&](const IndexRange range) {
+      for (const int grid : range) {
+        if (reshape_context->regional_active_v03 &&
+            !reshape_context->regional_output_grids_v03[grid])
+        {
+          continue;
+        }
+        for (int i = order.offsets[grid]; i < order.offsets[grid + 1]; ++i) {
+          visit_face(order.faces[i]);
         }
       }
+    });
+    return;
+  }
+  threading::parallel_for(faces.index_range(), 1, [&](const IndexRange range) {
+    for (const int face_index : range) {
+      visit_face(face_index);
     }
   });
 }
@@ -1598,25 +1641,50 @@ static void subdivide_regional_smooth_v03(MultiresReshapeSmoothContext *work)
    * It never retains the global base detail buffer. Both original and final
    * positions are still uploaded/refined for EVERY surface. */
   MultiresSubdivideLeaseV03 shared(*work, false);
+  const char *trace_env = std::getenv("BLENDER_LAYER_RESP_TRACE");
+  const bool trace = trace_env && trace_env[0] && trace_env[0] != '0';
+  double phase_start = trace ? BLI_time_now_seconds() : 0.0;
+  const auto phase = [&](const char *name) {
+    if (trace) {
+      const double now = BLI_time_now_seconds();
+      std::printf("[SUBDIVIDE_REGIONAL_PHASE] phase=%s active=%d ms=%.3f\n",
+                  name, int(work->reshape_context->regional_active_v03),
+                  (now - phase_start) * 1000.0);
+      std::fflush(stdout);
+      phase_start = now;
+    }
+  };
   if (!shared.topology_hit) {
     geometry_create(work);
+  }
+  phase("geometry_create");
+  if (!shared.topology_hit) {
     reshape_subdiv_create(work);
   }
+  phase("evaluator_create");
   if (subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_COMBINED_V05")) {
     std::printf("[SUBDIVIDE_COMBINED_TOPOLOGY_V05] hit=%d base_cache=0\n",
                 int(shared.topology_hit));
   }
-  if (!subdivide_regional_prepare_v03(work)) {
+  const bool regional_active = subdivide_regional_prepare_v03(work);
+  phase("regional_prepare");
+  if (!regional_active) {
     std::printf("[SUBDIVIDE_REGIONAL_V03] state=FALLBACK\n");
     evaluate_linear_delta_grids(work);
   }
+  phase("mask_interpolation");
   /* Unit-layer masks are discarded by compact Subdivide; the base surface's
    * complete mask propagation and final publication remain unchanged. */
   base_surface_grids_allocate(work);
+  phase("detail_allocate");
   reshape_subdiv_refine_orig(work);
+  phase("original_refine");
   evaluate_base_surface_grids(work);
+  phase("detail_encode");
   reshape_subdiv_refine_final(work);
+  phase("edited_refine");
   evaluate_higher_grid_positions_with_details(work);
+  phase("detail_decode");
   shared.completed = true;
 }
 
