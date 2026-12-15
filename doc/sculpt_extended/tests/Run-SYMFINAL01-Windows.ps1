@@ -159,6 +159,12 @@ function Restore-RuntimeLfs {
     $null = Invoke-Logged 'runtime-lfs-checkout' $git @('lfs', 'checkout') -At $source
 }
 
+function Convert-CMakePath([string] $Path) {
+    # FindCUDA expands CUDA_TOOLKIT_ROOT_DIR inside CMake code. Native
+    # Windows backslashes in that value can become invalid escapes.
+    return $Path.Replace('\', '/')
+}
+
 function Assert-CleanSource([string] $Label) {
     $null = Invoke-Logged "$Label-head" $git @('rev-parse', 'HEAD') -At $source
     if ((Read-Step "$Label-head") -cne $ExpectedCommit) { throw 'Candidate source commit changed.' }
@@ -270,10 +276,14 @@ try {
         Assert-CleanSource 'prebuild'
         $result.phase = 'configure-build-install'
         $preset = Join-Path $source 'build_files\cmake\config\blender_release.cmake'
-        $null = Invoke-Logged 'configure' $cmake @('-S', $source, '-B', $build, '-G',
-            'Visual Studio 17 2022', '-A', 'x64', '-C', $preset, "-DCMAKE_GENERATOR_INSTANCE=$vs",
-            "-DLIBDIR=$libs", "-DCMAKE_INSTALL_PREFIX=$install", "-DCUDAToolkit_ROOT=$cuda",
-            "-DCUDA_TOOLKIT_ROOT_DIR=$cuda", '-DWITH_CYCLES_CUDA_BINARIES=ON',
+        $cmakeCuda = Convert-CMakePath $cuda
+        $null = Invoke-Logged 'configure' $cmake @('-S', (Convert-CMakePath $source),
+            '-B', (Convert-CMakePath $build), '-G', 'Visual Studio 17 2022', '-A', 'x64',
+            '-C', (Convert-CMakePath $preset), "-DCMAKE_GENERATOR_INSTANCE=$(Convert-CMakePath $vs)",
+            "-DLIBDIR:PATH=$(Convert-CMakePath $libs)", "-DCMAKE_INSTALL_PREFIX:PATH=$(Convert-CMakePath $install)",
+            "-DCUDAToolkit_ROOT:PATH=$cmakeCuda", "-DCUDA_TOOLKIT_ROOT_DIR:PATH=$cmakeCuda",
+            "-DCUDA_NVCC_EXECUTABLE:FILEPATH=$cmakeCuda/bin/nvcc.exe",
+            '-DWITH_CYCLES_CUDA_BINARIES=ON',
             '-DCYCLES_CUDA_BINARIES_ARCH=sm_86', '-DWITH_OPENSUBDIV=ON')
         $null = Invoke-Logged 'compile' $cmake @('--build', $build, '--config', 'Release', '--parallel', "$Jobs")
         $null = Invoke-Logged 'install' $cmake @('--install', $build, '--config', 'Release')

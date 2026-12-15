@@ -7,7 +7,7 @@ $errors = $null
 $launcher = Join-Path $PSScriptRoot 'Run-SYMFINAL01-Windows.ps1'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($launcher, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Launcher parse errors: $errors" }
-foreach ($name in @('Quote-Argument', 'Invoke-Logged', 'Read-Step', 'Restore-RuntimeLfs')) {
+foreach ($name in @('Quote-Argument', 'Invoke-Logged', 'Read-Step', 'Restore-RuntimeLfs', 'Convert-CMakePath')) {
     $fn = $ast.Find({ param($n)
         $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
     }, $true)
@@ -47,6 +47,11 @@ try {
         (Get-Item (Join-Path $evidence 'pipes.stderr.log')).Length -ne 131072) { throw 'Pipe drain failed.' }
     $null = Invoke-Logged 'empty' $exe (Child-Args 'exit 0')
     if ((Read-Step 'empty') -ne '') { throw 'Empty stdout was not handled.' }
+    $cudaPath = Convert-CMakePath 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8'
+    if ($cudaPath -cne 'C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.8') {
+        throw 'CMake CUDA path normalization failed.'
+    }
+    if ((Convert-CMakePath $cudaPath) -cne $cudaPath) { throw 'CMake path conversion is not idempotent.' }
     Write-Host 'SYMFINAL01_LAUNCHER_PROCESS_PASS'
 }
 finally {
