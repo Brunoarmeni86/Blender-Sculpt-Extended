@@ -23,3 +23,25 @@ sculpt_ops.cc:3529–3536 emits logical snapshot bytes before calling ED_memfile
 ## Gate
 
 Changes are diagnostic Python and this record only; no C++ change, no build, no new native PASS, no merge, no CLEAN. FIX02 and integration untouched. First failing runtime branch in Dyntopo/Multires/MemFile remains unresolved. Native status stays 182/238 reported PASS, 56 FAIL. Next: run offline analyzer on NATIVE01 evidence; run GUI NEGATIVE_X on stock/fork; obtain debugger branch evidence before selecting native fixes.
+
+## NATIVE02 B/C/E follow-up — source-proven Python Undo suppression
+
+Pinned binary source `3723132a7eff808d0b9bb4c961329490f5f85581`:
+
+- `source/blender/python/intern/bpy_operator_function.cc:115–147,327`: the positional Undo boolean defaults to **false** and is forwarded to WM.
+- `source/blender/windowmanager/intern/wm_event_system.cc:1324,1736–1744,2031–2046`: Python calls with undo=false add one suppression depth; an OPTYPE_UNDO operator adds its own depth while executing. Automatic WM history encoding requires depth zero after return.
+- `editmesh_tools.cc:12199+` and both installed protected operators declare UNDO. Their NATIVE01 history calls omitted the Python Undo argument, suppressing the ordinary WM push.
+- `sculpt_ops.cc:4373–4480`: standard Sculpt Symmetrize has no OPTYPE_UNDO flag and owns its history explicitly. `sculpt_undo.cc:5923–5988,6546–6560`: Dyntopo push_end and Mesh geometry_end commit only at depth zero (except explicitly requested nested push). Default Python calls prevent that commit. Dyntopo enable/disable also use explicit native history.
+- `sculpt_ops.cc:3529–3547`: snapshot probe is OPTYPE_INTERNAL, not UNDO. NATIVE01 default call puts anchor at depth 1 instead of the required 0. For the corrected terminal operator (OPTYPE_UNDO), default Python call reaches depth 2 instead of required 1. `memfile_undo.cc:750–766` rejects those depths. This is a deterministic contract defect in the old test invocation, independently of whether further admission guards would fail after correction. Do not remove the native guard.
+
+Corrected the top-level history calls to use `("EXEC_DEFAULT", True, ...)`, including history-specific mode entry and Dyntopo enable. Masked nonhistory cases and corrected nonhistory publication retain their previous call policy. No synthetic post-operation Undo push was added. The GUI probe now explicitly enables top-level Undo and offers a suppressed-forward negative control. Existing channel, topology, mode, source and payload assertions are retained. The source contract is covered by a new AST-based CI test in the existing integration contract suite.
+
+Affects 36 standard/protected history lanes + six Dyntopo history lanes + two corrected MemFile Undo phases (44 previously failing cases). **The invocation defect is proven in source; recovery of any case is NOT yet observed.** It does not explain the 12 other corrected failures. Re-run the exact old binary; classify any remaining failure individually. Do not infer native data restoration from a successful operator return.
+
+Additional source evidence for the Multires stage hypothesis: paint.cc:2563–2568 calls pbvh::update_normals from sculpt_update_object; pbvh.cc:1780–1813 maps the normal-dirty nodes to faces and invokes BKE_subdiv_ccg_update_normals. This can also restitch private positions, not just normals. A full-face private pass is not equivalent to an arbitrary dirty-node subset; measure both positions and normals, use the actual stage and face set before any candidate fix. Prepared opt-in detached PRE/POST_FULL trace in commit `3840e1f928bea8d07b52caf06c6e93d2165cfe5c`; deliberately restored the native source in `766540dd5fe826c166ec9d873ad13d3d04228f13` so the working HEAD remains a test-only replay against the existing binary. Trace candidate is uncompiled, never a publication permission.
+
+### Targeted replay
+
+Ordinary runner: `--opmatrix --history-only` selects 42 cases. Corrected runner: `--history-only` selects prepare + publish_undo + publish_undo_fault. Both enable existing native undo debug logs and use DIAGNOSTIC_PASS/FAIL for the aggregate, never full qualification. Full campaign remains the original 214 + 24 cases without the new option. Record both script HEAD and pinned binary SHA. Only after a full successful qualification can CLEAN or integration be considered.
+
+NATIVE02 remote state: prior diagnostics CI 49510551133 completed success. New CI must be checked at the final commit. No native Windows execution occurred here; baseline remains 182/238 reported PASS.
