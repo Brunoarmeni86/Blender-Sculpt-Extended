@@ -74,6 +74,10 @@ def surface_digest(obj):
     evaluated = obj.evaluated_get(graph)
     positions = array("f", [0.0]) * (3 * len(evaluated.data.vertices))
     check(bool(positions), "evaluated surface samples")
+    # Q09 deliberately refuses corrected Object/Render evaluation. This
+    # RNA mesh is the coarse fallback, not an oracle of the Sculpt CCG.
+    check(obj.mode == "OBJECT" and len(evaluated.data.vertices) == len(obj.data.vertices),
+          "Q09 Object fallback cage extent")
     evaluated.data.vertices.foreach_get("co", positions)
     return hashlib.sha256(positions.tobytes()).hexdigest()
 
@@ -173,6 +177,9 @@ def probe():
                   bpy.ops.ed.redo.poll() and logical_snapshot("tail_base") == logical_base,
                   "native Redo tail and baseline")
             os.environ["BSE_SYM01_CORRECTED_SEED"] = "1"
+    bounded_publication = publication and not undo_fixture and PHASE != "publish_recovery"
+    if bounded_publication:
+        publication_base = logical_snapshot("publication_base")
     op = bpy.ops.sculpt.multires_detail_symmetrize_preview
     check(op.poll(), "native corrected symmetry operator poll")
     checkpoint("CALL corrected symmetry rehearsal")
@@ -206,23 +213,39 @@ def probe():
     if publication:
         check(result == ({"FINISHED"} if PHASE == "publish" else {"CANCELLED"}),
               "fixture publication outcome")
+        check(bounded_publication, "bounded Sculpt publication scope")
+        observed = logical_snapshot("publication_result")
+        check((observed != publication_base) if PHASE == "publish" else
+              (observed == publication_base),
+              "nonvacuous exact Sculpt publication or rollback bytes")
         finish(bpy.ops.object.mode_set(mode="OBJECT"), "leave Sculpt after publication")
         bpy.context.view_layer.update()
         obj = bpy.context.active_object
         check(layer_identity(obj) == original_layers, "persistent layer identity and strength")
-        observed = surface_digest(obj)
+        check(surface_digest(obj) == baseline, "Q09 Object fallback cage unchanged")
         if PHASE != "publish":
-            check(observed == baseline and metadata(obj) == before,
-                  "rollback restores evaluated surface and layer metadata")
+            check(metadata(obj) == before, "rollback restores layer metadata")
+        finish(bpy.ops.object.mode_set(mode="SCULPT"), "reenter Sculpt after publication")
+        check(logical_snapshot("publication_reentered") == observed,
+              "mode roundtrip preserves exact master and derived Sculpt surface")
+        report["publication_sculpt_exact"] = True
+        report["object_evaluation_scope"] = "Q09_COARSE_FALLBACK_ONLY"
+        if PHASE != "publish":
             return
-        check(observed != baseline, "publication changes evaluated surface")
+        finish(bpy.ops.object.mode_set(mode="OBJECT"), "leave Sculpt before save")
         published = ROOT / "published.blend"
-        finish(bpy.ops.wm.save_as_mainfile(filepath=str(published), copy=True), "save published fixture")
         os.environ.pop("BSE_SYM01_CORRECTED_SEED", None)
+        finish(bpy.ops.wm.save_as_mainfile(filepath=str(published), copy=True), "save published fixture")
         finish(bpy.ops.wm.open_mainfile(filepath=str(published), load_ui=False), "reopen published fixture")
         obj = bpy.data.objects[OBJ]
-        check(layer_identity(obj) == original_layers and surface_digest(obj) == observed,
-              "reopened fixture reconstructs the published surface")
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        check(layer_identity(obj) == original_layers and surface_digest(obj) == baseline,
+              "reopened fixture keeps layer identity and Object fallback cage")
+        finish(bpy.ops.object.mode_set(mode="SCULPT"), "enter Sculpt on reopened publication")
+        check(logical_snapshot("publication_reopen") == observed,
+              "reopened exact master and derived Sculpt surface")
+        report["publication_sculpt_persistence_exact"] = True
         return
     check(result == {"CANCELLED"}, "no permanent publication")
     check(metadata(bpy.context.active_object) == before,
