@@ -45,3 +45,15 @@ Additional source evidence for the Multires stage hypothesis: paint.cc:2563–25
 Ordinary runner: `--opmatrix --history-only` selects 42 cases. Corrected runner: `--history-only` selects prepare + publish_undo + publish_undo_fault. Both enable existing native undo debug logs and use DIAGNOSTIC_PASS/FAIL for the aggregate, never full qualification. Full campaign remains the original 214 + 24 cases without the new option. Record both script HEAD and pinned binary SHA. Only after a full successful qualification can CLEAN or integration be considered.
 
 NATIVE02 remote state: prior diagnostics CI 49510551133 completed success. New CI must be checked at the final commit. No native Windows execution occurred here; baseline remains 182/238 reported PASS.
+
+## NATIVE02 G — replay evidence hardening
+
+The prior checkpoint `100859a2c5cb7e8983b235e40835d19efb4bb013` passed standalone and Windows launcher CI (run 49512176596). No native Windows run has been observed here.
+
+- Masked shape/topology history now requires two consecutive Undo/Redo cycles, matching the standard and Dyntopo test scope; host requires explicit cycle counts. No post-forward synthetic push or mode change was added.
+- Standard, masked and Dyntopo history keep their original equality predicates. The shared pure comparator emits the first differing aligned item per mismatching domain and cardinality, without ignoring index order where the existing masked test requires it. Dyntopo raw JSON snapshots remain the independent source for separating masks from visibility.
+- The offline tool's optional `--compare-root` compares repeated identities against NATIVE01 and checks pinned binary hash, expected source commit, native build hash prefix, zero exit and absence of crash artifacts before counting a recovery. Unreplayed cases remain explicitly listed; never merge partial evidence into a full qualification.
+- Standalone CI now includes the diagnostic helper self-tests and host cycle contract. The new CI must be checked at the final commit.
+- Secondary source audit: Sculpt undo type has no context poll (sculpt_undo.cc:6648+); generic post-operator push chooses initialized native type or type from context (undo_system.cc:744+). Protected Python operators temporarily leave Sculpt and round-trip BMesh, so a correct automatic push does not by itself prove mode restoration or persistent content. Trace actual encode/decode types on existing binary before selecting a production change.
+
+Local next step remains the targeted 42 ordinary lanes plus prepare and two corrected history phases, with `--history-only` and the existing binary hash/source pins. Use `--compare-root` on the two replay roots, preserve original files. No native C++ difference, no recompilation, no promotion of CLEAN or integration. The reported full baseline is still 182/238; no new native PASS claimed.
