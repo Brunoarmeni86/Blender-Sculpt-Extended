@@ -232,6 +232,7 @@ struct MultiresSubdivideSmoothCacheV03 {
   const bke::subdiv::Subdiv *detail_reshape_v08 = nullptr;
   bool detail_stable_v08 = false;
   bool detail_valid_v08 = false;
+  multires_subdivide_support_v03::ScratchV10 support_scratch_v10;
 
   void clear_original_xyz_v08()
   {
@@ -416,6 +417,7 @@ struct MultiresSubdivideLeaseV03 {
       cache->detail_valid_v08 = false;
       cache->detail_base_v08 = nullptr;
       cache->detail_reshape_v08 = nullptr;
+      cache->support_scratch_v10.clear();
       work.active_cache_v08 = nullptr;
       cache->busy = false;
       return;
@@ -1812,8 +1814,27 @@ static bool subdivide_regional_prepare_v03(MultiresReshapeSmoothContext *work)
     return false;
   }
   std::vector<unsigned char> faces;
-  if (!multires_subdivide_support_v03::detect(refiner, *patches, changed, faces) ||
-      faces.size() != size_t(work->geometry.faces().size()))
+  /* Independent V10-B flag. The 32 MiB retained workspace is disabled
+   * when both V08 caches/probes are requested, preserving the aggregate
+   * 512 MiB experimental retained-payload ceiling. */
+  auto *cache = work->active_cache_v08;
+  const bool xyz_requested =
+      subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_ORIGINAL_PROBE_V08") ||
+      subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_ORIGINAL_XYZ_V08");
+  const bool detail_requested =
+      subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_DETAIL_CACHE_V08");
+  auto *scratch = cache && r.detached_subdivision_v01 &&
+                          !(xyz_requested && detail_requested) &&
+                          subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_SUPPORT_SCRATCH_V10") ?
+                      &cache->support_scratch_v10 : nullptr;
+  const size_t before = scratch ? scratch->retained_bytes() : 0;
+  const bool detected = multires_subdivide_support_v03::detect(
+      refiner, *patches, changed, faces, scratch);
+  if (scratch && std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+    std::printf("[SUBDIVIDE_SUPPORT_SCRATCH_V10] before_bytes=%zu after_bytes=%zu ok=%d\n",
+                before, scratch->retained_bytes(), int(detected));
+  }
+  if (!detected || faces.size() != size_t(work->geometry.faces().size()))
   {
     return false;
   }
