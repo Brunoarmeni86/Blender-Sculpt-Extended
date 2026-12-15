@@ -62,6 +62,8 @@ def main():
     p.add_argument('--baseline-push', action='store_true')
     p.add_argument('--suppress-undo', action='store_true', help='negative control: use the default bpy.ops suppression on forward only')
     p.add_argument('--expected-binary', required=True)
+    p.add_argument('--quit-after-report', action='store_true',
+                   help='close only this disposable GUI process after writing evidence')
     args = p.parse_args(sys.argv[sys.argv.index('--')+1:])
     require(not bpy.app.background and '--factory-startup' in sys.argv and not bpy.data.filepath,
             'requires a fresh disposable GUI process')
@@ -110,6 +112,11 @@ def main():
         with args.out.open('x', encoding='utf-8') as f:
             json.dump(report, f, indent=2, allow_nan=False)
         print('SYM01_GUI_RESULT', report['result'], str(args.out), flush=True)
+        if args.quit_after_report:
+            def quit_disposable():
+                bpy.ops.wm.quit_blender('EXEC_DEFAULT')
+                return None
+            bpy.app.timers.register(quit_disposable, first_interval=.2)
 
     def tick():
         stage = next(stages, 'finish')
