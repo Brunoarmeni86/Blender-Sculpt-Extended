@@ -58,7 +58,8 @@ def parse_receipts(lines):
 
 def worker(receipt):
     import bpy
-    if not bpy.app.background or os.environ.get("BSE_SYM02_OBJECT_ORACLE") != "1":
+    route = os.environ.get("BSE_SYM02_OBJECT_ORACLE")
+    if not bpy.app.background or route not in ("1","RENDER"):
         raise RuntimeError("disposable background oracle only")
     obj = bpy.data.objects.get("SYM01_CORRECTED_DISPOSABLE")
     if obj is None or obj.type != "MESH" or obj.mode != "OBJECT":
@@ -76,8 +77,28 @@ def worker(receipt):
     ev = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
     if len(ev.data.vertices) != len(obj.data.vertices):
         raise RuntimeError("unexpected publication of Object oracle")
+    if route == "RENDER":
+        from mathutils import Vector
+        # Exercise the actual render graph, not a viewport graph labelled
+        # render by Python. The image is intentionally NOT the high-res
+        # reference: the detached native receipt is the only oracle.
+        scene = bpy.context.scene
+        camera = bpy.data.objects.new("SYM02_RENDER_CAMERA", bpy.data.cameras.new("SYM02_RENDER_CAMERA"))
+        scene.collection.objects.link(camera)
+        camera.location = (4, -6, 3)
+        camera.rotation_euler = (Vector((0,0,0))-camera.location).to_track_quat("-Z","Y").to_euler()
+        scene.camera = camera
+        m.render_levels = 3
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 1
+        scene.render.resolution_x = scene.render.resolution_y = 32
+        scene.render.resolution_percentage = 100
+        if bpy.ops.render.render("EXEC_DEFAULT", write_still=False) != {"FINISHED"}:
+            raise RuntimeError("actual render graph did not finish")
     report = {"result": "PASS", "build_hash": bpy.app.build_hash.decode("ascii"),
-              "object_fallback_vertices": len(ev.data.vertices), "publication": False}
+              "route": "RENDER" if route == "RENDER" else "OBJECT",
+              "object_fallback_vertices": len(obj.data.vertices), "publication": False}
     Path(receipt).write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
@@ -93,13 +114,14 @@ def main():
     ap.add_argument("--expected-build-hash", required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--timeout", type=int, default=300)
+    ap.add_argument("--route", choices=("OBJECT","RENDER"), default="OBJECT")
     args = ap.parse_args()
     blender = args.blender.resolve(strict=True)
     fixture = args.fixture.resolve(strict=True)
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=False)
     report = {"result": "DIAGNOSTIC_FAIL", "native_qualification": False,
-              "production_publication_certified": False}
+              "production_publication_certified": False, "route": args.route}
     try:
         if fixture.name != "published.blend" or digest(fixture) != args.expected_fixture:
             raise RuntimeError("fixture identity mismatch")
@@ -115,7 +137,8 @@ def main():
         tmp.mkdir()
         clean.update(BLENDER_USER_CONFIG=str(cfg), TEMP=str(tmp), TMP=str(tmp), TMPDIR=str(tmp),
                      BSE_RC2_CORRECTED_EVAL="1", T1539_AUDIT11_FIXTURE="1",
-                     BLENDER_MULTIRES_READER_CENSUS_RC2="1", BSE_SYM02_OBJECT_ORACLE="1")
+                     BLENDER_MULTIRES_READER_CENSUS_RC2="1",
+                     BSE_SYM02_OBJECT_ORACLE="RENDER" if args.route == "RENDER" else "1")
         receipt = root / "worker.json"
         command = [str(blender), "--background", "--factory-startup", "--disable-autoexec",
                    str(fixture), "--python-exit-code", "1", "--python",
@@ -126,6 +149,12 @@ def main():
                 timeout=args.timeout, telemetry=report.setdefault("process", {}))
         lines = (root / "oracle.log").read_text(encoding="utf-8", errors="replace").splitlines()
         report["receipts"] = parse_receipts(lines)
+        context = f"[BSE_SYM02_EVAL_CONTEXT] route={args.route} render_flag={int(args.route == 'RENDER')} level=3 topology_exact=1 publish=0 authority=0"
+        contexts = [x for x in lines if x.startswith("[BSE_SYM02_EVAL_CONTEXT]")]
+        report["contexts"] = contexts
+        if not contexts or any(x != context for x in contexts) or len(contexts) != len(
+                [x for x in report["receipts"] if x["result"] != "REFUSED"]):
+            raise RuntimeError("missing or inconsistent actual modifier evaluation-context receipt")
         report["worker"] = json.loads(receipt.read_text(encoding="utf-8"))
         report["crash_files"] = [str(p.relative_to(root)) for p in tmp.rglob("*")
                                   if p.is_file() and "crash" in p.name.lower()]
@@ -133,7 +162,8 @@ def main():
         report["fixture_unchanged"] = digest(fixture) == args.expected_fixture
         if (report["exit_code"] == 0 and report["worker"]["result"] == "PASS" and
                 build_hash_matches(report["worker"]["build_hash"], args.expected_build_hash) and
-                report["worker"]["publication"] is False and report["binary_unchanged"] and
+                report["worker"]["publication"] is False and report["worker"]["route"] == args.route and
+                report["binary_unchanged"] and
                 report["fixture_unchanged"] and not report["crash_files"] and
                 all(x["result"] == "EXACT" for x in report["receipts"])):
             report["result"] = "DIAGNOSTIC_PASS"
