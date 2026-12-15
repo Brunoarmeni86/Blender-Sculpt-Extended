@@ -3,7 +3,6 @@
 All production flags remain false; failed lanes are retained independently.
 """
 import argparse
-import hashlib
 import itertools
 import json
 import os
@@ -47,6 +46,23 @@ def bounded_gate(ordinary,corrected,qualification,source,sha):
             qualification.get("production_recovery_certified") is False)
 
 
+def scale_plan(quads):
+    """Logical lower-bound bytes only, not RSS or native certification."""
+    if type(quads) is not int or quads <= 0:
+        raise ValueError("positive quad count required")
+    grids=4*quads
+    rows=[]
+    for level in range(3,9):
+        side=(1 << (level-1))+1
+        samples=grids*side*side
+        rows.append(dict(level=level,grids=grids,side=side,samples=samples,
+            position_normal_bytes=samples*6*4,
+            two_surface_bytes=samples*12*4,
+            full_exchange_sample_cap_exceeded=samples>131072,
+            staged_binder_sample_cap_exceeded=samples>1048576))
+    return rows
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--blender",type=Path,required=True)
@@ -56,6 +72,8 @@ def main():
     ap.add_argument("--out",type=Path,required=True)
     ap.add_argument("--timeout",type=int,default=600)
     ap.add_argument("--skip-gui",action="store_true",help="explicitly incomplete GUI scope")
+    ap.add_argument("--scale-quads",type=int,default=24576,
+                    help="planning-only base quad count; never allocate this mesh")
     args=ap.parse_args()
     exe=args.blender.resolve(strict=True)
     source=args.source.resolve(strict=True)
@@ -72,7 +90,9 @@ def main():
                 binary=str(exe),binary_sha256=sha,bounded_native_fixture_qualification=False,
                 production_qualification=False,interactive_corrected_publication_certified=False,
                 production_recovery_certified=False,high_resolution_corrected_certified=False,
-                production_baking_certified=False,commands={},gui={},driver_sha256=digest(__file__))
+                production_baking_certified=False,commands={},gui={},driver_sha256=digest(__file__),
+                scale_estimate_scope="LOGICAL_DENSE_BYTES_ONLY_NO_NATIVE_ALLOCATION",
+                scale_estimates=scale_plan(args.scale_quads))
     save(report_path,report)
     common=["--blender",str(exe),"--expected-binary",sha,"--expected-build-hash",args.commit]
     clean={k:v for k,v in os.environ.items() if not k.upper().startswith(
@@ -182,7 +202,8 @@ def main():
                 try:
                     lane=load(root/name/"summary.json")
                     report["consumers"][name]=dict(exit_code=code,result=lane.get("result"),
-                        fixture_unchanged=lane.get("fixture_unchanged"),binary_unchanged=lane.get("binary_unchanged"))
+                        fixture_unchanged=lane.get("fixture_unchanged"),binary_unchanged=lane.get("binary_unchanged"),
+                        process=lane.get("process"))
                 except Exception as exc:
                     report["consumers"][name]=dict(exit_code=code,result="FAIL",error=repr(exc))
             report["consumer_fixture_unchanged"]=digest(fixture)==fixture_hash
