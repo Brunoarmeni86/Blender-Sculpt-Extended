@@ -83,6 +83,50 @@ int main()
         "destroy snapshot frees old page and rejected candidate only");
   Release{}(first); Release{}(second);
   check(released==4,"installed owner frees remaining pages exactly once");
+  /* Nonallocating recovery-owner handoff keeps the alternates alive
+   * after the operation object dies. It never silently moves a binding. */
+  {
+    int *slot=new int(1), *original=slot;
+    const int initial_releases=released;
+    {
+      Swap escrow;
+      {
+        Swap operation;
+        Swap::Pointer proposal(new int(10));
+        check(operation.add(41,slot,proposal), "escrow adopts candidate");
+        check(!operation.transfer_unbound_to(escrow), "unsealed escrow handoff refused");
+        check(operation.seal() && !operation.transfer_unbound_to(escrow),
+              "bound escrow handoff refused");
+        operation.exchange_unchecked();
+        operation.release_binding();
+        check(!operation.transfer_unbound_to(operation), "self handoff refused");
+        Swap occupied;
+        int *other=new int(2);
+        Swap::Pointer other_candidate(new int(3));
+        check(occupied.add(42,other,other_candidate) && occupied.seal(),
+              "occupied recovery target");
+        occupied.release_binding();
+        check(!operation.transfer_unbound_to(occupied) && operation.size()==1 &&
+              occupied.size()==1 && *slot==10, "occupied handoff leaves both owners intact");
+        Release{}(other);
+        check(operation.transfer_unbound_to(escrow) && operation.size()==0 &&
+              escrow.size()==1 && !escrow.ready(), "handoff moves alternate without a live binding");
+      }
+      check(released==initial_releases+2 && *slot==10 && escrow.size()==1,
+            "original alternate survives destruction of operation");
+      check(!escrow.rebind([](uint64_t)->int ** {return nullptr;}),
+            "unknown recovery owner still refuses");
+      check(escrow.rebind([&](uint64_t key)->int ** {return key==41?&slot:nullptr;}),
+            "independently resolved recovery owner");
+      escrow.exchange_unchecked();
+      check(slot==original && *slot==1 && released==initial_releases+2,
+            "exact reverse after recovery handoff");
+      escrow.release_binding();
+    }
+    check(released==initial_releases+3 && slot==original,
+          "recovery owner frees proposal exactly once");
+    Release{}(slot);
+  }
   /* Match the native Grid = float[3] allocation type, rather than only
    * testing a scalar. Its deleter must free the whole page allocation. */
   using Grid = float[3];
