@@ -4385,4 +4385,38 @@ class Contract(unittest.TestCase):
         self.assertIn("G.background",gate)
         self.assertIn("mmd.lvl==0",gate)
 
+
+    def test_symfinal02_unified_gate_and_scale_plan(self):
+        import sys
+        sys.path.insert(0,str(Path("doc/sculpt_extended/tests").resolve()))
+        try:
+            from run_symfinal02_native import GUI_CASES, bounded_gate, scale_plan
+            self.assertEqual(len(GUI_CASES),36)
+            self.assertEqual(len(set(GUI_CASES)),36)
+            rows=scale_plan(24576)
+            self.assertEqual(rows[0]["samples"],2457600)
+            self.assertEqual(rows[3]["samples"],107053056)
+            self.assertEqual(rows[3]["two_surface_bytes"],107053056*48)
+            self.assertTrue(all(r["full_exchange_sample_cap_exceeded"] for r in rows))
+            with self.assertRaises(ValueError):
+                scale_plan(0)
+            source,sha="a"*40,"b"*64
+            ordinary=dict(result="PASS",opmatrix=True,history_only=False,stages=[{}]*214)
+            phases={"prepare":{},"refused":{}}
+            phases.update({str(i):{"batch_sidecar":{"records":1,"writer_authority":False}}
+                           for i in range(22)})
+            corrected=dict(result="PASS",history_only=False,surface_stage=None,phases=phases)
+            gate=dict(result="PASS",source=source,binary_sha256=sha,
+                      bounded_native_fixture_qualification=True,
+                      interactive_corrected_publication_certified=False,
+                      production_recovery_certified=False)
+            self.assertTrue(bounded_gate(ordinary,corrected,gate,source,sha))
+            phases["0"]["batch_sidecar"]["writer_authority"]=True
+            self.assertFalse(bounded_gate(ordinary,corrected,gate,source,sha))
+            phases["0"]["batch_sidecar"]["writer_authority"]=False
+            corrected["surface_stage"]="POST_FULL"
+            self.assertFalse(bounded_gate(ordinary,corrected,gate,source,sha))
+        finally:
+            sys.path.pop(0)
+
 if __name__ == "__main__": unittest.main()
