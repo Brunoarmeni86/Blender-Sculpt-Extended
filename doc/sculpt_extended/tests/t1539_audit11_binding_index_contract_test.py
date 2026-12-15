@@ -2619,7 +2619,10 @@ class Contract(unittest.TestCase):
         self.assertIn("return owns_boundary() && store()", publication)
         rebuild = publication.split("const auto rebuild =", 1)[1].split(
             "const auto view =", 1)[0]
-        self.assertEqual(rebuild.count("if (!owns_boundary())"), 3)
+        # Revalidate once more after retirement, before injecting the pre-graph fault.
+        self.assertEqual(rebuild.count("if (!owns_boundary())"), 4)
+        self.assertLess(rebuild.index("multires_retire_sculpt_view_after_flush"),
+                        rebuild.rindex("if (!owns_boundary())", 0, rebuild.index("if (fail_before_pbvh)")))
         self.assertNotIn("try_exclusive(", publication)
 
     def test_sym01_original_restore_uses_store_boundary(self):
@@ -4207,8 +4210,9 @@ class Contract(unittest.TestCase):
         src = read("intern/multires_detail_symmetry_preview.hh")
         block = src.split("static bool symmetry_private_exchange_rehearsal(", 1)[1].split(
             "/* Revoke observations before any real writable acquisition.", 1)[0]
-        self.assertIn('post_full=live && stage_env && std::strcmp(stage_env,"POST_FULL")==0', block)
-        self.assertIn('trace=post_full || (live && stage_env', block)
+        self.assertIn('raw_control=live && stage_env && std::strcmp(stage_env,"TRACE")==0', block)
+        self.assertIn("post_full=live && !raw_control", block)
+        self.assertIn("trace=post_full || raw_control", block)
         self.assertEqual(block.count("BKE_subdiv_ccg_update_normals("), 1)
         self.assertIn("BKE_subdiv_ccg_update_normals(*full,full->faces.index_range(),nullptr,false)", block)
         self.assertIn('if (post_full && !positions_exact) return refuse("stage_changed_raw_positions")', block)
@@ -4221,7 +4225,10 @@ class Contract(unittest.TestCase):
         runner = (Path("doc/sculpt_extended/tests") /
                   "run_full_bse_sym01_corrected_native.py").read_text(encoding="utf-8")
         self.assertIn('if args.surface_stage and not (args.expected_binary and args.expected_build_hash)', runner)
-        self.assertIn("missing NATIVE03 stage admission witness", runner)
+        self.assertIn("missing, duplicate or wrong-scope surface stage admission witness", runner)
+        self.assertIn('"RAW" if args.surface_stage == "TRACE" else "POST_FULL"', runner)
+        self.assertIn('expected_admissions = 2 if phase == "original_rebuild"', runner)
+        self.assertIn("admissions != [admission] * expected_admissions", runner)
         self.assertIn("if args.history_only or args.surface_stage:", runner)
         self.assertIn('report["result"] = "DIAGNOSTIC_PASS" if success else "DIAGNOSTIC_FAIL"', runner)
 
