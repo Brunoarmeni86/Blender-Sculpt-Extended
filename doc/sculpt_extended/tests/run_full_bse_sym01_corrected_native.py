@@ -426,11 +426,15 @@ def main():
                 raise RuntimeError("worker failed")
             lines = (root / (phase + ".log")).read_text(
                 encoding="utf-8", errors="replace").splitlines()
-            if args.surface_stage and phase in ("original","original_rebuild",*PUBLICATION_FAULTS):
-                admission = "[BSE_SYM01_N03_ADMISSION] stage=" + (
-                    "POST_FULL" if args.surface_stage == "POST_FULL" else "RAW")
-                if not any(line.startswith(admission + " surface_exact=1 authority=0") for line in lines):
-                    raise RuntimeError("missing NATIVE03 stage admission witness")
+            # Default qualification must demonstrate the same stage as the
+            # verified POST_FULL experiment, not merely omit its environment.
+            admission = "[BSE_SYM01_N03_ADMISSION] stage=" + (
+                "RAW" if args.surface_stage == "TRACE" else "POST_FULL") + " surface_exact=1 authority=0"
+            expected_admissions = 2 if phase == "original_rebuild" else int(
+                phase in ("original", *PUBLICATION_FAULTS))
+            admissions = [line for line in lines if line.startswith("[BSE_SYM01_N03_ADMISSION]")]
+            if admissions != [admission] * expected_admissions:
+                raise RuntimeError("missing, duplicate or wrong-scope surface stage admission witness")
             row["receipts"] = validate(phase, lines)
             fault_marker = "[BSE_SYM01_N04_REBUILD_FAULT] stage=AFTER_RETIRE_BEFORE_GRAPH pbvh=0 authority=0"
             faults = [line for line in lines if line.startswith("[BSE_SYM01_N04_REBUILD_FAULT]")]
