@@ -111,6 +111,34 @@ template<typename T, typename Release> class SparseOwnedExchange {
     }
   }
 
+  /* SYMFINAL02 P0: hand off already-owned alternates to a pre-reserved
+   * recovery owner without allocating or dereferencing native slots.
+   * A bound, partial, unsealed, or occupied handoff is refused.
+   * This is NOT a remedy for ambiguous allocation ownership: callers
+   * must prove disjointness and retain the actual owner lifetime before
+   * using this primitive. It conveys no publication authority. */
+  bool can_transfer_unbound_to(const SparseOwnedExchange &destination) const noexcept
+  {
+    if (this == &destination || destination.sealed_ || !destination.entries_.empty() ||
+        (entries_.empty() ? sealed_ : !sealed_)) {
+      return false;
+    }
+    for (const auto &entry : entries_) {
+      if (entry.slot) return false;
+    }
+    return true;
+  }
+
+  bool transfer_unbound_to(SparseOwnedExchange &destination) noexcept
+  {
+    if (!can_transfer_unbound_to(destination)) return false;
+    /* std::allocator vector swap is non-allocating and non-throwing.
+     * Preserve opaque expected identities and every unique_ptr deleter. */
+    entries_.swap(destination.entries_);
+    std::swap(sealed_, destination.sealed_);
+    return true;
+  }
+
   /* Resolve every stable key using an independently admitted current
    * owner, topology and storage lease. Do not dereference the old slots.
    * A changed page allocation is a refusal, not an automatic rebase.
