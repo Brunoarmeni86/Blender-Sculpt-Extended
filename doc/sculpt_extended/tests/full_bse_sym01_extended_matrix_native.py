@@ -468,13 +468,15 @@ def dyntopo_case(obj,points,faces,kind,direction):
         if p[axis]*sign>0:
             require(new_masks[p]==w and new_masks[reflect(p,axis)]==w,
                     "independent Dyntopo forward donor mask mapping")
-    for _ in range(2):
+    from symfinal01_native02_history_trace import require_equal
+    labels = ("coordinates", "oriented_faces", "vertex_mask_hidden", "edge_hidden", "face_hidden")
+    for n in range(2):
         require(bpy.ops.ed.undo.poll(), "Dyntopo native Undo poll")
         require(bpy.ops.ed.undo("EXEC_DEFAULT",True)=={"FINISHED"}, "Dyntopo native Undo result")
-        require(live()==before, "Dyntopo native Undo BMesh mismatch")
+        require_equal(before, live(), labels, "Dyntopo native Undo " + str(n))
         require(bpy.ops.ed.redo.poll(), "Dyntopo native Redo poll")
         require(bpy.ops.ed.redo("EXEC_DEFAULT",True)=={"FINISHED"}, "Dyntopo native Redo result")
-        require(live()==after, "Dyntopo native Redo BMesh mismatch")
+        require_equal(after, live(), labels, "Dyntopo native Redo " + str(n))
     flush(after)
     return {"extension_exact":True,"extension_group":"F","undo_cycles":2,"redo_cycles":2,
             "dyntopo_bmesh_mask_exact":True,"persistent_exit_exact":True}
