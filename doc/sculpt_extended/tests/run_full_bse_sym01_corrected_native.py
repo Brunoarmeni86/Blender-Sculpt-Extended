@@ -432,6 +432,14 @@ def main():
                 if not any(line.startswith(admission + " surface_exact=1 authority=0") for line in lines):
                     raise RuntimeError("missing NATIVE03 stage admission witness")
             row["receipts"] = validate(phase, lines)
+            fault_marker = "[BSE_SYM01_N04_REBUILD_FAULT] stage=AFTER_RETIRE_BEFORE_GRAPH pbvh=0 authority=0"
+            faults = [line for line in lines if line.startswith("[BSE_SYM01_N04_REBUILD_FAULT]")]
+            if phase == "publish_rebuild_fault":
+                rolled_back = "[BSE_SYMMETRY_PUBLICATION_FIXTURE] result=ROLLED_BACK validation_fault=0 install_fault=0 rebuild_fault=1 authority=0"
+                if faults != [fault_marker] or not lines.index(PUBLICATION_PREPARED) < lines.index(fault_marker) < lines.index(rolled_back):
+                    raise RuntimeError("missing exact pre-graph fault boundary receipt")
+            elif faults:
+                raise RuntimeError("rebuild fault receipt outside its fixture phase")
             if phase in PUBLICATION_FAULTS and phase not in ("publish_undo", "publish_undo_fault", "publish_recovery"):
                 if not (native.get("publication_sculpt_exact") is True and
                         native.get("object_evaluation_scope") == "Q09_COARSE_FALLBACK_ONLY"):
