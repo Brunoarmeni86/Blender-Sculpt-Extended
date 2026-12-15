@@ -29,6 +29,7 @@
 #include "BLI_task.hh"
 #include "BLI_time.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include "BLI_utildefines.h"
@@ -48,6 +49,7 @@
 #  include <opensubdiv/far/patchTableFactory.h>
 #  include "multires_subdivide_support_v03.hh"
 #  include "multires_subdivide_grid_order_v06.hh"
+#  include "multires_subdivide_last_writer_v07.hh"
 #endif
 #include "opensubdiv_evaluator_capi.hh"
 
@@ -660,7 +662,7 @@ static void foreach_toplevel_grid_coord(
   const float inner_grid_size_1_inv = 1.0f / float(inner_grid_size - 1);
 
   const OffsetIndices<int> faces = reshape_smooth_context->geometry.faces();
-  const auto visit_face = [&](const int face_index) {
+  const auto visit_face = [&](const int face_index, const auto &visit_sample) {
     const IndexRange face = faces[face_index];
     if (reshape_context->regional_active_v03 &&
         !reshape_context->regional_output_grids_v03[get_face_grid_index(reshape_smooth_context, face)])
@@ -680,7 +682,7 @@ static void foreach_toplevel_grid_coord(
         ptex_coord.v = ptex_v;
         const GridCoord grid_coord = interpolate_grid_coord(
             Span(face_grid_coords), ptex_u, ptex_v);
-        callback(&ptex_coord, &grid_coord);
+        visit_sample(&ptex_coord, &grid_coord);
       }
     }
   };
@@ -711,23 +713,88 @@ static void foreach_toplevel_grid_coord(
                     (order.faces.capacity() + order.offsets.capacity()) * sizeof(int));
       }
     }
-    threading::parallel_for(IndexRange(reshape_context->num_grids), 1, [&](const IndexRange range) {
+    /* V07: only the last V06 visit to a sample is observable in the
+     * independent detail encode/decode callbacks. Keep exact PTex inputs.
+     * Do not change mask-writing paths, non-detached reshape, multi-level
+     * jumps or unbounded scratch layouts in this first experimental lane. */
+    const bool last_writer_requested =
+        subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_LAST_WRITER_V07");
+    const int side = reshape_context->top.grid_size;
+    const bool last_writer = last_writer_requested && level_difference == 1 &&
+                             side >= 2 &&
+                             side <= multires_subdivide_last_writer_v07::LastWriter::max_side &&
+                             (reshape_context->preserve_paint_mask ||
+                              !reshape_context->grid_paint_masks);
+    const bool profile = last_writer_requested &&
+                         std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE");
+    std::atomic<uint64_t> unique_grids{0}, fallback_grids{0}, source_visits{0},
+        emitted_visits{0};
+    threading::parallel_for(IndexRange(reshape_context->num_grids),
+                            last_writer ? 8 : 1,
+                            [&](const IndexRange range) {
+      multires_subdivide_last_writer_v07::LastWriter writers;
+      uint64_t local_unique = 0, local_fallback = 0, local_source = 0, local_emitted = 0;
       for (const int grid : range) {
         if (reshape_context->regional_active_v03 &&
             !reshape_context->regional_output_grids_v03[grid])
         {
           continue;
         }
+        if (last_writer && writers.reset(side, grid)) {
+          /* Planning is read-only. Validate the entire grid before calling
+           * any evaluator or writing the destination. */
+          for (int i = order.offsets[grid]; i < order.offsets[grid + 1]; ++i) {
+            visit_face(order.faces[i], [&](const PTexCoord *p, const GridCoord *g) {
+              writers.record(p->ptex_face_index, p->u, p->v, g->grid_index, g->u, g->v);
+            });
+          }
+          if (writers.complete()) {
+            for (const auto &sample : writers.samples()) {
+              PTexCoord p{sample.face, sample.ptex_u, sample.ptex_v};
+              GridCoord g{grid, sample.grid_u, sample.grid_v};
+              callback(&p, &g);
+            }
+            if (profile) {
+              ++local_unique;
+              local_source += writers.visits();
+              local_emitted += writers.samples().size();
+            }
+            continue;
+          }
+        }
+        if (profile) {
+          ++local_fallback;
+          const uint64_t visits = uint64_t(order.offsets[grid + 1] - order.offsets[grid]) *
+                                  inner_grid_size * inner_grid_size;
+          local_source += visits;
+          local_emitted += visits;
+        }
         for (int i = order.offsets[grid]; i < order.offsets[grid + 1]; ++i) {
-          visit_face(order.faces[i]);
+          visit_face(order.faces[i], callback);
         }
       }
+      if (profile) {
+        unique_grids.fetch_add(local_unique, std::memory_order_relaxed);
+        fallback_grids.fetch_add(local_fallback, std::memory_order_relaxed);
+        source_visits.fetch_add(local_source, std::memory_order_relaxed);
+        emitted_visits.fetch_add(local_emitted, std::memory_order_relaxed);
+      }
     });
+    if (profile) {
+      std::printf("[SUBDIVIDE_LAST_WRITER_V07] eligible=%d side=%d unique_grids=%llu "
+                  "fallback_grids=%llu source_visits=%llu emitted_visits=%llu\n",
+                  int(last_writer), side,
+                  static_cast<unsigned long long>(unique_grids.load()),
+                  static_cast<unsigned long long>(fallback_grids.load()),
+                  static_cast<unsigned long long>(source_visits.load()),
+                  static_cast<unsigned long long>(emitted_visits.load()));
+      std::fflush(stdout);
+    }
     return;
   }
   threading::parallel_for(faces.index_range(), 1, [&](const IndexRange range) {
     for (const int face_index : range) {
-      visit_face(face_index);
+      visit_face(face_index, callback);
     }
   });
 }
