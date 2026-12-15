@@ -54,6 +54,7 @@
 #include <fstream>
 #include <unordered_set>
 #include "BKE_multires_transaction.hh"
+#include "BKE_multires_reader_census_stable01.hh"
 #include "BKE_subdiv_eval.hh"
 #include "BKE_multires_layer_smooth_reference.hh"
 #include "BKE_paint.hh"
