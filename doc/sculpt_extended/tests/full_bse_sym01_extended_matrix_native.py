@@ -394,7 +394,7 @@ def dyntopo_case(obj,points,faces,kind,direction):
     initialize_background_undo()
     bpy.context.preferences.edit.undo_steps=32
     bpy.context.preferences.edit.undo_memory_limit=0
-    configure(obj,"DYNTOPO")
+    configure(obj,"DYNTOPO",history=kind=="dyntopo_history")
     name=obj.name
     root=Path(tempfile.mkdtemp(prefix="sym01-bmesh-"))
     sequence=0
@@ -424,7 +424,7 @@ def dyntopo_case(obj,points,faces,kind,direction):
         verts=tuple(sorted((p,v[3],v[4]) for p,v in zip(co,data["vertices"])))
         return tuple(sorted(co)),tuple(sorted(fs)),verts,flags,face_flags
     def flush(expected):
-        require(bpy.ops.sculpt.dynamic_topology_toggle()=={"FINISHED"},"Dyntopo exit")
+        require(bpy.ops.sculpt.dynamic_topology_toggle("EXEC_DEFAULT",kind=="dyntopo_history")=={"FINISHED"},"Dyntopo exit")
         require(not bpy.context.active_object.use_dynamic_topology_sculpting,"Dyntopo disabled")
         require(bpy.ops.object.mode_set(mode="OBJECT")=={"FINISHED"},"flush transition")
         m=bpy.context.active_object.data
@@ -454,13 +454,13 @@ def dyntopo_case(obj,points,faces,kind,direction):
         flush(before)
         return {"extension_exact":True,"extension_group":"F","refused":True,
                 "dyntopo_bmesh_mask_exact":True,"persistent_refusal_exact":True}
-    require(bpy.ops.ed.undo_push(message="SYM01 Dyntopo history baseline")=={"FINISHED"},
+    require(bpy.ops.ed.undo_push("EXEC_DEFAULT",True,message="SYM01 Dyntopo history baseline")=={"FINISHED"},
             "Dyntopo baseline")
     axis="XYZ".index(direction[-1])
     sign=-1 if direction.startswith("NEGATIVE") else 1
     expected,_=oracle(points,faces,axis,sign)
     bpy.context.scene.tool_settings.sculpt.symmetrize_direction=direction
-    require(bpy.ops.sculpt.symmetrize(merge_tolerance=.0001)=={"FINISHED"},"Dyntopo Symmetrize")
+    require(bpy.ops.sculpt.symmetrize("EXEC_DEFAULT",True,merge_tolerance=.0001)=={"FINISHED"},"Dyntopo Symmetrize")
     after=live()
     require(after!=before and Counter(after[0])==expected,"nonvacuous live Dyntopo reflection")
     new_masks={p:w for p,w,_ in after[2]}
@@ -470,10 +470,10 @@ def dyntopo_case(obj,points,faces,kind,direction):
                     "independent Dyntopo forward donor mask mapping")
     for _ in range(2):
         require(bpy.ops.ed.undo.poll(), "Dyntopo native Undo poll")
-        require(bpy.ops.ed.undo()=={"FINISHED"}, "Dyntopo native Undo result")
+        require(bpy.ops.ed.undo("EXEC_DEFAULT",True)=={"FINISHED"}, "Dyntopo native Undo result")
         require(live()==before, "Dyntopo native Undo BMesh mismatch")
         require(bpy.ops.ed.redo.poll(), "Dyntopo native Redo poll")
-        require(bpy.ops.ed.redo()=={"FINISHED"}, "Dyntopo native Redo result")
+        require(bpy.ops.ed.redo("EXEC_DEFAULT",True)=={"FINISHED"}, "Dyntopo native Redo result")
         require(live()==after, "Dyntopo native Redo BMesh mismatch")
     flush(after)
     return {"extension_exact":True,"extension_group":"F","undo_cycles":2,"redo_cycles":2,
