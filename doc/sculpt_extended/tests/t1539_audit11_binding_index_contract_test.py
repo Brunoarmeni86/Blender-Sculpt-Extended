@@ -4295,7 +4295,8 @@ class Contract(unittest.TestCase):
             "static Mesh *modify_mesh(", 1)[0]
         for marker in ("!G.background", "!q09_corrected_fixture(mmd)",
                        "T1539_AUDIT11_FIXTURE", "SYM01_CORRECTED_DISPOSABLE",
-                       "MOD_APPLY_RENDER | MOD_APPLY_ORCO | MOD_APPLY_TO_ORIGINAL",
+                       "MOD_APPLY_ORCO | MOD_APPLY_TO_ORIGINAL",
+                       "bool(ctx.flag & MOD_APPLY_RENDER)!=render",
                        "mesh.corners_num!=40", "displacement_multires_fixture_batch_read()",
                        "displacement_bind_staged_corrections", "apply_bound_shared_residuals",
                        "foreach_subdiv_geometry", "map.full_corners[loop_i]!=vertex_i",
@@ -4307,7 +4308,13 @@ class Contract(unittest.TestCase):
         self.assertNotIn("multires_bind_ccg_view", block)
         self.assertNotIn("exchange_unchecked", block)
         route = src.split("static Mesh *modify_mesh(", 1)[1]
-        entry = route.index("sym02_corrected_object_oracle(*mmd,*ctx,*mesh)")
+        entry = route.index("sym02_corrected_object_oracle(*mmd,*ctx,*mesh,false)")
+        self.assertIn("sym02_corrected_object_oracle(*mmd,*ctx,*mesh,true)", route)
+        self.assertIn("for_render && !for_orco", route)
+        self.assertIn("edge_topology", block)
+        self.assertIn("face_topology", block)
+        self.assertIn("corner_topology", block)
+        self.assertIn("BSE_SYM02_EVAL_CONTEXT", block)
         fallback = route.index("Q09 corrected fixture supports exact Sculpt CCG only", entry)
         self.assertLess(entry, fallback)
         self.assertIn("return result;", route[fallback:fallback+160])
@@ -4355,5 +4362,27 @@ class Contract(unittest.TestCase):
                     parse_receipts(bad)
         finally:
             sys.path.pop(0)
+
+
+    def test_symfinal02_native_render_and_bake_diagnostics_remain_bounded(self):
+        tests = Path("doc/sculpt_extended/tests")
+        render = (tests/"symfinal02_object_oracle_native.py").read_text(encoding="utf-8")
+        bake = (tests/"symfinal02_bake_native.py").read_text(encoding="utf-8")
+        compile(render, "symfinal02_object_oracle_native.py", "exec")
+        compile(bake, "symfinal02_bake_native.py", "exec")
+        self.assertIn('bpy.ops.render.render("EXEC_DEFAULT", write_still=False)',render)
+        self.assertIn('render_flag={int(args.route',render)
+        self.assertIn('not contexts or any(x != context',render)
+        self.assertIn('bpy.ops.object.bake_image("EXEC_DEFAULT")',bake)
+        self.assertIn('("visible",True),("hidden",False),("restored",True)',bake)
+        self.assertIn('repeat_exact=before==after,visibility_response=before!=hidden',bake)
+        self.assertIn('production_baking_certified":False',bake)
+        self.assertIn('independent_pixel_oracle":False',bake)
+        self.assertNotIn("save_as_mainfile",bake)
+        native = Path("source/blender/render/intern/multires_bake.cc").read_text()
+        gate = native.split("bool RE_multires_bake_source_supported(",1)[1].split(
+            "namespace render {",1)[0]
+        self.assertIn("G.background",gate)
+        self.assertIn("mmd.lvl==0",gate)
 
 if __name__ == "__main__": unittest.main()
