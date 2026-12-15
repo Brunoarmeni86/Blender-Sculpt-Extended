@@ -12,6 +12,7 @@
 #include <memory>
 #include <new>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 #include <cstdlib>
 
@@ -167,6 +168,8 @@ struct MultiresReshapeSmoothContext : NonCopyable, NonMovable {
 
   /* Subdivision surface created for geometry at a reshape level. */
   bke::subdiv::Subdiv *reshape_subdiv = nullptr;
+  /* Non-owning, set only while the V03 lease is actually active. */
+  MultiresSubdivideSmoothCacheV03 *active_cache_v08 = nullptr;
 
   /* Limit surface of the base mesh with original sculpt level details on it, subdivided up to the
    * top level.
@@ -217,6 +220,20 @@ struct MultiresSubdivideSmoothCacheV03 {
   int old_level = 0, top_level = 0;
   MultiresSubdivideModeType mode{};
   bool busy = false;
+  /* V08-A diagnostic only: byte-for-byte reference of original input XYZ.
+   * Never use this buffer as evaluator input. Lifetime is the V02 transaction. */
+  std::vector<float> original_xyz_v08;
+  const bke::subdiv::Subdiv *original_base_v08 = nullptr;
+  const bke::subdiv::Subdiv *original_reshape_v08 = nullptr;
+  bool original_xyz_valid_v08 = false;
+
+  void clear_original_xyz_v08()
+  {
+    std::vector<float>().swap(original_xyz_v08);
+    original_base_v08 = nullptr;
+    original_reshape_v08 = nullptr;
+    original_xyz_valid_v08 = false;
+  }
 };
 
 static bool subdivide_flag_v03(const char *name)
@@ -277,6 +294,7 @@ struct MultiresSubdivideLeaseV03 {
       cache->mode = work.smoothing_type;
     }
     cache->busy = true;
+    work.active_cache_v08 = cache;
     std::swap(work.geometry, cache->saved->geometry);
     std::swap(work.loose_base_edges, cache->saved->loose_base_edges);
     std::swap(work.reshape_subdiv, cache->saved->reshape_subdiv);
@@ -311,6 +329,8 @@ struct MultiresSubdivideLeaseV03 {
       /* Never retain a partially populated topology, evaluator or detail
        * buffer on exception. The work context owns and frees its resources. */
       cache->saved.reset();
+      cache->clear_original_xyz_v08();
+      work.active_cache_v08 = nullptr;
       cache->busy = false;
       return;
     }
@@ -320,6 +340,7 @@ struct MultiresSubdivideLeaseV03 {
     if (keep_base) {
       std::swap(work.base_surface_grids, cache->saved->base_surface_grids);
     }
+    work.active_cache_v08 = nullptr;
     cache->busy = false;
   }
   MultiresSubdivideLeaseV03(const MultiresSubdivideLeaseV03 &) = delete;
@@ -1182,6 +1203,8 @@ using ReshapeSubdivCoarsePositionCb = void(
  * enters a surface evaluator and deliberately remains serial in V01. */
 static void reshape_subdiv_refine_final_P(
     const MultiresReshapeSmoothContext *reshape_smooth_context, const Vertex *vert, float3 &r_P);
+static void reshape_subdiv_refine_orig_P(
+    const MultiresReshapeSmoothContext *reshape_smooth_context, const Vertex *vert, float3 &r_P);
 
 /* Refine subdivision surface topology at a reshape level for new coarse vertices positions. */
 static void reshape_subdiv_refine(const MultiresReshapeSmoothContext *reshape_smooth_context,
@@ -1192,6 +1215,40 @@ static void reshape_subdiv_refine(const MultiresReshapeSmoothContext *reshape_sm
   const int num_vertices = reshape_smooth_context->geometry.vertices.size();
   constexpr int batch_size = 4096;
   Array<float> positions(std::min(num_vertices, batch_size) * 3);
+
+  /* V08-A never changes an uploaded byte or skips a callback/refine.
+   * Observe original XYZ only in the detached shared-evaluator route. */
+  const auto &r = *reshape_smooth_context->reshape_context;
+  const bool observe = r.detached_subdivision_v01 &&
+                       coarse_position_cb == reshape_subdiv_refine_orig_P &&
+                       subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_ORIGINAL_PROBE_V08");
+  auto *probe = observe ? reshape_smooth_context->active_cache_v08 : nullptr;
+  const uint64_t bytes = uint64_t(num_vertices) * 3 * sizeof(float);
+  constexpr uint64_t budget = uint64_t(128) * 1024 * 1024;
+  bool capture = false, compare = false;
+  int64_t mismatch_vertices = 0;
+  double prepare_seconds = 0.0, upload_seconds = 0.0, refine_seconds = 0.0;
+  if (probe && num_vertices > 0 && bytes <= budget && !r.orig.mdisps &&
+      !r.orig.grid_paint_masks && !r.need_free_subdiv &&
+      subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_COARSE_REUSE_V02")) {
+    if (!probe->original_xyz_valid_v08) {
+      try {
+        probe->original_xyz_v08.resize(size_t(num_vertices) * 3);
+        capture = true;
+      }
+      catch (const std::bad_alloc &) {
+        probe->clear_original_xyz_v08();
+      }
+      catch (const std::length_error &) {
+        probe->clear_original_xyz_v08();
+      }
+    }
+    else {
+      compare = probe->original_base_v08 == r.subdiv &&
+                probe->original_reshape_v08 == reshape_subdiv &&
+                probe->original_xyz_v08.size() == size_t(num_vertices) * 3;
+    }
+  }
 
   for (int first = 0; first < num_vertices; first += batch_size) {
     const int count = std::min(num_vertices - first, batch_size);
@@ -1207,16 +1264,54 @@ static void reshape_subdiv_refine(const MultiresReshapeSmoothContext *reshape_sm
     };
     /* Final coordinates only read immutable displacement grids. Keep evaluator
      * calls and uploads serial; original coordinates may enter an evaluator. */
+    const double prepare_start = observe ? BLI_time_now_seconds() : 0.0;
     if (coarse_position_cb == reshape_subdiv_refine_final_P) {
       threading::parallel_for(IndexRange(count), 512, fill_positions);
     }
     else {
       fill_positions(IndexRange(count));
     }
+    if (observe) {
+      prepare_seconds += BLI_time_now_seconds() - prepare_start;
+    }
+    if (capture || compare) {
+      float *reference = probe->original_xyz_v08.data() + size_t(first) * 3;
+      const size_t batch_bytes = size_t(count) * 3 * sizeof(float);
+      if (capture) {
+        std::memcpy(reference, positions.data(), batch_bytes);
+      }
+      else if (std::memcmp(reference, positions.data(), batch_bytes) != 0) {
+        for (int j = 0; j < count; ++j) {
+          mismatch_vertices += std::memcmp(reference + j * 3,
+                                           positions.data() + j * 3,
+                                           3 * sizeof(float)) != 0;
+        }
+      }
+    }
+    const double upload_start = observe ? BLI_time_now_seconds() : 0.0;
     reshape_subdiv->evaluator->eval_output->setCoarsePositions(
         positions.data(), first, count);
+    if (observe) {
+      upload_seconds += BLI_time_now_seconds() - upload_start;
+    }
   }
+  const double refine_start = observe ? BLI_time_now_seconds() : 0.0;
   reshape_subdiv->evaluator->eval_output->refine();
+  if (observe) {
+    refine_seconds = BLI_time_now_seconds() - refine_start;
+    if (capture) {
+      probe->original_base_v08 = r.subdiv;
+      probe->original_reshape_v08 = reshape_subdiv;
+      probe->original_xyz_valid_v08 = true;
+    }
+    std::printf("[SUBDIVIDE_ORIGINAL_PROBE_V08] state=%s vertices=%d bytes=%llu "
+                "mismatch_vertices=%lld prepare_ms=%.3f upload_ms=%.3f refine_ms=%.3f\n",
+                capture ? "CAPTURE" : (compare ? "COMPARE" : "BYPASS"),
+                num_vertices, static_cast<unsigned long long>(capture || compare ? bytes : 0),
+                static_cast<long long>(mismatch_vertices), prepare_seconds * 1000.0,
+                upload_seconds * 1000.0, refine_seconds * 1000.0);
+    std::fflush(stdout);
+  }
 }
 
 BLI_INLINE const GridCoord *reshape_subdiv_refine_vert_grid_coord(const Vertex *vert)
