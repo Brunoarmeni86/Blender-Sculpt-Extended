@@ -4173,4 +4173,23 @@ class Contract(unittest.TestCase):
         self.assertIn("if (!is_undo && wm)", wm)
         self.assertIn("wm->op_undo_depth!=(anchor?0:1)", mem)
 
+
+    def test_symfinal01_native02_diagnostic_helpers(self):
+        import runpy
+        root = Path("doc/sculpt_extended/tests")
+        for filename, cls in (("symfinal01_native02_history_trace.py", "Contract"),
+                              ("symfinal01_native02_offline.py", "TestDiff")):
+            namespace = runpy.run_path(str(root / filename))
+            suite = unittest.defaultTestLoader.loadTestsFromTestCase(namespace[cls])
+            result = unittest.TestResult()
+            suite.run(result)
+            self.assertGreater(result.testsRun, 0)
+            self.assertTrue(result.wasSuccessful(), repr(result.errors + result.failures))
+        runner = (root / "run_full_bse_sym01_native.py").read_text(encoding="utf-8")
+        mask = (root / "full_bse_sym01_mask_native.py").read_text(encoding="utf-8")
+        self.assertIn('row.get("undo_cycles") == 2 and row.get("redo_cycles") == 2', runner)
+        self.assertIn('for n in range(2):', mask)
+        self.assertIn('require_equal(before, current_state()', mask)
+        self.assertIn('require_equal(after, current_state()', mask)
+
 if __name__ == "__main__": unittest.main()
