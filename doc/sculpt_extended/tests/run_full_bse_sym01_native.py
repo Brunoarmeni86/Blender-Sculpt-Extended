@@ -114,7 +114,7 @@ def create_fixture(axis):
     return obj, points, faces
 
 
-def configure(obj, context):
+def configure(obj, context, *, history=False):
     import bpy
     if context.startswith("MULTIRES_"):
         mod = obj.modifiers.new("SYM01_DIAGNOSTIC_MULTIRES", "MULTIRES")
@@ -127,15 +127,15 @@ def configure(obj, context):
         require(mod.total_levels == 3, "Multires fixture level")
     phase("MODE_BEGIN_"+context)
     if context == "EDIT":
-        require(bpy.ops.object.mode_set(mode="EDIT") == {"FINISHED"},
+        require(bpy.ops.object.mode_set("EXEC_DEFAULT", history, mode="EDIT") == {"FINISHED"},
                 "enter Edit")
-        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.mesh.select_all("EXEC_DEFAULT", history, action="SELECT")
     elif context != "OBJECT":
-        require(bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"},
+        require(bpy.ops.object.mode_set("EXEC_DEFAULT", history, mode="SCULPT") == {"FINISHED"},
                 "enter Sculpt")
         if context == "DYNTOPO":
             phase("DYNTOPO_ENABLE_BEGIN")
-            require(bpy.ops.sculpt.dynamic_topology_toggle() == {"FINISHED"},
+            require(bpy.ops.sculpt.dynamic_topology_toggle("EXEC_DEFAULT", history) == {"FINISHED"},
                     "enter Dyntopo")
             require(obj.use_dynamic_topology_sculpting, "Dyntopo actual state")
             phase("DYNTOPO_ENABLE_END")
@@ -180,7 +180,7 @@ def initialize_background_undo():
     require(bpy.app.background,"background Undo initialization only")
     phase("UNDO_INIT_BEGIN")
     bpy.context.preferences.edit.use_global_undo=True
-    require(bpy.ops.ed.undo_push(message="SYM01 diagnostic initial state")
+    require(bpy.ops.ed.undo_push("EXEC_DEFAULT", True, message="SYM01 diagnostic initial state")
             == {"FINISHED"}, "explicit Undo initialization")
     phase("UNDO_INIT_END")
 
@@ -368,19 +368,22 @@ def standard_undo_case(obj, points, faces, context, direction):
     bpy.context.preferences.edit.undo_steps = 32
     bpy.context.preferences.edit.undo_memory_limit = 0
     initialize_background_undo()
-    configure(obj, context)
+    configure(obj, context, history=True)
     require(current_state() == original, "mode entry changed persistent fixture")
-    require(bpy.ops.ed.undo_push(message="SYM01 standard pre-operation baseline") ==
+    require(bpy.ops.ed.undo_push("EXEC_DEFAULT", True, message="SYM01 standard pre-operation baseline") ==
             {"FINISHED"}, "record native history baseline")
     axis = "XYZ".index(direction[-1])
     sign = -1 if direction.startswith("NEGATIVE") else 1
     expected_points, expected_faces = oracle(points, faces, axis, sign)
+    # bpy.ops defaults to undo=False: the WM suppresses Edit automatic pushes
+    # and Sculpt manual geometry_end commits at nonzero op_undo_depth.
+    # Explicit True permits the operator-owned native history; no post push.
     phase("STANDARD_UNDO_FORWARD_BEGIN")
     if context == "EDIT":
-        result = bpy.ops.mesh.symmetrize(direction=direction, threshold=.0001)
+        result = bpy.ops.mesh.symmetrize("EXEC_DEFAULT", True, direction=direction, threshold=.0001)
     else:
         bpy.context.scene.tool_settings.sculpt.symmetrize_direction = direction
-        result = bpy.ops.sculpt.symmetrize(merge_tolerance=.0001)
+        result = bpy.ops.sculpt.symmetrize("EXEC_DEFAULT", True, merge_tolerance=.0001)
     require(result == {"FINISHED"}, "standard history operator result")
     bpy.context.view_layer.update()
     after = current_state()
@@ -389,12 +392,12 @@ def standard_undo_case(obj, points, faces, context, direction):
     # No extra Undo push after the operation, and no mode change.
     for n in range(2):
         phase("STANDARD_UNDO_" + str(n))
-        require(bpy.ops.ed.undo.poll() and bpy.ops.ed.undo() == {"FINISHED"},
+        require(bpy.ops.ed.undo.poll() and bpy.ops.ed.undo("EXEC_DEFAULT", True) == {"FINISHED"},
                 "actual standard Undo")
         bpy.context.view_layer.update()
         require(current_state() == original, "standard Undo persistent state mismatch")
         phase("STANDARD_REDO_" + str(n))
-        require(bpy.ops.ed.redo.poll() and bpy.ops.ed.redo() == {"FINISHED"},
+        require(bpy.ops.ed.redo.poll() and bpy.ops.ed.redo("EXEC_DEFAULT", True) == {"FINISHED"},
                 "actual standard Redo")
         bpy.context.view_layer.update()
         require(current_state() == after, "standard Redo persistent state mismatch")
