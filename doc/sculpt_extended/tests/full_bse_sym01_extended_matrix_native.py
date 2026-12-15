@@ -67,6 +67,15 @@ def channels(mesh):
 
 
 def mesh_state(mesh):
+    for name, count in (("sym01_d_point",len(mesh.vertices)),
+                        ("sym01_d_edge",len(mesh.edges)),
+                        ("sym01_d_face",len(mesh.polygons)),
+                        (".sculpt_mask",len(mesh.vertices))):
+        attr=mesh.attributes.get(name)
+        require(attr is not None and len(attr.data)==count, "reference channel cardinality: "+name)
+    require(len(mesh.uv_layers["sym01_d_uv"].data)==len(mesh.loops) and
+            len(mesh.color_attributes["sym01_d_color"].data)==len(mesh.vertices),
+            "reference UV/color cardinality")
     return (tuple(tuple(v.co) for v in mesh.vertices),
             tuple(tuple(e.vertices) for e in mesh.edges),
             tuple(tuple(f.vertices) for f in mesh.polygons),
@@ -88,7 +97,7 @@ def reference_case(obj, points, kind, context):
     import bpy
     import bmesh
     from run_full_bse_sym01_native import configure, initialize_background_undo
-    from full_bse_sym01_mask_native import script_provenance
+    from full_bse_sym01_mask_native import script_provenance, read_mesh_state
     route, scenario = kind.removeprefix("reference_").split("_",1)
     angle = .61 if scenario in ("rotated","combined") else 0.
     offset = (.25,-.375,.5) if scenario in ("translated","combined") else (0.,0.,0.)
@@ -146,7 +155,7 @@ def reference_case(obj, points, kind, context):
             frozen.update(v.index for f in bm.faces if f.hide or
                           (scenario=="selected" and not f.select) for v in f.verts)
             require(set(range(8,12)).issubset(frozen),"entire target cap protected")
-    before=mesh_state(obj.data)
+    before=read_mesh_state(obj,mesh_state)
     op,kw=ref_operator("topology" if route=="rebuild" else route)
     require(op.poll(),"reference operator poll")
     error=""
@@ -165,7 +174,7 @@ def reference_case(obj, points, kind, context):
         require(obj.update_from_editmode(),"read Edit outcome")
     else:
         require(bpy.ops.object.mode_set(mode="OBJECT")=={"FINISHED"},"flush Sculpt")
-    after=mesh_state(obj.data)
+    after=read_mesh_state(obj,mesh_state)
     if refused:
         if scenario=="hidden_source":
             require("Source is hidden" in error,"hidden-source refusal reason")
@@ -460,10 +469,12 @@ def dyntopo_case(obj,points,faces,kind,direction):
             require(new_masks[p]==w and new_masks[reflect(p,axis)]==w,
                     "independent Dyntopo forward donor mask mapping")
     for _ in range(2):
-        require(bpy.ops.ed.undo.poll() and bpy.ops.ed.undo()=={"FINISHED"} and live()==before,
-                "Dyntopo native Undo")
-        require(bpy.ops.ed.redo.poll() and bpy.ops.ed.redo()=={"FINISHED"} and live()==after,
-                "Dyntopo native Redo")
+        require(bpy.ops.ed.undo.poll(), "Dyntopo native Undo poll")
+        require(bpy.ops.ed.undo()=={"FINISHED"}, "Dyntopo native Undo result")
+        require(live()==before, "Dyntopo native Undo BMesh mismatch")
+        require(bpy.ops.ed.redo.poll(), "Dyntopo native Redo poll")
+        require(bpy.ops.ed.redo()=={"FINISHED"}, "Dyntopo native Redo result")
+        require(live()==after, "Dyntopo native Redo BMesh mismatch")
     flush(after)
     return {"extension_exact":True,"extension_group":"F","undo_cycles":2,"redo_cycles":2,
             "dyntopo_bmesh_mask_exact":True,"persistent_exit_exact":True}
@@ -472,6 +483,7 @@ def dyntopo_case(obj,points,faces,kind,direction):
 def topology_transition(obj,points,faces,direction):
     import bpy
     from run_full_bse_sym01_native import configure, oracle, cycle, reflect
+    from full_bse_sym01_mask_native import read_mesh_state
     axis="XYZ".index(direction[-1])
     sign=-1 if direction.startswith("NEGATIVE") else 1
     expected_points,expected_faces=oracle(points,faces,axis,sign)
@@ -501,8 +513,8 @@ def topology_transition(obj,points,faces,direction):
     configure(obj,"EDIT")
     require(bpy.ops.mesh.symmetrize(direction=direction,threshold=.0001)=={"FINISHED"},
             "topology transition Symmetrize")
-    require(obj.update_from_editmode(),"read transitioned mesh")
-    after=records(obj.data)
+    require(obj.mode=="EDIT","topology transition mode preserved")
+    after=read_mesh_state(obj,records)
     require(Counter(after[0])==expected_points and Counter(after[1])==expected_faces and
             len(after[0])==len(before[0])-1,"independent topology transition")
     checked=[0,0,0,0]
@@ -535,7 +547,7 @@ def topology_band(obj,kind,context):
     import bmesh
     from mathutils import Matrix, Vector
     from run_full_bse_sym01_native import configure, initialize_background_undo, cycle, phase
-    from full_bse_sym01_mask_native import script_provenance
+    from full_bse_sym01_mask_native import script_provenance, read_mesh_state
     reference=kind=="topology_band_reference"
     refused=kind=="topology_band_open"
     frame=(Matrix.Translation((.2,-.15,.1))@Matrix.Rotation(.35,4,"Z")
@@ -581,12 +593,17 @@ def topology_band(obj,kind,context):
     obj.sculpt_symmetry_reference_valid=True
     obj.sculpt_symmetry_routing_valid=True
     def state():
-        m=obj.data
+        return read_mesh_state(obj, state_mesh)
+
+    def state_mesh(m):
         co=tuple(tuple(v.co) for v in m.vertices)
         masks=tuple(v.value for v in m.attributes[".sculpt_mask"].data)
         marks=tuple(v.value for v in m.attributes["sym01_band_point"].data)
         face_values=m.attributes["sym01_band_face"].data
         uvs=m.uv_layers["SYM01_BAND_UV"].data
+        require(len(masks)==len(marks)==len(co) and
+                len(face_values)==len(m.polygons) and len(uvs)==len(m.loops),
+                "band channel cardinality")
         require(len(set(co))==len(co),"unique band fixture coordinates")
         fs=[]
         fixed=[]
@@ -608,7 +625,6 @@ def topology_band(obj,kind,context):
     initialize_background_undo()
     configure(obj,context)
     if context=="EDIT":
-        require(obj.update_from_editmode(),"band Edit baseline")
         require(state()==before,"band Edit entry changed fixture")
     phase("TOPOLOGY_BAND_BEGIN")
     error=""

@@ -322,8 +322,12 @@ def standard_undo_case(obj, points, faces, context, direction):
     name = obj.name
     mode = "EDIT" if context == "EDIT" else "SCULPT"
 
+    from full_bse_sym01_mask_native import read_mesh_state
+
     def snapshot(current):
-        m = current.data
+        return read_mesh_state(current, snapshot_mesh)
+
+    def snapshot_mesh(m):
         coords = tuple(tuple(v.co) for v in m.vertices)
         require(len(set(coords)) == len(coords), "duplicate fixture coordinates")
         # Canonicalize by geometry, not index order; keep directed face cycles
@@ -356,9 +360,8 @@ def standard_undo_case(obj, points, faces, context, direction):
     def current_state():
         current = bpy.context.active_object
         require(current is not None and current.name == name and current.mode == mode,
-                "Undo changed active owner or mode")
-        if mode == "EDIT":
-            require(current.update_from_editmode(), "synchronize edit geometry for read")
+                "Undo changed active owner or mode: expected " + repr((name, mode)) +
+                " got " + repr((current.name, current.mode) if current else None))
         return snapshot(current)
 
     original = snapshot(obj)

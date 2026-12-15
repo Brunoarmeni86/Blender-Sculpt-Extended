@@ -198,8 +198,35 @@ def surface_case(obj,name):
         bm.free()
 
 
+def read_mesh_state(obj, reader):
+    """Read live Edit authority without mode switching or writing it back.
+
+    Mesh RNA attribute data is intentionally inaccessible in Edit Mode.
+    Export only a detached copy of the authoritative BMesh to a temporary
+    unlinked Mesh; never change the original Mesh, BMesh or Undo stack.
+    The reader must return ordinary Python values, not borrowed RNA handles.
+    """
+    if obj.mode != "EDIT":
+        return reader(obj.data)
+    import bpy
+    import bmesh
+    copy = bmesh.from_edit_mesh(obj.data).copy()
+    temporary = None
+    try:
+        temporary = bpy.data.meshes.new("SYM01_READ_ONLY_EDIT_WITNESS")
+        copy.to_mesh(temporary)
+        return reader(temporary)
+    finally:
+        copy.free()
+        if temporary is not None:
+            bpy.data.meshes.remove(temporary)
+
+
 def persistent_state(obj):
-    m = obj.data
+    return read_mesh_state(obj, persistent_mesh_state)
+
+
+def persistent_mesh_state(m):
     mask = m.attributes.get(".sculpt_mask")
     mark = m.attributes.get("sym01_point")
     color = m.color_attributes.get("sym01_color")
@@ -207,6 +234,9 @@ def persistent_state(obj):
     face = m.attributes.get("sym01_face")
     require(all(x is not None for x in (mask,mark,color,uv,face)),
             "fixture channel missing")
+    require(len(mask.data)==len(mark.data)==len(color.data)==len(m.vertices) and
+            len(uv.data)==len(m.loops) and len(face.data)==len(m.polygons),
+            "fixture channel cardinality")
     return (tuple(tuple(v.co) for v in m.vertices),
             tuple(tuple(p.vertices) for p in m.polygons),
             tuple(x.value for x in mask.data), tuple(x.value for x in mark.data),
@@ -258,9 +288,8 @@ def operator_case(obj, name, context, direction="NEGATIVE_X"):
         # Undo may replace the whole ID graph. Never read old RNA handles.
         current = bpy.context.active_object
         require(current is not None and current.name == object_name and current.mode == mode,
-                "active owner or mode changed")
-        if mode == "EDIT":
-            require(current.update_from_editmode(), "read current edit mesh")
+                "active owner or mode changed: expected " + repr((object_name, mode)) +
+                " got " + repr((current.name, current.mode) if current else None))
         return persistent_state(current)
 
     if undo or full:
