@@ -323,6 +323,8 @@ def standard_undo_case(obj, points, faces, context, direction):
     mode = "EDIT" if context == "EDIT" else "SCULPT"
 
     from full_bse_sym01_mask_native import read_mesh_state
+    from symfinal01_native02_history_trace import require_equal
+    labels = ("coordinates", "edges", "oriented_faces", "point_edge_face_attributes", "corner_uv", "point_color")
 
     def snapshot(current):
         return read_mesh_state(current, snapshot_mesh)
@@ -395,12 +397,12 @@ def standard_undo_case(obj, points, faces, context, direction):
         require(bpy.ops.ed.undo.poll() and bpy.ops.ed.undo("EXEC_DEFAULT", True) == {"FINISHED"},
                 "actual standard Undo")
         bpy.context.view_layer.update()
-        require(current_state() == original, "standard Undo persistent state mismatch")
+        require_equal(original, current_state(), labels, "standard Undo " + str(n))
         phase("STANDARD_REDO_" + str(n))
         require(bpy.ops.ed.redo.poll() and bpy.ops.ed.redo("EXEC_DEFAULT", True) == {"FINISHED"},
                 "actual standard Redo")
         bpy.context.view_layer.update()
-        require(current_state() == after, "standard Redo persistent state mismatch")
+        require_equal(after, current_state(), labels, "standard Redo " + str(n))
     phase("STANDARD_HISTORY_EXACT")
     return {"standard_history_exact": True, "undo_cycles": 2, "redo_cycles": 2,
             "reflected_geometry_exact": True, "mode_preserved": True,
@@ -567,6 +569,7 @@ def runner(argv):
         require(len(cases) == 42, "history-only matrix cardinality")
     manifest["opmatrix"] = args.opmatrix and not args.history_only
     manifest["history_only"] = args.history_only
+    manifest["history_trace_sha256"] = digest(Path(__file__).with_name("symfinal01_native02_history_trace.py"))
     manifest["planned_cases"] = len(cases)
     require(len(set(cases)) == len(cases), "duplicate case identity")
     for kind, context, direction in cases:
@@ -688,7 +691,8 @@ def runner(argv):
                 if kind.endswith("_operator_undo"):
                     require(row.get("undo_certified") is True and row.get("redo_certified") is True
                             and row.get("topology_mask_channels_exact") is True
-                            and row.get("source_exact") is True and row.get("changed") == 4,
+                            and row.get("source_exact") is True and row.get("changed") == 4
+                            and row.get("undo_cycles") == 2 and row.get("redo_cycles") == 2,
                             "missing exact masked Undo/Redo evidence")
                     stage["masked_undo_redo_exact"] = True
                 if kind.endswith("_operator_full"):
