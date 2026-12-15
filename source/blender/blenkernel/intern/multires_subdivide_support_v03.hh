@@ -5,6 +5,7 @@
 #include <opensubdiv/far/stencilTable.h>
 #include <vector>
 #include <cstdint>
+#include <cstddef>
 
 /* Conservative dependency propagation. OR nonzero-weight contributions without
  * arithmetic cancellation, then include every affected patch's complete face.
@@ -30,7 +31,7 @@ struct ScratchV10 {
     std::vector<Influence>().swap(coarse);
     std::vector<Influence>().swap(refined);
   }
-  size_t retained_bytes() const
+  std::size_t retained_bytes() const
   {
     return (coarse.capacity() + refined.capacity()) * sizeof(Influence);
   }
@@ -66,9 +67,15 @@ inline bool detect(const OpenSubdiv::Far::TopologyRefiner &refiner,
     scratch->clear();
     scratch = nullptr;
   }
+  ScratchV10 &requested = scratch ? *scratch : local;
+  requested.coarse.assign(base_count, Influence{});
+  requested.refined.assign(std::size_t(total_refined), Influence{});
+  if (scratch && scratch->retained_bytes() > budget) {
+    local.coarse.swap(scratch->coarse);
+    local.refined.swap(scratch->refined);
+    scratch = nullptr;
+  }
   ScratchV10 &storage = scratch ? *scratch : local;
-  storage.coarse.assign(base_count, Influence{});
-  storage.refined.assign(size_t(total_refined), Influence{});
   auto &coarse = storage.coarse;
   auto &refined = storage.refined;
   for (int i = 0; i < base_count; ++i) {
@@ -107,9 +114,6 @@ inline bool detect(const OpenSubdiv::Far::TopologyRefiner &refiner,
         }
       }
     }
-  }
-  if (scratch && scratch->retained_bytes() > budget) {
-    scratch->clear();
   }
   return true;
 }
