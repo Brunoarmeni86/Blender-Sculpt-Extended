@@ -43,4 +43,24 @@ inline bool exactly_zero(const float (*values)[3], const int count)
   return true;
 }
 
+/* V10: classify the exact stored payload while writing the delta. Never
+ * classify an unstored arithmetic intermediate or release any allocation here.
+ * Both signs of zero are empty, exactly as in the independent legacy oracle. */
+struct ZeroScanV10 {
+  uint32_t bits = 0;
+
+  void add(const float &stored)
+  {
+    uint32_t component;
+    static_assert(sizeof(stored) == sizeof(component));
+    std::memcpy(&component, &stored, sizeof(component));
+    bits |= component;
+  }
+
+  bool all_zero() const
+  {
+    return (bits & 0x7fffffffu) == 0;
+  }
+};
+
 }  // namespace blender::bke::multires_layers::subdivide_work_v01
