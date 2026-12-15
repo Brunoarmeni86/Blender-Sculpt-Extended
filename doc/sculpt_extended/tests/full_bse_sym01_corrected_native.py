@@ -90,7 +90,7 @@ def logical_snapshot(label, anchor=False):
     obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
     path = ROOT / (PHASE + "_" + label + ".bytes")
     os.environ["BSE_SYM01_SNAPSHOT_PATH"] = str(path)
-    finish(bpy.ops.sculpt.multires_sym01_snapshot_probe(prepare_undo=anchor),
+    finish(bpy.ops.sculpt.multires_sym01_snapshot_probe("EXEC_DEFAULT", anchor, prepare_undo=anchor),
            label + " logical master snapshot")
     data = path.read_bytes()
     check(0 < len(data) <= 32*1024*1024, label + " bounded logical bytes")
@@ -106,7 +106,7 @@ def undo_fixture_finish(result, baseline):
         check(logical_snapshot("fault_restored") == baseline, "late fault restores exact master")
         check("sym01_redo_marker" not in bpy.context.scene and bpy.ops.ed.redo.poll(),
               "preexisting Redo remains available")
-        finish(bpy.ops.ed.redo(), "redo preserved future checkpoint")
+        finish(bpy.ops.ed.redo("EXEC_DEFAULT", True), "redo preserved future checkpoint")
         check(bpy.context.scene.get("sym01_redo_marker") == 1 and
               logical_snapshot("preserved_redo") == baseline,
               "preexisting Redo scene and master restored")
@@ -117,9 +117,9 @@ def undo_fixture_finish(result, baseline):
     check(after != baseline, "nonvacuous corrected master change")
     # No extra push or mode toggle between the native Undo and Redo.
     for cycle in range(2):
-        finish(bpy.ops.ed.undo(), f"native Undo {cycle}")
+        finish(bpy.ops.ed.undo("EXEC_DEFAULT", True), f"native Undo {cycle}")
         check(logical_snapshot(f"undo_{cycle}") == baseline, "Undo exact High Axis Low and channels")
-        finish(bpy.ops.ed.redo(), f"native Redo {cycle}")
+        finish(bpy.ops.ed.redo("EXEC_DEFAULT", True), f"native Redo {cycle}")
         check(logical_snapshot(f"redo_{cycle}") == after, "Redo exact High Axis Low and channels")
     report["undo_native_exact"] = True
     published = ROOT / "undo_published.blend"
@@ -154,7 +154,7 @@ def probe():
         bpy.context.view_layer.update()
         baseline = surface_digest(obj)
         original_layers = layer_identity(obj)
-    finish(bpy.ops.object.mode_set(mode="SCULPT"), "enter Sculpt")
+    finish(bpy.ops.object.mode_set("EXEC_DEFAULT", undo_fixture, mode="SCULPT"), "enter Sculpt")
     bpy.context.view_layer.update()
     obj = bpy.context.active_object
     # Ensure a real PBVH without sculpting or seeding pending edits. The
@@ -168,7 +168,7 @@ def probe():
             bpy.context.scene["sym01_redo_marker"] = 1
             check(logical_snapshot("future", anchor=True) == logical_base, "future unrelated checkpoint")
             os.environ.pop("BSE_SYM01_CORRECTED_SEED", None)
-            finish(bpy.ops.ed.undo(), "create actual Redo tail")
+            finish(bpy.ops.ed.undo("EXEC_DEFAULT", True), "create actual Redo tail")
             check("sym01_redo_marker" not in bpy.context.scene and
                   bpy.ops.ed.redo.poll() and logical_snapshot("tail_base") == logical_base,
                   "native Redo tail and baseline")
@@ -177,7 +177,9 @@ def probe():
     check(op.poll(), "native corrected symmetry operator poll")
     checkpoint("CALL corrected symmetry rehearsal")
     try:
-        result = op(plane_origin=(0, 0, 0), plane_normal=(1, 0, 0),
+        # The anchor expects op_undo_depth=0 and the terminal expects 1.
+        # The explicit Python Undo boolean is needed for both native calls.
+        result = op("EXEC_DEFAULT", undo_fixture, plane_origin=(0, 0, 0), plane_normal=(1, 0, 0),
                     positive_source=False, respect_mask=True,
                     base_surface=False, distance=0.1)
     except RuntimeError as exc:
