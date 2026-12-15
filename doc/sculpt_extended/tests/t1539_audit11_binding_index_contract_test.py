@@ -4257,4 +4257,35 @@ class Contract(unittest.TestCase):
         self.assertIn("missing exact pre-graph fault boundary receipt", runner)
         self.assertIn("displacement_observe_disjoint_fixture_stack", block)
 
+
+    def test_symfinal02_d4_sidecar_is_complete_and_fail_closed(self):
+        import sys
+        import tempfile
+        sys.path.insert(0, str(Path("doc/sculpt_extended/tests").resolve()))
+        from run_full_bse_sym01_corrected_native import validate_batch_sidecar
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "trace.csv"
+            good = b"D4,1,FLUSH_BUSY,1,0\r\nD4,2,REFRESH,0,0\r\nEND,2\r\n"
+            path.write_bytes(good)
+            receipt = validate_batch_sidecar(path)
+            self.assertEqual(receipt["records"], 2)
+            self.assertEqual(receipt["refusals"], 1)
+            self.assertEqual(receipt["phases"], {"FLUSH_BUSY": 1, "REFRESH": 1})
+            self.assertFalse(receipt["writer_authority"])
+            for bad in (b"", b"END,0\n", good[:-2], good.replace(b"END,2", b"END,1"),
+                        good.replace(b"D4,2", b"D4,1"),
+                        good.replace(b"REFRESH,0,0", b"REFRESH,0,1"),
+                        good + b"END,2\n", good.replace(b"REFRESH", b"\xff")):
+                path.write_bytes(bad)
+                with self.assertRaises((RuntimeError, UnicodeDecodeError)):
+                    validate_batch_sidecar(path)
+            path.unlink()
+            with self.assertRaises(RuntimeError):
+                validate_batch_sidecar(path)
+        runner = (Path("doc/sculpt_extended/tests") /
+                  "run_full_bse_sym01_corrected_native.py").read_text(encoding="utf-8")
+        self.assertIn('env["BLENDER_MULTIRES_MUTATION_BATCH_TRACE_T1539"] = str(sidecar)', runner)
+        self.assertIn('row["batch_sidecar"] = validate_batch_sidecar(sidecar)', runner)
+        self.assertIn("T1539 D4 trace reported a write failure", runner)
+
 if __name__ == "__main__": unittest.main()
