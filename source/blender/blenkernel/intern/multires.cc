@@ -16497,13 +16497,24 @@ static bool multires_symmetry_publish_fixture(
     if (!owns_boundary()) throw std::bad_alloc();
     multires_retire_sculpt_view_after_flush(&object);
     DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
-    BKE_scene_graph_evaluated_ensure(&depsgraph, &bmain);
     if (!owns_boundary()) throw std::bad_alloc();
     if (fail_before_pbvh) {
+      /* NATIVE04: the graph's evaluated callback itself builds PBVH. An
+       * injection after evaluated_ensure is already too late. Stop after
+       * retiring the old PBVH and tagging the graph, before either rebuild
+       * entry point. Rollback retains the existing direct reader census
+       * for the still-owned CCG; never dereference a retired borrowed view. */
       rebuild_fault_reached = object.runtime && object.runtime->sculpt_session &&
                               !object.runtime->sculpt_session->pbvh;
+      if (rebuild_fault_reached) {
+        std::fprintf(stderr,
+                     "[BSE_SYM01_N04_REBUILD_FAULT] stage=AFTER_RETIRE_BEFORE_GRAPH pbvh=0 authority=0\n");
+        std::fflush(stderr);
+      }
       throw std::bad_alloc();
     }
+    BKE_scene_graph_evaluated_ensure(&depsgraph, &bmain);
+    if (!owns_boundary()) throw std::bad_alloc();
     BKE_sculpt_update_object_for_edit(&depsgraph, &object, false);
     if (!owns_boundary()) throw std::bad_alloc();
   };
