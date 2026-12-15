@@ -4,6 +4,7 @@
 #include <opensubdiv/far/primvarRefiner.h>
 #include <opensubdiv/far/stencilTable.h>
 #include <vector>
+#include <cstdint>
 
 /* Conservative dependency propagation. OR nonzero-weight contributions without
  * arithmetic cancellation, then include every affected patch's complete face.
@@ -19,10 +20,26 @@ struct Influence {
     }
   }
 };
+/* V10-B: optional bounded scratch; never retain a previous layer's
+ * influence values. The same initialization is used on every call. */
+struct ScratchV10 {
+  std::vector<Influence> coarse;
+  std::vector<Influence> refined;
+  void clear()
+  {
+    std::vector<Influence>().swap(coarse);
+    std::vector<Influence>().swap(refined);
+  }
+  size_t retained_bytes() const
+  {
+    return (coarse.capacity() + refined.capacity()) * sizeof(Influence);
+  }
+};
 inline bool detect(const OpenSubdiv::Far::TopologyRefiner &refiner,
                    const OpenSubdiv::Far::PatchTable &patches,
                    const std::vector<unsigned char> &changed,
-                   std::vector<unsigned char> &affected)
+                   std::vector<unsigned char> &affected,
+                   ScratchV10 *scratch = nullptr)
 {
   const int base_count = refiner.GetLevel(0).GetNumVertices();
   if (int(changed.size()) != base_count) {
@@ -32,8 +49,28 @@ inline bool detect(const OpenSubdiv::Far::TopologyRefiner &refiner,
   if (refined_count < 0) {
     return false;
   }
-  std::vector<Influence> coarse(base_count);
-  std::vector<Influence> refined(refined_count + patches.GetNumLocalPoints());
+  /* If the requested storage is too large, preserve the original local
+   * route rather than retaining unbounded memory in the transaction. */
+  constexpr uint64_t budget = uint64_t(32) * 1024 * 1024;
+  const int local_count = patches.GetNumLocalPoints();
+  if (local_count < 0 || base_count < 0) {
+    return false;
+  }
+  const int64_t total_refined = int64_t(refined_count) + local_count;
+  if (total_refined > INT32_MAX || int64_t(base_count) + total_refined > INT32_MAX) {
+    return false;
+  }
+  const uint64_t bytes = (uint64_t(base_count) + uint64_t(total_refined)) * sizeof(Influence);
+  ScratchV10 local;
+  if (scratch && bytes > budget) {
+    scratch->clear();
+    scratch = nullptr;
+  }
+  ScratchV10 &storage = scratch ? *scratch : local;
+  storage.coarse.assign(base_count, Influence{});
+  storage.refined.assign(size_t(total_refined), Influence{});
+  auto &coarse = storage.coarse;
+  auto &refined = storage.refined;
   for (int i = 0; i < base_count; ++i) {
     coarse[i].hit = changed[i] != 0;
   }
@@ -70,6 +107,9 @@ inline bool detect(const OpenSubdiv::Far::TopologyRefiner &refiner,
         }
       }
     }
+  }
+  if (scratch && scratch->retained_bytes() > budget) {
+    scratch->clear();
   }
   return true;
 }
