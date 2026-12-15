@@ -4316,4 +4316,44 @@ class Contract(unittest.TestCase):
         self.assertIn("publish_fixture=G.background", operator)
         self.assertIn("Symmetry cannot yet transfer corrected Axis/Low layers; no changes applied", operator)
 
+
+    def test_symfinal02_recovery_handoff_has_no_live_slot_access(self):
+        src = read("BKE_multires_sparse_owned_exchange.hh")
+        transfer = src.split("bool can_transfer_unbound_to(",1)[1].split(
+            "/* Resolve every stable key",1)[0]
+        self.assertIn("if (entry.slot) return false", transfer)
+        self.assertIn("entries_.swap(destination.entries_)", transfer)
+        self.assertNotIn("*entry.slot", transfer)
+        self.assertNotIn("exchange_unchecked", transfer)
+        self.assertNotIn("reserve(", transfer)
+        native = read("intern/multires_native_layer_exchange.hh")
+        block = native.split("bool transfer_unbound_to(",1)[1].split("bool reserve(",1)[0]
+        for group in ("pages","axis","low"):
+            self.assertLess(block.index(group+".can_transfer_unbound_to"),
+                            block.index("pages.transfer_unbound_to"))
+            self.assertIn(group+".transfer_unbound_to", block)
+        self.assertNotIn("exchange_unchecked", block)
+
+    def test_symfinal02_object_oracle_receipts(self):
+        import sys
+        sys.path.insert(0,str(Path("doc/sculpt_extended/tests").resolve()))
+        try:
+            from symfinal02_object_oracle_native import parse_receipts
+            exact = ("[BSE_SYM02_OBJECT_ORACLE] result=EXACT vertices=642 faces=640 "
+                     "samples=1000 changed_vertices=2 mismatch_slots=0 shared_mismatch_slots=0 "
+                     "first_slot=-1 max_abs=0 publish=0 authority=0")
+            self.assertEqual(parse_receipts([exact])[0]["result"], "EXACT")
+            mismatch = exact.replace("result=EXACT","result=MISMATCH").replace(
+                "mismatch_slots=0 shared_mismatch_slots=0 first_slot=-1 max_abs=0",
+                "mismatch_slots=3 shared_mismatch_slots=2 first_slot=4 max_abs=1e-7")
+            self.assertEqual(parse_receipts([mismatch])[0]["mismatch_slots"],3)
+            for bad in ([], [exact.replace("changed_vertices=2","changed_vertices=0")],
+                        [exact.replace("publish=0","publish=1")],
+                        [mismatch.replace("max_abs=1e-7","max_abs=nan")],
+                        [exact.replace("samples=1000","samples=0")]):
+                with self.assertRaises(ValueError):
+                    parse_receipts(bad)
+        finally:
+            sys.path.pop(0)
+
 if __name__ == "__main__": unittest.main()
