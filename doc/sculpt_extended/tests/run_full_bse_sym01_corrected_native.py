@@ -307,6 +307,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--expected-binary")
     parser.add_argument("--expected-build-hash", help="full source commit SHA")
+    parser.add_argument("--history-only", action="store_true",
+                        help="diagnostic prepare + two corrected Undo phases, no qualification")
     args = parser.parse_args()
     if args.expected_build_hash and not build_hash_matches(args.expected_build_hash,args.expected_build_hash):
         parser.error("expected build hash must be a full lowercase Git SHA")
@@ -327,7 +329,10 @@ def main():
     if args.expected_binary and report["blender_sha256"] != args.expected_binary.lower():
         raise RuntimeError("binary hash mismatch")
     prepared_hash = None
-    for phase in PHASES:
+    selected_phases = ("prepare", "publish_undo", "publish_undo_fault") if args.history_only else PHASES
+    report["history_only"] = args.history_only
+    report["planned_phases"] = list(selected_phases)
+    for phase in selected_phases:
         env = dict(clean, BSE_SYM01_ROOT=str(root), BSE_SYM01_PHASE=phase,
                    BLENDER_SCULPT_SYMMETRY_REFERENCE_V01="1")
         cfg = root / ("config_" + phase)
@@ -440,8 +445,11 @@ def main():
         digest(root/"prepared.blend")==prepared_hash)
     report["result"] = "PASS" if (report["binary_unchanged"] and report["consistent_build_hash"] and
         report["prepared_unchanged"] and (not args.expected_build_hash or report["source_revision_verified"]) and
-        set(report["phases"]) == set(PHASES) and all(
+        set(report["phases"]) == set(selected_phases) and all(
         row["result"] == "PASS" for row in report["phases"].values())) else "FAIL"
+    success = report["result"] == "PASS"
+    if args.history_only:
+        report["result"] = "DIAGNOSTIC_PASS" if success else "DIAGNOSTIC_FAIL"
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     report["bounded_corrected_undo_certified"] = (
         report["result"] == "PASS" and
@@ -452,7 +460,7 @@ def main():
         report["phases"]["publish_undo"]["native"].get("persistence_exact") is True)
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
-    return int(report["result"] != "PASS")
+    return int(not success)
 
 if __name__ == "__main__":
     sys.exit(main())
