@@ -55,6 +55,7 @@
 #include "BLI_system.h"
 #include <atomic>
 #include <cstdlib>
+#include <type_traits>
 #include "multires_subdivide_work_v01.hh"
 #include "multires_subdivide_scratch_v04.hh"
 #include "BKE_mesh.hh"
@@ -1354,9 +1355,17 @@ static bool multires_stage_subdivided_layer(const MultiresSculptLayer &layer,
                                            const int grids_num,
                                            const int new_level,
                                            const bool allow_sparse = false,
-                                           const Span<int8_t> regional_support = {})
+                                           const Span<int8_t> regional_support = {},
+                                           const MutableSpan<uint8_t> zero_candidates = {})
 {
+  if (!zero_candidates.is_empty() && zero_candidates.size() != grids_num) {
+    return false;
+  }
   if (!multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PARALLEL_V01")) {
+    /* V10 is scoped to the parallel compact path. */
+    if (!zero_candidates.is_empty()) {
+      return false;
+    }
     return multires_stage_subdivided_layer_serial_v01(
         layer, base, result, grids_num, new_level, allow_sparse, regional_support);
   }
@@ -1404,18 +1413,35 @@ static bool multires_stage_subdivided_layer(const MultiresSculptLayer &layer,
     const MDisps &old = layer.disps[corner];
     MDisps &grid = result[corner];
     const bool inactive = regional_support.size() == grids_num && !regional_support[corner];
-    for (int i = 0; i < grid.totdisp; i++) {
-      for (int axis = 0; axis < 3; axis++) {
-        const float delta = inactive ?
-            base[corner].disps[i][axis] - base[corner].disps[i][axis] :
-            grid.disps[i][axis] - base[corner].disps[i][axis];
-        if (!std::isfinite(delta)) {
-          valid.store(false, std::memory_order_relaxed);
-        }
-        if (!inactive) {
-          grid.disps[i][axis] = delta;
+    /* Use separate loop instantiations so flag-off retains the original
+     * arithmetic and does not execute a per-component classification branch. */
+    const auto extract = [&](const auto track_zero) {
+      bke::multires_layers::subdivide_work_v01::ZeroScanV10 zero_scan;
+      for (int i = 0; i < grid.totdisp; i++) {
+        for (int axis = 0; axis < 3; axis++) {
+          const float delta = inactive ?
+              base[corner].disps[i][axis] - base[corner].disps[i][axis] :
+              grid.disps[i][axis] - base[corner].disps[i][axis];
+          if (!std::isfinite(delta)) {
+            valid.store(false, std::memory_order_relaxed);
+          }
+          if (!inactive) {
+            grid.disps[i][axis] = delta;
+            if constexpr (decltype(track_zero)::value) {
+              zero_scan.add(grid.disps[i][axis]);
+            }
+          }
         }
       }
+      if constexpr (decltype(track_zero)::value) {
+        zero_candidates[corner] = uint8_t(zero_scan.all_zero());
+      }
+    };
+    if (!inactive && !zero_candidates.is_empty()) {
+      extract(std::true_type{});
+    }
+    else {
+      extract(std::false_type{});
     }
     if (inactive) {
       MEM_SAFE_DELETE(grid.disps);
@@ -1451,7 +1477,8 @@ static bool multires_stage_subdivided_layer(const MultiresSculptLayer &layer,
  * only final all-zero delta arrays after successful extraction. */
 static void multires_subdivide_prune_zero_v01(MDisps *grids,
                                                const int count,
-                                               const int level)
+                                               const int level,
+                                               const Span<uint8_t> zero_candidates = {})
 {
   if (!multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_ZERO_V01")) {
     return;
@@ -1459,15 +1486,25 @@ static void multires_subdivide_prune_zero_v01(MDisps *grids,
   MultiresSubdivisionPhaseTimer timer("prune_exact_zero_v01", "layer", level, count);
   std::atomic<int64_t> released{0};
   const int side = bke::subdiv::grid_size_from_level(level);
+  const bool fused = count > 0 && zero_candidates.size() == count;
   multires_subdivide_grids_v01(count, side * side, [&](const int grid) {
-    if (bke::multires_layers::subdivide_work_v01::exactly_zero(
-            grids[grid].disps, grids[grid].totdisp)) {
+    /* Preserve legacy null-grid semantics; receipts are consumed only after
+     * successful staging and the existing pre-prune audit trace. */
+    const bool zero = fused ?
+        (grids[grid].disps != nullptr && zero_candidates[grid] != 0) :
+        bke::multires_layers::subdivide_work_v01::exactly_zero(
+            grids[grid].disps, grids[grid].totdisp);
+    if (zero) {
       MEM_SAFE_DELETE(grids[grid].disps);
       /* Preserve the descriptor and its independent hidden bitmap. */
       released.fetch_add(1, std::memory_order_relaxed);
     }
   });
   if (BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+    if (fused) {
+      std::printf("[SUBDIVIDE_ZERO_SCAN_V10] grids=%d released=%lld receipt_bytes=%zu\n",
+                  count, static_cast<long long>(released.load()), size_t(count));
+    }
     std::printf("[SUBDIVIDE_ZERO_V01] grids=%d released=%lld payload_saved_mib=%.3f\n",
                 count, static_cast<long long>(released.load()),
                 double(released.load()) * side * side * sizeof(float[3]) / (1024.0 * 1024.0));
@@ -1697,11 +1734,19 @@ static bool multires_subdivide_compact_layers(Object *object,
     if (!valid) {
       break;
     }
+    /* V10 is opt-in and only produces receipts for the compact parallel
+     * extraction path that already performs exact-zero pruning. */
+    const bool fused_zero =
+        multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_ZERO_SCAN_V10") &&
+        multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_ZERO_V01") &&
+        multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PARALLEL_V01");
+    Array<uint8_t> zero_candidates(fused_zero ? mesh->corners_num : 0, uint8_t(0));
     {
     MultiresSubdivisionPhaseTimer timer("extract_delta", "layer", top_level, mesh->corners_num);
     valid = multires_stage_subdivided_layer(
         layer, base_grids, grids, mesh->corners_num, top_level, true,
-        combined_v05 ? regional_grids.as_span() : Span<int8_t>());
+        combined_v05 ? regional_grids.as_span() : Span<int8_t>(),
+        zero_candidates.as_mutable_span());
     if (combined_v05 && !regional_grids.is_empty() &&
         BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
       const int inactive = int(std::count(regional_grids.begin(), regional_grids.end(), int8_t(0)));
@@ -1712,7 +1757,8 @@ static bool multires_subdivide_compact_layers(Object *object,
     if (valid) {
       multires_subdivide_trace_grids_audit17(
           "delta", "layer", grids, mesh->corners_num, top_level);
-      multires_subdivide_prune_zero_v01(grids, mesh->corners_num, top_level);
+      multires_subdivide_prune_zero_v01(
+          grids, mesh->corners_num, top_level, zero_candidates.as_span());
       MDisps *owned = MEM_new_array_zeroed<MDisps>(mesh->corners_num, "staged compact layer grids");
       for (int corner = 0; corner < mesh->corners_num; corner++) {
         std::swap(owned[corner], grids[corner]);
