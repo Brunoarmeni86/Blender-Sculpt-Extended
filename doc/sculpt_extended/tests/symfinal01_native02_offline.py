@@ -93,6 +93,57 @@ def audit(root):
     return report
 
 
+
+def compare_replay(previous, replay):
+    """Compare only repeated case identities; never merge partial runs into qualification."""
+    old_o, new_o = (load(p / "ordinary" / "results.json") for p in (previous, replay))
+    old_c, new_c = (load(p / "corrected" / "summary.json") for p in (previous, replay))
+    binary = old_o.get("binary_sha256")
+    same_binary = (isinstance(binary, str) and len(binary) == 64 and
+                   all(x == binary for x in (new_o.get("binary_sha256"),
+                       old_c.get("blender_sha256"), new_c.get("blender_sha256"))) and
+                   all(m.get("binary_unchanged") is True for m in (old_o, new_o, old_c, new_c)))
+    source = old_o.get("expected_build_hash")
+    same_source = (isinstance(source, str) and len(source) == 40 and
+                   all(m.get("expected_build_hash") == source for m in (new_o, old_c, new_c)))
+    if not same_binary or not same_source:
+        raise ValueError("replay does not share the pinned original binary/source identity")
+    def ordinary(m):
+        rows = m["stages"]
+        result = {r["id"]: r for r in rows}
+        if len(result) != len(rows):
+            raise ValueError("duplicate ordinary case identity")
+        return result
+    groups = (("ordinary", ordinary(old_o), ordinary(new_o)),
+              ("corrected", old_c["phases"], new_c["phases"]))
+    rows = []
+    for group, old, new in groups:
+        for key, row in sorted(new.items()):
+            if key not in old:
+                raise ValueError("unknown replay identity: " + key)
+            before = old[key].get("result")
+            after = row.get("result")
+            build = row.get("build_hash") if group == "ordinary" else (row.get("native") or {}).get("build_hash")
+            exit_code = row.get("exit_code") if group == "ordinary" else row.get("returncode")
+            valid_pass = (after == "PASS" and type(exit_code) is int and exit_code == 0 and
+                          row.get("crash_files") == [] and isinstance(build, str) and
+                          7 <= len(build) <= 40 and source.startswith(build))
+            if after == "PASS" and not valid_pass:
+                after = "UNVERIFIED_PASS"
+            status = ("RECOVERED" if before == "FAIL" and valid_pass else
+                      "STILL_FAIL" if before == "FAIL" and after == "FAIL" else
+                      "REGRESSED" if before == "PASS" and after == "FAIL" else
+                      "UNCHANGED_PASS" if before == "PASS" and valid_pass else "OTHER")
+            rows.append({"group": group, "id": key, "before": before, "after": after,
+                         "status": status, "error": row.get("error")})
+    return {"schema": "bse.symfinal01-native02-replay-comparison/1",
+            "binary_sha256": binary, "binary_source": source,
+            "native_qualification": False, "scope": "REPEATED_CASES_ONLY",
+            "counts": dict(Counter(r["status"] for r in rows)), "cases": rows,
+            "ordinary_not_replayed": sorted(set(ordinary(old_o)) - set(ordinary(new_o))),
+            "corrected_not_replayed": sorted(set(old_c["phases"]) - set(new_c["phases"]))}
+
+
 class TestDiff(unittest.TestCase):
     def fixture(self):
         return {'schema': 'bse.sym01-bmesh/1', 'vertices': [[0,0,0,.25,0],[1,0,0,.5,0],[0,1,0,.75,0]],
@@ -118,10 +169,38 @@ class TestDiff(unittest.TestCase):
         with self.assertRaises(ValueError): canonical(a)
 
 
+    def test_partial_replay(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            old, new = (Path(d) / p for p in ("old", "new"))
+            sha, source = "a"*64, "b"*40
+            def emit(root, ordinary, corrected):
+                for sub in ("ordinary", "corrected"):
+                    (root / sub).mkdir(parents=True)
+                shared = {"binary_unchanged": True, "expected_build_hash": source}
+                (root/"ordinary/results.json").write_text(json.dumps(dict(shared, binary_sha256=sha, stages=ordinary)))
+                (root/"corrected/summary.json").write_text(json.dumps(dict(shared, blender_sha256=sha, phases=corrected)))
+            def lane(name, result):
+                return {"id":name, "result":result, "exit_code":0, "build_hash":source[:12], "crash_files":[]}
+            emit(old, [lane("a","FAIL"),lane("b","PASS")], {})
+            emit(new, [lane("a","PASS")], {})
+            report = compare_replay(old,new)
+            self.assertEqual(report["counts"], {"RECOVERED":1})
+            self.assertFalse(report["native_qualification"])
+            self.assertEqual(report["ordinary_not_replayed"], ["b"])
+            # A bare PASS token without native exit evidence cannot count.
+            p = new/"ordinary/results.json"
+            data = load(p)
+            data["stages"][0]["exit_code"] = 1
+            p.write_text(json.dumps(data))
+            self.assertEqual(compare_replay(old,new)["counts"], {"OTHER":1})
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path)
     parser.add_argument('--out', type=Path)
+    parser.add_argument('--compare-root', type=Path, help='previous replay root; compare repeated identities only')
     parser.add_argument('--self-test', action='store_true')
     args = parser.parse_args()
     if args.self_test:
@@ -130,6 +209,8 @@ if __name__ == '__main__':
         parser.error('--root and --out are required')
     # Exclusive creation: never overwrite evidence.
     report = audit(args.root)
+    if args.compare_root:
+        report['comparison'] = compare_replay(args.compare_root, args.root)
     with args.out.open('x', encoding='utf-8') as stream:
         json.dump(report, stream, indent=2, allow_nan=False)
         stream.write('\n')
