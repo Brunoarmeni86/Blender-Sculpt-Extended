@@ -2344,6 +2344,195 @@ catch (...) {
   return nullptr;
 }
 
+/* SYMFINAL02 B1: compare the independent CPU Mesh and CCG consumers
+ * of the SAME corrected stack. This bounded diagnostic does not return a
+ * Mesh to the depsgraph, alter a SculptSession, or admit any artist file.
+ * Preserve the Q09 coarse fallback until the numerical and domain
+ * contracts of the Object/Render/Bake routes have been demonstrated. */
+static void sym02_corrected_object_oracle(MultiresModifierData &mmd,
+                                          const ModifierEvalContext &ctx,
+                                          Mesh &mesh)
+try
+{
+  using namespace bke::subdiv;
+  using namespace bke::multires_layers;
+  const auto refuse=[](const char *reason) {
+    std::printf("[BSE_SYM02_OBJECT_ORACLE] result=REFUSED reason=%s publish=0 authority=0\n",reason);
+    std::fflush(stdout);
+  };
+  const char *fixture=std::getenv("T1539_AUDIT11_FIXTURE");
+  if (!G.background || !q09_corrected_fixture(mmd) || !fixture || std::strcmp(fixture,"1") ||
+      std::strcmp(ctx.object->id.name+2,"SYM01_CORRECTED_DISPOSABLE") ||
+      ctx.object->mode!=OB_MODE_OBJECT ||
+      (ctx.flag & (MOD_APPLY_RENDER | MOD_APPLY_ORCO | MOD_APPLY_TO_ORIGINAL)) ||
+      mmd.totlvl!=3 || mmd.lvl!=3 || mmd.sculptlvl!=3 ||
+      mesh.verts_num!=12 || mesh.faces_num!=10 || mesh.corners_num!=40 ||
+      mmd.sculpt_layers.count()!=2 || !correction_stage_present(mmd) ||
+      mmd.sculpt_displacement_enabled || mmd.sculpt_shrinkwrap_enabled ||
+      (mmd.flags & (eMultiresModifierFlag_UseCustomNormals | eMultiresModifierFlag_UseSculptBaseMesh)))
+    return refuse("scope");
+  constexpr int side=5, area=side*side, resolution=9, lattice=resolution*resolution;
+  const auto faces=mesh.faces();
+  for (const int face : faces.index_range()) {
+    if (faces[face].size()!=4) return refuse("non_quad");
+  }
+  for (const auto &layer : mmd.sculpt_layers) {
+    if (layer.base_deltas || layer.base_verts_num) return refuse("base_delta");
+  }
+  const auto inventory=inspect_storage(mmd,mesh,true);
+  if (inventory.rejected || inventory.binding!=bke::multires_owner::Binding::Matched)
+    return refuse("storage");
+  const auto fixture_read_batch=displacement_multires_fixture_batch_read();
+  Settings settings;
+  BKE_multires_subdiv_settings_init(&settings,&mmd);
+  ToMeshSettings mesh_settings{};
+  BKE_multires_subdiv_mesh_settings_init(&mesh_settings,DEG_get_evaluated_scene(ctx.depsgraph),
+                                       ctx.object,&mmd,false,
+                                       bool(ctx.flag & MOD_APPLY_IGNORE_SIMPLIFY),false);
+  if (mesh_settings.resolution!=resolution) return refuse("resolution");
+  using Descriptor=std::unique_ptr<Subdiv,decltype(&bke::subdiv::free)>;
+  const auto make_descriptor=[&](bool corrected) {
+    Descriptor lane(new_from_mesh(&settings,&mesh),bke::subdiv::free);
+    if (!lane) return lane;
+    displacement_attach_from_multires(lane.get(),&mesh,&mmd,float4x4::identity());
+    if (!lane->displacement_evaluator ||
+        (corrected && !displacement_bind_staged_corrections(*lane,mesh,mmd))) {
+      lane.reset();
+    }
+    else if (!corrected) {
+      /* Compare correction response, not scalar versus batched evaluation. */
+      lane->rc2_force_scalar=true;
+    }
+    return lane;
+  };
+  const auto free_mesh=[](Mesh *value) { if (value) BKE_id_free(nullptr,value); };
+  using MeshOwner=std::unique_ptr<Mesh,decltype(free_mesh)>;
+  const auto make_mesh=[&](bool corrected) {
+    auto lane=make_descriptor(corrected);
+    ToMeshSettings local=mesh_settings;
+    local.apply_bound_shared_residuals=corrected && lane &&
+                                       !lane->rc2_bound_residuals.is_empty();
+    return MeshOwner(lane ? subdiv_to_mesh(lane.get(),&local,&mesh) : nullptr,free_mesh);
+  };
+  auto high=make_mesh(false);
+  auto full=make_mesh(true);
+  auto reference_lane=make_descriptor(true);
+  if (!high || !full || !reference_lane ||
+      !eval_begin_from_mesh(reference_lane.get(),&mesh,SUBDIV_EVALUATOR_TYPE_CPU))
+    return refuse("evaluator");
+  const SubdivToCCGSettings ccg_settings{resolution,true,false};
+  auto reference=BKE_subdiv_to_ccg(*reference_lane.release(),ccg_settings,mesh,nullptr,false);
+  if (!reference || reference->level!=3 || reference->grid_size!=side ||
+      reference->grids_num!=40 || reference->positions.size()!=40*area ||
+      reference->normals.size()!=reference->positions.size() ||
+      full->verts_num<=0 || full->verts_num>40*area ||
+      full->faces_num!=mesh.faces_num*64 || full->verts_num!=high->verts_num ||
+      full->edges_num!=high->edges_num || full->faces_num!=high->faces_num ||
+      full->corners_num!=high->corners_num)
+    return refuse("layout");
+
+  const auto exact=[](const float3 &a,const float3 &b) {
+    for (int k=0;k<3;++k) {
+      if (!std::isfinite(a[k]) || !std::isfinite(b[k]) ||
+          std::memcmp(&a[k],&b[k],sizeof(float))!=0) return false;
+    }
+    return true;
+  };
+  /* NATIVE05's Sculpt-stage convention: no hidden coordinate restitch
+   * can be used to manufacture a successful mesh parity witness. */
+  Array<float3> raw=reference->positions;
+  BKE_subdiv_ccg_update_normals(*reference,reference->faces.index_range(),nullptr,false);
+  for (const int64_t i : raw.index_range()) {
+    if (!exact(raw[i],reference->positions[i])) return refuse("ccg_stage_coordinates");
+  }
+
+  /* Same PTEX loop identity used by Separate, not nearest-neighbour
+   * position matching. Whole coarse faces are independent writers. */
+  struct Mapping {
+    Span<int> high_corners, full_corners;
+    std::vector<int> by_ptex;
+    std::atomic<bool> valid{true};
+  };
+  Mapping mapping{high->corner_verts(),full->corner_verts(),
+                  std::vector<int>(mesh.faces_num*lattice,-1)};
+  ForeachContext traversal{};
+  traversal.user_data=&mapping;
+  traversal.loop=[](const ForeachContext *context,void *,int ptex,float u,float v,
+                    int,int face_i,int,int loop_i,int vertex_i,int) {
+    auto &map=*static_cast<Mapping *>(context->user_data);
+    if (ptex!=face_i || ptex<0 || ptex>=int(map.by_ptex.size())/lattice ||
+        !std::isfinite(u) || !std::isfinite(v) || u<0 || u>1 || v<0 || v>1 ||
+        !map.high_corners.index_range().contains(loop_i) ||
+        !map.full_corners.index_range().contains(loop_i) ||
+        map.high_corners[loop_i]!=vertex_i || map.full_corners[loop_i]!=vertex_i) {
+      map.valid.store(false,std::memory_order_relaxed);
+      return;
+    }
+    const int x=int(std::lround(u*(resolution-1))), y=int(std::lround(v*(resolution-1)));
+    if (x<0 || x>=resolution || y<0 || y>=resolution ||
+        u!=float(x)/(resolution-1) || v!=float(y)/(resolution-1)) {
+      map.valid.store(false,std::memory_order_relaxed);
+      return;
+    }
+    int &entry=map.by_ptex[ptex*lattice+y*resolution+x];
+    if (entry!=-1 && entry!=vertex_i) map.valid.store(false,std::memory_order_relaxed);
+    entry=vertex_i;
+  };
+  Descriptor topology(new_from_mesh(&settings,&mesh),bke::subdiv::free);
+  if (!topology || !foreach_subdiv_geometry(topology.get(),&traversal,&mesh_settings,&mesh) ||
+      !mapping.valid.load(std::memory_order_relaxed))
+    return refuse("topology");
+  const auto hp=high->vert_positions(), fp=full->vert_positions();
+  std::vector<int> vertex_by_slot(40*area,-1), aliases(fp.size(),0);
+  for (const int face : faces.index_range()) {
+    for (int corner=0;corner<4;++corner) {
+      const int grid=faces[face][corner];
+      for (int y=0;y<side;++y) for (int x=0;x<side;++x) {
+        float u,v;
+        rotate_grid_to_quad(corner,float(x)/(side-1),float(y)/(side-1),&u,&v);
+        const int px=int(std::lround(u*(resolution-1))), py=int(std::lround(v*(resolution-1)));
+        if (px<0 || px>=resolution || py<0 || py>=resolution) return refuse("ptex_sample");
+        const int vertex=mapping.by_ptex[face*lattice+py*resolution+px];
+        if (!fp.index_range().contains(vertex)) return refuse("ptex_vertex");
+        vertex_by_slot[grid*area+y*side+x]=vertex;
+        ++aliases[vertex];
+      }
+    }
+  }
+  if (std::find(aliases.begin(),aliases.end(),0)!=aliases.end()) return refuse("uncovered_vertex");
+  int changed_vertices=0;
+  for (const int i : fp.index_range()) {
+    for (int k=0;k<3;++k)
+      if (!std::isfinite(hp[i][k]) || !std::isfinite(fp[i][k])) return refuse("nonfinite_mesh");
+    changed_vertices+=!exact(hp[i],fp[i]);
+  }
+  int mismatched_slots=0, shared_mismatches=0, first_slot=-1;
+  double max_abs=0.0;
+  for (int slot=0;slot<int(vertex_by_slot.size());++slot) {
+    const int vertex=vertex_by_slot[slot];
+    if (!fp.index_range().contains(vertex)) return refuse("uncovered_grid");
+    const auto &a=reference->positions[slot], &b=fp[vertex];
+    for (int k=0;k<3;++k) {
+      if (!std::isfinite(a[k])) return refuse("nonfinite_reference");
+      max_abs=std::max(max_abs,std::abs(double(a[k])-double(b[k])));
+    }
+    if (!exact(a,b)) {
+      ++mismatched_slots;
+      shared_mismatches+=aliases[vertex]>1;
+      if (first_slot<0) first_slot=slot;
+    }
+  }
+  std::printf("[BSE_SYM02_OBJECT_ORACLE] result=%s vertices=%d faces=%d samples=%d changed_vertices=%d mismatch_slots=%d shared_mismatch_slots=%d first_slot=%d max_abs=%.17g publish=0 authority=0\n",
+              !changed_vertices?"VACUOUS":mismatched_slots?"MISMATCH":"EXACT",
+              full->verts_num,full->faces_num,40*area,changed_vertices,mismatched_slots,
+              shared_mismatches,first_slot,max_abs);
+  std::fflush(stdout);
+}
+catch (...) {
+  std::printf("[BSE_SYM02_OBJECT_ORACLE] result=REFUSED reason=exception publish=0 authority=0\n");
+  std::fflush(stdout);
+}
+
 static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh *mesh)
 {
   blender::bke::sculpt_cold_v01::Scope cold_trace("multires.modify_mesh", ctx->object);
@@ -2485,6 +2674,10 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
 
   if (q09_corrected_fixture(*mmd) && bke::multires_layers::correction_stage_present(*mmd) &&
       (!(ctx->object->mode & OB_MODE_SCULPT) || for_orco || for_render || sculpt_base_mesh)) {
+    const char *object_oracle=std::getenv("BSE_SYM02_OBJECT_ORACLE");
+    if (object_oracle && std::strcmp(object_oracle,"1")==0) {
+      sym02_corrected_object_oracle(*mmd,*ctx,*mesh);
+    }
     BKE_modifier_set_error(ctx->object, md, "Q09 corrected fixture supports exact Sculpt CCG only");
     return result;
   }
