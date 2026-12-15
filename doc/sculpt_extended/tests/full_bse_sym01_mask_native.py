@@ -280,7 +280,7 @@ def operator_case(obj, name, context, direction="NEGATIVE_X"):
     settings.edit_selected_only = False
     if undo or full:
         initialize_background_undo()
-    configure(obj, context)
+    configure(obj, context, history=undo)
     mode = "EDIT" if context=="EDIT" else "SCULPT"
     object_name = obj.name
 
@@ -294,7 +294,7 @@ def operator_case(obj, name, context, direction="NEGATIVE_X"):
 
     if undo or full:
         require(current_state() == before, "initial mode entry altered fixture")
-        require(bpy.ops.ed.undo_push(message="SYM01 masked operator baseline") == {"FINISHED"},
+        require(bpy.ops.ed.undo_push("EXEC_DEFAULT", True, message="SYM01 masked operator baseline") == {"FINISHED"},
                 "record explicit pre-operation baseline")
     if name.startswith("shape_operator_"):
         op = bpy.ops.mesh.symmetrize_reference_shape_preview
@@ -303,7 +303,8 @@ def operator_case(obj, name, context, direction="NEGATIVE_X"):
         op = bpy.ops.mesh.symmetrize_reference_preview
         kwargs = dict(space="LOCAL",respect_mask=True)
     require(op.poll(), "operator poll")
-    result = op("EXEC_DEFAULT", **kwargs)
+    # Top-level history calls must not inherit bpy.ops default undo=False.
+    result = op("EXEC_DEFAULT", undo, **kwargs)
     if full:
         require(result == {"CANCELLED"}, "fully masked no-op must not publish")
         require(current_state() == before, "fully masked no-op changed geometry or channels")
@@ -319,11 +320,11 @@ def operator_case(obj, name, context, direction="NEGATIVE_X"):
                 "non-vacuous weighted forward geometry")
         require(after[1:] == before[1:], "forward channels changed")
         phase("MASK_UNDO_BEGIN")
-        require(bpy.ops.ed.undo.poll() and bpy.ops.ed.undo() == {"FINISHED"}, "operator Undo")
+        require(bpy.ops.ed.undo.poll() and bpy.ops.ed.undo("EXEC_DEFAULT", True) == {"FINISHED"}, "operator Undo")
         bpy.context.view_layer.update()
         require(current_state() == before, "Undo geometry or channels differ")
         phase("MASK_REDO_BEGIN")
-        require(bpy.ops.ed.redo.poll() and bpy.ops.ed.redo() == {"FINISHED"}, "operator Redo")
+        require(bpy.ops.ed.redo.poll() and bpy.ops.ed.redo("EXEC_DEFAULT", True) == {"FINISHED"}, "operator Redo")
         bpy.context.view_layer.update()
         require(current_state() == after, "Redo geometry or channels differ")
         phase("MASK_REDO_END")
