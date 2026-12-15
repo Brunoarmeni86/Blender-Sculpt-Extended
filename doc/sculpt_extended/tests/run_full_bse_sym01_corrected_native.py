@@ -309,7 +309,11 @@ def main():
     parser.add_argument("--expected-build-hash", help="full source commit SHA")
     parser.add_argument("--history-only", action="store_true",
                         help="diagnostic prepare + two corrected Undo phases, no qualification")
+    parser.add_argument("--surface-stage", choices=("TRACE","POST_FULL"),
+                        help="NATIVE03 bounded A/B diagnostic; never full qualification")
     args = parser.parse_args()
+    if args.surface_stage and not (args.expected_binary and args.expected_build_hash):
+        parser.error("surface-stage requires both binary and source pins")
     if args.expected_build_hash and not build_hash_matches(args.expected_build_hash,args.expected_build_hash):
         parser.error("expected build hash must be a full lowercase Git SHA")
     blender = args.blender.resolve(strict=True)
@@ -331,6 +335,7 @@ def main():
     prepared_hash = None
     selected_phases = ("prepare", "publish_undo", "publish_undo_fault") if args.history_only else PHASES
     report["history_only"] = args.history_only
+    report["surface_stage"] = args.surface_stage
     report["planned_phases"] = list(selected_phases)
     for phase in selected_phases:
         env = dict(clean, BSE_SYM01_ROOT=str(root), BSE_SYM01_PHASE=phase,
@@ -343,6 +348,8 @@ def main():
         command = [str(blender), "--background", "--factory-startup", "--disable-autoexec"]
         if args.history_only:
             command += ["--log", "undo,undo.*", "--log-level", "debug"]
+        if args.surface_stage:
+            env["BSE_SYM01_N03_SURFACE_STAGE"] = args.surface_stage
         if phase != "prepare":
             command.append(str(root / "prepared.blend"))
             env.update(BSE_SYM01_CORRECTED_SEED="1", T1539_AUDIT11_FIXTURE="1",
@@ -406,8 +413,14 @@ def main():
                 raise RuntimeError("native source revision mismatch")
             if exit_code or native["result"] != "PASS":
                 raise RuntimeError("worker failed")
-            row["receipts"] = validate(phase, (root / (phase + ".log")).read_text(
-                encoding="utf-8", errors="replace").splitlines())
+            lines = (root / (phase + ".log")).read_text(
+                encoding="utf-8", errors="replace").splitlines()
+            if args.surface_stage and phase in ("original","original_rebuild",*PUBLICATION_FAULTS):
+                admission = "[BSE_SYM01_N03_ADMISSION] stage=" + (
+                    "POST_FULL" if args.surface_stage == "POST_FULL" else "RAW")
+                if not any(line.startswith(admission + " surface_exact=1 authority=0") for line in lines):
+                    raise RuntimeError("missing NATIVE03 stage admission witness")
+            row["receipts"] = validate(phase, lines)
             if phase == "publish_undo" and not (
                     native.get("undo_native_exact") is True and native.get("persistence_exact") is True):
                 raise RuntimeError("missing logical Undo/Redo or file-reopen comparison")
@@ -450,7 +463,7 @@ def main():
         set(report["phases"]) == set(selected_phases) and all(
         row["result"] == "PASS" for row in report["phases"].values())) else "FAIL"
     success = report["result"] == "PASS"
-    if args.history_only:
+    if args.history_only or args.surface_stage:
         report["result"] = "DIAGNOSTIC_PASS" if success else "DIAGNOSTIC_FAIL"
     (root / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     report["bounded_corrected_undo_certified"] = (
