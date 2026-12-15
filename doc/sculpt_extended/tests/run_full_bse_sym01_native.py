@@ -504,7 +504,11 @@ def runner(argv):
                     help="run seven inventory and twelve Sculpt/Dyntopo cases only")
     ap.add_argument("--opmatrix", action="store_true",
                     help="all signed axes for installed masked operators, with full mask and source mask controls")
+    ap.add_argument("--history-only", action="store_true",
+                    help="diagnostic subset of --opmatrix: 36 Edit/Sculpt and six Dyntopo history lanes")
     args = ap.parse_args(argv)
+    if args.history_only and not args.opmatrix:
+        ap.error("history-only requires --opmatrix")
     if args.expected_build_hash and not build_hash_matches(args.expected_build_hash,args.expected_build_hash):
         ap.error("expected build hash must be a full lowercase Git SHA")
     if args.opmatrix and (args.scope != "bse" or args.masked or args.masked_only or
@@ -557,7 +561,12 @@ def runner(argv):
             "full_bse_sym01_extended_matrix_native.py"))
         manifest["detail_prepare_worker_sha256"] = digest(Path(__file__).with_name(
             "full_bse_sym01_corrected_native.py"))
-    manifest["opmatrix"] = args.opmatrix
+    if args.history_only:
+        cases = [c for c in cases if c[0] in ("standard_undo", "shape_operator_undo",
+                                              "topology_operator_undo", "dyntopo_history")]
+        require(len(cases) == 42, "history-only matrix cardinality")
+    manifest["opmatrix"] = args.opmatrix and not args.history_only
+    manifest["history_only"] = args.history_only
     manifest["planned_cases"] = len(cases)
     require(len(set(cases)) == len(cases), "duplicate case identity")
     for kind, context, direction in cases:
@@ -739,8 +748,14 @@ def runner(argv):
         manifest["consistent_build_hash"] and len(manifest["stages"]) == len(cases)
         and (not args.expected_build_hash or manifest["source_revision_verified"])
         and all(s["result"] == "PASS" and not s["crash_files"] for s in manifest["stages"])) else "FAIL"
+    success = manifest["result"] == "PASS"
+    if args.history_only:
+        # Keep the exact case receipts but never qualify a complete matrix.
+        manifest["result"] = "DIAGNOSTIC_PASS" if success else "DIAGNOSTIC_FAIL"
+        manifest["native_undo_certified"] = False
+        manifest["masked_operator_undo_certified"] = False
     write(out / "results.json", manifest)
-    return 0 if manifest["result"] == "PASS" else 1
+    return 0 if success else 1
 
 
 if __name__ == "__main__":
