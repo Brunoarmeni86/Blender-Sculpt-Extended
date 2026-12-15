@@ -60,6 +60,7 @@ def main():
     p.add_argument('--direction', choices=[s+'_'+a for a in 'XYZ' for s in ('NEGATIVE', 'POSITIVE')], default='NEGATIVE_X')
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--baseline-push', action='store_true')
+    p.add_argument('--suppress-undo', action='store_true', help='negative control: use the default bpy.ops suppression on forward only')
     p.add_argument('--expected-binary', required=True)
     args = p.parse_args(sys.argv[sys.argv.index('--')+1:])
     require(not bpy.app.background and '--factory-startup' in sys.argv and not bpy.data.filepath,
@@ -73,6 +74,7 @@ def main():
     report = {'schema': 'bse.symfinal01-native02-gui/1', 'result': 'INCOMPLETE', 'binary_sha256': args.expected_binary.lower(),
               'build_hash': bpy.app.build_hash.decode(), 'script_sha256': digest(__file__), 'mode': args.mode,
               'route': args.route, 'direction': args.direction, 'baseline_push': args.baseline_push,
+              'forward_python_undo_enabled': not args.suppress_undo,
               'event_source': 'GUI timer with real VIEW_3D context; not physical keyboard events', 'states': {}, 'checks': {}}
     stages = iter(['setup', 'mode', 'select', 'baseline', 'push', 'read_push', 'forward', 'after',
                    'undo1', 'read_undo1', 'redo1', 'read_redo1', 'undo2', 'read_undo2', 'redo2', 'read_redo2', 'finish'])
@@ -138,25 +140,25 @@ def main():
                         obj.sculpt_symref_preview.edit_direction = ('-' if sign < 0 else '') + args.direction[-1]
                         obj.sculpt_symref_preview.edit_selected_only = False
                 elif stage == 'mode':
-                    require(bpy.ops.object.mode_set(mode=args.mode) == {'FINISHED'}, 'mode entry')
+                    require(bpy.ops.object.mode_set('EXEC_DEFAULT', True, mode=args.mode) == {'FINISHED'}, 'mode entry')
                 elif stage == 'select':
-                    if args.mode == 'EDIT': require(bpy.ops.mesh.select_all(action='SELECT') == {'FINISHED'}, 'select')
+                    if args.mode == 'EDIT': require(bpy.ops.mesh.select_all('EXEC_DEFAULT', True, action='SELECT') == {'FINISHED'}, 'select')
                 elif stage == 'baseline':
                     record('before')
                 elif stage == 'push':
                     if args.baseline_push:
-                        require(bpy.ops.ed.undo_push(message='SYM01 GUI baseline') == {'FINISHED'}, 'baseline push')
+                        require(bpy.ops.ed.undo_push('EXEC_DEFAULT', True, message='SYM01 GUI baseline') == {'FINISHED'}, 'baseline push')
                 elif stage == 'read_push':
                     if args.baseline_push:
                         report['checks']['baseline_push_exact'] = same(record('after_push'), report['states']['before']['mesh'])
                 elif stage == 'forward':
                     if args.route == 'standard':
-                        if args.mode == 'EDIT': result = bpy.ops.mesh.symmetrize(direction=args.direction, threshold=.0001)
+                        if args.mode == 'EDIT': result = bpy.ops.mesh.symmetrize('EXEC_DEFAULT', not args.suppress_undo, direction=args.direction, threshold=.0001)
                         else:
                             bpy.context.scene.tool_settings.sculpt.symmetrize_direction = args.direction
-                            result = bpy.ops.sculpt.symmetrize(merge_tolerance=.0001)
-                    elif args.route == 'shape': result = bpy.ops.mesh.symmetrize_reference_shape_preview('EXEC_DEFAULT', space='LOCAL', method='TOPOLOGY', distance=.1)
-                    else: result = bpy.ops.mesh.symmetrize_reference_preview('EXEC_DEFAULT', space='LOCAL', respect_mask=True)
+                            result = bpy.ops.sculpt.symmetrize('EXEC_DEFAULT', not args.suppress_undo, merge_tolerance=.0001)
+                    elif args.route == 'shape': result = bpy.ops.mesh.symmetrize_reference_shape_preview('EXEC_DEFAULT', not args.suppress_undo, space='LOCAL', method='TOPOLOGY', distance=.1)
+                    else: result = bpy.ops.mesh.symmetrize_reference_preview('EXEC_DEFAULT', not args.suppress_undo, space='LOCAL', respect_mask=True)
                     require(result == {'FINISHED'}, 'forward operator')
                 elif stage == 'after':
                     before = report['states']['before']['mesh']; after = record('after')
@@ -169,7 +171,7 @@ def main():
                         report['checks']['forward_channels'] = after['raw'][1:] == before['raw'][1:]
                 elif stage.startswith(('undo', 'redo')):
                     op = bpy.ops.ed.undo if stage.startswith('undo') else bpy.ops.ed.redo
-                    require(op.poll() and op() == {'FINISHED'}, stage+' result')
+                    require(op.poll() and op('EXEC_DEFAULT', True) == {'FINISHED'}, stage+' result')
                 elif stage.startswith('read_'):
                     label = stage[5:]
                     actual = record(label)
