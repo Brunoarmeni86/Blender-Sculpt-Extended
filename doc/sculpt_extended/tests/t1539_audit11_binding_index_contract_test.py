@@ -4192,4 +4192,27 @@ class Contract(unittest.TestCase):
         self.assertIn('require_equal(before, current_state()', mask)
         self.assertIn('require_equal(after, current_state()', mask)
 
+
+    def test_symfinal01_n03_surface_stage_trial_remains_bounded(self):
+        src = read("intern/multires_detail_symmetry_preview.hh")
+        block = src.split("static bool symmetry_private_exchange_rehearsal(", 1)[1].split(
+            "/* Revoke observations before any real writable acquisition.", 1)[0]
+        self.assertIn('post_full=live && stage_env && std::strcmp(stage_env,"POST_FULL")==0', block)
+        self.assertIn('trace=post_full || (live && stage_env', block)
+        self.assertEqual(block.count("BKE_subdiv_ccg_update_normals("), 1)
+        self.assertIn("BKE_subdiv_ccg_update_normals(*full,full->faces.index_range(),nullptr,false)", block)
+        self.assertIn('if (post_full && !positions_exact) return refuse("stage_changed_raw_positions")', block)
+        self.assertIn("full->positions=std::move(raw.positions)", block)
+        self.assertIn("full->normals=std::move(raw.normals)", block)
+        self.assertIn("exact(live_ccg->positions,baseline.positions)", block)
+        self.assertIn("exact(live_ccg->normals,baseline.normals)", block)
+        self.assertLess(block.index('refuse("live_surface_exact")'), block.index("exchange.reserve("))
+        self.assertIn("!payload_matches(proposed) || payload_matches(*live)", block)
+        runner = (Path("doc/sculpt_extended/tests") /
+                  "run_full_bse_sym01_corrected_native.py").read_text(encoding="utf-8")
+        self.assertIn('if args.surface_stage and not (args.expected_binary and args.expected_build_hash)', runner)
+        self.assertIn("missing NATIVE03 stage admission witness", runner)
+        self.assertIn("if args.history_only or args.surface_stage:", runner)
+        self.assertIn('report["result"] = "DIAGNOSTIC_PASS" if success else "DIAGNOSTIC_FAIL"', runner)
+
 if __name__ == "__main__": unittest.main()
