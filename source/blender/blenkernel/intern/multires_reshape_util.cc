@@ -914,6 +914,36 @@ void multires_reshape_disposable_tangent(const MultiresReshapeContext *reshape_c
 void multires_reshape_object_grids_to_tangent_displacement(
     const MultiresReshapeContext *reshape_context)
 {
+  /* V09: use the already existing direct-lattice tangent kernel only for
+   * validated detached full-grid subdivision. No mask writes, no new
+   * evaluator scheduling, and no alteration of tangent arithmetic. */
+  const auto &r = *reshape_context;
+  const char *direct = std::getenv("BLENDER_SCULPT_SUBDIVIDE_DIRECT_TANGENT_V09");
+  if (r.detached_subdivision_v01 && !r.regional_active_v03 &&
+      direct && direct[0] == '1' && direct[1] == '\0' &&
+      r.top.level == r.reshape.level + 1 &&
+      r.top.level >= 1 && r.top.level <= 13 &&
+      r.top.grid_size == bke::subdiv::grid_size_from_level(r.top.level) &&
+      r.num_grids > 0 && r.base_mesh && r.num_grids == r.base_mesh->corners_num &&
+      r.mdisps && MEM_allocN_len(r.mdisps) >= size_t(r.num_grids) * sizeof(MDisps)) {
+    const int64_t area = int64_t(r.top.grid_size) * r.top.grid_size;
+    bool valid = true;
+    for (int g = 0; g < r.num_grids; ++g) {
+      const MDisps &grid = r.mdisps[g];
+      if (!grid.disps || grid.level != r.top.level || grid.totdisp != area ||
+          MEM_allocN_len(grid.disps) < size_t(area) * sizeof(float[3])) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) {
+      multires_reshape_disposable_tangent(reshape_context);
+      if (std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+        std::printf("[SUBDIVIDE_DIRECT_TANGENT_V09] state=ACTIVE grids=%d\n", r.num_grids);
+      }
+      return;
+    }
+  }
   foreach_grid_coordinate(reshape_context,
                           reshape_context->top.level,
                           object_grid_element_to_tangent_displacement,
