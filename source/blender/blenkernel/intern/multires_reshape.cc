@@ -2737,11 +2737,18 @@ void multiresModifier_subdivide_to_level(Object *object,
            source_layer->residual_stage != copied_layer->residual_stage) &&
           bke::multires_layers::axis_stage_valid(*copied_layer) &&
           bke::multires_layers::residual_stage_valid(*copied_layer);
+      copied_layers_valid &= copied_layer->grids_num == source_layer->grids_num &&
+                             (!source_layer->base_deltas ||
+                              source_layer->base_deltas != copied_layer->base_deltas);
       for (int corner = 0; copied_layers_valid && corner < source_layer->grids_num; ++corner) {
-        if (source_layer->disps[corner].disps) {
-          copied_layers_valid &=
-              source_layer->disps[corner].disps != copied_layer->disps[corner].disps;
-        }
+        const MDisps &source_grid = source_layer->disps[corner];
+        const MDisps &copy_grid = copied_layer->disps[corner];
+        copied_layers_valid &= source_grid.totdisp == copy_grid.totdisp &&
+                               source_grid.level == copy_grid.level &&
+                               (!source_grid.disps || (copy_grid.disps &&
+                                source_grid.disps != copy_grid.disps)) &&
+                               (!source_grid.hidden || (copy_grid.hidden &&
+                                source_grid.hidden != copy_grid.hidden));
       }
       source_layer = source_layer->next;
       copied_layer = copied_layer->next;
