@@ -3411,7 +3411,9 @@ void multiresModifier_subdivide_to_level(Object *object,
                  * comes from the rounded carrier's raw evaluation, not a
                  * subtraction of stitched float coordinates. A successful
                  * proposal only affects a private replay descriptor. */
-                if (multires_subdivide_flag_v01("BLENDER_SUBCORR_LOCAL_LOW_PROBE") &&
+                const bool singleton_probe = multires_subdivide_flag_v01("BLENDER_SUBCORR_LOCAL_LOW_PROBE");
+                const bool coupled_probe = multires_subdivide_flag_v01("BLENDER_SUBCORR_COUPLED_LOW_PROBE");
+                if ((singleton_probe || coupled_probe) &&
                     isolated >= 0 && strength == 1.0f && !plain) {
                   namespace response = bke::multires_corrections::symmetry;
                   namespace solve = bke::multires_corrections::separate;
@@ -3559,11 +3561,246 @@ void multiresModifier_subdivide_to_level(Object *object,
                       }
                     }
                   };
-                  run_local();
-                  std::printf("[SUBCORR04_LOCAL_LOW] isolated=%d attempted=%d solved=%d replay=%d "
+                  if (singleton_probe) {
+                    run_local();
+                    std::printf("[SUBCORR04_LOCAL_LOW] isolated=%d attempted=%d solved=%d replay=%d "
                                "grid=%d sample=%d outside=%d examined=%d rhs_max=%.17g "
                               "rounded_carrier=1 published=0\n",isolated,attempted,solved,replayed,
                               selected_grid,selected_sample,outside,examined,rhs_max);
+                  }
+                  /* SUB-CORR04-B2: native two-writer internal patch seam.
+                   * The outer PTEX boundary is deliberately out of scope.
+                   * Discover the pair through the evaluator, not grid adjacency.
+                   * Every represented raw reader on that face is enumerated
+                   * before assembling the existing coupled solver. */
+                  if (coupled_probe) {
+                    int attempted_pair = 0, solved_pair = 0, replay_pair = 0;
+                    int writers_count = 0, readers_count = 0, shared = 0;
+                    int installed = 0, escaped = 0, scanned = 0;
+                    double pair_rhs_max = 0.0;
+                    const auto run_coupled = [&]() {
+                      if (!reference_valid || !carried.subdiv || !reference->subdiv ||
+                          !target_view.sculpt_corner_ids) return;
+                      auto *layer = static_cast<const MultiresSculptLayer *>(
+                          target_view.sculpt_layers.first);
+                      for (int j = 0; layer && j < isolated; ++j) layer = layer->next;
+                      if (!layer || !bke::multires_layers::is_effective(*layer) ||
+                          !layer->disps || layer->grids_num != mesh->corners_num ||
+                          !bke::multires_layers::residual_stage_valid(*layer)) return;
+                      const auto faces = target_base->faces();
+                      const Span<int> grid_faces = target_base->corner_to_face_map();
+                      const int area = new_side * new_side;
+                      const auto internal_inserted = [&](uint64_t slot) {
+                        if (slot >= uint64_t(layer->grids_num) * area) return false;
+                        const int i = int(slot % area), x = i % new_side, y = i / new_side;
+                        return ((x == 0 && y > 0 && y < new_side - 1) ||
+                                (y == 0 && x > 0 && x < new_side - 1)) &&
+                               (x % stride != 0 || y % stride != 0);
+                      };
+                      const auto coord = [&](Subdiv &eval, int g, int i,
+                                             int &p, float &u, float &v) {
+                        if (!grid_faces.index_range().contains(g)) return false;
+                        const int f = grid_faces[g];
+                        const auto offsets = face_ptex_offset_get(&eval);
+                        if (!faces.index_range().contains(f) || faces[f].size() != 4 ||
+                            !faces[f].contains(g) || offsets.size() != faces.size() + 1 ||
+                            offsets[f+1] - offsets[f] != 1) return false;
+                        p = offsets[f];
+                        const float inv = 1.0f / float(new_side - 1);
+                        rotate_grid_to_quad(g-faces[f].start(), (i%new_side)*inv,
+                                            (i/new_side)*inv, &u, &v);
+                        return true;
+                      };
+                      const auto raw = [](Subdiv &eval, int p, float u, float v,
+                                          response::RawPoint &out) {
+                        float3 limit, du, dv, displacement;
+                        eval_limit_point_and_derivatives(&eval,p,u,v,limit,du,dv);
+                        eval_displacement(&eval,p,u,v,du,dv,displacement);
+                        const float3 final = eval_final_point(&eval,p,u,v);
+                        out = {{limit.x,limit.y,limit.z},
+                               {displacement.x,displacement.y,displacement.z},
+                               {final.x,final.y,final.z}, {}};
+                        return eval_bound_multires_residual_rc2(&eval,p,u,v,out.low);
+                      };
+                      struct Reader {
+                        uint64_t slot;
+                        int p;
+                        float u, v;
+                        unsigned mask;
+                        response::D3 rhs;
+                        response::F3 final;
+                      };
+                      for (int g = 0; g < layer->grids_num && !attempted_pair; ++g) {
+                        for (int i = 0; i < area && !attempted_pair; ++i) {
+                          const uint64_t slot = uint64_t(g) * area + i;
+                          if (!internal_inserted(slot)) continue;
+                          int p, rp; float u,v,ru,rv;
+                          std::array<uint64_t,4> reads{};
+                          int n = 0;
+                          if (!coord(*carried.subdiv,g,i,p,u,v) ||
+                              !coord(*reference->subdiv,g,i,rp,ru,rv) ||
+                              !displacement_raw_read_slots_rc2(*carried.subdiv,layer->disps,
+                                                               p,u,v,reads,n) ||
+                              n != 2 || reads[0] == reads[1] ||
+                              !internal_inserted(reads[0]) || !internal_inserted(reads[1]) ||
+                              (reads[0] != slot && reads[1] != slot)) continue;
+                          std::array<uint64_t,2> writers{reads[0],reads[1]};
+                          std::sort(writers.begin(), writers.end());
+                          if (slot != writers[0]) continue; /* one scan per pair */
+                          bool eligible = true;
+                          for (uint64_t w : writers) {
+                            const int wg = int(w / area), wi = int(w % area);
+                            const MDisps &grid = layer->disps[wg];
+                            eligible &= grid_faces[wg] == grid_faces[g] && grid.disps &&
+                                        grid.totdisp == area && grid.level == top_level &&
+                                        target_view.sculpt_corner_ids[wg] > 0;
+                            for (int k = 0; eligible && k < layer->residual_stage_num; ++k)
+                              eligible &= layer->residual_stage[k].corner_id !=
+                                              target_view.sculpt_corner_ids[wg] ||
+                                          layer->residual_stage[k].sample != wi;
+                          }
+                          response::RawPoint desired{}, baseline{};
+                          response::D3 first_rhs{};
+                          if (!eligible || !raw(*reference->subdiv,rp,ru,rv,desired) ||
+                              !raw(*carried.subdiv,p,u,v,baseline) ||
+                              !solve::response_rhs(desired,baseline,first_rhs) ||
+                              (first_rhs[0]==0.0 && first_rhs[1]==0.0 && first_rhs[2]==0.0))
+                            continue;
+                          if (scanned == 32) return;
+                          ++scanned;
+                          std::vector<Reader> rows;
+                          unsigned visited = 0;
+                          int shared_rows = 0;
+                          double max_rhs = 0.0;
+                          bool closed = true;
+                          for (int og : faces[grid_faces[g]]) {
+                            for (int j = 0; closed && j < area; ++j) {
+                              int op; float ou,ov; int count = 0;
+                              std::array<uint64_t,4> rr{};
+                              closed = coord(*carried.subdiv,og,j,op,ou,ov) &&
+                                  displacement_raw_read_slots_rc2(*carried.subdiv,layer->disps,
+                                                                  op,ou,ov,rr,count) &&
+                                  count >= 0 && count <= 4;
+                              if (!closed) break;
+                              unsigned mask = 0;
+                              for (int k = 0; k < count; ++k) {
+                                for (int w = 0; w < 2; ++w) {
+                                  if (rr[k] != writers[w]) continue;
+                                  const unsigned bit = 1u << w;
+                                  if (mask & bit) closed = false;
+                                  mask |= bit;
+                                }
+                              }
+                              if (!closed || !mask) continue;
+                              const uint64_t reader_slot = uint64_t(og)*area+j;
+                              Reader row{reader_slot,op,ou,ov,mask,{},{}};
+                              int ref_p; float ref_u,ref_v;
+                              response::RawPoint source_raw{}, target_raw{};
+                              closed = rows.size() < 128 && internal_inserted(reader_slot) &&
+                                  coord(*reference->subdiv,og,j,ref_p,ref_u,ref_v) &&
+                                  raw(*reference->subdiv,ref_p,ref_u,ref_v,source_raw) &&
+                                  raw(*carried.subdiv,op,ou,ov,target_raw) &&
+                                  solve::response_rhs(source_raw,target_raw,row.rhs);
+                              if (!closed) break;
+                              row.final = source_raw.final;
+                              for (double v_rhs : row.rhs)
+                                max_rhs = std::max(max_rhs,std::abs(v_rhs));
+                              visited |= mask;
+                              shared_rows += int(mask == 3);
+                              rows.push_back(row);
+                            }
+                            if (!closed) break;
+                          }
+                          if (!closed || visited != 3 || shared_rows < 2 || max_rhs == 0.0)
+                            continue;
+                          attempted_pair = 1;
+                          writers_count = 2;
+                          readers_count = int(rows.size());
+                          shared = shared_rows;
+                          pair_rhs_max = max_rhs;
+                          std::vector<float> coefficients;
+                          if (!bke::multires_corrections::hybrid::propose_native(
+                              rows.size(), writers.size(),
+                              [&](size_t r,response::D3 &rhs) {rhs=rows[r].rhs; return true;},
+                              [&](size_t r,size_t w,size_t axis,response::F3 &col) {
+                                col = {};
+                                if (!(rows[r].mask & (1u << w))) return true;
+                                float3 value;
+                                const Reader &row = rows[r];
+                                if (!displacement_raw_layer_response_stable01(
+                                      *carried.subdiv,layer->disps,row.p,row.u,row.v,
+                                      int(writers[w]/area),int(writers[w]%area),int(axis),value))
+                                  return false;
+                                col = {value.x,value.y,value.z};
+                                return true;
+                              }, coefficients) || coefficients.size() != 6) return;
+                          solved_pair = 1;
+                          std::vector<MultiresLayerResidualStage> records;
+                          for (int k = 0; k < layer->residual_stage_num; ++k)
+                            records.push_back(layer->residual_stage[k]);
+                          for (int w = 0; w < 2; ++w) {
+                            const float *low = coefficients.data()+3*w;
+                            if (low[0]==0 && low[1]==0 && low[2]==0) continue;
+                            const int wg=int(writers[w]/area), wi=int(writers[w]%area);
+                            MultiresLayerResidualStage term{};
+                            term.corner_id=target_view.sculpt_corner_ids[wg];
+                            term.sample=wi;
+                            std::copy_n(layer->disps[wg].disps[wi],3,term.high);
+                            std::copy_n(low,3,term.low);
+                            records.push_back(term);
+                            ++installed;
+                          }
+                          if (installed != 2) return;
+                          std::sort(records.begin(),records.end(),[](const auto &a,const auto &b) {
+                            return a.corner_id != b.corner_id ? a.corner_id < b.corner_id :
+                                                                 a.sample < b.sample;
+                          });
+                          MultiresModifierData trial = dna::shallow_copy(target_view);
+                          trial.sculpt_layers = {};
+                          MultiresSculptLayer trial_layer = *layer;
+                          trial_layer.next = trial_layer.prev = nullptr;
+                          trial_layer.residual_stage = MEM_new_array<MultiresLayerResidualStage>(
+                              records.size(),"SUBCORR04 private coupled Low");
+                          if (!trial_layer.residual_stage) return;
+                          BLI_SCOPED_DEFER([&]() { MEM_SAFE_DELETE(trial_layer.residual_stage); });
+                          trial_layer.residual_stage_num = int(records.size());
+                          std::copy(records.begin(),records.end(),trial_layer.residual_stage);
+                          if (!bke::multires_layers::residual_stage_valid(trial_layer)) return;
+                          BLI_addtail(&trial.sculpt_layers,&trial_layer);
+                          auto replay = reconstruct(*target_base,trial,new_side);
+                          if (!replay || !replay->subdiv ||
+                              replay->positions.size() != carried.positions.size()) return;
+                          bool matches = true;
+                          for (const Reader &row : rows) {
+                            response::D3 actual{};
+                            const float3 pt=eval_final_point(replay->subdiv,row.p,row.u,row.v);
+                            matches &= eval_bound_multires_residual_rc2(
+                                            replay->subdiv,row.p,row.u,row.v,actual) &&
+                                       solve::response_matches(row.rhs,actual) &&
+                                       response::exact(row.final,{pt.x,pt.y,pt.z});
+                            matches &= std::memcmp(&reference->positions[row.slot],
+                                                   &replay->positions[row.slot],sizeof(float3))==0;
+                          }
+                          /* All stitched slots outside the discovered reader
+                           * union must remain unchanged, including other faces. */
+                          for (int64_t k=0;k<replay->positions.size();++k) {
+                            if (std::any_of(rows.begin(),rows.end(),[&](const Reader &r) {
+                                  return r.slot==uint64_t(k); })) continue;
+                            escaped += std::memcmp(&carried.positions[k],&replay->positions[k],
+                                                   sizeof(float3))!=0;
+                          }
+                          replay_pair = matches && escaped == 0;
+                        }
+                      }
+                    };
+                    run_coupled();
+                    std::printf("[SUBCORR04_COUPLED_LOW] isolated=%d attempted=%d solved=%d "
+                                "replay=%d writers=%d readers=%d shared=%d installed=%d "
+                                "outside=%d scanned=%d rhs_max=%.17g "
+                                "internal_seam=1 rounded_carrier=1 published=0\n",
+                                isolated,attempted_pair,solved_pair,replay_pair,writers_count,
+                                readers_count,shared,installed,escaped,scanned,pair_rhs_max);
+                  }
                 }
 
               }
