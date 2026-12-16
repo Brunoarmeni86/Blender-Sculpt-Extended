@@ -3008,6 +3008,54 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: invalid detached High sampling pilot");
       return;
     }
+    /* SUB-CORR02-A2d: the bilinear pilot must reproduce every source
+     * lattice sample at its exact integer position in the target grid.
+     * This checks the sampler only; it does not certify geometric rebase,
+     * inter-grid seams, or corrected Axis/Low reconstruction. */
+    bool inherited_samples_valid = high_sampling_valid;
+    uint64_t inherited_samples_checked = 0;
+    for (size_t corner = 0;
+         inherited_samples_valid && corner < high_snapshots.size();
+         ++corner)
+    {
+      const HighSnapshot &source = high_snapshots[corner];
+      const TargetHighGrid &target = target_high_grids[corner];
+      const size_t source_side = (size_t(1) << (source.level - 1)) + 1;
+      const size_t destination_side = size_t(target_side);
+      const size_t source_intervals = source_side - 1;
+      const size_t destination_intervals = destination_side - 1;
+      inherited_samples_valid = source_intervals != 0 &&
+                                destination_intervals % source_intervals == 0;
+      if (!inherited_samples_valid) {
+        break;
+      }
+      const size_t stride = destination_intervals / source_intervals;
+      for (size_t y = 0; inherited_samples_valid && y < source_side; ++y) {
+        for (size_t x = 0; inherited_samples_valid && x < source_side; ++x) {
+          const size_t src_offset = (y * source_side + x) * 3;
+          const size_t dst_offset = ((y * stride) * destination_side + x * stride) * 3;
+          for (size_t component = 0; component < 3; ++component) {
+            /* The interpolation at integer source positions is exact by
+             * construction, including signed zero; compare values rather
+             * than float representations after conversion. */
+            inherited_samples_valid &= target.samples[dst_offset + component] ==
+                                       source.samples[src_offset + component];
+          }
+          ++inherited_samples_checked;
+        }
+      }
+    }
+    if (verify02_trace) {
+      std::printf("[SUBCORR02_INHERITED_HIGH] valid=%d samples_checked=%llu "
+                  "published=0\n",
+                  int(inherited_samples_valid),
+                  static_cast<unsigned long long>(inherited_samples_checked));
+    }
+    if (!inherited_samples_valid) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: inherited High samples changed in detached pilot");
+      return;
+    }
     /* SUB-CORR02-A1: qualify the read-only mesh candidate against the
      * independent High witness before any rebase is permitted. Copy-for-eval
      * may share backing pages: byte equality is required, not ownership. */
