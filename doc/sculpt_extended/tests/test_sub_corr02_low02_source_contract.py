@@ -20,7 +20,7 @@ class Low02SourceContract(unittest.TestCase):
     def test_explicit_opt_in_and_fail_closed(self):
         self.assertIn('BLENDER_SUBCORR_LOW_CANDIDATE_PROBE', self.probe)
         self.assertIn("low_probe_env[0] == '1'", self.probe)
-        self.assertIn("low_probe_env[1] == '\\0'", self.probe)
+        self.assertIn(r"low_probe_env[1] == '\0'", self.probe)
         self.assertIn("native_layers_valid &= low_valid", self.probe)
         refusal = self.source.index(
             "Cannot subdivide compensated Sculpt Layers: correction-aware rebase required",
