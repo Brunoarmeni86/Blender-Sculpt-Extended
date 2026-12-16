@@ -381,12 +381,14 @@ void release_topology(Subdiv &subdiv)
 void free(Subdiv *subdiv)
 {
 #ifdef WITH_OPENSUBDIV
+  blender::bke::sculpt_cold_v01::Scope cold_trace("subdiv.free", subdiv);
   /* The spare is CPU-only and must be released while its topology is alive,
    * including when the published GPU evaluator is deferred to the draw code. */
   BLI_assert(!subdiv->shape_key_spare_evaluator ||
              subdiv->shape_key_spare_evaluator != subdiv->evaluator);
   delete subdiv->shape_key_spare_evaluator;
   subdiv->shape_key_spare_evaluator = nullptr;
+  cold_trace.mark("spare_free");
   if (subdiv->evaluator != nullptr) {
     const eOpenSubdivEvaluator evaluator_type = subdiv->evaluator->type;
     if (evaluator_type != OPENSUBDIV_EVALUATOR_CPU) {
@@ -395,13 +397,18 @@ void free(Subdiv *subdiv)
        * visible until the draw thread actually destroys its displacement. */
       displacement_defer_gpu_retirement(*subdiv);
       BKE_subsurf_modifier_free_gpu_cache_cb(subdiv);
+      cold_trace.mark("gpu_deferred");
       return;
     }
     delete subdiv->evaluator;
   }
+  cold_trace.mark("evaluator_free");
   release_topology(*subdiv);
+  cold_trace.mark("topology_release");
   displacement_detach(subdiv);
+  cold_trace.mark("displacement_detach");
   MEM_delete(subdiv);
+  cold_trace.mark("descriptor_delete");
 #else
   UNUSED_VARS(subdiv);
 #endif
