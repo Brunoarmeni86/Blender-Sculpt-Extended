@@ -2417,6 +2417,46 @@ void multiresModifier_subdivide_to_level(Object *object,
       return;
     }
     BLI_SCOPED_DEFER([&]() { BKE_id_free(nullptr, candidate_mesh); });
+    /* SUB-CORR01-D2a: deep, independently owned snapshots of correction
+     * payloads. These snapshots are not yet a writable modifier candidate.
+     * Keep all live pointers untouched; RAII releases snapshots on refusal. */
+    struct CorrectionSnapshot {
+      std::vector<std::byte> axis;
+      std::vector<std::byte> low;
+    };
+    std::vector<CorrectionSnapshot> correction_snapshots;
+    try {
+      correction_snapshots.reserve(mmd->sculpt_layers.count());
+      for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
+        CorrectionSnapshot snapshot;
+        if (layer.axis_stage_num > 0) {
+          if (!layer.axis_stage || !bke::multires_layers::axis_stage_valid(layer)) {
+            BKE_modifier_set_error(object, &mmd->modifier,
+                                   "Cannot subdivide: invalid Axis snapshot source");
+            return;
+          }
+          const size_t bytes = size_t(layer.axis_stage_num) * sizeof(*layer.axis_stage);
+          snapshot.axis.resize(bytes);
+          std::memcpy(snapshot.axis.data(), layer.axis_stage, bytes);
+        }
+        if (layer.residual_stage_num > 0) {
+          if (!layer.residual_stage || !bke::multires_layers::residual_stage_valid(layer)) {
+            BKE_modifier_set_error(object, &mmd->modifier,
+                                   "Cannot subdivide: invalid Low snapshot source");
+            return;
+          }
+          const size_t bytes = size_t(layer.residual_stage_num) * sizeof(*layer.residual_stage);
+          snapshot.low.resize(bytes);
+          std::memcpy(snapshot.low.data(), layer.residual_stage, bytes);
+        }
+        correction_snapshots.push_back(std::move(snapshot));
+      }
+    }
+    catch (const std::bad_alloc &) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: insufficient memory for correction snapshots");
+      return;
+    }
     if (candidate_mesh->corners_num != mesh->corners_num ||
         !multires_subdivide_mask_storage_valid(*candidate_mesh))
     {
