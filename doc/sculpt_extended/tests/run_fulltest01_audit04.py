@@ -483,6 +483,16 @@ def native(args, out, report, seed, records):
             ("scratch",{**baseline,**deps,**flags("SUPPORT_SCRATCH_V10")},args.threads),
             ("cumulative",{**optimized,**deps},args.threads))
         report["h3_profiles"] = [{"name":name,"flags":f,"threads":t} for name,f,t in profiles]
+    if args.h4:
+        deps = {P+name:"1" for name in ("COARSE_REUSE_V02","REGIONAL_V03","COMBINED_V05","GRID_OWNER_V06","DETAIL_CACHE_V08","LAST_WRITER_V07")}
+        cumulative = {**optimized, **deps}
+        profiles = (
+            ("serial",baseline,1),
+            ("parallel",baseline,args.threads),
+            ("owner",{**baseline,P+"GRID_OWNER_V06":"1"},args.threads),
+            ("cumulative",cumulative,args.threads),
+            ("cumulative_shadow",{**cumulative,P+"DETAIL_VERIFY_V08":"1"},args.threads))
+        report["h4_profiles"] = [{"name":name,"flags":f,"threads":t} for name,f,t in profiles]
     oracle=None
     for repeat in range(args.repeats):
         for label, flags, threads in profiles:
@@ -580,6 +590,7 @@ def main():
     ap.add_argument("--populated-object")
     ap.add_argument("--lion-fixture",type=Path)
     ap.add_argument("--lion-object")
+    ap.add_argument("--h4",action="store_true",help="Run cumulative V08 shadow and V06 thread comparison")
     ap.add_argument("--h3",action="store_true",help="Run nine targeted native profiles with explicit V06 dependencies")
     ap.add_argument("--threads",type=int,default=8)
     ap.add_argument("--repeats",type=int,default=3)
