@@ -1474,6 +1474,61 @@ static bool multires_stage_subdivided_layer(const MultiresSculptLayer &layer,
   return valid.load(std::memory_order_relaxed);
 }
 
+/* Restore the actual layer delta rather than (base + delta) - base, which
+ * can lose low bits through floating-point cancellation. Only detached ordinary
+ * layer grids reach this helper. Absent source pages denote logical zero;
+ * newly inserted samples keep the globally evaluated subdivision result. */
+static bool multires_restore_retained_layer_deltas(const MultiresSculptLayer &layer,
+                                                  MDisps *result,
+                                                  const int count,
+                                                  const int new_level)
+{
+  if (!layer.disps || !result || layer.grids_num != count || count <= 0 ||
+      layer.level < 1 || new_level <= layer.level || new_level > 13 ||
+      MEM_allocN_len(layer.disps) < size_t(count) * sizeof(MDisps) ||
+      MEM_allocN_len(result) < size_t(count) * sizeof(MDisps)) {
+    return false;
+  }
+  const int old_side = bke::subdiv::grid_size_from_level(layer.level);
+  const int new_side = bke::subdiv::grid_size_from_level(new_level);
+  if ((new_side - 1) % (old_side - 1) != 0) {
+    return false;
+  }
+  const int stride = (new_side - 1) / (old_side - 1);
+  for (int corner = 0; corner < count; ++corner) {
+    const MDisps &old = layer.disps[corner];
+    MDisps &dst = result[corner];
+    if (old.level != layer.level || old.totdisp != old_side * old_side ||
+        dst.level != new_level || dst.totdisp != new_side * new_side || !dst.disps ||
+        MEM_allocN_len(dst.disps) < size_t(dst.totdisp) * sizeof(float[3]) ||
+        (old.disps && MEM_allocN_len(old.disps) < size_t(old.totdisp) * sizeof(float[3]))) {
+      return false;
+    }
+    for (int y = 0; y < old_side; ++y) {
+      for (int x = 0; x < old_side; ++x) {
+        const int src = y * old_side + x;
+        const int target = y * stride * new_side + x * stride;
+        if (old.disps) {
+          for (int axis = 0; axis < 3; ++axis) {
+            if (!std::isfinite(old.disps[src][axis])) {
+              return false;
+            }
+          }
+          std::memcpy(dst.disps[target], old.disps[src], sizeof(float[3]));
+        }
+        else {
+          std::memset(dst.disps[target], 0, sizeof(float[3]));
+        }
+      }
+    }
+  }
+  if (BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+    std::printf("[SUBDIVIDE_RETAINED_DELTA] uid=%llu grids=%d old=%d new=%d staged=1\n",
+                static_cast<unsigned long long>(layer.sculpt_uid), count, layer.level, new_level);
+  }
+  return true;
+}
+
 /* Subdivision propagates detail beyond the old support. Never skip old null
  * grids locally: run the native global surface algorithm first, and release
  * only final all-zero delta arrays after successful extraction. */
@@ -1679,6 +1734,8 @@ static bool multires_subdivide_compact_layers(Object *object,
                                               const MultiresSubdivideModeType mode)
 {
   const double started = BLI_time_now_seconds();
+  const bool preserve_retained = mode == MultiresSubdivideModeType::CatmullClark &&
+      multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PRESERVE_RETAINED");
   Mesh *mesh = id_cast<Mesh *>(object->data);
   MultiresSubdivisionPhaseTimer total_timer("compact_including_cleanup", "all", top_level, mesh->corners_num);
   std::vector<MultiresSculptLayer *> empty;
@@ -1712,7 +1769,8 @@ static bool multires_subdivide_compact_layers(Object *object,
       continue;
     }
     Array<int8_t> regional_grids(
-        multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_REGIONAL_V03") ? mesh->corners_num : 0,
+        !preserve_retained && multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_REGIONAL_V03") ?
+            mesh->corners_num : 0,
         int8_t(1));
     Mesh *surface = multires_subdivide_layer_surface(
         object, *mmd, &layer, top_level, mode, &coarse, regional_grids, true);
@@ -1755,7 +1813,7 @@ static bool multires_subdivide_compact_layers(Object *object,
     }
     /* V10 is opt-in and only produces receipts for the compact parallel
      * extraction path that already performs exact-zero pruning. */
-    const bool fused_zero =
+    const bool fused_zero = !preserve_retained &&
         multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_ZERO_SCAN_V10") &&
         multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_ZERO_V01") &&
         multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PARALLEL_V01");
@@ -1772,6 +1830,9 @@ static bool multires_subdivide_compact_layers(Object *object,
       std::printf("[SUBDIVIDE_COMBINED_STAGING_V05] inactive=%d/%d valid=%d\n",
                   inactive, mesh->corners_num, int(valid));
     }
+    }
+    if (valid && preserve_retained) {
+      valid = multires_restore_retained_layer_deltas(layer, grids, mesh->corners_num, top_level);
     }
     if (valid) {
       multires_subdivide_trace_grids_audit17(
@@ -4137,6 +4198,10 @@ void multiresModifier_subdivide_to_level(Object *object,
         &surface->corner_data, CD_MDISPS, surface->corners_num));
     valid = multires_stage_subdivided_layer(
         *layer, base_grids, grids, mesh->corners_num, top_level, true);
+    if (valid && mode == MultiresSubdivideModeType::CatmullClark &&
+        multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PRESERVE_RETAINED")) {
+      valid = multires_restore_retained_layer_deltas(*layer, grids, mesh->corners_num, top_level);
+    }
     if (valid) {
       multires_subdivide_trace_grids_audit17(
           "delta", "layer", grids, mesh->corners_num, top_level);
