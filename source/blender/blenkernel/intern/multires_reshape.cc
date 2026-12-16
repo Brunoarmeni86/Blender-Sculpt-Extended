@@ -2378,6 +2378,24 @@ void multiresModifier_subdivide_to_level(Object *object,
     return;
   }
 
+  /* SUB-CORR01-A: compensated subdivision is not implemented yet.
+   * Refuse before flushing Sculpt edits or remapping persistent storage.
+   * Keep the existing downstream compatibility guards as defense in depth. */
+  if (bke::multires_layers::correction_stage_present(*mmd)) {
+    for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
+      if (!bke::multires_layers::axis_stage_valid(layer) ||
+          !bke::multires_layers::residual_stage_valid(layer))
+      {
+        BKE_modifier_set_error(object, &mmd->modifier,
+                               "Cannot subdivide: invalid Axis or Low correction storage");
+        return;
+      }
+    }
+    BKE_modifier_set_error(object, &mmd->modifier,
+                           "Cannot subdivide compensated Sculpt Layers: correction-aware rebase required");
+    return;
+  }
+
   /* Publish before initializing HR companion masters or remapping/allocating
    * layer storage. Never try to flush an old CCG against a new level. */
   if (!multires_flush_sculpt_updates(object)) {
