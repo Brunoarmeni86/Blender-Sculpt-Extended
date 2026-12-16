@@ -2874,11 +2874,19 @@ void multiresModifier_subdivide_to_level(Object *object,
      * or touching source pages. Grid side at multires level L is
      * 2^(L-1) + 1; reject unsupported or inconsistent descriptors before
      * attempting a correction-aware resample in A2b. */
+    /* Validate before shifting. An invalid requested level must not reach
+     * arithmetic that assumes a positive, bounded subdivision exponent. */
+    const bool target_level_valid = top_level > verify02_before_level &&
+                                    top_level >= 1 && top_level <= 13;
+    if (!target_level_valid) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: invalid compensated target level");
+      return;
+    }
     const uint64_t target_side = (uint64_t(1) << (top_level - 1)) + 1;
     const uint64_t target_samples = target_side * target_side;
-    bool high_layout_valid = top_level > verify02_before_level &&
-                             top_level <= 13 &&
-                             target_samples <= uint64_t(std::numeric_limits<int>::max());
+    bool high_layout_valid =
+        target_samples <= uint64_t(std::numeric_limits<int>::max());
     uint64_t total_high_samples = 0;
     for (const HighSnapshot &witness : high_snapshots) {
       if (!high_layout_valid) {
