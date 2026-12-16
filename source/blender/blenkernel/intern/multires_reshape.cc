@@ -2916,6 +2916,20 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: invalid compensated High target layout");
       return;
     }
+    /* The bilinear pilot is diagnostic, not a valid correction-aware rebase.
+     * Do not allocate potentially hundreds of MiB on every normal
+     * compensated Subdivide attempt. Explicitly opt in for development. */
+    const char *pilot_env = BLI_getenv("BLENDER_SUBCORR_HIGH_PILOT");
+    const bool run_high_pilot = pilot_env && pilot_env[0] == '1' &&
+                                pilot_env[1] == '\0';
+    if (!run_high_pilot) {
+      if (verify02_trace) {
+        std::printf("[SUBCORR02_HIGH_PILOT] skipped=1 reason=opt_in_required\n");
+      }
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide compensated Sculpt Layers: native correction rebase required");
+      return;
+    }
     /* SUB-CORR02-A2b: prepare an independently owned target-grid directory.
      * This is a bounded allocation pilot, not yet a geometric rebase: target
      * samples are intentionally left unpopulated and must never be published.
