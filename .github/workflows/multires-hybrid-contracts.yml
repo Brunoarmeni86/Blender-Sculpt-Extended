@@ -1,0 +1,27 @@
+name: Multires hybrid contracts
+on:
+  push:
+    branches: [fix/sub-corr01-bc-preflight]
+    paths:
+      - 'source/blender/blenkernel/BKE_multires_*hh'
+      - 'doc/sculpt_extended/tests/hybrid01_02_contract_test.cc'
+      - '.github/workflows/multires-hybrid-contracts.yml'
+  workflow_dispatch:
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            source/blender/blenkernel/BKE_multires_*hh
+            doc/sculpt_extended/tests/hybrid01_02_contract_test.cc
+          sparse-checkout-cone-mode: false
+      - name: Compile and execute standalone C++ contracts
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -pedantic -I source/blender/blenkernel doc/sculpt_extended/tests/hybrid01_02_contract_test.cc -o /tmp/hybrid-contract
+          /tmp/hybrid-contract
+      - name: Sanitized contracts
+        run: |
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -I source/blender/blenkernel doc/sculpt_extended/tests/hybrid01_02_contract_test.cc -o /tmp/hybrid-sanitized
+          /tmp/hybrid-sanitized
