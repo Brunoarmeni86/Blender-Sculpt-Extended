@@ -346,8 +346,14 @@ def main():
                                         stderr=subprocess.STDOUT, timeout=args.timeout,
                                         encoding="utf-8", errors="replace")
                 (output / (name + ".log")).write_text(result.stdout, encoding="utf-8")
+                # Preserve raw native evidence even if a later strict parser refuses it.
+                report["cases"][name] = {
+                    "native_evidence": [line for line in result.stdout.splitlines()
+                                        if line.startswith(("[SUBCORR", "[LOW03_NATIVE_WORKER]"))],
+                    "native_exit": result.returncode,
+                }
                 require(result.returncode == 0, f"{name}: Blender exit {result.returncode}")
-                report["cases"][name] = evaluate(result.stdout, transfer)
+                report["cases"][name].update(evaluate(result.stdout, transfer))
                 if name in ("RETAINED","TARGET_REFERENCE","LOCAL_LOW","COUPLED_LOW","EXTERNAL_SEAM"):
                     retained = evaluate_retained(result.stdout,args.native_commit)
                     report["cases"][name]["retained"] = retained
