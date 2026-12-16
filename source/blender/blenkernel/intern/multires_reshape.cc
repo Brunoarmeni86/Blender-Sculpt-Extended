@@ -3317,6 +3317,108 @@ void multiresModifier_subdivide_to_level(Object *object,
             const SubdivToCCGSettings settings_ccg{2 * side - 1, true, false};
             return BKE_subdiv_to_ccg(*eval.release(), settings_ccg, surface, nullptr, false);
           };
+          /* RECOVERY01 / SUB-CORR04-A: reuse the existing native LOW03
+           * geometry-only carrier, independently per stack state. The
+           * carrier is a rounded geometric reference, not a Low RHS or a
+           * correction-aware subdivision oracle until qualified. */
+          const bool target_reference_probe = multires_subdivide_flag_v01(
+              "BLENDER_SUBCORR_TARGET_REFERENCE_PROBE");
+          const auto compare_reference = [&](SubdivCCG &original,
+                                             const SubdivCCG &carried,
+                                             const MultiresModifierData &source_view,
+                                             const int isolated,
+                                             const float strength,
+                                             const bool plain) {
+            int64_t retained_count = 0, inserted_count = 0, boundary_count = 0;
+            double roundtrip_error = 0.0, retained_error = 0.0, inserted_error = 0.0;
+            double boundary_error = 0.0;
+            bool roundtrip_valid = false, reference_valid = false;
+            bool retained_match = false, inserted_match = false, boundary_match = false;
+            const auto measure = [](const float3 &a, const float3 &b, double &maximum,
+                                    bool &matched) {
+              for (int c = 0; c < 3; ++c) {
+                const double error = std::abs(double(a[c]) - double(b[c]));
+                if (!std::isfinite(error)) return false;
+                maximum = std::max(maximum, error);
+                matched &= error <= 1.0e-6 * std::max(1.0, std::abs(double(a[c])));
+              }
+              return true;
+            };
+            Mesh *carrier = BKE_mesh_copy_for_eval(*candidate_mesh);
+            BLI_SCOPED_DEFER([&]() { if (carrier) BKE_id_free(nullptr, carrier); });
+            if (carrier && multires_reshape_from_ccg_impl(
+                               old_level, carrier, &original, true)) {
+              MultiresModifierData geometry = dna::shallow_copy(source_view);
+              geometry.sculpt_layers = {};
+              geometry.sculpt_layer_recording = 0;
+              auto roundtrip = reconstruct(*carrier, geometry, old_side);
+              roundtrip_valid = roundtrip && roundtrip->grid_size == old_side &&
+                                roundtrip->positions.size() == original.positions.size();
+              bool matched = true;
+              for (int64_t i = 0; roundtrip_valid && i < original.positions.size(); ++i) {
+                roundtrip_valid = measure(original.positions[i], roundtrip->positions[i],
+                                          roundtrip_error, matched);
+              }
+              roundtrip_valid &= matched;
+              roundtrip.reset();
+              if (roundtrip_valid) {
+                Object carrier_object = dna::shallow_copy(*object);
+                carrier_object.data = &carrier->id;
+                Mesh *reference_mesh = multires_subdivide_layer_surface(
+                    &carrier_object, geometry, nullptr, top_level, mode);
+                BLI_SCOPED_DEFER([&]() {
+                  if (reference_mesh) BKE_id_free(nullptr, reference_mesh);
+                });
+                geometry.totlvl = top_level;
+                geometry.lvl = top_level;
+                geometry.sculptlvl = top_level;
+                geometry.renderlvl = top_level;
+                auto reference = reference_mesh ?
+                    reconstruct(*reference_mesh, geometry, new_side) : nullptr;
+                reference_valid = reference && reference->grid_size == new_side &&
+                                  reference->positions.size() == carried.positions.size() &&
+                                  reference->grids_num == mesh->corners_num;
+                retained_match = inserted_match = boundary_match = true;
+                for (int g = 0; reference_valid && g < mesh->corners_num; ++g) {
+                  for (int y = 0; reference_valid && y < new_side; ++y) {
+                    for (int x = 0; reference_valid && x < new_side; ++x) {
+                      const int64_t slot = int64_t(g) * new_side * new_side +
+                                           y * new_side + x;
+                      const auto &p = reference->positions[slot];
+                      const auto &q = carried.positions[slot];
+                      if (x % stride == 0 && y % stride == 0) {
+                        reference_valid = measure(p, q, retained_error, retained_match);
+                        ++retained_count;
+                      }
+                      else {
+                        reference_valid = measure(p, q, inserted_error, inserted_match);
+                        ++inserted_count;
+                      }
+                      if (reference_valid &&
+                          (x == 0 || y == 0 || x == new_side - 1 || y == new_side - 1)) {
+                        reference_valid = measure(p, q, boundary_error, boundary_match);
+                        ++boundary_count;
+                      }
+                    }
+                  }
+                }
+                reference_valid &= retained_count == int64_t(mesh->corners_num)*old_side*old_side &&
+                                   retained_count + inserted_count == carried.positions.size() &&
+                                   boundary_count == int64_t(mesh->corners_num)*(4*new_side-4);
+              }
+            }
+            std::printf("[SUBCORR04_TARGET_REFERENCE] isolated=%d strength=%.9g plain=%d "
+                        "roundtrip=%d reference=%d retained=%lld inserted=%lld boundary=%lld "
+                        "retained_match=%d inserted_match=%d boundary_match=%d "
+                        "roundtrip_error=%.17g retained_error=%.17g inserted_error=%.17g "
+                        "boundary_error=%.17g rounded_geometry=1 low_rhs=0 published=0\n",
+                        isolated, double(strength), int(plain), int(roundtrip_valid),
+                        int(reference_valid), static_cast<long long>(retained_count),
+                        static_cast<long long>(inserted_count), static_cast<long long>(boundary_count),
+                        int(reference_valid && retained_match), int(reference_valid && inserted_match),
+                        int(reference_valid && boundary_match), roundtrip_error, retained_error,
+                        inserted_error, boundary_error);
+          };
           const auto verify = [&](const int isolated, const float strength, const bool plain) {
             MultiresModifierData before = dna::shallow_copy(detached_modifier);
             MultiresModifierData after = dna::shallow_copy(target);
@@ -3371,6 +3473,9 @@ void multiresModifier_subdivide_to_level(Object *object,
                   ++samples_checked;
                 }
               }
+            }
+            if (target_reference_probe) {
+              compare_reference(*original, *carried, before, isolated, strength, plain);
             }
             ++states_checked;
             return matched;
