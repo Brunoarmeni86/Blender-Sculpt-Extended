@@ -2692,6 +2692,24 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: incomplete detached correction candidate");
       return;
     }
+    /* SUB-CORR01-D3c2: prepare a pointer-free native modifier header.
+     * Never shallow-copy the live modifier: its ListBase and correction
+     * pointers would alias live ownership and make rollback unsafe.
+     * Materialization of DNA-owned layers is deliberately not enabled. */
+    MultiresModifierData detached_modifier{};
+    detached_modifier.totlvl = mmd->totlvl;
+    detached_modifier.lvl = mmd->lvl;
+    detached_modifier.sculptlvl = mmd->sculptlvl;
+    detached_modifier.renderlvl = mmd->renderlvl;
+    if (detached_modifier.totlvl != mmd->totlvl ||
+        detached_modifier.sculpt_corner_ids != nullptr ||
+        detached_modifier.sculpt_corner_ids_num != 0 ||
+        !detached_modifier.sculpt_layers.is_empty())
+    {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: invalid detached modifier header");
+      return;
+    }
     /* A read-only second census ensures that staging did not silently
      * relax the source identity/ownership contract. */
     const auto post_inventory = bke::multires_layers::inspect_storage(*mmd, *mesh, true);
