@@ -3183,7 +3183,9 @@ void multiresModifier_subdivide_to_level(Object *object,
            * residual witness, without reinterpreting it as tangent MDisps.
            * This is a read-only domain-integrity check, NOT a world-space
            * surface evaluator. Low remains excluded from publication. */
-          if (records_bound && BLI_getenv("BLENDER_SUBCORR_LOW_CANDIDATE_PROBE")) {
+          const char *low_probe_env = BLI_getenv("BLENDER_SUBCORR_LOW_CANDIDATE_PROBE");
+          if (records_bound && low_probe_env && low_probe_env[0] == '1' &&
+              low_probe_env[1] == '\0') {
             bool low_valid = true;
             uint64_t low_samples = 0;
             double low_squared_norm = 0.0;
@@ -3227,7 +3229,7 @@ void multiresModifier_subdivide_to_level(Object *object,
             if (verify02_trace) {
               std::printf("[SUBCORR02_LOW_CANDIDATE] uid=%d valid=%d "
                           "samples=%llu squared_norm=%.17g max_norm=%.17g "
-                          "native_surface=0 published=0\\n",
+                          "native_surface=0 published=0\n",
                           layer.sculpt_uid, int(low_valid),
                           static_cast<unsigned long long>(low_samples),
                           low_squared_norm, low_max_norm);
