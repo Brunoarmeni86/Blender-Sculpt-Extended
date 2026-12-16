@@ -2957,6 +2957,57 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: invalid detached target High allocation");
       return;
     }
+    /* SUB-CORR02-A2c: detached bilinear High sampling pilot.
+     * Interpolate each corner grid in its local parameter domain. This is
+     * NOT a Catmull-Clark correction-aware rebase, does not reconcile shared
+     * boundaries, and must not be published to the live mesh. */
+    bool high_sampling_valid = true;
+    for (size_t corner = 0; high_sampling_valid && corner < high_snapshots.size(); ++corner) {
+      const HighSnapshot &source = high_snapshots[corner];
+      TargetHighGrid &target = target_high_grids[corner];
+      const size_t source_side = (size_t(1) << (source.level - 1)) + 1;
+      const size_t destination_side = size_t(target_side);
+      high_sampling_valid = source.samples.size() == source_side * source_side * 3 &&
+                            target.samples.size() == destination_side * destination_side * 3;
+      if (!high_sampling_valid) {
+        break;
+      }
+      for (size_t y = 0; y < destination_side; ++y) {
+        const size_t y_numerator = y * (source_side - 1);
+        const size_t y0 = y_numerator / (destination_side - 1);
+        const size_t y1 = std::min(y0 + 1, source_side - 1);
+        const double fy = double(y_numerator % (destination_side - 1)) /
+                          double(destination_side - 1);
+        for (size_t x = 0; x < destination_side; ++x) {
+          const size_t x_numerator = x * (source_side - 1);
+          const size_t x0 = x_numerator / (destination_side - 1);
+          const size_t x1 = std::min(x0 + 1, source_side - 1);
+          const double fx = double(x_numerator % (destination_side - 1)) /
+                            double(destination_side - 1);
+          const size_t dst = (y * destination_side + x) * 3;
+          for (size_t component = 0; component < 3; ++component) {
+            const double a = source.samples[(y0 * source_side + x0) * 3 + component];
+            const double b = source.samples[(y0 * source_side + x1) * 3 + component];
+            const double d = source.samples[(y1 * source_side + x0) * 3 + component];
+            const double e = source.samples[(y1 * source_side + x1) * 3 + component];
+            target.samples[dst + component] = float(
+                (1.0 - fy) * ((1.0 - fx) * a + fx * b) +
+                fy * ((1.0 - fx) * d + fx * e));
+          }
+        }
+      }
+    }
+    if (verify02_trace) {
+      std::printf("[SUBCORR02_HIGH_SAMPLE_PILOT] valid=%d grids=%llu method=bilinear "
+                  "published=0\n",
+                  int(high_sampling_valid),
+                  static_cast<unsigned long long>(target_high_grids.size()));
+    }
+    if (!high_sampling_valid) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: invalid detached High sampling pilot");
+      return;
+    }
     /* SUB-CORR02-A1: qualify the read-only mesh candidate against the
      * independent High witness before any rebase is permitted. Copy-for-eval
      * may share backing pages: byte equality is required, not ownership. */
