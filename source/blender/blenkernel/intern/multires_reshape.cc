@@ -3041,34 +3041,35 @@ void multiresModifier_subdivide_to_level(Object *object,
                    MEM_allocN_len(grid.disps) >=
                        size_t(grid.totdisp) * sizeof(float[3]);
           };
+          /* Both sparse correction families bind an exact High witness.
+           * Validate the source value before reconstructing or transporting
+           * either correction; a structurally valid index is insufficient. */
+          const auto high_witness_matches = [&](const int corner_id,
+                                                const int sample,
+                                                const float *expected_high) {
+            if (!record_bound(corner_id, sample)) {
+              return false;
+            }
+            for (int corner = 0; corner < layer.grids_num; ++corner) {
+              if (detached_modifier.sculpt_corner_ids[corner] == corner_id) {
+                return std::memcmp(layer.disps[corner].disps[sample],
+                                   expected_high,
+                                   sizeof(float[3])) == 0;
+              }
+            }
+            return false;
+          };
           for (int term = 0; records_bound && term < layer.axis_stage_num; ++term) {
             const auto &record = layer.axis_stage[term];
-            records_bound = record_bound(record.corner_id, record.sample);
+            records_bound = high_witness_matches(record.corner_id,
+                                                  record.sample,
+                                                  record.high);
           }
           for (int term = 0; records_bound && term < layer.residual_stage_num; ++term) {
             const auto &record = layer.residual_stage[term];
-            records_bound = record_bound(record.corner_id, record.sample);
-            if (!records_bound) {
-              break;
-            }
-            /* A Low record carries an exact High witness. Resolve its
-             * persistent corner and compare all three components bitwise:
-             * a matching sample index alone cannot detect stale corrections. */
-            int grid_index = -1;
-            for (int corner = 0; corner < layer.grids_num; ++corner) {
-              if (detached_modifier.sculpt_corner_ids[corner] == record.corner_id) {
-                grid_index = corner;
-                break;
-              }
-            }
-            if (grid_index < 0) {
-              records_bound = false;
-              break;
-            }
-            const MDisps &grid = layer.disps[grid_index];
-            records_bound = std::memcmp(grid.disps[record.sample],
-                                        record.high,
-                                        sizeof(float[3])) == 0;
+            records_bound = high_witness_matches(record.corner_id,
+                                                  record.sample,
+                                                  record.high);
           }
           native_layers_valid &= records_bound;
           if (records_bound) {
