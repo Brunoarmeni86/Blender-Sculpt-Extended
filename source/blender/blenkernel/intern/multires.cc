@@ -20607,6 +20607,25 @@ void multiresModifier_sync_levels_ex(Object *ob_dst,
                                      const MultiresModifierData *mmd_src,
                                      MultiresModifierData *mmd_dst)
 {
+  /* SUB-CORR01 VERIFY02-C: opt-in, read-only observation of the sync-level
+   * route. This is not a correction-page ownership or rollback certificate.
+   * In particular, ordinary operator subdivision need not traverse here. */
+  const char *subcorr_trace = BLI_getenv("BLENDER_SUBCORR_VERIFY02_TRACE");
+  if (subcorr_trace != nullptr && subcorr_trace[0] == '1' &&
+      subcorr_trace[1] == '\0')
+  {
+    std::printf("[SUBCORR_VERIFY02_SYNC] src_total=%d dst_total=%d "
+                "src_layers=%lld dst_layers=%lld "
+                "src_correction=%d dst_correction=%d action=%s\\n",
+                int(mmd_src->totlvl),
+                int(mmd_dst->totlvl),
+                static_cast<long long>(mmd_src->sculpt_layers.count()),
+                static_cast<long long>(mmd_dst->sculpt_layers.count()),
+                int(bke::multires_layers::correction_stage_present(*mmd_src)),
+                int(bke::multires_layers::correction_stage_present(*mmd_dst)),
+                mmd_src->totlvl == mmd_dst->totlvl ? "NOOP" :
+                (mmd_src->totlvl > mmd_dst->totlvl ? "SUBDIVIDE" : "DELETE_HIGHER"));
+  }
   if (mmd_src->totlvl == mmd_dst->totlvl) {
     return;
   }
