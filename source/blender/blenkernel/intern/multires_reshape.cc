@@ -3012,8 +3012,45 @@ void multiresModifier_subdivide_to_level(Object *object,
               layer.disps != nullptr &&
               MEM_allocN_len(layer.disps) >=
                   size_t(mesh->corners_num) * sizeof(MDisps);
-          native_layers_valid &= correction_valid;
-          if (correction_valid) {
+          /* Bind sparse correction records to the copied persistent corner
+           * identity and their original High lattice before any rebase.
+           * Descriptor validity alone cannot establish that a record still
+           * identifies a sample on the detached source. */
+          bool records_bound = correction_valid;
+          const auto record_bound = [&](const int corner_id, const int sample) {
+            if (sample < 0 || !detached_modifier.sculpt_corner_ids ||
+                detached_modifier.sculpt_corner_ids_num != layer.grids_num)
+            {
+              return false;
+            }
+            int matched_corner = -1;
+            for (int corner = 0; corner < layer.grids_num; ++corner) {
+              if (detached_modifier.sculpt_corner_ids[corner] == corner_id) {
+                if (matched_corner != -1) {
+                  return false; /* Ambiguous persistent identity. */
+                }
+                matched_corner = corner;
+              }
+            }
+            if (matched_corner < 0) {
+              return false;
+            }
+            const MDisps &grid = layer.disps[matched_corner];
+            return grid.disps && grid.level == layer.level &&
+                   sample < grid.totdisp &&
+                   MEM_allocN_len(grid.disps) >=
+                       size_t(grid.totdisp) * sizeof(float[3]);
+          };
+          for (int term = 0; records_bound && term < layer.axis_stage_num; ++term) {
+            const auto &record = layer.axis_stage[term];
+            records_bound = record_bound(record.corner_id, record.sample);
+          }
+          for (int term = 0; records_bound && term < layer.residual_stage_num; ++term) {
+            const auto &record = layer.residual_stage[term];
+            records_bound = record_bound(record.corner_id, record.sample);
+          }
+          native_layers_valid &= records_bound;
+          if (records_bound) {
             native_axis_terms += uint64_t(layer.axis_stage_num);
             native_low_terms += uint64_t(layer.residual_stage_num);
           }
