@@ -3821,6 +3821,9 @@ void multiresModifier_subdivide_to_level(Object *object,
                     namespace seam = bke::multires_canonical_seam;
                     int attempted = 0, solved = 0, replayed = 0, readers = 0, closure_size = 0;
                     int scanned = 0, perturbations = 0, installed = 0, escaped = 0;
+                    int reject_read=0, reject_duplicate=0, reject_retained=0;
+                    int reject_limit=0, reject_rhs=0, reject_coverage=0, reject_zero=0;
+                    int reject_lookup=0, reject_size=0, reject_members=0;
                     double rhs_max = 0.0;
                     const auto run_external = [&]() {
                       if (!reference_valid || !carried.subdiv || !reference->subdiv ||
@@ -3929,11 +3932,11 @@ void multiresModifier_subdivide_to_level(Object *object,
                                   displacement_raw_read_slots_rc2(*carried.subdiv,layer->disps,
                                                                   p,u,v,reads,n) &&
                                   n>=0 && n<=4;
-                              if (!closed) break;
+                              if (!closed) { ++reject_read; break; }
                               unsigned mask=0;
                               for (int k=0;k<n;++k) for (int w=0;w<2;++w) {
                                 if (reads[k]!=writers[w]) continue;
-                                if (mask & (1u<<w)) closed=false;
+                                if (mask & (1u<<w)) { closed=false; ++reject_duplicate; }
                                 mask |= 1u<<w;
                               }
                               if (!closed || !mask) continue;
@@ -3941,12 +3944,14 @@ void multiresModifier_subdivide_to_level(Object *object,
                               Reader row{id,p,u,v,mask,{},{}};
                               int rp; float ru,rv;
                               response::RawPoint desired{},baseline{};
-                              closed=rows.size()<128 && inserted(id) &&
+                              if (rows.size()>=128) { ++reject_limit; closed=false; break; }
+                              if (!inserted(id)) { ++reject_retained; closed=false; break; }
+                              closed=
                                   coord(*reference->subdiv,g,i,rp,ru,rv) &&
                                   raw(*reference->subdiv,rp,ru,rv,desired) &&
                                   raw(*carried.subdiv,p,u,v,baseline) &&
                                   solve::response_rhs(desired,baseline,row.rhs);
-                              if (!closed) break;
+                              if (!closed) { ++reject_rhs; break; }
                               row.final=desired.final;
                               for (double d : row.rhs) maximum=std::max(maximum,std::abs(d));
                               visited |= mask;
@@ -3957,10 +3962,16 @@ void multiresModifier_subdivide_to_level(Object *object,
                           }
                           if (!closed) break;
                         }
-                        if (!closed || visited!=3 || maximum==0.0 ||
-                            !seam::Plan::forward_closure(extent,closure,lookup) ||
-                            closure.size()!=2 || !closure.count(writers[0]) ||
-                            !closure.count(writers[1])) continue;
+                        if (!closed) continue;
+                        if (visited!=3) { ++reject_coverage; continue; }
+                        if (maximum==0.0) { ++reject_zero; continue; }
+                        if (!seam::Plan::forward_closure(extent,closure,lookup)) {
+                          ++reject_lookup; continue;
+                        }
+                        if (closure.size()!=2) { ++reject_size; continue; }
+                        if (!closure.count(writers[0]) || !closure.count(writers[1])) {
+                          ++reject_members; continue;
+                        }
                         attempted=1;
                         readers=int(rows.size());
                         closure_size=int(closure.size());
@@ -4087,6 +4098,13 @@ void multiresModifier_subdivide_to_level(Object *object,
                       }
                     };
                     run_external();
+                    std::printf("[SUBCORR04_EXTERNAL_REJECTIONS] isolated=%d scanned=%d "
+                                "raw_read=%d duplicate=%d retained=%d reader_limit=%d rhs=%d "
+                                "coverage=%d zero_rhs=%d closure_lookup=%d closure_size=%d "
+                                "closure_members=%d published=0\n",
+                                isolated, scanned, reject_read, reject_duplicate, reject_retained,
+                                reject_limit, reject_rhs, reject_coverage, reject_zero,
+                                reject_lookup, reject_size, reject_members);
                     std::printf("[SUBCORR04_EXTERNAL_SEAM] isolated=%d attempted=%d solved=%d "
                                 "replay=%d readers=%d closure=%d perturbations=%d installed=%d "
                                 "outside=%d scanned=%d rhs_max=%.17g "
