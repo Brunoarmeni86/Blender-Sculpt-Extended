@@ -2457,6 +2457,60 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: insufficient memory for correction snapshots");
       return;
     }
+    /* SUB-CORR01-D2b: independently owned High displacement snapshot.
+     * Do not install the snapshot in a candidate Mesh: CustomData and
+     * modifier graph ownership must be transferred together in D2c. */
+    struct HighSnapshot {
+      int level = 0;
+      int count = 0;
+      std::vector<float> samples;
+    };
+    std::vector<HighSnapshot> high_snapshots;
+    try {
+      const MDisps *high = static_cast<const MDisps *>(
+          CustomData_get_layer(&mesh->corner_data, CD_MDISPS));
+      if (!high) {
+        BKE_modifier_set_error(object, &mmd->modifier,
+                               "Cannot subdivide: compensated High master is absent");
+        return;
+      }
+      high_snapshots.reserve(mesh->corners_num);
+      for (int corner = 0; corner < mesh->corners_num; ++corner) {
+        const MDisps &grid = high[corner];
+        if (grid.level < 1 || grid.level > 13 || grid.totdisp < 0 ||
+            (grid.totdisp > 0 && !grid.disps))
+        {
+          BKE_modifier_set_error(object, &mmd->modifier,
+                                 "Cannot subdivide: invalid High grid descriptor");
+          return;
+        }
+        HighSnapshot snapshot;
+        snapshot.level = grid.level;
+        snapshot.count = grid.totdisp;
+        if (grid.totdisp > 0) {
+          const size_t sample_count = size_t(grid.totdisp) * 3;
+          snapshot.samples.resize(sample_count);
+          std::memcpy(snapshot.samples.data(), grid.disps, sample_count * sizeof(float));
+        }
+        high_snapshots.push_back(std::move(snapshot));
+      }
+    }
+    catch (const std::bad_alloc &) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: insufficient memory for High snapshot");
+      return;
+    }
+    /* A read-only second census ensures that staging did not silently
+     * relax the source identity/ownership contract. */
+    const auto post_inventory = bke::multires_layers::inspect_storage(*mmd, *mesh, true);
+    if (post_inventory.rejected ||
+        post_inventory.binding != bke::multires_owner::Binding::Matched ||
+        !bke::multires_layers::separate_source_ownership_valid(*mesh, *mmd))
+    {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: correction source ownership changed during staging");
+      return;
+    }
     if (candidate_mesh->corners_num != mesh->corners_num ||
         !multires_subdivide_mask_storage_valid(*candidate_mesh))
     {
