@@ -3071,6 +3071,58 @@ void multiresModifier_subdivide_to_level(Object *object,
                                                   record.sample,
                                                   record.high);
           }
+          /* SUB-CORR02-RECON01: materialize the source correction terms in
+           * detached tangent-domain samples. This is deliberately not a
+           * world-space surface: the Axis tangent_z term and Low residual
+           * must be applied through the native displacement evaluator before
+           * any geometric equivalence or publication can be claimed. */
+          struct SparseCorrectionSample {
+            int corner = -1;
+            int sample = -1;
+            float tangent[3] = {0.0f, 0.0f, 0.0f};
+          };
+          std::vector<SparseCorrectionSample> reconstructed_terms;
+          if (records_bound) {
+            try {
+              reconstructed_terms.reserve(size_t(layer.axis_stage_num) +
+                                          size_t(layer.residual_stage_num));
+              const auto resolve_corner = [&](const int corner_id) {
+                for (int corner = 0; corner < layer.grids_num; ++corner) {
+                  if (detached_modifier.sculpt_corner_ids[corner] == corner_id) {
+                    return corner;
+                  }
+                }
+                return -1;
+              };
+              for (int term = 0; term < layer.axis_stage_num; ++term) {
+                const auto &record = layer.axis_stage[term];
+                SparseCorrectionSample sample;
+                sample.corner = resolve_corner(record.corner_id);
+                sample.sample = record.sample;
+                sample.tangent[2] = record.tangent_z;
+                records_bound &= sample.corner >= 0 && std::isfinite(sample.tangent[2]);
+                reconstructed_terms.push_back(sample);
+              }
+              for (int term = 0; term < layer.residual_stage_num; ++term) {
+                const auto &record = layer.residual_stage[term];
+                SparseCorrectionSample sample;
+                sample.corner = resolve_corner(record.corner_id);
+                sample.sample = record.sample;
+                for (int axis = 0; axis < 3; ++axis) {
+                  sample.tangent[axis] = record.low[axis];
+                  records_bound &= std::isfinite(sample.tangent[axis]);
+                }
+                records_bound &= sample.corner >= 0;
+                reconstructed_terms.push_back(sample);
+              }
+            }
+            catch (const std::bad_alloc &) {
+              records_bound = false;
+            }
+          }
+          records_bound &= reconstructed_terms.size() ==
+                           size_t(layer.axis_stage_num) +
+                               size_t(layer.residual_stage_num);
           native_layers_valid &= records_bound;
           if (records_bound) {
             native_axis_terms += uint64_t(layer.axis_stage_num);
