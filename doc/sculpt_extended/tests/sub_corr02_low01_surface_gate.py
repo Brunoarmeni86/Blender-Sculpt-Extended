@@ -13,6 +13,9 @@ from audit03_surface_compare import compare, load_surface, file_sha256
 
 def inspect(high: Path, axis: Path, low: Path) -> dict:
     paths = (high, axis, low)
+    resolved = [path.resolve(strict=True) for path in paths]
+    if len(set(resolved)) != 3:
+        raise ValueError("High, Axis and Low must be distinct evidence files")
     layouts = [load_surface(path)[0] for path in paths]
     if not (layouts[0] == layouts[1] == layouts[2]):
         raise ValueError("High/Axis/Low binary grid layouts differ")
@@ -43,6 +46,7 @@ def inspect(high: Path, axis: Path, low: Path) -> dict:
             "Files must come from three independently evaluated native surfaces",
             "Same grid layout is not proof of persistent corner-ID correspondence",
             "Input hashes identify evidence files, not their native provenance",
+            "Distinct paths do not establish independently evaluated native geometry",
             "No world-space equivalence, Catmull-Clark seam, ownership or undo proof",
             "No production tolerances or rebase publication are authorized",
         ],
