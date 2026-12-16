@@ -2998,11 +2998,25 @@ void multiresModifier_subdivide_to_level(Object *object,
          * Corrected layers carry additional Axis/Low semantics; evaluating
          * them as plain layers would silently drop those contributions. */
         if (bke::multires_layers::correction_stage_present(layer)) {
+          /* Never feed a corrected layer to the ordinary unit-layer
+           * evaluator. Its Axis/Low descriptors require a separate
+           * reconstruction, but their detached ownership and structural
+           * validity must still be checked in this native probe. */
+          const bool correction_valid =
+              bke::multires_layers::axis_stage_valid(layer) &&
+              bke::multires_layers::residual_stage_valid(layer) &&
+              layer.sculpt_uid > 0 &&
+              layer.grids_num == mesh->corners_num &&
+              layer.disps != nullptr &&
+              MEM_allocN_len(layer.disps) >=
+                  size_t(mesh->corners_num) * sizeof(MDisps);
+          native_layers_valid &= correction_valid;
           ++native_corrected_layers_skipped;
           if (verify02_trace) {
-            std::printf("[SUBCORR02_NATIVE_LAYER] uid=%d skipped=1 "
+            std::printf("[SUBCORR02_NATIVE_LAYER] uid=%d skipped=1 valid=%d "
                         "reason=correction_stage_requires_rebase\n",
-                        layer.sculpt_uid);
+                        layer.sculpt_uid,
+                        int(correction_valid));
           }
           continue;
         }
