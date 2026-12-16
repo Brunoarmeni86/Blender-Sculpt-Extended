@@ -147,5 +147,49 @@ class Low03ProvenanceContract(unittest.TestCase):
                 evaluate(bad, True, True, True)
 
 
+    def test_b43_residual_receipt_is_not_a_low_solve(self):
+        log = (
+            "[SUBCORR02_LOW03_SOURCE] valid=1 level=3 samples=800 expected_low=2 "
+            "bound_low=2 snapshots_valid=1 published=0\n"
+            "[SUBCORR02_LOW03_TRANSFER] requested=1 valid=1 target_level=4 "
+            "geometry_only=1 rebase=0 published=0\n"
+            "[LOW03_NATIVE_WORKER] original_unchanged=1\n"
+            "[SUBCORR02_NATIVE_LAYERS] valid=1 evaluated=0 corrected_layers_skipped=1 "
+            "axis_terms=2 low_terms=2 published=0\n"
+            "[SUBCORR04_B43_HIGH] uid=1 valid=1 target_level=4 rebase=0 published=0\n"
+            "[SUBCORR04_B43_HIGH_STAGE] valid=1 layers=1 published=0\n"
+            "[SUBCORR04_B43_RESIDUAL] uid=1 valid=1 axis=7 samples=800 "
+            "coincident_only=1 low_solved=0 published=0\n"
+        )
+        result = evaluate(log, True, False, True, True)
+        self.assertEqual(result["coincident_residual"][0]["samples"], 800)
+        self.assertFalse(result["publication_allowed"])
+        for bad in (
+            log.replace("axis=7", "axis=513"),
+            log.replace("axis=7 samples=800", "axis=7 samples=799"),
+            log.replace("coincident_only=1", "coincident_only=0"),
+            log.replace("low_solved=0", "low_solved=1"),
+            log.replace("low_solved=0 published=0", "low_solved=0 published=1"),
+            log.replace("[SUBCORR04_B43_RESIDUAL] uid=1", "[SUBCORR04_B43_RESIDUAL] uid=2"),
+            log.split("[SUBCORR04_B43_RESIDUAL]")[0],
+        ):
+            with self.assertRaises(RuntimeError):
+                evaluate(bad, True, False, True, True)
+
+    def test_b43_residual_uses_native_marginals_without_publication(self):
+        start = self.reshape.index("static bool multires_subcorr04_coincident_residual(")
+        end = self.reshape.index("/* SUBCORR04-B43-B:", start)
+        probe = self.reshape[start:end]
+        self.assertIn("axis_stage_set_detached(", probe)
+        self.assertIn("displacement_bind_staged_corrections(", probe)
+        self.assertIn("response::native_marginal(a, am", probe)
+        self.assertIn("response::native_marginal(b, bm", probe)
+        self.assertIn("old_delta[k] - new_delta[k]", probe)
+        self.assertIn("old_muted.sculpt_layers = {}", probe)
+        self.assertIn("new_muted.sculpt_layers = {}", probe)
+        self.assertNotIn("multires_set_tot_level(", probe)
+        self.assertNotIn("publish(", probe)
+
+
 if __name__ == "__main__":
     unittest.main()
