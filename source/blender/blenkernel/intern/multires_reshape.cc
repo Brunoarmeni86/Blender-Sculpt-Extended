@@ -3824,6 +3824,7 @@ void multiresModifier_subdivide_to_level(Object *object,
                     int scanned = 0, perturbations = 0, installed = 0, escaped = 0;
                     int reject_read=0, reject_duplicate=0, reject_retained=0;
                     int reject_limit=0, reject_rhs=0, reject_coverage=0, reject_zero=0;
+                    int reject_raw_point=0, reject_baseline_low=0;
                     int reject_lookup=0, reject_size=0, reject_members=0;
                     int global_checked=0, global_failed=0, global_mismatch=0;
                     double rhs_max = 0.0;
@@ -3951,8 +3952,13 @@ void multiresModifier_subdivide_to_level(Object *object,
                               closed=
                                   coord(*reference->subdiv,g,i,rp,ru,rv) &&
                                   raw(*reference->subdiv,rp,ru,rv,desired) &&
-                                  raw(*carried.subdiv,p,u,v,baseline) &&
-                                  solve::response_rhs(desired,baseline,row.rhs);
+                                  raw(*carried.subdiv,p,u,v,baseline);
+                              if (!closed) { ++reject_raw_point; ++reject_rhs; break; }
+                              if (baseline.low[0]!=0.0 || baseline.low[1]!=0.0 ||
+                                  baseline.low[2]!=0.0) {
+                                ++reject_baseline_low; ++reject_rhs; closed=false; break;
+                              }
+                              closed=solve::response_rhs(desired,baseline,row.rhs);
                               if (!closed) { ++reject_rhs; break; }
                               row.final=desired.final;
                               for (double d : row.rhs) maximum=std::max(maximum,std::abs(d));
@@ -4113,6 +4119,9 @@ void multiresModifier_subdivide_to_level(Object *object,
                     std::printf("[SUBCORR04_EXTERNAL_CLOSURE] isolated=%d checked=%d "
                                 "failed=%d mismatch=%d published=0\n",
                                 isolated, global_checked, global_failed, global_mismatch);
+                    std::printf("[SUBCORR04_EXTERNAL_RHS] isolated=%d raw_point=%d "
+                                "baseline_low=%d rhs_total=%d published=0\n",
+                                isolated, reject_raw_point, reject_baseline_low, reject_rhs);
                     std::printf("[SUBCORR04_EXTERNAL_REJECTIONS] isolated=%d scanned=%d "
                                 "raw_read=%d duplicate=%d retained=%d reader_limit=%d rhs=%d "
                                 "coverage=%d zero_rhs=%d closure_lookup=%d closure_size=%d "
