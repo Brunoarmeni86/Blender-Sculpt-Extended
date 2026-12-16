@@ -310,6 +310,28 @@ def layers(obj, mod):
     require(meta(mod) == original, "layer metadata changed during isolation")
     return original, baseline, effects
 
+def corr01_isolation(obj, mod):
+    original = meta(mod)
+    full = native_snapshot(obj)
+    try:
+        for layer in mod.sculpt_layers:
+            layer.strength = 0.0
+        require(all(l.strength == 0.0 for l in mod.sculpt_layers), "base mute refused")
+        base = native_snapshot(obj)
+        solo = {}
+        for i, row in enumerate(original):
+            mod.sculpt_layers[i].strength = row[2]
+            require(mod.sculpt_layers[i].strength == row[2], "solo strength refused")
+            solo[str(row[1])] = native_snapshot(obj)
+            mod.sculpt_layers[i].strength = 0.0
+        require(all(l.strength == 0.0 for l in mod.sculpt_layers), "solo mute refused")
+    finally:
+        for i, row in enumerate(original):
+            mod.sculpt_layers[i].strength = row[2]
+    require(meta(mod) == original and bitwise_equal(full, native_snapshot(obj)),
+            "CORR01 isolation restoration failed")
+    return base, solo
+
 def contribution(full, muted):
     require(len(full[0]) == len(muted[0]) and full[1] == muted[1], "layer topology mismatch")
     return array("d", (a-b for a,b in zip(full[0], muted[0]))), full[1]
@@ -354,6 +376,7 @@ def worker(args):
     checks = {}
     if args.kind == "populated":
         original, surface, effects = layers(obj, mod)
+        corr_base, corr_solo = corr01_isolation(obj, mod)
         checks["nonempty_evaluated_contributions"] = check(all(delta(surface,v)["max"] > args.co_tol for v in effects.values()), effects={k:delta(surface,v) for k,v in effects.items()})
     start = time.perf_counter()
     finished(bpy.ops.object.multires_subdivide(modifier=mod.name), "subdivide")
@@ -368,6 +391,12 @@ def worker(args):
     if args.kind == "populated":
         mod.levels = level
         orig2, surf2, eff2 = layers(obj, mod)
+        corr_base2, corr_solo2 = corr01_isolation(obj, mod)
+        checks["corr01/base"] = guarded(lambda: check(delta(corr_base,corr_base2)["max"] <= args.co_tol, metrics=delta(corr_base,corr_base2)))
+        for uid in corr_solo:
+            checks["corr01/solo/"+uid] = guarded(lambda uid=uid: check(delta(corr_solo[uid],corr_solo2[uid])["max"] <= args.co_tol, metrics=delta(corr_solo[uid],corr_solo2[uid])))
+            checks["corr01/solo_minus_base/"+uid] = guarded(lambda uid=uid: check(delta(contribution(corr_solo[uid],corr_base),contribution(corr_solo2[uid],corr_base2))["max"] <= args.co_tol, metrics=delta(contribution(corr_solo[uid],corr_base),contribution(corr_solo2[uid],corr_base2))))
+        del corr_base, corr_base2, corr_solo, corr_solo2
         checks["common_level_surface"] = guarded(lambda: check(delta(surface,surf2)["max"] <= args.co_tol, metrics=delta(surface,surf2)))
         for k in effects:
             checks["isolated_layer/"+k] = guarded(lambda k=k: check(k in eff2 and delta(effects[k],eff2[k])["max"] <= args.co_tol, metrics=delta(effects[k],eff2[k])))
