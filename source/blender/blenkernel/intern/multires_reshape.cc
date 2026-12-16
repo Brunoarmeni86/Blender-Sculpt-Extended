@@ -2997,10 +2997,31 @@ void multiresModifier_subdivide_to_level(Object *object,
             const double b = source.samples[(y0 * source_side + x1) * 3 + component];
             const double d = source.samples[(y1 * source_side + x0) * 3 + component];
             const double e = source.samples[(y1 * source_side + x1) * 3 + component];
-            target.samples[dst + component] = float(
+            /* Non-finite source displacement cannot be used to establish a
+             * valid detached High candidate. Reject before storing it. */
+            if (!std::isfinite(a) || !std::isfinite(b) ||
+                !std::isfinite(d) || !std::isfinite(e))
+            {
+              high_sampling_valid = false;
+              break;
+            }
+            const double interpolated =
                 (1.0 - fy) * ((1.0 - fx) * a + fx * b) +
-                fy * ((1.0 - fx) * d + fx * e));
+                fy * ((1.0 - fx) * d + fx * e);
+            if (!std::isfinite(interpolated) ||
+                std::abs(interpolated) > std::numeric_limits<float>::max())
+            {
+              high_sampling_valid = false;
+              break;
+            }
+            target.samples[dst + component] = float(interpolated);
           }
+          if (!high_sampling_valid) {
+            break;
+          }
+        }
+        if (!high_sampling_valid) {
+          break;
         }
       }
     }
