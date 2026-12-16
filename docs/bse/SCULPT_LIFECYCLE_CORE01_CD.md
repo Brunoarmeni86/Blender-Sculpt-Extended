@@ -1,0 +1,6 @@
+# CORE01-C/D
+Base ef0be9876ca73d24fa7095eae109bed5062d27a9.
+subdiv.cc:205 topology_matches_mesh checks refiner, nonempty mesh and settings_equal, creates converter, calls isEqualToConverter, frees converter via RAII. Cache hit is not a constant-time lookup. Inspect settings_equal, converter and equality implementation before designing revision shortcut; counts alone insufficient. Preserve full comparison fallback.
+MOD_multires.cc:154 copy_data acquires fixture read guard, clears destination layers, generic shallow copy, clears copied list links without deletion, deep copies layer storage. Existing multires.copy_modifier_payload scope and optional trace_modifier_payload_copy. Measure lock wait separately (guard acquired before scope), clear/generic/deep copy and bytes/counts. Deep-copy ownership is intentional; do not replace with shallow aliases. Inspect layer copy implementation and evaluated read-only contracts before considering immutable shared payloads/COW.
+Memory accounting remains open: distinguish retained topology/prepared assets/sample payload, unique vs shared bytes, transient peak and process RSS. Do not equate allocator counters with total memory.
+Next: inspect converter equality and layer copy internals; measure actual calls during first exit. No functional patch or native results.
