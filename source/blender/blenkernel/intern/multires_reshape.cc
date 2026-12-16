@@ -3097,8 +3097,17 @@ void multiresModifier_subdivide_to_level(Object *object,
             const double v0 = source.samples[(sy0 * source_side + sx0) * 3 + component];
             const double v1 = source.samples[(sy1 * source_side + sx1) * 3 + component];
             const float expected = float((1.0 - f) * v0 + f * v1);
-            boundary_resampling_valid &= expected ==
+            const float actual =
                 target.samples[(dy * destination_side + dx) * 3 + component];
+            /* The 2D interpolation and the edge-only interpolation have
+             * different floating-point operation orders. Compare with a
+             * scale-aware tolerance rather than requiring identical bits. */
+            const double tolerance = 1.0e-6 *
+                                     std::max(1.0, std::max(std::abs(double(expected)),
+                                                             std::abs(double(actual))));
+            boundary_resampling_valid &= std::isfinite(expected) &&
+                                         std::isfinite(actual) &&
+                                         std::abs(double(expected) - double(actual)) <= tolerance;
           }
           ++boundary_samples_checked;
         }
