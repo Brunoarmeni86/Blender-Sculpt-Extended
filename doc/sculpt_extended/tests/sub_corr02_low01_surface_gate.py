@@ -14,7 +14,10 @@ from audit03_surface_compare import compare, load_surface, file_sha256
 def inspect(high: Path, axis: Path, low: Path) -> dict:
     paths = (high, axis, low)
     resolved = [path.resolve(strict=True) for path in paths]
-    if len(set(resolved)) != 3:
+    if len(set(resolved)) != 3 or any(
+        resolved[i].samefile(resolved[j])
+        for i in range(3) for j in range(i + 1, 3)
+    ):
         raise ValueError("High, Axis and Low must be distinct evidence files")
     layouts = [load_surface(path)[0] for path in paths]
     if not (layouts[0] == layouts[1] == layouts[2]):
