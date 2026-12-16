@@ -10,7 +10,7 @@ from sub_corr02_low01_surface_gate import inspect
 def write_grid(path, positions, mask=0.0, hidden=0):
     # L1: 2x2 samples in one grid; each sample is 3 floats + mask + hidden.
     with path.open("wb") as stream:
-        stream.write(b"MRGEO03\\0")
+        stream.write(b"MRGEO03\0")
         stream.write(struct.pack("<4Q", 1, 1, 4, 4))
         for xyz in positions:
             stream.write(struct.pack("<4fB", *xyz, mask, hidden))
