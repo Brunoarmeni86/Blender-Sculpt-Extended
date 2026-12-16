@@ -218,7 +218,9 @@ def layers(obj, mod):
             effects[str(row[1])] = native_snapshot(obj)
         finally:
             mod.sculpt_layers[i].strength = row[2]
-        require(delta(baseline, native_snapshot(obj))["max"] == 0, "layer strength restore changed surface")
+        restored = native_snapshot(obj)
+        require(bitwise_equal(baseline, restored), "layer strength restore changed surface or normals")
+        require(meta(mod) == original, "other layer metadata changed during isolation")
     require(meta(mod) == original, "layer metadata changed during isolation")
     return original, baseline, effects
 
@@ -292,6 +294,8 @@ def worker(args):
             with (args.receipt.parent/("layer_"+hashlib.sha256(k.encode()).hexdigest()+".f64")).open("wb") as stream:
                 values.tofile(stream)
         checks["high_layer_identity"] = check(set(high_effects) == set(effects))
+        checks["high_nonempty_contributions"] = check(all(delta(high_surface,v)["max"] > args.co_tol for v in high_effects.values()))
+        checks["high_restore"] = check(bitwise_equal(after,high_surface))
     dest = args.receipt.parent/"roundtrip.blend"
     finished(bpy.ops.wm.save_as_mainfile(filepath=str(dest)), "save")
     finished(bpy.ops.wm.open_mainfile(filepath=str(dest),load_ui=False), "reopen")
@@ -314,7 +318,7 @@ def worker(args):
             checks["reopen_muted_normals/"+key] = guarded(lambda key=key: check(
                 normal_delta(high_effects[key],reopened_effects[key])["max"] <= args.normal_tol,
                 metrics=normal_delta(high_effects[key],reopened_effects[key])))
-        checks["reopen_layer_restore"] = check(meta(mod) == source_meta and delta(reopened,native_snapshot(obj))["max"] == 0)
+        checks["reopen_layer_restore"] = check(meta(mod) == source_meta and bitwise_equal(reopened,native_snapshot(obj)))
 
     checks["reopen_base_mask"] = unknown("no base mask RNA attribute") if after_mask is None else check(masks(obj)==after_mask)
     # Native cross-process comparison payload (not raw multires storage).
@@ -388,6 +392,7 @@ def native(args, out, report, seed, records):
     f=report["F"]["checks"]
     if args.populated_fixture:
         layer_oracle = None
+        surface_oracle = None
         for name,flags in (("F_reference",baseline),("F_optimized",optimized)):
             try:
                 r,s,m=run(name,args.populated_fixture.resolve(),args.populated_object,flags,args.threads,"populated")
@@ -403,8 +408,11 @@ def native(args, out, report, seed, records):
                 require(len(payloads) >= 2, "missing layer contribution payloads")
                 if name == "F_reference":
                     layer_oracle = payloads
+                    surface_oracle = s
                 else:
-                    require(layer_oracle is not None, "reference layer payload unavailable")
+                    require(layer_oracle is not None and surface_oracle is not None, "reference layer payload unavailable")
+                    f["cross_profile_surface"] = guarded(lambda: check(delta(surface_oracle,s)["max"] <= args.co_tol, metrics=delta(surface_oracle,s)))
+                    f["cross_profile_normals"] = guarded(lambda: check(normal_delta(surface_oracle,s)["max"] <= args.normal_tol, metrics=normal_delta(surface_oracle,s)))
                     f["cross_profile_layer_identity"] = check(set(layer_oracle) == set(payloads))
                     for key in layer_oracle.keys() & payloads.keys():
                         f["cross_profile/"+key] = guarded(lambda key=key: check(delta(layer_oracle[key],payloads[key])["max"] <= args.co_tol, metrics=delta(layer_oracle[key],payloads[key])))
