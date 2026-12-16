@@ -298,6 +298,21 @@ def worker(args):
     checks["reopen_surface"] = guarded(lambda: check(delta(after,reopened)["max"] == 0, metrics=delta(after,reopened)))
     checks["reopen_normals"] = guarded(lambda: check(normal_delta(after,reopened)["max"] <= args.normal_tol, metrics=normal_delta(after,reopened)))
     checks["reopen_metadata"] = check(meta(mod) == source_meta)
+    if args.kind == "populated":
+        reopened_meta, reopened_full, reopened_effects = layers(obj, mod)
+        checks["reopen_layer_identity"] = check(reopened_meta == source_meta and set(reopened_effects) == set(high_effects))
+        for key in high_effects:
+            if key not in reopened_effects:
+                checks["reopen_contribution/"+key] = check(False, reason="missing layer identity")
+                continue
+            checks["reopen_contribution/"+key] = guarded(lambda key=key: check(
+                delta(contribution(high_surface,high_effects[key]),contribution(reopened_full,reopened_effects[key]))["max"] <= args.co_tol,
+                metrics=delta(contribution(high_surface,high_effects[key]),contribution(reopened_full,reopened_effects[key]))))
+            checks["reopen_muted_normals/"+key] = guarded(lambda key=key: check(
+                normal_delta(high_effects[key],reopened_effects[key])["max"] <= args.normal_tol,
+                metrics=normal_delta(high_effects[key],reopened_effects[key])))
+        checks["reopen_layer_restore"] = check(meta(mod) == source_meta and delta(reopened,native_snapshot(obj))["max"] == 0)
+
     checks["reopen_base_mask"] = unknown("no base mask RNA attribute") if after_mask is None else check(masks(obj)==after_mask)
     # Native cross-process comparison payload (not raw multires storage).
     with (args.receipt.parent/"coordinates.f32").open("wb") as stream:
