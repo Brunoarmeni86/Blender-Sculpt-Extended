@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "BKE_multires_separate_low_response.hh"
 #include "BKE_multires_seam_solver_stable01.hh"
+#include "BKE_multires_hybrid_response.hh"
+#include "BKE_multires_hybrid_subdivide.hh"
 #include <cassert>
 #include <limits>
 int main()
@@ -35,4 +37,26 @@ int main()
   assert(labels==prior);
   assert(!seam::overlap_components(5,3,5,footprint,&labels).complete);
   assert(labels==prior);
+  namespace hybrid = blender::bke::multires_corrections::hybrid;
+  int mapped=-1;
+  for (int sample=0; sample<9; ++sample) {
+    assert(hybrid::coincident_subdivide_sample(2,3,sample,mapped));
+    assert(mapped==(sample/3)*10+(sample%3)*2);
+  }
+  const int previous=mapped;
+  assert(!hybrid::coincident_subdivide_sample(2,3,9,mapped));
+  assert(mapped==previous);
+  assert(!hybrid::coincident_subdivide_sample(3,2,0,mapped));
+  std::vector<float> coefficients{99};
+  const std::vector<std::vector<double>> local{{1,0,0},{0,1,0},{0,0,1}};
+  assert(hybrid::propose(local,{1,-2,3},coefficients));
+  assert((coefficients==std::vector<float>{1,-2,3}));
+  const auto saved_coefficients=coefficients;
+  assert(!hybrid::propose(local,{1,2},coefficients));
+  assert(coefficients==saved_coefficients);
+  const std::vector<std::vector<double>> coupled{
+    {1,0,0,1,0,0},{0,1,0,0,1,0},{0,0,1,0,0,1}};
+  assert(hybrid::propose(coupled,{2,4,6},coefficients));
+  assert(coefficients.size()==6);
+  for(int a=0;a<3;++a) assert(coefficients[a]+coefficients[a+3]==2*(a+1));
 }
