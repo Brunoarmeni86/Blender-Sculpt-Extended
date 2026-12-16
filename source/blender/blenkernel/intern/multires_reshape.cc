@@ -2955,6 +2955,12 @@ void multiresModifier_subdivide_to_level(Object *object,
       }
       uint64_t bound_low = 0;
       bool transfer_valid = false;
+      /* SUBCORR04-B4.2: measure the disposable L4 carrier independently.
+       * This is a finite geometry witness only, NOT a correction rebase.
+       * Do not turn these statistics into a publication admission gate. */
+      double carrier_min = std::numeric_limits<double>::infinity();
+      double carrier_max = -std::numeric_limits<double>::infinity();
+      uint64_t carrier_components = 0;
       const bool transfer = multires_subdivide_flag_v01(
           "BLENDER_SUBCORR_LOW03_TRANSFER_PROBE");
       try {
@@ -3030,9 +3036,18 @@ void multiresModifier_subdivide_to_level(Object *object,
                                  MEM_allocN_len(grid.disps) >= target_samples * sizeof(float[3]);
                 for (int i = 0; transfer_valid && i < grid.totdisp; ++i) {
                   for (int axis = 0; axis < 3; ++axis) {
-                    transfer_valid &= std::isfinite(grid.disps[i][axis]);
+                    const double component = double(grid.disps[i][axis]);
+                    transfer_valid &= std::isfinite(component);
+                    if (transfer_valid) {
+                      carrier_min = std::min(carrier_min, component);
+                      carrier_max = std::max(carrier_max, component);
+                      ++carrier_components;
+                    }
                   }
                 }
+              }
+              if (!transfer_valid) {
+                carrier_components = 0;
               }
             }
           }
@@ -3117,6 +3132,14 @@ void multiresModifier_subdivide_to_level(Object *object,
         std::printf("[SUBCORR02_LOW03_TRANSFER] requested=%d valid=%d target_level=%d "
                     "geometry_only=1 rebase=0 published=0\n",
                     int(transfer), int(transfer_valid), top_level);
+        if (transfer) {
+          std::printf("[SUBCORR04_B4_CARRIER] valid=%d components=%llu min=%.17g "
+                      "max=%.17g rebase=0 published=0\n",
+                      int(transfer_valid),
+                      static_cast<unsigned long long>(carrier_components),
+                      carrier_components ? carrier_min : 0.0,
+                      carrier_components ? carrier_max : 0.0);
+        }
       }
       if (!source_valid || (transfer && !transfer_valid)) {
         BKE_modifier_set_error(object, &mmd->modifier,
