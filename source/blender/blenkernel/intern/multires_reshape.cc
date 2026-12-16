@@ -2932,8 +2932,12 @@ void multiresModifier_subdivide_to_level(Object *object,
     const bool native_surface_probe = native_probe_env && native_probe_env[0] == '1' &&
                                       native_probe_env[1] == '\0';
     if (native_surface_probe) {
+      /* The evaluator reads object->data as its source. Bind it to the
+       * already validated detached candidate, never the live original. */
+      Object native_candidate_object = dna::shallow_copy(*object);
+      native_candidate_object.data = &candidate_mesh->id;
       Mesh *evaluated_base = multires_subdivide_layer_surface(
-          object, *mmd, nullptr, top_level, mode);
+          &native_candidate_object, detached_modifier, nullptr, top_level, mode);
       BLI_SCOPED_DEFER([&]() {
         if (evaluated_base) {
           BKE_id_free(nullptr, evaluated_base);
@@ -2986,7 +2990,7 @@ void multiresModifier_subdivide_to_level(Object *object,
           continue;
         }
         Mesh *evaluated_layer = multires_subdivide_layer_surface(
-            object, *mmd, &layer, top_level, mode, nullptr, {}, true);
+            &native_candidate_object, detached_modifier, &layer, top_level, mode, nullptr, {}, true);
         BLI_SCOPED_DEFER([&]() {
           if (evaluated_layer) {
             BKE_id_free(nullptr, evaluated_layer);
