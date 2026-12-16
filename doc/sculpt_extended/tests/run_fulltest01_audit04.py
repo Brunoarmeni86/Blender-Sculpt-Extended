@@ -332,6 +332,33 @@ def corr01_isolation(obj, mod):
             "CORR01 isolation restoration failed")
     return base, solo
 
+def corr01_strength_variants(obj, mod):
+    original = meta(mod)
+    full = native_snapshot(obj)
+    variants = {}
+    unsupported = []
+    patterns = {
+        "negative": [-row[2] for row in original],
+        "mixed": [0.0 if i % 3 == 0 else
+                  -row[2] if i % 3 == 1 else row[2]*0.5
+                  for i,row in enumerate(original)],
+    }
+    try:
+        for name, weights in patterns.items():
+            for i, weight in enumerate(weights):
+                mod.sculpt_layers[i].strength = weight
+            if any(not math.isclose(l.strength,weight,rel_tol=1e-6,abs_tol=1e-7)
+                   for l,weight in zip(mod.sculpt_layers,weights)):
+                unsupported.append(name)
+            else:
+                variants[name] = native_snapshot(obj)
+    finally:
+        for i,row in enumerate(original):
+            mod.sculpt_layers[i].strength = row[2]
+    require(meta(mod) == original and bitwise_equal(full,native_snapshot(obj)),
+            "strength variant restoration failed")
+    return variants, unsupported
+
 def contribution(full, muted):
     require(len(full[0]) == len(muted[0]) and full[1] == muted[1], "layer topology mismatch")
     return array("d", (a-b for a,b in zip(full[0], muted[0]))), full[1]
@@ -359,7 +386,8 @@ def peak_memory():
 
 def worker(args):
     import bpy
-    require(bpy.app.background and re.fullmatch(r"[0-9a-f]{7,40}",bpy.app.build_hash.decode()) and NATIVE_BUILDS[args.native_build][0].startswith(bpy.app.build_hash.decode()), "native identity mismatch")
+    expected_commit, _ = native_identity(args)
+    require(bpy.app.background and re.fullmatch(r"[0-9a-f]{7,40}",bpy.app.build_hash.decode()) and expected_commit.startswith(bpy.app.build_hash.decode()), "native identity mismatch")
     bpy.ops.wm.open_mainfile(filepath=str(args.fixture), load_ui=False)
     obj = bpy.data.objects[args.object]
     require(obj.type == "MESH" and obj.mode == "OBJECT" and len(obj.modifiers) == 1 and obj.modifiers[0].type == "MULTIRES", "ordinary single Multires mesh required")
@@ -377,6 +405,7 @@ def worker(args):
     if args.kind == "populated":
         original, surface, effects = layers(obj, mod)
         corr_base, corr_solo = corr01_isolation(obj, mod)
+        variants, unsupported = corr01_strength_variants(obj, mod)
         checks["nonempty_evaluated_contributions"] = check(all(delta(surface,v)["max"] > args.co_tol for v in effects.values()), effects={k:delta(surface,v) for k,v in effects.items()})
     start = time.perf_counter()
     finished(bpy.ops.object.multires_subdivide(modifier=mod.name), "subdivide")
@@ -392,6 +421,13 @@ def worker(args):
         mod.levels = level
         orig2, surf2, eff2 = layers(obj, mod)
         corr_base2, corr_solo2 = corr01_isolation(obj, mod)
+        variants2, unsupported2 = corr01_strength_variants(obj, mod)
+        for name in set(variants) | set(variants2) | set(unsupported) | set(unsupported2):
+            if name in unsupported or name in unsupported2:
+                checks["corr01/strength/"+name] = unknown("requested weights not accepted by RNA")
+            else:
+                checks["corr01/strength/"+name] = guarded(lambda name=name: check(delta(variants[name],variants2[name])["max"] <= args.co_tol, metrics=delta(variants[name],variants2[name])))
+        del variants, variants2
         checks["corr01/base"] = guarded(lambda: check(delta(corr_base,corr_base2)["max"] <= args.co_tol, metrics=delta(corr_base,corr_base2)))
         for uid in corr_solo:
             checks["corr01/solo/"+uid] = guarded(lambda uid=uid: check(delta(corr_solo[uid],corr_solo2[uid])["max"] <= args.co_tol, metrics=delta(corr_solo[uid],corr_solo2[uid])))
@@ -454,9 +490,18 @@ def worker(args):
                          "seconds":seconds,"peak_working_set_bytes":peak_memory(),"topology":after[1],
                          "vertices":len(after[0])//3,"requested_flags":{k:v for k,v in os.environ.items() if k.startswith(P)}})
 
+def native_identity(args):
+    if args.native_commit or args.native_sha256:
+        require(args.native_commit and args.native_sha256 and
+                re.fullmatch(r"[0-9a-f]{40}", args.native_commit) and
+                re.fullmatch(r"[0-9a-f]{64}", args.native_sha256),
+                "explicit build requires full lowercase commit and executable SHA256")
+        return args.native_commit, args.native_sha256
+    return NATIVE_BUILDS[args.native_build]
+
 def native(args, out, report, seed, records):
     exe = args.blender.resolve(strict=True)
-    native_commit, native_digest = NATIVE_BUILDS[args.native_build]
+    native_commit, native_digest = native_identity(args)
     require(digest(exe)==native_digest, "native binary digest mismatch")
     report["native_identity"] = {"commit":native_commit,"sha256":native_digest,"profile":args.native_build}
     baseline = records["P00_REFERENCE_00"]["requested_flags"]
@@ -478,6 +523,8 @@ def native(args, out, report, seed, records):
         env.update(flags)
         env[P+"PROFILE"]="1"
         cmd=[str(exe),"--background","--factory-startup","--disable-autoexec","--threads",str(threads),"--python-exit-code","19","--python",str(Path(__file__).resolve()),"--","--worker","--native-build",args.native_build,"--fixture",str(local),"--object",obj,"--kind",kind,"--receipt",str(case/"receipt.json"),"--co-tol",str(args.co_tol),"--normal-tol",str(args.normal_tol)]
+        if args.native_commit:
+            cmd += ["--native-commit", native_commit, "--native-sha256", native_digest]
         with (case/"process.log").open("wb") as log:
             proc=subprocess.run(cmd,cwd=case,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=args.timeout)
         require(digest(fixture)==original_hash and digest(exe)==native_digest,"input or executable changed")
@@ -545,51 +592,65 @@ def native(args, out, report, seed, records):
     report.update(C=section(c), D=section(d), E=section(e))
     f=report["F"]["checks"]
     if args.populated_fixture:
-        layer_oracle = None
-        surface_oracle = None
         profiles = [("F_reference",baseline),("F_optimized",optimized)]
         if args.corr01:
             profiles += [("F_retained_reference",{**baseline,P+"PRESERVE_RETAINED":"1"}),
                          ("F_retained_optimized",{**optimized,P+"PRESERVE_RETAINED":"1"})]
-        for name,flags in profiles:
-            try:
-                r,s,m=run(name,args.populated_fixture.resolve(),args.populated_object,flags,args.threads,"populated")
-                f.update({name+"/"+k:v for k,v in r["checks"].items()})
-                payloads = {}
-                manifest = json.loads((out/name/"layer_manifest.json").read_text())
-                require(len(manifest) >= 2, "missing layer identities")
-                for uid, entry in manifest.items():
-                    expected = "layer_"+hashlib.sha256(uid.encode()).hexdigest()+".f64"
-                    require(entry["file"] == expected and entry["topology"] == r["topology"] and entry["components"] == 3*r["vertices"], "invalid layer manifest")
-                    p = out/name/expected
-                    require(digest(p) == entry["sha256"], "layer payload hash mismatch")
-                    values = array("d")
-                    with p.open("rb") as stream:
-                        values.fromfile(stream, 3*r["vertices"])
-                        require(not stream.read(1), "unexpected layer payload size")
-                    require(all(math.isfinite(x) for x in values), "nonfinite layer contribution")
-                    payloads[uid] = (values, r["topology"])
-                require(len(payloads) >= 2, "missing layer contribution payloads")
-                if name == "F_reference":
-                    layer_oracle = payloads
-                    surface_oracle = s
-                else:
-                    require(layer_oracle is not None and surface_oracle is not None, "reference layer payload unavailable")
-                    prefix = "cross_profile" if name == "F_optimized" else name+"/cross_profile"
-                    f[prefix+"_surface"] = guarded(lambda: check(delta(surface_oracle,s)["max"] <= args.co_tol, metrics=delta(surface_oracle,s)))
-                    f[prefix+"_normals"] = guarded(lambda: check(normal_delta(surface_oracle,s)["max"] <= args.normal_tol, metrics=normal_delta(surface_oracle,s)))
-                    f[prefix+"_layer_identity"] = check(set(layer_oracle) == set(payloads))
-                    for key in layer_oracle.keys() & payloads.keys():
-                        f[prefix+"/"+key] = guarded(lambda key=key: check(delta(layer_oracle[key],payloads[key])["max"] <= args.co_tol, metrics=delta(layer_oracle[key],payloads[key])))
-            except Exception as exc:
-                f[name]=check(False,error=repr(exc))
-        f["populated_data"]=check(all(f.get(name+"/nonempty_evaluated_contributions",{}).get("status")=="PASS" for name in ("F_reference","F_optimized")))
+        fixtures = {name:args.populated_fixture.resolve() for name,_ in profiles}
+        for step in range(1,args.corr_steps+1):
+            oracles = {}
+            for profile,flags in profiles:
+                name = profile if step == 1 else f"{profile}_step{step}"
+                try:
+                    r,s,m=run(name,fixtures[profile],args.populated_object,flags,args.threads,"populated")
+                    f.update({name+"/"+k:v for k,v in r["checks"].items()})
+                    if profile.startswith("F_retained_"):
+                        log = (out/name/"process.log").read_text(errors="replace")
+                        receipts = re.findall(r"\[SUBDIVIDE_RETAINED_DELTA\] uid=(\d+) grids=(\d+) old=(\d+) new=(\d+) staged=1", log)
+                        f[name+"/native_retained_staging"] = unknown("no retained-delta native receipt") if not receipts else check(all(int(g)>0 and int(old)+1==int(new)==r["level"] for _,g,old,new in receipts), scope="staged copy activity, not independent published storage verification", records=receipts)
+                    payloads = {}
+                    manifest = json.loads((out/name/"layer_manifest.json").read_text())
+                    require(len(manifest) >= 2, "missing layer identities")
+                    for uid, entry in manifest.items():
+                        expected = "layer_"+hashlib.sha256(uid.encode()).hexdigest()+".f64"
+                        require(entry["file"] == expected and entry["topology"] == r["topology"] and entry["components"] == 3*r["vertices"], "invalid layer manifest")
+                        p = out/name/expected
+                        require(digest(p) == entry["sha256"], "layer payload hash mismatch")
+                        values = array("d")
+                        with p.open("rb") as stream:
+                            values.fromfile(stream, 3*r["vertices"])
+                            require(not stream.read(1), "unexpected layer payload size")
+                        require(all(math.isfinite(x) for x in values), "nonfinite layer contribution")
+                        payloads[uid] = (values, r["topology"])
+                    require(len(payloads) >= 2, "missing layer contribution payloads")
+                    if profile.startswith("F_retained_") and receipts:
+                        f[name+"/native_retained_layer_coverage"] = check(len(receipts)==len(payloads) and {uid for uid,_,_,_ in receipts}==set(payloads), scope="native staged layer UID coverage only")
+                    retained = profile.startswith("F_retained_")
+                    family = "retained" if retained else "legacy_semantics"
+                    if profile.endswith("_reference"):
+                        oracles[family] = (payloads, s)
+                    else:
+                        require(family in oracles, "matching semantic reference unavailable")
+                        layer_oracle, surface_oracle = oracles[family]
+                        prefix = "cross_profile" if name == "F_optimized" else name+"/cross_profile"
+                        f[prefix+"_surface"] = guarded(lambda: check(delta(surface_oracle,s)["max"] <= args.co_tol, metrics=delta(surface_oracle,s)))
+                        f[prefix+"_normals"] = guarded(lambda: check(normal_delta(surface_oracle,s)["max"] <= args.normal_tol, metrics=normal_delta(surface_oracle,s)))
+                        f[prefix+"_layer_identity"] = check(set(layer_oracle) == set(payloads))
+                        for key in layer_oracle.keys() & payloads.keys():
+                            f[prefix+"/"+key] = guarded(lambda key=key: check(delta(layer_oracle[key],payloads[key])["max"] <= args.co_tol, metrics=delta(layer_oracle[key],payloads[key])))
+                    fixtures[profile] = out/name/"roundtrip.blend"
+                except Exception as exc:
+                    fixtures.pop(profile, None)
+                    f[name]=check(False,error=repr(exc))
+        f["populated_data"]=check(all(f.get((profile if step==1 else f"{profile}_step{step}")+"/nonempty_evaluated_contributions",{}).get("status")=="PASS" for step in range(1,args.corr_steps+1) for profile,_ in profiles))
     report["F"]=section(f)
     if args.lion_fixture:
         g={}; samples={"reference":[],"optimized":[]}
         g_oracle=None
+        retained = {P+"PRESERVE_RETAINED":"1"} if args.corr01 else {}
+        report["G_semantics"] = "retained" if retained else "legacy"
         for i in range(args.repeats+1):
-            pairs=[("reference",baseline),("optimized",optimized)]
+            pairs=[("reference",{**baseline,**retained}),("optimized",{**optimized,**retained})]
             for label,flags in (pairs if i%2==0 else pairs[::-1]):
                 name=f"G_{label}_{i}"
                 try:
@@ -622,6 +683,9 @@ def main():
     ap.add_argument("--out",type=Path)
     ap.add_argument("--blender",type=Path)
     ap.add_argument("--native-build",choices=tuple(NATIVE_BUILDS),default="fix02")
+    ap.add_argument("--native-commit",help="Pinned full source commit for a new build")
+    ap.add_argument("--native-sha256",help="Pinned executable SHA256 for a new build")
+    ap.add_argument("--corr-steps",type=int,default=1,help="Successive populated-fixture subdivision steps (1–3)")
     ap.add_argument("--populated-fixture",type=Path)
     ap.add_argument("--populated-object")
     ap.add_argument("--lion-fixture",type=Path)
@@ -645,7 +709,9 @@ def main():
         worker(args)
         return 0
     require(args.fix02 and args.audit03 and args.out,"archives and output required")
-    require(args.threads>=2 and args.repeats>=2 and args.timeout>0,"invalid execution parameters")
+    require(args.threads>=2 and args.repeats>=2 and args.timeout>0 and 1<=args.corr_steps<=3,"invalid execution parameters")
+    require(args.corr_steps==1 or (args.corr01 and args.populated_fixture), "multiple steps require CORR01 populated fixture")
+    native_identity(args)
     require(not args.populated_fixture or (args.blender and args.populated_object),"populated fixture requires Blender and object name")
     require(not args.lion_fixture or (args.blender and args.lion_object),"lion fixture requires Blender and object name")
     out=args.out.resolve()
