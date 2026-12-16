@@ -3200,11 +3200,13 @@ void multiresModifier_subdivide_to_level(Object *object,
                    old_level >= 2 && top_level <= 9 && layer_count > 0 && layer_count <= 16 &&
                    !mmd->sculpt_displacement_enabled && !mmd->sculpt_shrinkwrap_enabled &&
                    mesh->corners_num <= int64_t(1048576) / int64_t(target_samples);
+      const char *phase = "admission";
       int64_t axis_carried = 0, low_carried = 0, samples_checked = 0;
       int states_checked = 0;
       double max_error = 0.0;
       try {
         if (valid) {
+          phase = "target_base";
           Object scratch_object = dna::shallow_copy(*object);
           scratch_object.data = &candidate_mesh->id;
           Mesh *target_base = multires_subdivide_layer_surface(
@@ -3226,6 +3228,7 @@ void multiresModifier_subdivide_to_level(Object *object,
           target.modifier.persistent_uid = detached_modifier.modifier.persistent_uid;
           BLI_SCOPED_DEFER([&]() { bke::multires_layers::clear(target); });
           if (valid) {
+            phase = "layer_copy";
             bke::multires_layers::copy(target, detached_modifier);
             target.sculpt_layer_recording = 0;
             valid = target.sculpt_layers.count() == layer_count &&
@@ -3235,6 +3238,7 @@ void multiresModifier_subdivide_to_level(Object *object,
                     std::equal(corner_identity_snapshot.begin(), corner_identity_snapshot.end(),
                                target.sculpt_corner_ids);
           }
+          if (valid) phase = "corner_identity";
           std::unordered_map<int, int> corner_by_id;
           for (int g = 0; valid && g < mesh->corners_num; ++g) {
             valid = corner_by_id.emplace(corner_identity_snapshot[g], g).second;
@@ -3242,6 +3246,7 @@ void multiresModifier_subdivide_to_level(Object *object,
           auto *old = static_cast<const MultiresSculptLayer *>(detached_modifier.sculpt_layers.first);
           auto *next = static_cast<MultiresSculptLayer *>(target.sculpt_layers.first);
           for (; valid && old && next; old = old->next, next = next->next) {
+            phase = "layer_ownership";
             valid = old->level == old_level && next->level == old_level &&
                     old->sculpt_uid == next->sculpt_uid &&
                     next->grids_num == mesh->corners_num && next->disps &&
@@ -3253,6 +3258,7 @@ void multiresModifier_subdivide_to_level(Object *object,
                     (!old->residual_stage_num || (next->residual_stage &&
                                                  next->residual_stage != old->residual_stage));
             if (!valid) break;
+            phase = "layer_subdivision";
             Mesh *unit = multires_subdivide_layer_surface(
                 &scratch_object, detached_modifier, old, top_level, mode, nullptr, {}, true);
             BLI_SCOPED_DEFER([&]() { if (unit) BKE_id_free(nullptr, unit); });
@@ -3283,10 +3289,12 @@ void multiresModifier_subdivide_to_level(Object *object,
               destination.sample = sample;
               return true;
             };
+            phase = "axis_carry";
             for (int i = 0; valid && i < old->axis_stage_num; ++i) {
               valid = carry(old->axis_stage[i], next->axis_stage[i]);
               axis_carried += int(valid);
             }
+            if (valid) phase = "low_carry";
             for (int i = 0; valid && i < old->residual_stage_num; ++i) {
               valid = carry(old->residual_stage[i], next->residual_stage[i]);
               low_carried += int(valid);
@@ -3294,6 +3302,7 @@ void multiresModifier_subdivide_to_level(Object *object,
             if (!valid) break;
             /* Swap into the private modifier only. The disposable unit mesh
              * takes ownership of the old private grids and retires them. */
+            phase = "private_layer_validation";
             multires_publish_subdivided_layer(*next, grids, top_level);
             valid = bke::multires_layers::axis_stage_valid(*next) &&
                     bke::multires_layers::residual_stage_valid(*next);
@@ -4163,6 +4172,7 @@ void multiresModifier_subdivide_to_level(Object *object,
             return matched;
           };
           if (valid) {
+            phase = "state_verification";
             /* Always exercise all states, even if one witness differs. */
             const auto checked = [&](const int isolated, const float strength, const bool plain) {
               const bool ok = verify(isolated, strength, plain);
@@ -4186,6 +4196,8 @@ void multiresModifier_subdivide_to_level(Object *object,
       catch (const std::bad_alloc &) { valid = false; }
       catch (const std::length_error &) { valid = false; }
       catch (const MultiresReshapeEvaluatorFailure &) { valid = false; }
+      std::printf("[SUBCORR03_RETAINED_PHASE] phase=%s valid=%d published=0\n",
+                  phase, int(valid));
       std::printf("[SUBCORR03_RETAINED_CANDIDATE] valid=%d axis=%lld low=%lld "
                   "states=%d samples=%lld max_error=%.17g inserted_samples=unverified "
                   "published=0\n", int(valid), static_cast<long long>(axis_carried),
