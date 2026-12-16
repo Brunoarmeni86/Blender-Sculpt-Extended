@@ -3123,6 +3123,48 @@ void multiresModifier_subdivide_to_level(Object *object,
           records_bound &= reconstructed_terms.size() ==
                            size_t(layer.axis_stage_num) +
                                size_t(layer.residual_stage_num);
+          /* Keep the sparse reconstruction alive as an independently owned,
+           * dense tangent-domain witness. Multiple records may address the
+           * same sample; accumulate them rather than overwrite. The witness
+           * is not a corrected evaluated surface and is never published. */
+          std::vector<std::vector<float>> tangent_witness;
+          if (records_bound) {
+            try {
+              tangent_witness.resize(size_t(layer.grids_num));
+              for (int corner = 0; corner < layer.grids_num; ++corner) {
+                const MDisps &grid = layer.disps[corner];
+                if (grid.totdisp < 0 ||
+                    size_t(grid.totdisp) > size_t(1) << 24)
+                {
+                  records_bound = false;
+                  break;
+                }
+                tangent_witness[corner].assign(size_t(grid.totdisp) * 3, 0.0f);
+              }
+              for (const SparseCorrectionSample &term : reconstructed_terms) {
+                if (!records_bound) {
+                  break;
+                }
+                const size_t offset = size_t(term.sample) * 3;
+                std::vector<float> &page = tangent_witness[term.corner];
+                if (offset + 3 > page.size()) {
+                  records_bound = false;
+                  break;
+                }
+                for (int axis = 0; axis < 3; ++axis) {
+                  const float sum = page[offset + axis] + term.tangent[axis];
+                  if (!std::isfinite(sum)) {
+                    records_bound = false;
+                    break;
+                  }
+                  page[offset + axis] = sum;
+                }
+              }
+            }
+            catch (const std::bad_alloc &) {
+              records_bound = false;
+            }
+          }
           native_layers_valid &= records_bound;
           if (records_bound) {
             native_axis_terms += uint64_t(layer.axis_stage_num);
