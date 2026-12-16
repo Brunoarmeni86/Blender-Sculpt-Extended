@@ -37,6 +37,8 @@
 #include <limits>
 #include <cerrno>
 #include <unordered_map>
+#include <unordered_set>
+#include <memory>
 #include <map>
 #include <cstring>
 #include <algorithm>
@@ -1474,16 +1476,14 @@ static bool multires_stage_subdivided_layer(const MultiresSculptLayer &layer,
   return valid.load(std::memory_order_relaxed);
 }
 
-/* SUBCORR04-B43: measure actual raw reader dependencies on an isolated
- * High-only layer at both resolutions. The target unit surface is disposable;
- * extract the native High delta using the existing subdivision staging kernel.
+/* SUBCORR04-B43-B: the reader consumes an already extracted High candidate.
+ * Its unit-strength views are borrowed and never own correction storage.
  * No Axis/Low solve, no change to any live descriptor, no publication. */
 static bool multires_subcorr04_reader_probe(const Mesh &source_mesh,
                                              const MultiresModifierData &source_mmd,
                                              const MultiresSculptLayer &source_layer,
                                              const Mesh &target_base,
                                              Mesh &target_unit,
-                                             const MDisps *base_grids,
                                              const int target_level)
 try
 {
@@ -1534,9 +1534,7 @@ try
   MDisps *target_grids = static_cast<MDisps *>(CustomData_get_layer_for_write(
       &target_unit.corner_data, CD_MDISPS, corners));
   if (!target_grids ||
-      MEM_allocN_len(target_grids) < size_t(corners) * sizeof(MDisps) ||
-      !multires_stage_subdivided_layer(
-          source_layer, base_grids, target_grids, corners, target_level, false))
+      MEM_allocN_len(target_grids) < size_t(corners) * sizeof(MDisps))
   {
     return false;
   }
@@ -3377,7 +3375,124 @@ void multiresModifier_subdivide_to_level(Object *object,
       /* SUB-CORR02-NATIVE02: compare the native base surface with the
        * source-independent snapshots, but never confuse a successful base
        * evaluation with correction-aware layer reconstruction. */
+      /* B43-B: retain one independently owned High output per source layer.
+       * The source descriptor stays at its original level and retains Axis/Low.
+       * A High-only candidate is never installed in a DNA layer or published.
+       * Keeping the native mesh owner avoids a second copy of its pages. */
+      const bool reader_probe = multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_READER_PROBE");
+      const bool high_stage = reader_probe ||
+          multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_HIGH_STAGE");
+      const auto free_high_mesh = [](Mesh *value) {
+        if (value) {
+          BKE_id_free(nullptr, value);
+        }
+      };
+      using HighMeshOwner = std::unique_ptr<Mesh, decltype(free_high_mesh)>;
+      struct HighCandidate {
+        const MultiresSculptLayer *source;
+        int uid;
+        int level;
+        float strength;
+        int flag;
+        HighMeshOwner mesh;
+      };
+      std::vector<HighCandidate> high_candidates;
+      std::unordered_set<const void *> high_pages;
+      const auto remember_pages = [&](const MDisps *grids, const int corners) {
+        if (!grids || MEM_allocN_len(grids) < size_t(corners) * sizeof(MDisps)) {
+          return false;
+        }
+        high_pages.insert(grids);
+        for (int corner = 0; corner < corners; ++corner) {
+          if (grids[corner].disps) {
+            high_pages.insert(grids[corner].disps);
+          }
+          if (grids[corner].hidden) {
+            high_pages.insert(grids[corner].hidden);
+          }
+        }
+        return true;
+      };
       bool native_layers_valid = true;
+      if (high_stage) {
+        try {
+          high_candidates.reserve(size_t(detached_modifier.sculpt_layers.count()));
+          const auto *old_base = static_cast<const MDisps *>(
+              CustomData_get_layer(&candidate_mesh->corner_data, CD_MDISPS));
+          const auto *live_base = static_cast<const MDisps *>(
+              CustomData_get_layer(&mesh->corner_data, CD_MDISPS));
+          native_layers_valid = remember_pages(old_base, mesh->corners_num) &&
+                                remember_pages(live_base, mesh->corners_num) &&
+                                remember_pages(evaluated_grids, mesh->corners_num);
+          for (const MultiresSculptLayer &entry : detached_modifier.sculpt_layers) {
+            native_layers_valid &= remember_pages(entry.disps, entry.grids_num);
+          }
+          for (const MultiresSculptLayer &entry : mmd->sculpt_layers) {
+            native_layers_valid &= remember_pages(entry.disps, entry.grids_num);
+          }
+        }
+        catch (const std::bad_alloc &) {
+          native_layers_valid = false;
+        }
+      }
+      const auto retain_high = [&](const MultiresSculptLayer &layer, Mesh *&surface) {
+        if (!surface || layer.sculpt_uid <= 0 ||
+            layer.grids_num != mesh->corners_num ||
+            surface->corners_num != mesh->corners_num ||
+            !std::isfinite(layer.strength) ||
+            std::any_of(high_candidates.begin(), high_candidates.end(),
+                        [&](const HighCandidate &entry) { return entry.uid == layer.sculpt_uid; }))
+        {
+          return false;
+        }
+        try {
+          auto *grids = static_cast<MDisps *>(CustomData_get_layer_for_write(
+              &surface->corner_data, CD_MDISPS, surface->corners_num));
+          if (!grids || MEM_allocN_len(grids) < size_t(mesh->corners_num) * sizeof(MDisps) ||
+              !high_pages.insert(grids).second)
+          {
+            return false;
+          }
+          for (int corner = 0; corner < mesh->corners_num; ++corner) {
+            const MDisps &grid = grids[corner];
+            if (!grid.disps || grid.level != top_level || grid.totdisp != int(target_samples) ||
+                MEM_allocN_len(grid.disps) < size_t(target_samples) * sizeof(float[3]) ||
+                !high_pages.insert(grid.disps).second ||
+                (grid.hidden && !high_pages.insert(grid.hidden).second))
+            {
+              return false;
+            }
+          }
+          /* The kernel frees these private temporary bitmaps; drop their
+           * addresses before extraction so allocator reuse cannot look like
+           * an alias with an earlier candidate. */
+          for (int corner = 0; corner < mesh->corners_num; ++corner) {
+            if (grids[corner].hidden) {
+              high_pages.erase(grids[corner].hidden);
+            }
+          }
+          if (!multires_stage_subdivided_layer(
+                  layer, evaluated_grids, grids, mesh->corners_num, top_level, true))
+          {
+            return false;
+          }
+          /* The extraction replaces hidden bitmaps. Register their new
+           * addresses while the owning surface is still alive. */
+          for (int corner = 0; corner < mesh->corners_num; ++corner) {
+            if (grids[corner].hidden && !high_pages.insert(grids[corner].hidden).second) {
+              return false;
+            }
+          }
+          HighMeshOwner owner(surface, free_high_mesh);
+          surface = nullptr;
+          high_candidates.push_back({&layer, layer.sculpt_uid, top_level,
+                                     layer.strength, int(layer.flag), std::move(owner)});
+          return true;
+        }
+        catch (const std::bad_alloc &) {
+          return false;
+        }
+      };
       int native_layers_checked = 0;
       int native_corrected_layers_skipped = 0;
       int native_layers_expected = 0;
@@ -3779,11 +3894,15 @@ void multiresModifier_subdivide_to_level(Object *object,
                 }
               }
             }
-            if (multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_READER_PROBE")) {
+            if (high_stage) {
+              high_baseline_valid = high_baseline_valid && source_unchanged &&
+                                    retain_high(layer, high_baseline);
+            }
+            if (reader_probe) {
               const bool readers_valid = high_baseline_valid && source_unchanged &&
                   multires_subcorr04_reader_probe(*candidate_mesh, detached_modifier, layer,
-                                                  *evaluated_base, *high_baseline,
-                                                  evaluated_grids, top_level);
+                                                  *evaluated_base, *high_candidates.back().mesh,
+                                                  top_level);
               if (verify02_trace) {
                 std::printf("[SUBCORR04_B43_READERS] uid=%d valid=%d source_level=%d "
                             "target_level=%d source_samples=%lld target_samples=%llu "
@@ -3842,7 +3961,34 @@ void multiresModifier_subdivide_to_level(Object *object,
             }
           }
         }
+        if (high_stage && native_layers_valid) {
+          native_layers_valid = retain_high(layer, evaluated_layer);
+        }
         ++native_layers_checked;
+      }
+      if (high_stage) {
+        native_layers_valid &= high_candidates.size() ==
+                               size_t(detached_modifier.sculpt_layers.count());
+        size_t ordinal = 0;
+        for (const MultiresSculptLayer &layer : detached_modifier.sculpt_layers) {
+          if (!native_layers_valid) {
+            break;
+          }
+          const HighCandidate &entry = high_candidates[ordinal++];
+          native_layers_valid &= entry.source == &layer && entry.uid == layer.sculpt_uid &&
+                                 entry.level == top_level && entry.strength == layer.strength &&
+                                 entry.flag == int(layer.flag) && bool(entry.mesh);
+          if (verify02_trace) {
+            std::printf("[SUBCORR04_B43_HIGH] uid=%d valid=%d target_level=%d "
+                        "rebase=0 published=0\n",
+                        entry.uid, int(native_layers_valid), entry.level);
+          }
+        }
+        if (verify02_trace) {
+          std::printf("[SUBCORR04_B43_HIGH_STAGE] valid=%d layers=%llu published=0\n",
+                      int(native_layers_valid),
+                      static_cast<unsigned long long>(high_candidates.size()));
+        }
       }
       native_layers_valid &= native_layers_checked == native_layers_expected &&
                              native_layers_checked + native_corrected_layers_skipped ==
