@@ -88,7 +88,16 @@ def marker_checks(log, flags):
             result = check(True, scope="at least one observed invocation, not full coverage")
         else:
             result = unknown("no positive native evidence" if not lines else "only non-active or ineligible evidence")
+        # Existing markers are observations, not proof of completed publication.
+        eligibility = ("OBSERVED_ELIGIBLE" if any(d.get("eligible") == "1" for d in fields)
+                       else "OBSERVED_INELIGIBLE" if any(d.get("eligible") == "0" for d in fields)
+                       else "NOT_OBSERVABLE")
         rows[flag] = {**result, "requested": enabled, "hits": hits,
+                      "eligibility": eligibility,
+                      "activity": "OBSERVED" if hits else "NOT_OBSERVABLE",
+                      "fallback": "OBSERVED" if fallback else "NOT_OBSERVABLE",
+                      "completed_execution": "NOT_OBSERVABLE",
+                      "validated": "NOT_OBSERVABLE",
                       "records": fields, "fallback_records": fallback}
     return rows
 
