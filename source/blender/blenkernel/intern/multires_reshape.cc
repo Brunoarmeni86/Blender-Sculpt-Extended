@@ -2372,6 +2372,22 @@ void multiresModifier_subdivide_to_level(Object *object,
     return;
   }
   Mesh *mesh = id_cast<Mesh *>(object->data);
+  /* VERIFY02-C: observe the real subdivision entry, not only level sync.
+   * Do not read or modify correction pages here. */
+  const char *verify02_env = BLI_getenv("BLENDER_SUBCORR_VERIFY02_TRACE");
+  const bool verify02_trace = verify02_env && verify02_env[0] == '1' &&
+                              verify02_env[1] == '\0';
+  const int verify02_before_level = mmd->totlvl;
+  const bool verify02_compensated = bke::multires_layers::correction_stage_present(*mmd);
+  if (verify02_trace) {
+    std::printf("[SUBCORR_VERIFY02_ENTRY] old_level=%d requested_level=%d corners=%d "
+                "layers=%lld compensated=%d\\n",
+                verify02_before_level,
+                top_level,
+                mesh->corners_num,
+                static_cast<long long>(mmd->sculpt_layers.size()),
+                int(verify02_compensated));
+  }
   MultiresSubdivisionPhaseTimer all_timer("subdivide_total", "all", top_level, mesh->corners_num);
   if (const char *reason = multires_subdivide_admission_v01(*mesh, *mmd, top_level, mode)) {
     BKE_modifier_set_error(object, &mmd->modifier, "%s", reason);
@@ -2775,6 +2791,13 @@ void multiresModifier_subdivide_to_level(Object *object,
       BKE_modifier_set_error(object, &mmd->modifier,
                              "Cannot subdivide: detached correction candidate has invalid mesh storage");
       return;
+    }
+    if (verify02_trace) {
+      std::printf("[SUBCORR_VERIFY02_REFUSED] old_level=%d current_level=%d "
+                  "compensated=%d reason=rebase_required\\n",
+                  verify02_before_level,
+                  mmd->totlvl,
+                  int(verify02_compensated));
     }
     BKE_modifier_set_error(object, &mmd->modifier,
                            "Cannot subdivide compensated Sculpt Layers: correction-aware rebase required");
