@@ -2659,7 +2659,39 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: insufficient memory for correction ownership ledger");
       return;
     }
-    (void)staged_correction_bytes;
+    /* SUB-CORR01-D3c1: detached transaction descriptor. This is intentionally
+     * not a MultiresModifierData: its pointers are borrowed exclusively from
+     * the staging vectors, so Blender DNA cannot accidentally destroy them.
+     * A later materialization must allocate and transfer independent DNA
+     * ownership before enabling writes or publication. */
+    struct DetachedCorrectionCandidate {
+      const Mesh *mesh = nullptr;
+      const std::vector<HighSnapshot> *base_high = nullptr;
+      const std::vector<CorrectionSnapshot> *layers = nullptr;
+      const std::vector<int> *corner_ids = nullptr;
+      size_t high_samples = 0;
+      size_t correction_bytes = 0;
+      bool complete(const int corners, const int layer_count) const
+      {
+        return mesh && base_high && layers && corner_ids &&
+               mesh->corners_num == corners &&
+               base_high->size() == size_t(corners) &&
+               layers->size() == size_t(layer_count) &&
+               corner_ids->size() == size_t(corners);
+      }
+    };
+    const DetachedCorrectionCandidate detached_candidate{
+        candidate_mesh,
+        &high_snapshots,
+        &correction_snapshots,
+        &corner_identity_snapshot,
+        staged_high_samples,
+        staged_correction_bytes};
+    if (!detached_candidate.complete(mesh->corners_num, mmd->sculpt_layers.count())) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: incomplete detached correction candidate");
+      return;
+    }
     /* A read-only second census ensures that staging did not silently
      * relax the source identity/ownership contract. */
     const auto post_inventory = bke::multires_layers::inspect_storage(*mmd, *mesh, true);
