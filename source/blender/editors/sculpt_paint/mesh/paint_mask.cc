@@ -31,6 +31,7 @@
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
+#include "BKE_report.hh"
 #include "BKE_subdiv_ccg.hh"
 
 #include "RNA_access.hh"
@@ -40,6 +41,7 @@
 #include "WM_types.hh"
 
 #include "ED_select_utils.hh"
+#include "ED_undo.hh"
 
 #include "bmesh.hh"
 
@@ -733,6 +735,13 @@ static void publish_exact_mask_operator(Object &object)
 
 static wmOperatorStatus mask_flood_fill_exec(bContext *C, wmOperator *op)
 {
+  /* Background scripts must explicitly initialize Undo before a Sculpt operation.
+   * Do not enter the native undo transaction (or mutate mask data) without a stack. */
+  if (ED_undo_stack_get() == nullptr) {
+    BKE_report(op->reports, RPT_ERROR, "Mask Flood Fill requires an initialized Undo stack");
+    return OPERATOR_CANCELLED;
+  }
+
   Main &bmain = *CTX_data_main(C);
   const Scene &scene = *CTX_data_scene(C);
   Object &object = *CTX_data_active_object(C);
