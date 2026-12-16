@@ -21,6 +21,7 @@
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_multires_separate_correction_plan.hh"
 #include "BKE_multires_separate_low_response.hh"
+#include "BKE_multires_hybrid_response.hh"
 #include "BKE_subdiv_eval.hh"
 #include "BKE_object.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
@@ -4939,7 +4940,7 @@ try
     }
     if (std::find(visited.begin(), visited.end(), false) != visited.end()) return false;
     std::vector<float> values;
-    if (!solve::propose_coupled_low(matrix, rhs_values, values)) return false;
+    if (!bke::multires_corrections::hybrid::propose(matrix, rhs_values, values)) return false;
     for (size_t j = 0; j < writers.size(); j++) {
       const float *low = values.data() + j * 3;
       if (low[0] == 0.0f && low[1] == 0.0f && low[2] == 0.0f) continue;
