@@ -62,7 +62,7 @@ def marker(log, tag):
     return {key: int(value) for key, value in fields.items()}
 
 
-def evaluate(log, transfer, reader_probe=False):
+def evaluate(log, transfer, reader_probe=False, high_stage=False):
     source = marker(log, "SUBCORR02_LOW03_SOURCE")
     target = marker(log, "SUBCORR02_LOW03_TRANSFER")
     require(source.get("valid") == 1 and source.get("snapshots_valid") == 1 and
@@ -108,6 +108,31 @@ def evaluate(log, transfer, reader_probe=False):
                     "invalid reader census receipt")
             seen.add(uid)
         report["reader_probe"] = receipts
+    if high_stage:
+        require(transfer, "High staging requires target transfer")
+        layer_summary = marker(log, "SUBCORR02_NATIVE_LAYERS")
+        summary = marker(log, "SUBCORR04_B43_HIGH_STAGE")
+        lines = re.findall(r"^\[SUBCORR04_B43_HIGH\] ([^\r\n]*)", log, re.M)
+        high = [{key: int(value) for key, value in re.findall(r"(\w+)=(-?\d+)", line)}
+                for line in lines]
+        expected = layer_summary.get("evaluated", -1) + layer_summary.get(
+            "corrected_layers_skipped", -1)
+        require(layer_summary.get("valid") == 1 and layer_summary.get("published") == 0 and
+                summary.get("valid") == 1 and summary.get("published") == 0 and
+                expected > 0 and summary.get("layers") == expected == len(high),
+                "incomplete detached High stage")
+        uids = set()
+        for item in high:
+            uid = item.get("uid", 0)
+            require(uid > 0 and uid not in uids and item.get("valid") == 1 and
+                    item.get("target_level") == target["target_level"] and
+                    item.get("rebase") == 0 and item.get("published") == 0,
+                    "invalid High staging receipt")
+            uids.add(uid)
+        if reader_probe:
+            require({item["uid"] for item in report["reader_probe"]} <= uids,
+                    "reader UID absent from High stage")
+        report["high_stage"] = high
     return report
 
 
@@ -119,6 +144,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--b43-reader-probe", action="store_true",
                         help="also measure bounded dense High-only native reader footprints")
+    parser.add_argument("--b43-high-stage", action="store_true",
+                        help="require independent native High outputs for every layer")
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
     blend = args.blend.resolve(strict=True)
@@ -137,8 +164,11 @@ def main():
             if transfer:
                 env["BLENDER_SUBCORR_LOW03_TRANSFER_PROBE"] = "1"
             reader_probe = args.b43_reader_probe and transfer
-            if reader_probe:
+            high_stage = (args.b43_high_stage or args.b43_reader_probe) and transfer
+            if high_stage:
                 env["BLENDER_SUBCORR_NATIVE_SURFACE_PROBE"] = "1"
+                env["BLENDER_SUBCORR_B43_HIGH_STAGE"] = "1"
+            if reader_probe:
                 env["BLENDER_SUBCORR_B43_READER_PROBE"] = "1"
             command = [str(blender), "-b", str(blend), "--python-exit-code", "17",
                        "--python", str(Path(__file__).resolve()), "--", "--worker"]
@@ -147,7 +177,7 @@ def main():
                                     encoding="utf-8", errors="replace")
             (output / (name + ".log")).write_text(result.stdout, encoding="utf-8")
             require(result.returncode == 0, f"{name}: Blender exit {result.returncode}")
-            report["cases"][name] = evaluate(result.stdout, transfer, reader_probe)
+            report["cases"][name] = evaluate(result.stdout, transfer, reader_probe, high_stage)
             require(hashlib.sha256(blend.read_bytes()).hexdigest() == initial,
                     "input blend modified")
         report["status"] = "DIAGNOSTIC_PASS"
