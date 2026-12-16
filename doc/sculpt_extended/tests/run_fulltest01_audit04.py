@@ -116,13 +116,33 @@ def v08_shadow_checks(log):
                      else unknown("no native shadow comparison"))
     return rows
 
+def v10_scratch_counters(fields):
+    if not fields:
+        return unknown("no scratch retention records")
+    rows = []
+    for d in fields:
+        try:
+            before, after, ok = (int(d[k]) for k in ("before_bytes", "after_bytes", "ok"))
+            rows.append(check(min(before, after) >= 0 and ok in (0, 1),
+                              counters=d, retained_delta=after-before))
+        except (KeyError, ValueError, TypeError) as exc:
+            rows.append(check(False, counters=d, error=repr(exc)))
+    return check(all(r["status"] == "PASS" for r in rows), invocations=rows,
+                 scope="retained scratch counters only; not peak memory or thread ownership")
+
 def marker_checks(log, flags):
     rows = {}
     for flag, (tag, active) in MARKERS.items():
         lines = [s for s in log.splitlines() if s.startswith("[" + tag + "]")]
         fields = [dict(re.findall(r"(\w+)=([^\s]+)", s)) for s in lines]
         enabled = flags.get(P + flag) == "1"
-        hits = sum(active(d) for d in fields)
+        try:
+            hits = sum(active(d) for d in fields)
+            if any(int(d.get("fallback_grids", 0)) < 0 for d in fields):
+                raise ValueError("negative fallback count")
+        except (ValueError, TypeError) as exc:
+            rows[flag] = check(False, reason="malformed native marker", error=repr(exc))
+            continue
         fallback = [d for d in fields if d.get("state") in ("BYPASS", "SHADOW")
                     or d.get("eligible") == "0" or d.get("ok") == "0"
                     or int(d.get("fallback_grids", 0)) > 0]
@@ -145,6 +165,11 @@ def marker_checks(log, flags):
                       "records": fields, "fallback_records": fallback}
         if flag == "LAST_WRITER_V07" and (enabled or fields):
             rows[flag+"_counter_integrity"] = v07_counters(fields)
+        if flag == "SUPPORT_SCRATCH_V10" and (enabled or fields):
+            rows[flag+"_counter_integrity"] = v10_scratch_counters(fields)
+        if flag == "ZERO_SCAN_V10" and enabled:
+            rows[flag+"_storage_equivalence"] = unknown(
+                "scan activity does not prove empty-grid storage equivalence")
     shadow = v08_shadow_checks(log)
     for tag, flag in (("DETAIL_VERIFY_V08", "DETAIL_CACHE_V08"),
                       ("ORIGINAL_PROBE_V08", "ORIGINAL_XYZ_V08")):
