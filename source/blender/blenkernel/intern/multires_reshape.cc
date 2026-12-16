@@ -2975,6 +2975,12 @@ void multiresModifier_subdivide_to_level(Object *object,
       bool native_layers_valid = true;
       int native_layers_checked = 0;
       int native_corrected_layers_skipped = 0;
+      int native_layers_expected = 0;
+      for (const MultiresSculptLayer &layer : detached_modifier.sculpt_layers) {
+        if (!bke::multires_layers::correction_stage_present(layer)) {
+          ++native_layers_expected;
+        }
+      }
       for (const MultiresSculptLayer &layer : detached_modifier.sculpt_layers) {
         if (!native_layers_valid) {
           break;
@@ -3012,6 +3018,9 @@ void multiresModifier_subdivide_to_level(Object *object,
         }
         ++native_layers_checked;
       }
+      native_layers_valid &= native_layers_checked == native_layers_expected &&
+                             native_layers_checked + native_corrected_layers_skipped ==
+                                 detached_modifier.sculpt_layers.count();
       if (verify02_trace) {
         std::printf("[SUBCORR02_NATIVE_LAYERS] valid=%d evaluated=%d "
                     "corrected_layers_skipped=%d published=0\n",
