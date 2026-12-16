@@ -4702,6 +4702,28 @@ catch (...) {
   return false;
 }
 
+  using EvalOwner = std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)>;
+  static auto hybrid_native_response_evaluator(const Mesh &mesh, const MultiresModifierData &mmd)
+  {
+    using namespace bke::subdiv;
+    using bke::multires_layers::correction_stage_present;
+    Settings settings;
+    BKE_multires_subdiv_settings_init(&settings, &mmd);
+    EvalOwner eval(new_from_mesh(&settings, &mesh), bke::subdiv::free);
+    if (!eval) {
+      return eval;
+    }
+    displacement_attach_from_multires(eval.get(), &mesh, &mmd);
+    if (!eval->displacement_evaluator ||
+        (correction_stage_present(mmd) &&
+         !displacement_bind_staged_corrections(*eval, mesh, mmd)) ||
+        !eval_begin_from_mesh(eval.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+    {
+      eval.reset();
+    }
+    return eval;
+  }
+
 bool bke::multires_layers::separate_corrected_low_probe(
     const Mesh &source_mesh,
     const MultiresModifierData &source,
@@ -4787,24 +4809,7 @@ try
   SeparateSolverStageGuard stage_guard(child, ledger);
   if (!stage_guard.admit(source_mesh, source, child_mesh)) return false;
 
-  using EvalOwner = std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)>;
-  const auto evaluator = [](const Mesh &mesh, const MultiresModifierData &mmd) {
-    Settings settings;
-    BKE_multires_subdiv_settings_init(&settings, &mmd);
-    EvalOwner eval(new_from_mesh(&settings, &mesh), bke::subdiv::free);
-    if (!eval) {
-      return eval;
-    }
-    displacement_attach_from_multires(eval.get(), &mesh, &mmd);
-    if (!eval->displacement_evaluator ||
-        (correction_stage_present(mmd) &&
-         !displacement_bind_staged_corrections(*eval, mesh, mmd)) ||
-        !eval_begin_from_mesh(eval.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
-    {
-      eval.reset();
-    }
-    return eval;
-  };
+  const auto evaluator = hybrid_native_response_evaluator;
   auto before = evaluator(source_mesh, source);
   auto after = evaluator(child_mesh, child);
   if (!before || !after) {
