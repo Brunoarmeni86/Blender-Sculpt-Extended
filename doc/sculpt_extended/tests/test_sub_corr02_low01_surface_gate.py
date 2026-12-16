@@ -38,5 +38,26 @@ class LowGateTests(unittest.TestCase):
             self.assertGreater(result["axis_to_low"]["protected_changed"], 0)
 
 
+    def test_nonfinite_low_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            paths = [Path(root) / (name + ".mrgeo") for name in ("high", "axis", "low")]
+            for path in paths[:2]:
+                write_grid(path, [(0.0, 0.0, 0.0)] * 4)
+            write_grid(paths[2], [(float("nan"), 0.0, 0.0)] * 4)
+            result = inspect(*paths)
+            self.assertEqual(result["status"], "DIAGNOSTIC_FAIL")
+            self.assertGreater(result["axis_to_low"]["nonfinite_samples"], 0)
+
+    def test_mask_drift_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            paths = [Path(root) / (name + ".mrgeo") for name in ("high", "axis", "low")]
+            for path in paths[:2]:
+                write_grid(path, [(0.0, 0.0, 0.0)] * 4, mask=0.0)
+            write_grid(paths[2], [(0.0, 0.0, 0.0)] * 4, mask=0.5)
+            result = inspect(*paths)
+            self.assertEqual(result["status"], "DIAGNOSTIC_FAIL")
+            self.assertGreater(result["axis_to_low"]["mask_changed"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
