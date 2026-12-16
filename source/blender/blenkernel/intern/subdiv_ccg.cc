@@ -2709,6 +2709,7 @@ bool BKE_subdiv_ccg_adopt_modifier_input(Mesh &result, Mesh &temporary_input)
 
 SubdivCCG::~SubdivCCG()
 {
+  blender::bke::sculpt_cold_v01::Scope cold_trace("subdiv.ccg_destroy_body", this);
   if (bke::multires_journal::native_lifetime_probe_enabled()) {
     const auto witness = sculpt_lifetime_witness.observe().lock();
     std::printf("[AUDIT12_CCG_LIFETIME] phase=RETIRE generation=%llu\n",
@@ -2719,13 +2720,16 @@ SubdivCCG::~SubdivCCG()
   sculpt_lifetime_witness.retire();
   ccg_trace_lifecycle_t11("DESTROY_BEGIN", *this);
   bke::multires_layers::smooth_l0_reference_clear(*this);
+  cold_trace.mark("retire_and_reference_clear");
   if (this->subdiv != nullptr) {
     free(this->subdiv);
   }
+  cold_trace.mark("subdiv_free");
   /* The displacement evaluator borrows Mesh, CustomData and topology
    * references from this cage. Release the cage only after the evaluator. */
   if (this->owned_l0_evaluation_cage) {
     BKE_id_free(nullptr, this->owned_l0_evaluation_cage);
+    cold_trace.mark("cage_free");
   }
 }
 
