@@ -106,6 +106,7 @@ inline bool propose_low(const symmetry::D3 &rhs,
                         const std::array<symmetry::F3, 3> &columns,
                         symmetry::F3 &out)
 {
+  if (propose_local_analytic(rhs, columns, out)) return true;
   if (!symmetry::finite_vector(rhs)) return false;
   std::vector<std::vector<double>> matrix(3, std::vector<double>(3));
   std::vector<double> values(rhs.begin(), rhs.end());
