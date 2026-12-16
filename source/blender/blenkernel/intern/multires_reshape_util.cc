@@ -919,8 +919,12 @@ void multires_reshape_object_grids_to_tangent_displacement(
    * evaluator scheduling, and no alteration of tangent arithmetic. */
   const auto &r = *reshape_context;
   const char *direct = std::getenv("BLENDER_SCULPT_SUBDIVIDE_DIRECT_TANGENT_V09");
+  const bool direct_requested = direct && direct[0] == '1' && direct[1] == '\0';
+  const bool direct_profile = direct_requested &&
+                              std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE");
+  const char *fallback_reason = "CONTEXT";
   if (r.detached_subdivision_v01 && !r.regional_active_v03 &&
-      direct && direct[0] == '1' && direct[1] == '\0' &&
+      direct_requested &&
       r.top.level == r.reshape.level + 1 &&
       r.top.level >= 1 && r.top.level <= 13 &&
       r.top.grid_size == bke::subdiv::grid_size_from_level(r.top.level) &&
@@ -936,6 +940,7 @@ void multires_reshape_object_grids_to_tangent_displacement(
         break;
       }
     }
+    fallback_reason = "GRID_STORAGE";
     if (valid) {
       multires_reshape_disposable_tangent(reshape_context);
       if (std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
@@ -948,6 +953,10 @@ void multires_reshape_object_grids_to_tangent_displacement(
                           reshape_context->top.level,
                           object_grid_element_to_tangent_displacement,
                           nullptr);
+  if (direct_profile) {
+    std::printf("[SUBDIVIDE_DIRECT_TANGENT_V09] state=BYPASS reason=%s grids=%d\n",
+                fallback_reason, r.num_grids);
+  }
 }
 
 bool multires_reshape_stage_native_grids(Mesh &mesh,
