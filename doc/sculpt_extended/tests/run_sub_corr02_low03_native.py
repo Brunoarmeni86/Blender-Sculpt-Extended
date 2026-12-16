@@ -62,7 +62,8 @@ def marker(log, tag):
     return {key: int(value) for key, value in fields.items()}
 
 
-def evaluate(log, transfer, reader_probe=False, high_stage=False, residual_probe=False):
+def evaluate(log, transfer, reader_probe=False, high_stage=False, residual_probe=False,
+             full_probe=False, solve_probe=False):
     source = marker(log, "SUBCORR02_LOW03_SOURCE")
     target = marker(log, "SUBCORR02_LOW03_TRANSFER")
     require(source.get("valid") == 1 and source.get("snapshots_valid") == 1 and
@@ -155,6 +156,34 @@ def evaluate(log, transfer, reader_probe=False, high_stage=False, residual_probe
             require(seen == {item["uid"] for item in report["reader_probe"]},
                     "residual and reader UID census differ")
         report["coincident_residual"] = residual
+    if full_probe or solve_probe:
+        require(full_probe and residual_probe and high_stage and transfer,
+                "full residual or solve requires detached native transfer")
+        require(2 <= source["level"] < target["target_level"] <= 9,
+                "invalid full residual lattice levels")
+        source_side = (1 << (source["level"] - 1)) + 1
+        target_side = (1 << (target["target_level"] - 1)) + 1
+        corners, remainder = divmod(source["samples"], source_side ** 2)
+        require(corners > 0 and remainder == 0, "invalid source extent")
+        expected = corners * target_side ** 2
+        lines = re.findall(r"^\[SUBCORR04_B43_FULL_RESIDUAL\] ([^\r\n]*)", log, re.M)
+        full = [{key: int(value) for key, value in re.findall(r"(\w+)=(-?\d+)", line)}
+                for line in lines]
+        expected_uids = {item["uid"] for item in report["coincident_residual"]}
+        seen = set()
+        for item in full:
+            uid = item.get("uid", 0)
+            require(uid in expected_uids and uid not in seen and item.get("valid") == 1 and
+                    item.get("samples") == expected and
+                    item.get("inserted") == expected - source["samples"] and
+                    item.get("low_solved") == int(solve_probe) and
+                    0 <= item.get("low", -1) <= 512 and
+                    (solve_probe or item["low"] == 0) and item.get("published") == 0,
+                    "invalid full residual or native Low replay receipt")
+            seen.add(uid)
+        require(seen == expected_uids, "incomplete full residual census")
+        report["full_residual"] = full
+        report["isolated_low_replay"] = bool(solve_probe)
     return report
 
 
@@ -170,6 +199,10 @@ def main():
                         help="require independent native High outputs for every layer")
     parser.add_argument("--b43-residual-probe", action="store_true",
                         help="measure native isolated High/Axis residual at coincident samples")
+    parser.add_argument("--b43-full-residual-probe", action="store_true",
+                        help="include all inserted target samples via native geometry carriers")
+    parser.add_argument("--b43-solve-probe", action="store_true",
+                        help="attempt bounded isolated native Low solving and replay")
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
     blend = args.blend.resolve(strict=True)
@@ -188,7 +221,9 @@ def main():
             if transfer:
                 env["BLENDER_SUBCORR_LOW03_TRANSFER_PROBE"] = "1"
             reader_probe = args.b43_reader_probe and transfer
-            residual_probe = args.b43_residual_probe and transfer
+            solve_probe = args.b43_solve_probe and transfer
+            full_probe = (args.b43_full_residual_probe or solve_probe) and transfer
+            residual_probe = (args.b43_residual_probe or full_probe) and transfer
             high_stage = (args.b43_high_stage or args.b43_reader_probe or residual_probe) and transfer
             if high_stage:
                 env["BLENDER_SUBCORR_NATIVE_SURFACE_PROBE"] = "1"
@@ -197,6 +232,10 @@ def main():
                 env["BLENDER_SUBCORR_B43_READER_PROBE"] = "1"
             if residual_probe:
                 env["BLENDER_SUBCORR_B43_RESIDUAL_PROBE"] = "1"
+            if full_probe:
+                env["BLENDER_SUBCORR_B43_FULL_RESIDUAL_PROBE"] = "1"
+            if solve_probe:
+                env["BLENDER_SUBCORR_B43_SOLVE_PROBE"] = "1"
             command = [str(blender), "-b", str(blend), "--python-exit-code", "17",
                        "--python", str(Path(__file__).resolve()), "--", "--worker"]
             result = subprocess.run(command, env=env, stdout=subprocess.PIPE,
@@ -204,7 +243,8 @@ def main():
                                     encoding="utf-8", errors="replace")
             (output / (name + ".log")).write_text(result.stdout, encoding="utf-8")
             require(result.returncode == 0, f"{name}: Blender exit {result.returncode}")
-            report["cases"][name] = evaluate(result.stdout, transfer, reader_probe, high_stage, residual_probe)
+            report["cases"][name] = evaluate(result.stdout, transfer, reader_probe, high_stage,
+                                               residual_probe, full_probe, solve_probe)
             require(hashlib.sha256(blend.read_bytes()).hexdigest() == initial,
                     "input blend modified")
         report["status"] = "DIAGNOSTIC_PASS"
