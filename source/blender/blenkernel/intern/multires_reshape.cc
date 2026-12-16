@@ -2793,6 +2793,37 @@ void multiresModifier_subdivide_to_level(Object *object,
                                (!source_grid.hidden || (copy_grid.hidden &&
                                 source_grid.hidden != copy_grid.hidden));
       }
+      /* SUB-CORR01-D4: independently allocated pages must also preserve the
+       * source bytes. Pointer inequality alone does not establish a correct
+       * detached transaction candidate. */
+      if (copied_layers_valid && source_layer->axis_stage_num > 0) {
+        copied_layers_valid = copied_layer->axis_stage_num == source_layer->axis_stage_num &&
+                              copied_layer->axis_stage != nullptr &&
+                              std::memcmp(source_layer->axis_stage,
+                                          copied_layer->axis_stage,
+                                          size_t(source_layer->axis_stage_num) *
+                                              sizeof(*source_layer->axis_stage)) == 0;
+      }
+      if (copied_layers_valid && source_layer->residual_stage_num > 0) {
+        copied_layers_valid =
+            copied_layer->residual_stage_num == source_layer->residual_stage_num &&
+            copied_layer->residual_stage != nullptr &&
+            std::memcmp(source_layer->residual_stage,
+                        copied_layer->residual_stage,
+                        size_t(source_layer->residual_stage_num) *
+                            sizeof(*source_layer->residual_stage)) == 0;
+      }
+      for (int corner = 0; copied_layers_valid && corner < source_layer->grids_num; ++corner) {
+        const MDisps &source_grid = source_layer->disps[corner];
+        const MDisps &copy_grid = copied_layer->disps[corner];
+        if (source_grid.totdisp > 0) {
+          copied_layers_valid = source_grid.disps != nullptr && copy_grid.disps != nullptr &&
+                                std::memcmp(source_grid.disps,
+                                            copy_grid.disps,
+                                            size_t(source_grid.totdisp) *
+                                                sizeof(*source_grid.disps)) == 0;
+        }
+      }
       source_layer = source_layer->next;
       copied_layer = copied_layer->next;
     }
