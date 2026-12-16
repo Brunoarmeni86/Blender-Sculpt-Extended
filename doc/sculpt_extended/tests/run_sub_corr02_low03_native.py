@@ -155,6 +155,47 @@ def evaluate_target_reference(log, retained, source):
             "native_seam_continuity":"NOT_OBSERVABLE","unrounded_low_rhs":"NOT_OBSERVABLE",
             "publication_allowed":False}
 
+def evaluate_local_low(log, retained, source):
+    expected = {r["layer"] for r in retained["states"]
+                if r["layer"]>=0 and r["weight"]==1.0 and r["plain"]==0}
+    old_side = (1 << (source["level"]-1))+1
+    side = 2*old_side-1
+    require(source["samples"]>0 and source["samples"]%(old_side*old_side)==0,"invalid source lattice")
+    corners = source["samples"]//(old_side*old_side)
+    states = {}
+    for line in log.splitlines():
+        if not line.startswith("[SUBCORR04_LOCAL_LOW] "):
+            continue
+        row = dict(re.findall(r"(\w+)=([^\s]+)",line))
+        layer = int(row["isolated"])
+        require(layer not in states and layer in expected,"duplicate or unexpected local layer")
+        require(row["published"]=="0" and row["rounded_carrier"]=="1","invalid solver authority")
+        attempted,solved,replay = (int(row[k]) for k in ("attempted","solved","replay"))
+        g,i,outside,examined = (int(row[k]) for k in ("grid","sample","outside","examined"))
+        rhs = float(row["rhs_max"])
+        require(0<=replay<=solved<=attempted<=1 and outside>=0 and 0<=examined<=33 and
+                math.isfinite(rhs) and rhs>=0,"invalid solver counters")
+        if attempted:
+            x,y = i%side,i//side
+            require(0<=g<corners and 0<x<side-1 and 0<y<side-1 and
+                    (x%2 or y%2) and rhs>0 and examined>0,"invalid inserted singleton address")
+        else:
+            require(g==i==-1 and rhs==0 and outside==0,"invalid unexercised witness")
+        status = ("PASS" if replay and outside==0 else "FAIL" if attempted else "NOT_EXERCISED")
+        states[layer] = {"status":status,"grid":g,"sample":i,"attempted":attempted,
+                         "solved":solved,"replay":replay,"outside":outside,"rhs_max":rhs,
+                         "examined":examined}
+    for layer in expected-set(states):
+        states[layer]={"status":"NOT_OBSERVABLE"}
+    coverage = bool(expected) and all(v["status"]!="NOT_OBSERVABLE" for v in states.values())
+    statuses = {v["status"] for v in states.values()}
+    status = ("FAIL" if "FAIL" in statuses else "NOT_OBSERVABLE" if not coverage else
+              "PASS" if "PASS" in statuses else "NOT_EXERCISED")
+    return {"status":status,"coverage":"PASS" if coverage else "NOT_OBSERVABLE",
+            "states":states,"scope":"bounded singleton proposal against rounded carrier",
+            "all_inserted_samples":"NOT_OBSERVABLE","coupled_seams":"NOT_OBSERVABLE",
+            "publication_allowed":False}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blender", type=Path, required=True)
@@ -163,11 +204,12 @@ def main():
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--retained-candidate", action="store_true")
     parser.add_argument("--target-reference", action="store_true")
+    parser.add_argument("--local-low", action="store_true")
     parser.add_argument("--native-commit")
     parser.add_argument("--native-sha256")
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
-    if args.retained_candidate or args.target_reference:
+    if args.retained_candidate or args.target_reference or args.local_low:
         require(args.native_commit and re.fullmatch(r"[0-9a-f]{40}",args.native_commit) and
                 args.native_sha256 and re.fullmatch(r"[0-9a-f]{64}",args.native_sha256),
                 "candidate requires a pinned native commit and SHA256")
@@ -184,6 +226,8 @@ def main():
             profiles.append(("RETAINED", False))
         if args.target_reference:
             profiles.append(("TARGET_REFERENCE", False))
+        if args.local_low:
+            profiles.append(("LOCAL_LOW", False))
         for name, transfer in profiles:
             try:
                 env = dict(os.environ)
@@ -194,11 +238,13 @@ def main():
                 env["BLENDER_SUBCORR_LOW03_SOURCE_PROBE"] = "1"
                 if transfer:
                     env["BLENDER_SUBCORR_LOW03_TRANSFER_PROBE"] = "1"
-                if name in ("RETAINED","TARGET_REFERENCE"):
+                if name in ("RETAINED","TARGET_REFERENCE","LOCAL_LOW"):
                     env["BLENDER_SUBCORR_RETAINED_CANDIDATE_PROBE"] = "1"
                     env["BLENDER_SCULPT_SUBDIVIDE_PRESERVE_RETAINED"] = "1"
-                if name == "TARGET_REFERENCE":
+                if name in ("TARGET_REFERENCE","LOCAL_LOW"):
                     env["BLENDER_SUBCORR_TARGET_REFERENCE_PROBE"] = "1"
+                if name == "LOCAL_LOW":
+                    env["BLENDER_SUBCORR_LOCAL_LOW_PROBE"] = "1"
                 command = [str(blender), "-b", str(blend), "--python-exit-code", "17",
                            "--python", str(Path(__file__).resolve()), "--", "--worker"]
                 result = subprocess.run(command, env=env, stdout=subprocess.PIPE,
@@ -207,13 +253,18 @@ def main():
                 (output / (name + ".log")).write_text(result.stdout, encoding="utf-8")
                 require(result.returncode == 0, f"{name}: Blender exit {result.returncode}")
                 report["cases"][name] = evaluate(result.stdout, transfer)
-                if name in ("RETAINED","TARGET_REFERENCE"):
+                if name in ("RETAINED","TARGET_REFERENCE","LOCAL_LOW"):
                     retained = evaluate_retained(result.stdout,args.native_commit)
                     report["cases"][name]["retained"] = retained
-                    if name == "TARGET_REFERENCE":
+                    if name in ("TARGET_REFERENCE","LOCAL_LOW"):
                         target = evaluate_target_reference(result.stdout,retained,report["cases"][name]["source"])
                         report["cases"][name]["target_reference"] = target
-                        require(all(target[k]=="PASS" for k in ("coverage","reference","retained","inserted","boundary")),"target reference mismatch or incomplete coverage")
+                        if name == "LOCAL_LOW":
+                            local = evaluate_local_low(result.stdout,retained,report["cases"][name]["source"])
+                            report["cases"][name]["local_low"] = local
+                            require(local["status"]=="PASS","singleton solver failed or not exercised")
+                        else:
+                            require(all(target[k]=="PASS" for k in ("coverage","reference","retained","inserted","boundary")),"target reference mismatch or incomplete coverage")
                     require(all(s=="PASS" for s in retained["checks"].values()),"retained candidate not qualified")
                 require(hashlib.sha256(blend.read_bytes()).hexdigest() == initial,
                         "input blend modified")
