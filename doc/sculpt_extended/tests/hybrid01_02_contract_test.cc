@@ -47,6 +47,21 @@ int main()
   assert(!hybrid::coincident_subdivide_sample(2,3,9,mapped));
   assert(mapped==previous);
   assert(!hybrid::coincident_subdivide_sample(3,2,0,mapped));
+  /* Same physical corner identities, different PTEX lattice stride.
+   * Reordered reader enumeration is allowed, but duplicate/foreign or
+   * noncoincident target slots may never pass. */
+  const std::array<uint64_t, 4> old_reads{{25 + 6, 2 * 25 + 5, 0, 0}};
+  const std::array<uint64_t, 4> new_reads{{2 * 81 + 18, 81 + 20, 0, 0}};
+  assert(hybrid::coincident_reader_slots_match(3,4,32,old_reads,2,new_reads,2));
+  auto bad_reads = new_reads;
+  ++bad_reads[0];
+  assert(!hybrid::coincident_reader_slots_match(3,4,32,old_reads,2,bad_reads,2));
+  bad_reads = {new_reads[0], new_reads[0], 0, 0};
+  assert(!hybrid::coincident_reader_slots_match(3,4,32,old_reads,2,bad_reads,2));
+  assert(!hybrid::coincident_reader_slots_match(3,4,2,old_reads,2,new_reads,2));
+  assert(!hybrid::coincident_reader_slots_match(3,4,32,old_reads,2,new_reads,1));
+  assert(!hybrid::coincident_reader_slots_match(3,4,32,old_reads,-1,new_reads,-1));
+  assert(hybrid::coincident_reader_slots_match(3,4,32,old_reads,0,new_reads,0));
   std::vector<float> coefficients{99};
   const std::vector<std::vector<double>> local{{1,0,0},{0,1,0},{0,0,1}};
   assert(hybrid::propose(local,{1,-2,3},coefficients));

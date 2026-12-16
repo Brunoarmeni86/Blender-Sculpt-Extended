@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """LOW03 source-level contract: dormant Low evidence must not become geometry."""
 import unittest
+from run_sub_corr02_low03_native import evaluate
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -84,6 +85,35 @@ class Low03ProvenanceContract(unittest.TestCase):
             self.assertNotIn(forbidden, probe)
         self.assertIn("Cannot subdivide compensated Sculpt Layers: native correction rebase required",
                       self.reshape)
+
+
+    def test_b43_reader_receipt_is_opt_in_and_fail_closed(self):
+        log = (
+            "[SUBCORR02_LOW03_SOURCE] valid=1 level=3 samples=800 expected_low=2 "
+            "bound_low=2 snapshots_valid=1 published=0\n"
+            "[SUBCORR02_LOW03_TRANSFER] requested=1 valid=1 target_level=4 "
+            "geometry_only=1 rebase=0 published=0\n"
+            "[LOW03_NATIVE_WORKER] original_unchanged=1\n"
+            "[SUBCORR02_NATIVE_LAYERS] valid=1 evaluated=0 corrected_layers_skipped=1 "
+            "axis_terms=2 low_terms=2 published=0\n"
+            "[SUBCORR04_B43_READERS] uid=1 valid=1 source_level=3 target_level=4 "
+            "source_samples=800 target_samples=2592 rebase=0 published=0\n"
+        )
+        self.assertNotIn("reader_probe", evaluate(log, True))
+        result = evaluate(log, True, True)
+        self.assertEqual(result["reader_probe"][0]["target_samples"], 2592)
+        self.assertFalse(result["publication_allowed"])
+        for bad in (
+            log.replace("target_samples=2592", "target_samples=2591"),
+            log.replace("uid=1 valid=1", "uid=1 valid=0"),
+            log.replace("corrected_layers_skipped=1", "corrected_layers_skipped=2"),
+            log.split("[SUBCORR04_B43_READERS]")[0],
+            log.replace("source_samples=800 target_samples=2592 rebase=0",
+                        "source_samples=800 target_samples=2592 rebase=1"),
+            log + log[log.index("[SUBCORR04_B43_READERS]"):],
+        ):
+            with self.assertRaises(RuntimeError):
+                evaluate(bad, True, True)
 
 
 if __name__ == "__main__":

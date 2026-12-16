@@ -1474,6 +1474,179 @@ static bool multires_stage_subdivided_layer(const MultiresSculptLayer &layer,
   return valid.load(std::memory_order_relaxed);
 }
 
+/* SUBCORR04-B43: measure actual raw reader dependencies on an isolated
+ * High-only layer at both resolutions. The target unit surface is disposable;
+ * extract the native High delta using the existing subdivision staging kernel.
+ * No Axis/Low solve, no change to any live descriptor, no publication. */
+static bool multires_subcorr04_reader_probe(const Mesh &source_mesh,
+                                             const MultiresModifierData &source_mmd,
+                                             const MultiresSculptLayer &source_layer,
+                                             const Mesh &target_base,
+                                             Mesh &target_unit,
+                                             const MDisps *base_grids,
+                                             const int target_level)
+try
+{
+  using namespace bke::subdiv;
+  const int source_level = source_mmd.totlvl;
+  const int corners = source_mesh.corners_num;
+  if (source_level < 2 || target_level <= source_level || target_level > 9 ||
+      source_layer.level != source_level || source_layer.grids_num != corners ||
+      corners <= 0 || !source_layer.disps || source_layer.base_deltas ||
+      source_layer.base_verts_num || source_mmd.sculpt_displacement_enabled ||
+      source_mmd.sculpt_shrinkwrap_enabled ||
+      !source_mmd.sculpt_corner_ids || source_mmd.sculpt_corner_ids_num != corners ||
+      target_base.corners_num != corners || target_unit.corners_num != corners)
+  {
+    return false;
+  }
+  const int source_side = grid_size_from_level(source_level);
+  const int target_side = grid_size_from_level(target_level);
+  const int source_area = source_side * source_side;
+  const int target_area = target_side * target_side;
+  const int64_t extent = int64_t(corners) * target_area;
+  if (extent > 131072 || source_side > 257 || target_side > 257) {
+    return false;
+  }
+  /* Separate's raw reader API is certified only for quads. Verify physical
+   * corner order before using the same index to address both lattices. */
+  const auto faces = source_mesh.faces();
+  const auto target_faces = target_base.faces();
+  const auto unit_faces = target_unit.faces();
+  if (faces.size() != target_faces.size() || faces.size() != unit_faces.size() ||
+      !std::equal(source_mesh.corner_verts().begin(), source_mesh.corner_verts().end(),
+                  target_base.corner_verts().begin()) ||
+      !std::equal(source_mesh.corner_verts().begin(), source_mesh.corner_verts().end(),
+                  target_unit.corner_verts().begin()))
+  {
+    return false;
+  }
+  for (const int f : faces.index_range()) {
+    if (faces[f].size() != 4 || faces[f].start() != target_faces[f].start() ||
+        faces[f].start() != unit_faces[f].start() ||
+        target_faces[f].size() != 4 || unit_faces[f].size() != 4)
+    {
+      return false;
+    }
+  }
+  /* The first native witness deliberately requires dense source High so a
+   * changed sparse footprint cannot be mistaken for an identity mapping. */
+  MDisps *target_grids = static_cast<MDisps *>(CustomData_get_layer_for_write(
+      &target_unit.corner_data, CD_MDISPS, corners));
+  if (!target_grids ||
+      MEM_allocN_len(target_grids) < size_t(corners) * sizeof(MDisps) ||
+      !multires_stage_subdivided_layer(
+          source_layer, base_grids, target_grids, corners, target_level, false))
+  {
+    return false;
+  }
+
+  /* Both descriptors borrow validated pages. Their evaluators must retire
+   * before the descriptors or the disposable meshes go out of scope. */
+  MultiresModifierData old_view = dna::shallow_copy(source_mmd);
+  MultiresModifierData new_view = dna::shallow_copy(source_mmd);
+  old_view.sculpt_layers = {};
+  new_view.sculpt_layers = {};
+  new_view.totlvl = new_view.lvl = new_view.sculptlvl = new_view.renderlvl = target_level;
+  MultiresSculptLayer old_layer = source_layer;
+  old_layer.next = old_layer.prev = nullptr;
+  old_layer.flag |= MULTIRES_SCULPT_LAYER_VISIBLE;
+  old_layer.strength = 1.0f;
+  old_layer.axis_stage = nullptr;
+  old_layer.axis_stage_num = 0;
+  old_layer.residual_stage = nullptr;
+  old_layer.residual_stage_num = 0;
+  MultiresSculptLayer new_layer = old_layer;
+  new_layer.level = target_level;
+  new_layer.disps = target_grids;
+  BLI_addtail(&old_view.sculpt_layers, &old_layer);
+  BLI_addtail(&new_view.sculpt_layers, &new_layer);
+  using EvalOwner = std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)>;
+  const auto make_evaluator = [](const Mesh &mesh, const MultiresModifierData &view) {
+    Settings settings;
+    BKE_multires_subdiv_settings_init(&settings, &view);
+    EvalOwner eval(new_from_mesh(&settings, &mesh), bke::subdiv::free);
+    if (eval) {
+      displacement_attach_from_multires(eval.get(), &mesh, &view);
+      if (!eval->displacement_evaluator ||
+          !eval_begin_from_mesh(eval.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+      {
+        eval.reset();
+      }
+    }
+    return eval;
+  };
+  auto before = make_evaluator(source_mesh, old_view);
+  auto after = make_evaluator(target_base, new_view);
+  if (!before || !after) {
+    return false;
+  }
+  const Span<int> old_offsets = face_ptex_offset_get(before.get());
+  const Span<int> new_offsets = face_ptex_offset_get(after.get());
+  if (old_offsets.size() != faces.size() + 1 || new_offsets.size() != old_offsets.size()) {
+    return false;
+  }
+  const int stride = (target_side - 1) / (source_side - 1);
+  std::vector<uint8_t> visited(size_t(extent), uint8_t(0));
+  int64_t coincident = 0;
+  int64_t inserted = 0;
+  for (const int f : faces.index_range()) {
+    if (old_offsets[f + 1] - old_offsets[f] != 1 ||
+        new_offsets[f + 1] - new_offsets[f] != 1)
+    {
+      return false;
+    }
+    for (const int g : faces[f]) {
+      const int corner = g - faces[f].start();
+      for (int y = 0; y < target_side; ++y) {
+        for (int x = 0; x < target_side; ++x) {
+          float u, v;
+          rotate_grid_to_quad(corner, float(x) / float(target_side - 1),
+                              float(y) / float(target_side - 1), &u, &v);
+          std::array<uint64_t, 4> target_reads{}, source_reads{};
+          int target_count = 0, source_count = 0;
+          if (!displacement_raw_read_slots_rc2(*after, target_grids, new_offsets[f],
+                                               u, v, target_reads, target_count) ||
+              target_count <= 0 || target_count > 4)
+          {
+            return false;
+          }
+          for (int j = 0; j < target_count; ++j) {
+            if (target_reads[j] >= uint64_t(extent) ||
+                std::find(target_reads.begin(), target_reads.begin() + j, target_reads[j]) !=
+                    target_reads.begin() + j)
+            {
+              return false;
+            }
+            visited[size_t(target_reads[j])] = 1;
+          }
+          if (x % stride || y % stride) {
+            ++inserted;
+            continue;
+          }
+          ++coincident;
+          float old_u, old_v;
+          rotate_grid_to_quad(corner, float(x / stride) / float(source_side - 1),
+                              float(y / stride) / float(source_side - 1), &old_u, &old_v);
+          if (!displacement_raw_read_slots_rc2(*before, old_layer.disps, old_offsets[f],
+                                               old_u, old_v, source_reads, source_count) ||
+              !bke::multires_corrections::hybrid::coincident_reader_slots_match(
+                  source_level, target_level, corners, source_reads, source_count,
+                  target_reads, target_count))
+          {
+            return false;
+          }
+        }
+      }
+    }
+  }
+  return coincident == int64_t(corners) * source_area && coincident + inserted == extent &&
+         std::find(visited.begin(), visited.end(), uint8_t(0)) == visited.end();
+}
+catch (...) {
+  return false;
+}
+
 /* Subdivision propagates detail beyond the old support. Never skip old null
  * grids locally: run the native global surface algorithm first, and release
  * only final all-zero delta arrays after successful extraction. */
@@ -3605,6 +3778,23 @@ void multiresModifier_subdivide_to_level(Object *object,
                               layer.sculpt_uid, int(axis_valid));
                 }
               }
+            }
+            if (multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_READER_PROBE")) {
+              const bool readers_valid = high_baseline_valid && source_unchanged &&
+                  multires_subcorr04_reader_probe(*candidate_mesh, detached_modifier, layer,
+                                                  *evaluated_base, *high_baseline,
+                                                  evaluated_grids, top_level);
+              if (verify02_trace) {
+                std::printf("[SUBCORR04_B43_READERS] uid=%d valid=%d source_level=%d "
+                            "target_level=%d source_samples=%lld target_samples=%llu "
+                            "rebase=0 published=0\n",
+                            layer.sculpt_uid, int(readers_valid), layer.level, top_level,
+                            static_cast<long long>(mesh->corners_num) *
+                                bke::subdiv::grid_size_from_level(layer.level) *
+                                bke::subdiv::grid_size_from_level(layer.level),
+                            static_cast<unsigned long long>(mesh->corners_num) * target_samples);
+              }
+              native_layers_valid &= readers_valid;
             }
             native_layers_valid &= high_baseline_valid && source_unchanged;
             if (verify02_trace) {
