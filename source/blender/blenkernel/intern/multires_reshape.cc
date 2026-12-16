@@ -3242,6 +3242,75 @@ void multiresModifier_subdivide_to_level(Object *object,
                                   term.sample >= 0 &&
                                   term.sample < layer.disps[term.corner].totdisp;
             }
+            /* Evaluate a separate, opt-in Axis-only candidate through the
+             * same native subdivision path. Axis is an additional tangent-z
+             * term; Low is a distinct residual domain and MUST NOT be added
+             * to these displacement samples. This is diagnostic only and
+             * does not establish a fully compensated geometric rebase. */
+            if (high_baseline_valid && source_unchanged &&
+                BLI_getenv("BLENDER_SUBCORR_AXIS_CANDIDATE_PROBE"))
+            {
+              Mesh *axis_source = BKE_mesh_copy_for_eval(*candidate_mesh);
+              if (!axis_source) {
+                native_layers_valid = false;
+              }
+              else {
+                BLI_SCOPED_DEFER([&]() { BKE_id_free(nullptr, axis_source); });
+                Object axis_object = dna::shallow_copy(native_candidate_object);
+                axis_object.data = &axis_source->id;
+                MultiresSculptLayer axis_layer = layer;
+                std::vector<MDisps> axis_grids;
+                std::vector<std::vector<std::array<float, 3>>> axis_pages;
+                bool axis_valid = true;
+                try {
+                  axis_grids.resize(size_t(layer.grids_num));
+                  axis_pages.resize(size_t(layer.grids_num));
+                  for (int corner = 0; corner < layer.grids_num; ++corner) {
+                    const MDisps &source_grid = layer.disps[corner];
+                    axis_pages[corner].resize(size_t(source_grid.totdisp));
+                    for (int sample = 0; sample < source_grid.totdisp; ++sample) {
+                      for (int component = 0; component < 3; ++component) {
+                        axis_pages[corner][sample][component] =
+                            source_grid.disps[sample][component];
+                      }
+                    }
+                    axis_grids[corner] = source_grid;
+                    axis_grids[corner].disps =
+                        reinterpret_cast<float (*)[3]>(axis_pages[corner].data());
+                  }
+                  for (const AccumulatedCorrection &term : sparse_witness) {
+                    if (term.domain != CorrectionDomain::AxisTangent) {
+                      continue;
+                    }
+                    float &z = axis_pages[term.corner][term.sample][2];
+                    const float next = z + term.value[2];
+                    if (!std::isfinite(next)) {
+                      axis_valid = false;
+                      break;
+                    }
+                    z = next;
+                  }
+                }
+                catch (const std::bad_alloc &) {
+                  axis_valid = false;
+                }
+                if (axis_valid) {
+                  axis_layer.disps = axis_grids.data();
+                  Mesh *axis_evaluated = multires_subdivide_layer_surface(
+                      &axis_object, detached_modifier, &axis_layer, top_level, mode, nullptr, {}, true);
+                  axis_valid = axis_evaluated != nullptr;
+                  if (axis_evaluated) {
+                    BKE_id_free(nullptr, axis_evaluated);
+                  }
+                }
+                native_layers_valid &= axis_valid;
+                if (verify02_trace) {
+                  std::printf("[SUBCORR02_AXIS_CANDIDATE] uid=%d valid=%d "
+                              "low_applied=0 published=0\\n",
+                              layer.sculpt_uid, int(axis_valid));
+                }
+              }
+            }
             native_layers_valid &= high_baseline_valid && source_unchanged;
             if (verify02_trace) {
               std::printf("[SUBCORR02_NATIVE_HIGH_BASELINE] uid=%d valid=%d "
