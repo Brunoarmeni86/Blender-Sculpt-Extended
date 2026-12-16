@@ -8,11 +8,12 @@ format (level, grid count, samples per grid, sample count; XYZ/mask/hidden).
 import argparse
 import json
 from pathlib import Path
-from audit03_surface_compare import compare, load_surface
+from audit03_surface_compare import compare, load_surface, file_sha256
 
 
 def inspect(high: Path, axis: Path, low: Path) -> dict:
-    layouts = [load_surface(path)[0] for path in (high, axis, low)]
+    paths = (high, axis, low)
+    layouts = [load_surface(path)[0] for path in paths]
     if not (layouts[0] == layouts[1] == layouts[2]):
         raise ValueError("High/Axis/Low binary grid layouts differ")
     high_axis = compare(high, axis)
@@ -31,6 +32,8 @@ def inspect(high: Path, axis: Path, low: Path) -> dict:
         "production_authority": False,
         "publish_allowed": False,
         "status": "DIAGNOSTIC_PASS" if safe else "DIAGNOSTIC_FAIL",
+        "inputs": {name: {"path": str(path.resolve()), "sha256": file_sha256(path)}
+                   for name, path in zip(("high", "axis", "low"), paths)},
         "layout": {"level": layouts[0][0], "grids": layouts[0][1],
                    "samples_per_grid": layouts[0][2]},
         "high_to_axis": high_axis,
@@ -39,6 +42,7 @@ def inspect(high: Path, axis: Path, low: Path) -> dict:
         "limitations": [
             "Files must come from three independently evaluated native surfaces",
             "Same grid layout is not proof of persistent corner-ID correspondence",
+            "Input hashes identify evidence files, not their native provenance",
             "No world-space equivalence, Catmull-Clark seam, ownership or undo proof",
             "No production tolerances or rebase publication are authorized",
         ],
