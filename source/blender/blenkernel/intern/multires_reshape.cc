@@ -2949,12 +2949,21 @@ void multiresModifier_subdivide_to_level(Object *object,
           nullptr;
       bool native_surface_valid = evaluated_base &&
                                   evaluated_base->corners_num == mesh->corners_num &&
-                                  evaluated_grids != nullptr;
+                                  evaluated_grids != nullptr &&
+                                  MEM_allocN_len(evaluated_grids) >=
+                                      size_t(mesh->corners_num) * sizeof(MDisps);
       for (int corner = 0; native_surface_valid && corner < mesh->corners_num; ++corner) {
         const MDisps &grid = evaluated_grids[corner];
         native_surface_valid = grid.level == top_level &&
                                grid.totdisp == int(target_samples) &&
-                               grid.disps != nullptr;
+                               grid.disps != nullptr &&
+                               MEM_allocN_len(grid.disps) >=
+                                   size_t(target_samples) * sizeof(float[3]);
+        for (int sample = 0; native_surface_valid && sample < grid.totdisp; ++sample) {
+          for (int component = 0; component < 3; ++component) {
+            native_surface_valid &= std::isfinite(grid.disps[sample][component]);
+          }
+        }
       }
       if (verify02_trace) {
         std::printf("[SUBCORR02_NATIVE_BASE] valid=%d target_level=%d corners=%d "
@@ -3010,11 +3019,21 @@ void multiresModifier_subdivide_to_level(Object *object,
             nullptr;
         native_layers_valid = evaluated_layer &&
                               evaluated_layer->corners_num == mesh->corners_num &&
-                              layer_grids != nullptr;
+                              layer_grids != nullptr &&
+                              MEM_allocN_len(layer_grids) >=
+                                  size_t(mesh->corners_num) * sizeof(MDisps);
         for (int corner = 0; native_layers_valid && corner < mesh->corners_num; ++corner) {
-          native_layers_valid = layer_grids[corner].level == top_level &&
-                                layer_grids[corner].totdisp == int(target_samples) &&
-                                layer_grids[corner].disps != nullptr;
+          const MDisps &grid = layer_grids[corner];
+          native_layers_valid = grid.level == top_level &&
+                                grid.totdisp == int(target_samples) &&
+                                grid.disps != nullptr &&
+                                MEM_allocN_len(grid.disps) >=
+                                    size_t(target_samples) * sizeof(float[3]);
+          for (int sample = 0; native_layers_valid && sample < grid.totdisp; ++sample) {
+            for (int component = 0; component < 3; ++component) {
+              native_layers_valid &= std::isfinite(grid.disps[sample][component]);
+            }
+          }
         }
         ++native_layers_checked;
       }
