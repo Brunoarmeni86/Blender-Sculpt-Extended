@@ -2916,6 +2916,47 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: invalid compensated High target layout");
       return;
     }
+    /* SUB-CORR02-NATIVE01: exercise the existing Blender subdivision
+     * evaluator on an isolated base-surface output. This probe does not
+     * reconstruct Axis/Low and never publishes evaluated grids. Keep it
+     * opt-in until compensated source semantics have native coverage. */
+    const char *native_probe_env = BLI_getenv("BLENDER_SUBCORR_NATIVE_SURFACE_PROBE");
+    const bool native_surface_probe = native_probe_env && native_probe_env[0] == '1' &&
+                                      native_probe_env[1] == '\0';
+    if (native_surface_probe) {
+      Mesh *evaluated_base = multires_subdivide_layer_surface(
+          object, *mmd, nullptr, top_level, mode);
+      BLI_SCOPED_DEFER([&]() {
+        if (evaluated_base) {
+          BKE_id_free(nullptr, evaluated_base);
+        }
+      });
+      const MDisps *evaluated_grids = evaluated_base ?
+          static_cast<const MDisps *>(
+              CustomData_get_layer(&evaluated_base->corner_data, CD_MDISPS)) :
+          nullptr;
+      bool native_surface_valid = evaluated_base &&
+                                  evaluated_base->corners_num == mesh->corners_num &&
+                                  evaluated_grids != nullptr;
+      for (int corner = 0; native_surface_valid && corner < mesh->corners_num; ++corner) {
+        const MDisps &grid = evaluated_grids[corner];
+        native_surface_valid = grid.level == top_level &&
+                               grid.totdisp == int(target_samples) &&
+                               grid.disps != nullptr;
+      }
+      if (verify02_trace) {
+        std::printf("[SUBCORR02_NATIVE_BASE] valid=%d target_level=%d corners=%d "
+                    "published=0\n",
+                    int(native_surface_valid),
+                    top_level,
+                    mesh->corners_num);
+      }
+      if (!native_surface_valid) {
+        BKE_modifier_set_error(object, &mmd->modifier,
+                               "Cannot subdivide: native detached base evaluation failed");
+        return;
+      }
+    }
     /* The bilinear pilot is diagnostic, not a valid correction-aware rebase.
      * Do not allocate potentially hundreds of MiB on every normal
      * compensated Subdivide attempt. Explicitly opt in for development. */
