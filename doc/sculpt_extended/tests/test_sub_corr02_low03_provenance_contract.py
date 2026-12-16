@@ -116,5 +116,36 @@ class Low03ProvenanceContract(unittest.TestCase):
                 evaluate(bad, True, True)
 
 
+    def test_b43_high_stage_census_and_refusal(self):
+        log = (
+            "[SUBCORR02_LOW03_SOURCE] valid=1 level=3 samples=800 expected_low=2 "
+            "bound_low=2 snapshots_valid=1 published=0\n"
+            "[SUBCORR02_LOW03_TRANSFER] requested=1 valid=1 target_level=4 "
+            "geometry_only=1 rebase=0 published=0\n"
+            "[LOW03_NATIVE_WORKER] original_unchanged=1\n"
+            "[SUBCORR02_NATIVE_LAYERS] valid=1 evaluated=1 corrected_layers_skipped=1 "
+            "axis_terms=2 low_terms=2 published=0\n"
+            "[SUBCORR04_B43_READERS] uid=1 valid=1 source_level=3 target_level=4 "
+            "source_samples=800 target_samples=2592 rebase=0 published=0\n"
+            "[SUBCORR04_B43_HIGH] uid=1 valid=1 target_level=4 rebase=0 published=0\n"
+            "[SUBCORR04_B43_HIGH] uid=2 valid=1 target_level=4 rebase=0 published=0\n"
+            "[SUBCORR04_B43_HIGH_STAGE] valid=1 layers=2 published=0\n"
+        )
+        result = evaluate(log, True, True, True)
+        self.assertEqual([item["uid"] for item in result["high_stage"]], [1, 2])
+        self.assertFalse(result["publication_allowed"])
+        for bad in (
+            log.replace("uid=2 valid=1", "uid=1 valid=1"),
+            log.replace("uid=2 valid=1", "uid=2 valid=0"),
+            log.replace("uid=2 valid=1 target_level=4", "uid=2 valid=1 target_level=3"),
+            log.replace("uid=1 valid=1 source_level=3", "uid=3 valid=1 source_level=3"),
+            log.replace("layers=2 published=0", "layers=1 published=0"),
+            log.replace("layers=2 published=0", "layers=2 published=1"),
+            log.replace("[SUBCORR04_B43_HIGH] uid=2", "[OTHER] uid=2"),
+        ):
+            with self.assertRaises(RuntimeError):
+                evaluate(bad, True, True, True)
+
+
 if __name__ == "__main__":
     unittest.main()
