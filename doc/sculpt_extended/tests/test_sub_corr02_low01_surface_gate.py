@@ -23,6 +23,13 @@ def write_grid(path, positions, mask=0.0, hidden=0):
 
 
 class LowGateTests(unittest.TestCase):
+    def test_reject_aliased_evidence_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "one.mrgeo"
+            write_grid(path, [(0.0, 0.0, 0.0)] * 4)
+            with self.assertRaisesRegex(ValueError, "distinct evidence"):
+                inspect(path, path, path)
+
     def test_equal_surfaces_are_diagnostic_only(self):
         with tempfile.TemporaryDirectory() as root:
             paths = [Path(root) / (name + ".mrgeo") for name in ("high", "axis", "low")]
