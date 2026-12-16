@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include <limits>
+
 #include "BKE_multires_symmetry_response.hh"
 
 namespace blender::bke::multires_corrections::separate {
@@ -44,6 +46,59 @@ inline bool response_matches(const symmetry::D3 &expected,
         (expected[a] != 0.0 && actual[a] == 0.0))
       return false;
   }
+  return true;
+}
+
+/* HYBRID01: allocation-free local proposal. Reject ill-conditioned
+ * pivots and validate the rounded coefficients against every raw lane.
+ * The existing iterative solver remains the fallback. */
+inline bool propose_local_analytic(const symmetry::D3 &rhs,
+                                   const std::array<symmetry::F3, 3> &columns,
+                                   symmetry::F3 &out)
+{
+  if (!symmetry::finite_vector(rhs)) return false;
+  double m[3][4]{};
+  double scale = 0.0;
+  for (int c = 0; c < 3; ++c) {
+    if (!symmetry::finite_vector(columns[c])) return false;
+    for (int r = 0; r < 3; ++r) {
+      m[r][c] = double(columns[c][r]);
+      scale = std::max(scale, std::abs(m[r][c]));
+    }
+  }
+  if (rhs[0] == 0.0 && rhs[1] == 0.0 && rhs[2] == 0.0) {
+    out = {};
+    return true;
+  }
+  if (scale == 0.0) return false;
+  for (int r = 0; r < 3; ++r) m[r][3] = rhs[r];
+  for (int c = 0; c < 3; ++c) {
+    int pivot = c;
+    for (int r = c + 1; r < 3; ++r)
+      if (std::abs(m[r][c]) > std::abs(m[pivot][c])) pivot = r;
+    if (std::abs(m[pivot][c]) <= scale * 1e-10) return false;
+    for (int j = c; j < 4; ++j) std::swap(m[c][j], m[pivot][j]);
+    for (int r = c + 1; r < 3; ++r) {
+      const double factor = m[r][c] / m[c][c];
+      for (int j = c; j < 4; ++j) m[r][j] -= factor * m[c][j];
+    }
+  }
+  double solved[3]{};
+  symmetry::F3 candidate{};
+  for (int r = 2; r >= 0; --r) {
+    double v = m[r][3];
+    for (int c = r + 1; c < 3; ++c) v -= m[r][c] * solved[c];
+    solved[r] = v / m[r][r];
+    if (!std::isfinite(solved[r]) ||
+        std::abs(solved[r]) > double(std::numeric_limits<float>::max())) return false;
+    candidate[r] = float(solved[r]);
+  }
+  symmetry::D3 reconstructed{};
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 3; ++c)
+      reconstructed[r] += double(columns[c][r]) * double(candidate[c]);
+  if (!response_matches(rhs, reconstructed)) return false;
+  out = candidate;
   return true;
 }
 
