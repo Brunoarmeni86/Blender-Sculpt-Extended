@@ -4831,17 +4831,22 @@ void object_sculpt_mode_enter(bContext *C, Depsgraph &depsgraph, ReportList *rep
 
 bool object_sculpt_mode_exit(Main &bmain, Depsgraph &depsgraph, Scene &scene, Object &ob)
 {
+  blender::bke::sculpt_cold_v01::Scope cold_trace("sculpt.exit_mode", &ob);
   const eObjectMode mode_flag = OB_MODE_SCULPT;
   Mesh *mesh = BKE_mesh_from_object(&ob);
   const SculptSession *ss = ob.runtime->sculpt_session;
   if (ss && ss->subdiv_ccg && (ss->cache || ss->filter_cache || ss->expand_cache)) {
+    cold_trace.mark("refused_active_session");
     return false;
   }
 
   if (!multires_flush_sculpt_updates(&ob)) {
+    cold_trace.mark("refused_flush");
     return false;
   }
+  cold_trace.mark("flush");
   mesh->runtime->corner_tris_cache.unfreeze();
+  cold_trace.mark("unfreeze");
 
   /* Not needed for now. */
 #if 0
@@ -4856,6 +4861,7 @@ bool object_sculpt_mode_exit(Main &bmain, Depsgraph &depsgraph, Scene &scene, Ob
     DEG_id_tag_update(&ob.id, ID_RECALC_GEOMETRY);
   }
 
+  cold_trace.mark("geometry_tag");
   if (mesh->flag & ME_SCULPT_DYNAMIC_TOPOLOGY) {
     /* Dynamic topology must be disabled before exiting sculpt
      * mode to ensure the undo stack stays in a consistent
@@ -4866,18 +4872,23 @@ bool object_sculpt_mode_exit(Main &bmain, Depsgraph &depsgraph, Scene &scene, Ob
     mesh->flag |= ME_SCULPT_DYNAMIC_TOPOLOGY;
   }
 
+  cold_trace.mark("dyntopo");
   /* Leave sculpt mode. */
   ob.mode &= ~mode_flag;
 
   BKE_sculptsession_free(&ob);
+  cold_trace.mark("session_free");
 
   paint_cursor_delete_textures();
+  cold_trace.mark("cursor_free");
 
   /* Never leave derived meshes behind. */
   BKE_object_free_derived_caches(&ob);
+  cold_trace.mark("derived_free");
 
   /* Flush object mode. */
   DEG_id_tag_update(&ob.id, ID_RECALC_SYNC_TO_EVAL);
+  cold_trace.mark("sync_tag");
   return true;
 }
 
