@@ -2378,10 +2378,24 @@ void multiresModifier_subdivide_to_level(Object *object,
     return;
   }
 
-  /* SUB-CORR01-A: compensated subdivision is not implemented yet.
-   * Refuse before flushing Sculpt edits or remapping persistent storage.
-   * Keep the existing downstream compatibility guards as defense in depth. */
+  /* SUB-CORR01-B/C: read-only admission for compensated subdivision.
+   * All checks precede the Sculpt flush, topology remap and master writes.
+   * This does not enable correction-aware rebase: ordinary subdivision stays
+   * on its existing path and compensated input remains fail-closed. */
   if (bke::multires_layers::correction_stage_present(*mmd)) {
+    const auto inventory = bke::multires_layers::inspect_storage(*mmd, *mesh, true);
+    if (inventory.rejected ||
+        inventory.binding != bke::multires_owner::Binding::Matched)
+    {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: invalid compensated storage or persistent identity");
+      return;
+    }
+    if (!bke::multires_layers::separate_source_ownership_valid(*mesh, *mmd)) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: compensated storage ownership or alias violation");
+      return;
+    }
     for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
       if (!bke::multires_layers::axis_stage_valid(layer) ||
           !bke::multires_layers::residual_stage_valid(layer))
