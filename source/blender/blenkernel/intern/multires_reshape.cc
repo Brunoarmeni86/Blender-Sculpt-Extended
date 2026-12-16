@@ -1476,10 +1476,10 @@ static bool multires_stage_subdivided_layer(const MultiresSculptLayer &layer,
   return valid.load(std::memory_order_relaxed);
 }
 
-/* B43-C1/C2: compare the unrounded native unit-layer response at every
- * coincident lattice sample. A reference at newly inserted samples requires
- * the independently transferred source carrier; do not infer it from L3
- * nearest-neighbor reads. The result is a solver RHS, not a Low binding. */
+/* B43-C1/C2/C3: compare the unrounded native unit-layer response at
+ * coincident lattice samples, and optionally measure inserted samples using
+ * independently transferred carriers. Low proposals are bound and replayed
+ * only on disposable descriptors, never published on the original. */
 static bool multires_subcorr04_coincident_residual(
     const Mesh &source_mesh,
     const MultiresModifierData &source_mmd,
@@ -1488,7 +1488,13 @@ static bool multires_subcorr04_coincident_residual(
     Mesh &target_high,
     const int target_level,
     const std::vector<MultiresLayerAxisStage> &axis,
-    std::vector<bke::multires_corrections::symmetry::D3> &out)
+    std::vector<bke::multires_corrections::symmetry::D3> &out,
+    const Object &source_object,
+    const MultiresSubdivideModeType mode,
+    const bool full_probe,
+    const bool solve_probe,
+    std::vector<bke::multires_corrections::symmetry::D3> &full_out,
+    std::vector<MultiresLayerResidualStage> &low_out)
 try
 {
   using namespace bke::subdiv;
@@ -1584,30 +1590,225 @@ try
     point = {f3(limit), f3(displacement), f3(eval_final_point(&eval, ptex, u, v)), {}};
     return eval_bound_multires_residual_rc2(&eval, ptex, u, v, point.low);
   };
+  /* Independently transfer the isolated corrected and muted source
+   * surfaces through the native CCG/reshape/subdivide route. These rounded
+   * geometry carriers define the experimental reference only at inserted
+   * samples. Coincident samples retain their unrounded original oracle. */
+  using MeshOwner = std::unique_ptr<Mesh, void (*)(Mesh *)>;
+  const auto free_mesh = +[](Mesh *m) { if (m) BKE_id_free(nullptr, m); };
+  const auto transfer = [&](const MultiresModifierData &view) -> MeshOwner {
+    auto eval = evaluator(source_mesh, view);
+    if (!eval) return {nullptr, free_mesh};
+    const SubdivToCCGSettings settings{2 * side - 1, true, false};
+    auto ccg = BKE_subdiv_to_ccg(*eval.release(), settings, source_mesh, nullptr, false);
+    if (!ccg || ccg->level != old_level ||
+        ccg->positions.size() != int64_t(corners) * area)
+      return {nullptr, free_mesh};
+    MeshOwner work(BKE_mesh_copy_for_eval(source_mesh), free_mesh);
+    if (!work || !multires_reshape_from_ccg_impl(old_level, work.get(), ccg.get(), true))
+      return {nullptr, free_mesh};
+    ccg.reset();
+    Object object = dna::shallow_copy(source_object);
+    object.data = &work->id;
+    return MeshOwner(multires_subdivide_layer_surface(
+                         &object, old_muted, nullptr, target_level, mode), free_mesh);
+  };
+  MeshOwner full_carrier(nullptr, free_mesh), muted_carrier(nullptr, free_mesh);
+  EvalOwner transferred(nullptr, bke::subdiv::free), transferred_muted(nullptr, bke::subdiv::free);
+  Span<int> tp, tm;
+  if (full_probe) {
+    full_carrier = transfer(old_view);
+    muted_carrier = transfer(old_muted);
+    const auto valid_carrier = [&](const MeshOwner &carrier) {
+      if (!carrier || carrier->corners_num != corners ||
+          carrier->faces().size() != faces.size() ||
+          !std::equal(source_mesh.corner_verts().begin(), source_mesh.corner_verts().end(),
+                      carrier->corner_verts().begin())) return false;
+      const auto *grids = static_cast<const MDisps *>(
+          CustomData_get_layer(&carrier->corner_data, CD_MDISPS));
+      if (!grids || MEM_allocN_len(grids) < size_t(corners) * sizeof(MDisps)) return false;
+      for (int g = 0; g < corners; ++g) {
+        if (grids[g].level != target_level || grids[g].totdisp != next_area || !grids[g].disps ||
+            MEM_allocN_len(grids[g].disps) < size_t(next_area) * sizeof(float[3])) return false;
+      }
+      return true;
+    };
+    if (!valid_carrier(full_carrier) || !valid_carrier(muted_carrier)) return false;
+    transferred = evaluator(*full_carrier, new_muted);
+    transferred_muted = evaluator(*muted_carrier, new_muted);
+    if (!transferred || !transferred_muted) return false;
+    tp = face_ptex_offset_get(transferred.get());
+    tm = face_ptex_offset_get(transferred_muted.get());
+    if (tp.size() != op.size() || tm.size() != op.size()) return false;
+  }
   std::vector<response::D3> staged(size_t(corners) * area);
+  std::vector<response::D3> full_rhs(full_probe ? size_t(corners) * next_area : 0);
+  struct Reader {
+    int ptex = -1;
+    float u = 0, v = 0;
+    std::array<uint64_t, 4> slots{};
+    response::F3 expected_final{};
+    int count = 0;
+  };
+  std::vector<Reader> readers(solve_probe ? full_rhs.size() : 0);
+  if (solve_probe && !full_probe) return false;
+  const int stride = (next_side - 1) / (side - 1);
   for (const int f : faces.index_range()) {
     if (faces[f].size() != 4 || new_faces[f].size() != 4 ||
         faces[f].start() != new_faces[f].start() ||
         op[f+1] - op[f] != 1 || np[f+1] - np[f] != 1 ||
         om[f+1] - om[f] != 1 || nm[f+1] - nm[f] != 1) return false;
     for (const int g : faces[f]) {
-      for (int i = 0; i < area; ++i) {
+      const int sample_side = full_probe ? next_side : side;
+      for (int i = 0; i < sample_side * sample_side; ++i) {
+        const int x = i % sample_side, y = i / sample_side;
+        const bool coincident = !full_probe || (x % stride == 0 && y % stride == 0);
         float u, v;
-        rotate_grid_to_quad(g - faces[f].start(), float(i % side) / float(side - 1),
-                            float(i / side) / float(side - 1), &u, &v);
+        rotate_grid_to_quad(g - faces[f].start(), float(x) / float(sample_side - 1),
+                            float(y) / float(sample_side - 1), &u, &v);
         response::RawPoint a{}, am{}, b{}, bm{};
         response::D3 old_base{}, old_delta{}, new_base{}, new_delta{};
-        if (!raw(*before, op[f], u, v, a) || !raw(*before_muted, om[f], u, v, am) ||
-            !raw(*after, np[f], u, v, b) || !raw(*after_muted, nm[f], u, v, bm) ||
+        if (coincident) {
+          if (!raw(*before, op[f], u, v, a) || !raw(*before_muted, om[f], u, v, am))
+            return false;
+        }
+        else {
+          if (tp[f+1] - tp[f] != 1 || tm[f+1] - tm[f] != 1 ||
+              !raw(*transferred, tp[f], u, v, a) ||
+              !raw(*transferred_muted, tm[f], u, v, am)) return false;
+        }
+        if (!raw(*after, np[f], u, v, b) || !raw(*after_muted, nm[f], u, v, bm) ||
             !response::native_marginal(a, am, old_base, old_delta) ||
             !response::native_marginal(b, bm, new_base, new_delta)) return false;
-        response::D3 &rhs = staged[size_t(g) * area + i];
+        response::D3 rhs{};
         for (int k = 0; k < 3; ++k) rhs[k] = old_delta[k] - new_delta[k];
         if (!response::finite_vector(rhs)) return false;
+        if (coincident) {
+          const int old_i = full_probe ? (y / stride) * side + x / stride : i;
+          staged[size_t(g) * area + old_i] = rhs;
+        }
+        if (full_probe) full_rhs[size_t(g) * next_area + i] = rhs;
+        if (solve_probe) {
+          Reader &reader = readers[size_t(g) * next_area + i];
+          reader.ptex = np[f];
+          reader.u = u;
+          reader.v = v;
+          for (int k = 0; k < 3; ++k) {
+            const double expected = new_base[k] + old_delta[k];
+            if (!std::isfinite(expected) ||
+                std::abs(expected) > double(std::numeric_limits<float>::max())) return false;
+            reader.expected_final[k] = float(expected);
+          }
+          if (!displacement_raw_read_slots_rc2(*after, high, reader.ptex, u, v,
+                                                reader.slots, reader.count) ||
+              reader.count <= 0 || reader.count > 4) return false;
+        }
       }
     }
   }
+
+  /* C3: partition the actual native reader graph, not the numerical zeros.
+   * Each connected component contains every writer and every reader that
+   * can observe it, including coincident and inserted seam samples. */
+  std::vector<MultiresLayerResidualStage> solved;
+  if (solve_probe) {
+    const int extent = int(full_rhs.size());
+    std::vector<int> parent(extent, -1);
+    const auto root = [&](int n) {
+      while (parent[n] != n) {
+        parent[n] = parent[parent[n]];
+        n = parent[n];
+      }
+      return n;
+    };
+    for (const Reader &reader : readers) {
+      for (int j = 0; j < reader.count; ++j) {
+        if (reader.slots[j] >= uint64_t(extent) ||
+            std::find(reader.slots.begin(), reader.slots.begin() + j, reader.slots[j]) !=
+                reader.slots.begin() + j) return false;
+        const int writer = int(reader.slots[j]);
+        if (parent[writer] == -1) parent[writer] = writer;
+      }
+      for (int j = 1; j < reader.count; ++j)
+        parent[root(int(reader.slots[j]))] = root(int(reader.slots[0]));
+    }
+    struct Component { std::vector<int> writers, rows; };
+    std::map<int, Component> components;
+    for (int w = 0; w < extent; ++w) {
+      if (parent[w] < 0) return false;
+      components[root(w)].writers.push_back(w);
+    }
+    for (int r = 0; r < extent; ++r)
+      components[root(int(readers[r].slots[0]))].rows.push_back(r);
+    for (const auto &[id, component] : components) {
+      (void)id;
+      bool nonzero = false;
+      for (const int row : component.rows) {
+        for (double v : full_rhs[row]) nonzero |= v != 0.0;
+      }
+      if (!nonzero) continue;
+      std::vector<float> coefficients;
+      const bool valid = bke::multires_corrections::hybrid::propose_native(
+          component.rows.size(), component.writers.size(),
+          [&](const size_t row, response::D3 &rhs) {
+            rhs = full_rhs[component.rows[row]];
+            return true;
+          },
+          [&](const size_t row, const size_t writer, const size_t axis, response::F3 &column) {
+            const Reader &reader = readers[component.rows[row]];
+            const int slot = component.writers[writer];
+            float3 value;
+            if (!displacement_raw_layer_response_stable01(
+                    *after, high, reader.ptex, reader.u, reader.v, slot / next_area,
+                    slot % next_area, int(axis), value)) return false;
+            column = f3(value);
+            return true;
+          }, coefficients);
+      if (!valid || coefficients.size() != component.writers.size() * 3) return false;
+      for (size_t w = 0; w < component.writers.size(); ++w) {
+        const float *low = coefficients.data() + w * 3;
+        if (low[0] == 0.0f && low[1] == 0.0f && low[2] == 0.0f) continue;
+        if (solved.size() >= 512) return false;
+        const int slot = component.writers[w];
+        MultiresLayerResidualStage record{};
+        record.corner_id = source_mmd.sculpt_corner_ids[slot / next_area];
+        record.sample = slot % next_area;
+        std::copy_n(high[slot / next_area].disps[record.sample], 3, record.high);
+        std::copy_n(low, 3, record.low);
+        solved.push_back(record);
+      }
+    }
+    std::sort(solved.begin(), solved.end(), [](const auto &a, const auto &b) {
+      return a.corner_id != b.corner_id ? a.corner_id < b.corner_id : a.sample < b.sample;
+    });
+    /* Fresh binding and independent native replay. The existing metadata
+     * setter enforces the real DNA record limits and sample restrictions. */
+    MultiresSculptLayer low_owner{};
+    low_owner.level = target_level;
+    low_owner.sculpt_uid = source_layer.sculpt_uid;
+    BLI_SCOPED_DEFER([&]() { MEM_SAFE_DELETE(low_owner.residual_stage); });
+    after.reset();
+    if (!solved.empty() && !residual_stage_set_detached(
+            low_owner, Span<MultiresLayerResidualStage>(solved.data(), solved.size())))
+      return false;
+    new_layer.residual_stage = low_owner.residual_stage;
+    new_layer.residual_stage_num = low_owner.residual_stage_num;
+    auto replay = evaluator(target_base, new_view);
+    if (!replay) return false;
+    for (int r = 0; r < extent; ++r) {
+      const Reader &reader = readers[r];
+      response::D3 actual{};
+      if (!eval_bound_multires_residual_rc2(
+              replay.get(), reader.ptex, reader.u, reader.v, actual) ||
+          !bke::multires_corrections::separate::response_matches(full_rhs[r], actual) ||
+          !response::exact(reader.expected_final,
+                           f3(eval_final_point(replay.get(), reader.ptex, reader.u, reader.v))))
+        return false;
+    }
+  }
   out.swap(staged);
+  full_out.swap(full_rhs);
+  low_out.swap(solved);
   return true;
 }
 catch (...) {
@@ -3518,7 +3719,11 @@ void multiresModifier_subdivide_to_level(Object *object,
        * A High-only candidate is never installed in a DNA layer or published.
        * Keeping the native mesh owner avoids a second copy of its pages. */
       const bool reader_probe = multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_READER_PROBE");
-      const bool residual_probe = multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_RESIDUAL_PROBE");
+      const bool solve_probe = multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_SOLVE_PROBE");
+      const bool full_probe = solve_probe ||
+          multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_FULL_RESIDUAL_PROBE");
+      const bool residual_probe = full_probe ||
+          multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_RESIDUAL_PROBE");
       const bool high_stage = reader_probe || residual_probe ||
           multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_HIGH_STAGE");
       const auto free_high_mesh = [](Mesh *value) {
@@ -3536,6 +3741,8 @@ void multiresModifier_subdivide_to_level(Object *object,
         HighMeshOwner mesh;
         std::vector<MultiresLayerAxisStage> axis;
         std::vector<bke::multires_corrections::symmetry::D3> coincident_rhs;
+        std::vector<bke::multires_corrections::symmetry::D3> full_rhs;
+        std::vector<MultiresLayerResidualStage> low;
       };
       std::vector<HighCandidate> high_candidates;
       std::unordered_set<const void *> high_pages;
@@ -4097,7 +4304,10 @@ void multiresModifier_subdivide_to_level(Object *object,
               const bool residual_valid = target_axis_valid && native_layers_valid &&
                   multires_subcorr04_coincident_residual(*candidate_mesh, detached_modifier, layer,
                                                         *evaluated_base, *entry.mesh, top_level,
-                                                        entry.axis, entry.coincident_rhs);
+                                                        entry.axis, entry.coincident_rhs,
+                                                        native_candidate_object, mode,
+                                                        full_probe, solve_probe,
+                                                        entry.full_rhs, entry.low);
               native_layers_valid &= residual_valid;
               if (verify02_trace) {
                 std::printf("[SUBCORR04_B43_RESIDUAL] uid=%d valid=%d axis=%llu samples=%llu "
@@ -4105,6 +4315,16 @@ void multiresModifier_subdivide_to_level(Object *object,
                             layer.sculpt_uid, int(residual_valid),
                             static_cast<unsigned long long>(entry.axis.size()),
                             static_cast<unsigned long long>(entry.coincident_rhs.size()));
+                if (full_probe) {
+                  std::printf("[SUBCORR04_B43_FULL_RESIDUAL] uid=%d valid=%d samples=%llu "
+                              "inserted=%llu low_solved=%d low=%llu published=0\n",
+                              layer.sculpt_uid, int(residual_valid),
+                              static_cast<unsigned long long>(entry.full_rhs.size()),
+                              static_cast<unsigned long long>(entry.full_rhs.size() >= entry.coincident_rhs.size() ?
+                                  entry.full_rhs.size() - entry.coincident_rhs.size() : 0),
+                              int(solve_probe && residual_valid),
+                              static_cast<unsigned long long>(entry.low.size()));
+                }
               }
             }
             if (reader_probe) {
