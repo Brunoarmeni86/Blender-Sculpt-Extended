@@ -56,7 +56,8 @@ def unknown(reason, status="NOT_OBSERVABLE", **details):
     return {"status": status, "reason": reason, **details}
 
 def section(rows):
-    states = [r["status"] for r in rows.values()]
+    # Disabled selectors are not required checks; missing evidence still is.
+    states = [r["status"] for r in rows.values() if r["status"] != "SKIPPED"]
     return {"status": "FAIL" if "FAIL" in states else
             "PASS" if states and all(s == "PASS" for s in states) else "NOT_OBSERVABLE",
             "checks": rows}
@@ -165,6 +166,7 @@ def native_snapshot(obj):
     # Exact vertex indexing and polygon/edge connectivity.
     h = hashlib.sha256()
     for seq in (mesh.edges, mesh.polygons):
+        h.update(array("Q", [len(seq)]).tobytes())
         for item in seq:
             h.update(array("I", [len(item.vertices), *item.vertices]).tobytes())
     return v, h.hexdigest()
@@ -335,6 +337,7 @@ def native(args, out, report, seed, records):
             except Exception as exc:
                 c[name]=check(False,error=repr(exc))
     c["isolated_serial_parallel"]=check(all(c.get(f"C_{label}_{i}/numeric_topology",{}).get("status")=="PASS" for i in range(args.repeats) for label in ("serial","parallel")),scope="thread-count isolation; not proof of actual scheduling")
+    c["isolated_serial_parallel_exact"]=check(all(c.get(f"C_{label}_{i}/exact",{}).get("status")=="PASS" for i in range(args.repeats) for label in ("serial","parallel")),scope="exact coordinate values and indexed topology; not raw storage or normals")
     report.update(C=section(c), D=section(d), E=section(e))
     f=report["F"]["checks"]
     if args.populated_fixture:
