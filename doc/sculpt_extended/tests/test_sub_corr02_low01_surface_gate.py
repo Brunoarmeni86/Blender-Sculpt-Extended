@@ -2,6 +2,7 @@
 """Synthetic MRGEO03 regression for SUB-CORR02-LOW01; no native authority."""
 import struct
 import hashlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,6 +30,17 @@ class LowGateTests(unittest.TestCase):
             write_grid(path, [(0.0, 0.0, 0.0)] * 4)
             with self.assertRaisesRegex(ValueError, "distinct evidence"):
                 inspect(path, path, path)
+
+    def test_reject_hardlinked_evidence_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            high = Path(root) / "high.mrgeo"
+            axis = Path(root) / "axis.mrgeo"
+            low = Path(root) / "low.mrgeo"
+            write_grid(high, [(0.0, 0.0, 0.0)] * 4)
+            os.link(high, axis)
+            write_grid(low, [(0.0, 0.0, 0.0)] * 4)
+            with self.assertRaisesRegex(ValueError, "distinct evidence"):
+                inspect(high, axis, low)
 
     def test_equal_surfaces_are_diagnostic_only(self):
         with tempfile.TemporaryDirectory() as root:
