@@ -33,3 +33,11 @@ L native build and cumulative validation; production admission only after eviden
 
 ## Further audit before implementation
 Binding definitions and lifetimes; DNA/versioning/serialization; SEP14/SYMFINAL transactions and alias handling; Undo/Redo; PERF07 reports; donor symbol/caller/default comparison; CI and compilation. Historical RETRO02 branch counts are not current missing-code counts. Object/Render 101 shared-slot mismatch remains open. No new native validation claimed.
+
+## Audit 03 — Native displacement binding (verified source)
+source/blender/blenkernel/intern/subdiv_displacement_multires.cc:
+- 799 displacement_raw_layer_response_stable01: exact active directory identity, initialized evaluator, quad-only native mapping, side <=257, response basis multiplied by signed strength/count. Native 1/2/4 reader averaging. Null base disables averaging; implicit interior hypothetical zero-page response is opt-in and only single-reader interior. Preserve sparse path; hypothetical response is not actual reader or write authority.
+- 895 displacement_raw_read_slots_rc2: exact native reader slots, excludes null base/layer pages, validates grid level/area; max four slots. Do not infer cross-level reader equality.
+- 1464 displacement_bind_staged_corrections: pre-init only; L2–L9; <=1048576 samples; no external MDisps, Displacement UV, Shrinkwrap, base deltas, preexisting shadow/bindings. Typed Axis admits only one owner even if another is hidden. Validates persistent IDs, quad mapping, allocation extents and exact High witnesses. Multi-Axis admission needs actual binding generalization, not merely solver changes.
+- 1628 displacement_retarget_staged_corrections: same level/settings/mesh/UID/flags/strength, <=16 layers, <=131072 samples, identical High and hidden page addresses, exact corner IDs, initialized complete binding. Prepare all ordinal mappings before pointer exchange. Not a cross-level transfer; build fresh target evaluator for Subdivide. Retarget only under original same-level contract.
+- Next: inspect remaining bind/retarget commit tails, reader locks and teardown; audit DNA serialization and native transaction ledgers. No source modification or native certification.
