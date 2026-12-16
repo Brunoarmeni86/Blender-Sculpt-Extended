@@ -1,0 +1,424 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Independent FIX02 audit C–G. No build, no modification of input files.
+
+Offline: --fix02 ZIP --audit03 ZIP --out NEW_DIR
+Optional native: additionally --blender EXE [--populated-fixture BLEND
+ --populated-object NAME] [--lion-fixture BLEND --lion-object NAME].
+Native tests use isolated processes and one extra subdivision level by default.
+Exit 0 only if every required check is PASS; 1 for FAIL, 2 for incomplete.
+"""
+import argparse
+from array import array
+from collections import Counter
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import sys
+import time
+import zipfile
+
+BUILD = "fb7c0b0f680e25295d72a7f65167113bb4954f80"
+BINARY = "1364db12bcdc7d84beb61fe22521fdd5ef9ac5bb2a2b7ce2ce25c8e0f5694ff4"
+PROFILES = ("P00_REFERENCE", "P01_COMPACT", "P02_V08_V10", "P03_V07_V10",
+            "P04_CCG_AUTO", "P05_SUPPORT_SCRATCH", "P06_DENSE_TANGENT")
+CASES = tuple(f"{p}_{i:02}" for p in PROFILES for i in range(3))
+P = "BLENDER_SCULPT_SUBDIVIDE_"
+MARKERS = {
+    "LAST_WRITER_V07": ("SUBDIVIDE_LAST_WRITER_V07", lambda d: d.get("eligible") == "1" and int(d.get("unique_grids", 0)) > 0),
+    "DETAIL_CACHE_V08": ("SUBDIVIDE_DETAIL_CACHE_V08", lambda d: d.get("state") in ("BUILD", "HIT")),
+    "ORIGINAL_XYZ_V08": ("SUBDIVIDE_ORIGINAL_XYZ_V08", lambda d: d.get("state") in ("BUILD", "HIT")),
+    "DIRECT_TANGENT_V09": ("SUBDIVIDE_DIRECT_TANGENT_V09", lambda d: d.get("state") == "ACTIVE" and int(d.get("grids", 0)) > 0),
+    "ZERO_SCAN_V10": ("SUBDIVIDE_ZERO_SCAN_V10", lambda d: int(d.get("grids", 0)) > 0),
+    "SUPPORT_SCRATCH_V10": ("SUBDIVIDE_SUPPORT_SCRATCH_V10", lambda d: d.get("ok") == "1"),
+}
+
+def digest(p):
+    h = hashlib.sha256()
+    with Path(p).open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def write(p, data):
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    tmp.replace(p)
+
+def check(ok, **details):
+    return {"status": "PASS" if ok else "FAIL", **details}
+
+def unknown(reason, status="NOT_OBSERVABLE", **details):
+    return {"status": status, "reason": reason, **details}
+
+def section(rows):
+    states = [r["status"] for r in rows.values()]
+    return {"status": "FAIL" if "FAIL" in states else
+            "PASS" if states and all(s == "PASS" for s in states) else "NOT_OBSERVABLE",
+            "checks": rows}
+
+def guarded(fn):
+    try:
+        return fn()
+    except Exception as exc:
+        return check(False, error=repr(exc))
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+def marker_checks(log, flags):
+    rows = {}
+    for flag, (tag, active) in MARKERS.items():
+        lines = [s for s in log.splitlines() if s.startswith("[" + tag + "]")]
+        fields = [dict(re.findall(r"(\w+)=([^\s]+)", s)) for s in lines]
+        enabled = flags.get(P + flag) == "1"
+        hits = sum(active(d) for d in fields)
+        fallback = [d for d in fields if d.get("state") in ("BYPASS", "SHADOW")
+                    or d.get("eligible") == "0" or d.get("ok") == "0"
+                    or int(d.get("fallback_grids", 0)) > 0]
+        if not enabled:
+            result = check(False, reason="disabled selector emitted active evidence") if hits else unknown("selector disabled", "SKIPPED")
+        elif hits:
+            result = check(True, scope="at least one observed invocation, not full coverage")
+        else:
+            result = unknown("no positive native evidence" if not lines else "only non-active or ineligible evidence")
+        rows[flag] = {**result, "requested": enabled, "hits": hits,
+                      "records": fields, "fallback_records": fallback}
+    return rows
+
+def compare_audit03(row, co_tol, no_tol):
+    if row.get("count_mismatch"):
+        return {key: check(False, reason="count mismatch") for key in ("exact", "coordinates", "normals", "topology")}
+    mapped = row.get("nearest_bijective") is True
+    topo = row.get("indexed_topology") is True or (mapped and row.get("mapped_topology") is True)
+    geo = row["indexed"] if row.get("indexed_topology") else row.get("nearest", {})
+    norms = row["indexed_normals"] if row.get("indexed_topology") else row.get("mapped_normals", {})
+    def limit(item, tol):
+        v = item.get("max")
+        return isinstance(v, (int, float)) and math.isfinite(v) and 0 <= v <= tol
+    return {
+        "exact": check(row["indexed"].get("different") == 0 and row["indexed_normals"].get("different") == 0 and row.get("indexed_topology") is True, metrics=row["indexed"]),
+        "coordinates": check((mapped or row.get("indexed_topology") is True) and limit(geo, co_tol), metrics=geo, tolerance=co_tol),
+        "normals": check((mapped or row.get("indexed_topology") is True) and limit(norms, no_tol), metrics=norms, tolerance=no_tol),
+        "topology": check(topo, indexed=row.get("indexed_topology"), mapped=row.get("mapped_topology")),
+    }
+
+def offline(args, out, report):
+    with zipfile.ZipFile(args.fix02) as z, zipfile.ZipFile(args.audit03) as a:
+        names = {n.replace("\\", "/"): n for n in z.namelist()}
+        def read(n):
+            return z.read(names[n])
+        full = json.loads(read("results/FULLTEST01.json"))
+        geom = json.loads(a.read("AUDIT03.json"))
+        require(full["commit"] == BUILD and full["binary_sha256"].lower() == BINARY, "FIX02 identity mismatch")
+        require(geom["build_hash"] == BUILD[:12] and set(geom["cases"]) == set(CASES), "AUDIT03 identity or coverage mismatch")
+        records = {}
+        c, d, e, f = {}, {}, {}, {}
+        for case in CASES:
+            prefix = "results/" + case + "/"
+            r = json.loads(read(prefix + "receipt.json"))
+            g = geom["cases"][case]
+            raw = read(prefix + "roundtrip.blend")
+            require(hashlib.sha256(raw).hexdigest() == g["file_sha256"], case + " blend hash mismatch")
+            require(r["build_hash"] == BUILD[:12], case + " receipt build mismatch")
+            records[case] = r
+            for kind in ("reference", "reopen_repeat"):
+                for key, result in compare_audit03(g[kind], args.co_tol, args.normal_tol).items():
+                    c[f"{case}/{kind}/{key}"] = result
+            for flag, result in marker_checks(read(prefix+"process.log").decode(errors="replace"), r["requested_flags"]).items():
+                d[f"{case}/{flag}"] = result
+            final = r["levels"][-1]["state"]
+            e[case+"/receipt_roundtrip"] = check(final == r["reopened"], scope="evaluated surface and metadata only")
+            f[case+"/metadata"] = check(r["before"]["layers"] == final["layers"] == r["reopened"]["layers"], scope="empty fixture metadata only")
+        c["isolated_serial_parallel"] = unknown("historical profiles change several selectors; independent fresh runs required")
+        d["phase_complete_native_coverage"] = unknown("historical log does not establish invocation coverage")
+        for key in ("raw_MDisps", "grid_mask_exact", "High_Axis_Low_payload", "ownership_no_alias"):
+            e[key] = unknown("not exposed by verified RNA interface")
+        f["populated_data"] = unknown("FIX02 fixture contains empty layers")
+        report.update(C=section(c), D=section(d), E=section(e), F=section(f))
+        report["G"] = section({"lion_benchmark": unknown("artist fixture not supplied", "SKIPPED")})
+        report["historical"] = {"fix02_status": full["status"], "matrix_exact_parity": full["matrix_exact_parity"],
+                               "archive_sha256": digest(args.fix02), "audit03_sha256": digest(args.audit03),
+                               "timing_seconds": {p: [sum(x["seconds"] for x in records[f"{p}_{i:02}"]["levels"]) for i in range(3)] for p in PROFILES}}
+        # Materialize only the selected reference, never extract arbitrary archive paths.
+        if args.blender:
+            seed = out / "reference.blend"
+            seed.write_bytes(read("results/P00_REFERENCE_00/roundtrip.blend"))
+            return seed, records
+    return None, records
+
+def finished(result, label):
+    require(result == {"FINISHED"}, label + ": " + repr(result))
+
+def native_snapshot(obj):
+    import bpy
+    bpy.context.view_layer.update()
+    mesh = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    v = array("f", [0]) * (3 * len(mesh.vertices))
+    mesh.vertices.foreach_get("co", v)
+    require(len(v) and all(math.isfinite(x) for x in v), "empty/nonfinite evaluated surface")
+    # Exact vertex indexing and polygon/edge connectivity.
+    h = hashlib.sha256()
+    for seq in (mesh.edges, mesh.polygons):
+        for item in seq:
+            h.update(array("I", [len(item.vertices), *item.vertices]).tobytes())
+    return v, h.hexdigest()
+
+def delta(a, b):
+    require(len(a[0]) == len(b[0]) and a[1] == b[1], "indexed topology changed")
+    maximum = squares = 0.0
+    n = len(a[0])//3
+    for i in range(0, len(a[0]), 3):
+        q = sum((a[0][i+j] - b[0][i+j])**2 for j in range(3))
+        maximum = max(maximum, q)
+        squares += q
+    return {"max": math.sqrt(maximum), "rms": math.sqrt(squares/n)}
+
+def meta(mod):
+    return [[l.name, l.sculpt_uid, l.strength, l.residual_stage_count] for l in mod.sculpt_layers]
+
+def masks(obj):
+    # Base mesh attribute only; never equate to per-grid mask storage.
+    a = obj.data.attributes.get(".sculpt_mask")
+    if a is None:
+        return None
+    if a.domain != "POINT" or a.data_type != "FLOAT" or not len(a.data):
+        raise RuntimeError("unexpected base mask layout")
+    v = array("f", [0]) * len(a.data)
+    a.data.foreach_get("value", v)
+    require(all(math.isfinite(x) and 0 <= x <= 1 for x in v), "invalid base mask")
+    return hashlib.sha256(v.tobytes()).hexdigest()
+
+def layers(obj, mod):
+    original = meta(mod)
+    require(len(original) >= 2 and len({l[1] for l in original}) == len(original), "two distinct layer identities required")
+    require(all(l[2] != 0 and l[3] == 0 for l in original), "nonzero-strength ordinary layers required")
+    baseline = native_snapshot(obj)
+    effects = {}
+    for i, row in enumerate(original):
+        try:
+            mod.sculpt_layers[i].strength = 0.0
+            require(mod.sculpt_layers[i].strength == 0.0, "strength write rejected")
+            effects[str(row[1])] = native_snapshot(obj)
+        finally:
+            mod.sculpt_layers[i].strength = row[2]
+        require(delta(baseline, native_snapshot(obj))["max"] == 0, "layer strength restore changed surface")
+    return original, baseline, effects
+
+def peak_memory():
+    if os.name == "nt":
+        import ctypes as c
+        from ctypes import wintypes as w
+        class PMC(c.Structure):
+            _fields_ = [("cb", w.DWORD), ("PageFaultCount", w.DWORD)] + [(n,c.c_size_t) for n in
+                ("PeakWorkingSetSize","WorkingSetSize","QuotaPeakPagedPoolUsage","QuotaPagedPoolUsage",
+                 "QuotaPeakNonPagedPoolUsage","QuotaNonPagedPoolUsage","PagefileUsage","PeakPagefileUsage")]
+        pm = PMC()
+        pm.cb = c.sizeof(pm)
+        kernel = c.windll.kernel32
+        kernel.GetCurrentProcess.restype = w.HANDLE
+        get_info = c.windll.psapi.GetProcessMemoryInfo
+        get_info.argtypes = [w.HANDLE, c.POINTER(PMC), w.DWORD]
+        get_info.restype = w.BOOL
+        if get_info(kernel.GetCurrentProcess(), c.byref(pm), pm.cb):
+            return int(pm.PeakWorkingSetSize)
+        return None
+    import resource
+    return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform=="darwin" else 1024))
+
+def worker(args):
+    import bpy
+    require(bpy.app.background and re.fullmatch(r"[0-9a-f]{7,40}",bpy.app.build_hash.decode()) and BUILD.startswith(bpy.app.build_hash.decode()), "FIX02 native identity mismatch")
+    bpy.ops.wm.open_mainfile(filepath=str(args.fixture), load_ui=False)
+    obj = bpy.data.objects[args.object]
+    require(obj.type == "MESH" and obj.mode == "OBJECT" and len(obj.modifiers) == 1 and obj.modifiers[0].type == "MULTIRES", "ordinary single Multires mesh required")
+    for other in bpy.context.selected_objects:
+        other.select_set(False)
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    mod = obj.modifiers[0]
+    level = mod.total_levels
+    require(0 < level < 7, "unsupported source level")
+    mod.levels = level
+    source_meta = meta(mod)
+    before_mask = masks(obj)
+    checks = {}
+    if args.kind == "populated":
+        original, surface, effects = layers(obj, mod)
+        checks["nonempty_evaluated_contributions"] = check(all(delta(surface,v)["max"] > args.co_tol for v in effects.values()), effects={k:delta(surface,v) for k,v in effects.items()})
+    start = time.perf_counter()
+    finished(bpy.ops.object.multires_subdivide(modifier=mod.name), "subdivide")
+    seconds = time.perf_counter() - start
+    require(mod.total_levels == level+1, "subdivision level mismatch")
+    mod.levels = level+1
+    mod.sculpt_levels = level+1
+    after = native_snapshot(obj)
+    checks["metadata"] = check(source_meta == meta(mod))
+    after_mask = masks(obj)
+    checks["base_mask"] = unknown("no base mask RNA attribute") if before_mask is None else check(before_mask == after_mask)
+    if args.kind == "populated":
+        mod.levels = level
+        orig2, surf2, eff2 = layers(obj, mod)
+        checks["common_level_surface"] = guarded(lambda: check(delta(surface,surf2)["max"] <= args.co_tol, metrics=delta(surface,surf2)))
+        for k in effects:
+            checks["isolated_layer/"+k] = guarded(lambda k=k: check(k in eff2 and delta(effects[k],eff2[k])["max"] <= args.co_tol, metrics=delta(effects[k],eff2[k])))
+        mod.levels = level+1
+    dest = args.receipt.parent/"roundtrip.blend"
+    finished(bpy.ops.wm.save_as_mainfile(filepath=str(dest)), "save")
+    finished(bpy.ops.wm.open_mainfile(filepath=str(dest),load_ui=False), "reopen")
+    obj = bpy.data.objects[args.object]
+    mod = obj.modifiers[0]
+    reopened = native_snapshot(obj)
+    checks["reopen_surface"] = guarded(lambda: check(delta(after,reopened)["max"] == 0, metrics=delta(after,reopened)))
+    checks["reopen_metadata"] = check(meta(mod) == source_meta)
+    checks["reopen_base_mask"] = unknown("no base mask RNA attribute") if after_mask is None else check(masks(obj)==after_mask)
+    # Native cross-process comparison payload (not raw multires storage).
+    with (args.receipt.parent/"coordinates.f32").open("wb") as stream:
+        after[0].tofile(stream)
+    write(args.receipt, {"checks":checks,"build_hash":bpy.app.build_hash.decode(),"level":level+1,
+                         "seconds":seconds,"peak_working_set_bytes":peak_memory(),"topology":after[1],
+                         "vertices":len(after[0])//3,"requested_flags":{k:v for k,v in os.environ.items() if k.startswith(P)}})
+
+def native(args, out, report, seed, records):
+    exe = args.blender.resolve(strict=True)
+    require(digest(exe)==BINARY, "FIX02 binary digest mismatch")
+    baseline = records["P00_REFERENCE_00"]["requested_flags"]
+    optimized = records["P03_V07_V10_00"]["requested_flags"]
+    dense = records["P06_DENSE_TANGENT_00"]["requested_flags"]
+    scratch = records["P05_SUPPORT_SCRATCH_00"]["requested_flags"]
+    def run(name, fixture, obj, flags, threads, kind):
+        case = out/name
+        case.mkdir()
+        original_hash = digest(fixture)
+        local = case/"input.blend"
+        import shutil
+        shutil.copy2(fixture, local)
+        require(digest(local)==original_hash,"fixture copy mismatch")
+        env = {k:v for k,v in os.environ.items() if not k.upper().startswith(("BLENDER_","BSE_","T153","T13_","T15_","T12_","T09_","AUDIT17_"))}
+        for key, val in (("BLENDER_USER_CONFIG","config"),("BLENDER_USER_SCRIPTS","scripts"),("BLENDER_USER_DATAFILES","datafiles"),("TMP","tmp"),("TEMP","tmp"),("TMPDIR","tmp")):
+            (case/val).mkdir(exist_ok=True)
+            env[key]=str(case/val)
+        env.update(flags)
+        env[P+"PROFILE"]="1"
+        cmd=[str(exe),"--background","--factory-startup","--disable-autoexec","--threads",str(threads),"--python-exit-code","19","--python",str(Path(__file__).resolve()),"--","--worker","--fixture",str(local),"--object",obj,"--kind",kind,"--receipt",str(case/"receipt.json"),"--co-tol",str(args.co_tol)]
+        with (case/"process.log").open("wb") as log:
+            proc=subprocess.run(cmd,cwd=case,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=args.timeout)
+        require(digest(fixture)==original_hash and digest(exe)==BINARY,"input or executable changed")
+        require(proc.returncode==0, f"{name}: worker exit {proc.returncode}")
+        r=json.loads((case/"receipt.json").read_text())
+        require(BUILD.startswith(r["build_hash"]),"worker build mismatch")
+        v=array("f")
+        with (case/"coordinates.f32").open("rb") as stream:
+            v.fromfile(stream,3*r["vertices"])
+            require(not stream.read(1),"unexpected coordinate payload size")
+        require(all(math.isfinite(x) for x in v),"nonfinite receipt")
+        return r,(v,r["topology"]),marker_checks((case/"process.log").read_text(errors="replace"),flags)
+    c=report["C"]["checks"]; d=report["D"]["checks"]; e=report["E"]["checks"]
+    oracle=None
+    for repeat in range(args.repeats):
+        for label, flags, threads in (("serial",baseline,1),("parallel",baseline,args.threads),("optimized",optimized,args.threads),("dense",dense,args.threads),("scratch",scratch,args.threads)):
+            name=f"C_{label}_{repeat}"
+            try:
+                r,s,m=run(name,seed,"FULLTEST01",flags,threads,"geometry")
+                if oracle is None and label=="serial":
+                    oracle=s
+                require(oracle is not None,"serial oracle unavailable")
+                c[name+"/exact"]=guarded(lambda: check(delta(oracle,s)["max"]==0,metrics=delta(oracle,s)))
+                c[name+"/numeric_topology"]=guarded(lambda: check(delta(oracle,s)["max"]<=args.co_tol,metrics=delta(oracle,s)))
+                d.update({name+"/"+k:v for k,v in m.items()})
+                e.update({name+"/"+k:v for k,v in r["checks"].items() if "mask" in k or "reopen" in k})
+            except Exception as exc:
+                c[name]=check(False,error=repr(exc))
+    c["isolated_serial_parallel"]=check(all(c.get(f"C_{label}_{i}/numeric_topology",{}).get("status")=="PASS" for i in range(args.repeats) for label in ("serial","parallel")),scope="thread-count isolation; not proof of actual scheduling")
+    report.update(C=section(c), D=section(d), E=section(e))
+    f=report["F"]["checks"]
+    if args.populated_fixture:
+        for name,flags in (("F_reference",baseline),("F_optimized",optimized)):
+            try:
+                r,s,m=run(name,args.populated_fixture.resolve(),args.populated_object,flags,args.threads,"populated")
+                f.update({name+"/"+k:v for k,v in r["checks"].items()})
+            except Exception as exc:
+                f[name]=check(False,error=repr(exc))
+        f["populated_data"]=check(all(f.get(name+"/nonempty_evaluated_contributions",{}).get("status")=="PASS" for name in ("F_reference","F_optimized")))
+    report["F"]=section(f)
+    if args.lion_fixture:
+        g={}; samples={"reference":[],"optimized":[]}
+        g_oracle=None
+        for i in range(args.repeats+1):
+            pairs=[("reference",baseline),("optimized",optimized)]
+            for label,flags in (pairs if i%2==0 else pairs[::-1]):
+                name=f"G_{label}_{i}"
+                try:
+                    r,s,m=run(name,args.lion_fixture.resolve(),args.lion_object,flags,args.threads,"benchmark")
+                    g[name]=check(all(r["checks"][k]["status"]=="PASS" for k in ("metadata","reopen_surface","reopen_metadata")), seconds=r["seconds"], vertices=r["vertices"], peak_working_set_bytes=r["peak_working_set_bytes"], warmup=i==0)
+                    if g_oracle is None:  # first run is the reference warm-up
+                        g_oracle=s
+                    g[name+"/numeric_topology"]=guarded(lambda: check(delta(g_oracle,s)["max"]<=args.co_tol,metrics=delta(g_oracle,s)))
+                    if i:
+                        samples[label].append(r)
+                except Exception as exc:
+                    g[name]=check(False,error=repr(exc))
+        if all(len(x)==args.repeats for x in samples.values()):
+            timings={k:statistics.median(r["seconds"] for r in v) for k,v in samples.items()}
+            g["timing"]=check(all(math.isfinite(v) and v>0 for v in timings.values()), medians=timings,speedup=timings["reference"]/timings["optimized"])
+            memory={k:[r["peak_working_set_bytes"] for r in v] for k,v in samples.items()}
+            g["peak_working_set"]=check(True,samples=memory) if all(x for v in memory.values() for x in v) else unknown("peak working set unavailable",samples=memory)
+        else:
+            g["timing"]=unknown("missing repetitions")
+        g["VRAM"]=unknown("no native GPU telemetry")
+        report["G"]=section(g)
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--fix02",type=Path)
+    ap.add_argument("--audit03",type=Path)
+    ap.add_argument("--out",type=Path)
+    ap.add_argument("--blender",type=Path)
+    ap.add_argument("--populated-fixture",type=Path)
+    ap.add_argument("--populated-object")
+    ap.add_argument("--lion-fixture",type=Path)
+    ap.add_argument("--lion-object")
+    ap.add_argument("--threads",type=int,default=8)
+    ap.add_argument("--repeats",type=int,default=3)
+    ap.add_argument("--timeout",type=int,default=1200)
+    ap.add_argument("--co-tol",type=float,default=1e-6)
+    ap.add_argument("--normal-tol",type=float,default=1e-5)
+    ap.add_argument("--worker",action="store_true",help=argparse.SUPPRESS)
+    ap.add_argument("--fixture",type=Path,help=argparse.SUPPRESS)
+    ap.add_argument("--object",help=argparse.SUPPRESS)
+    ap.add_argument("--kind",help=argparse.SUPPRESS)
+    ap.add_argument("--receipt",type=Path,help=argparse.SUPPRESS)
+    args=ap.parse_args(sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else sys.argv[1:])
+    require(all(math.isfinite(x) and x>0 for x in (args.co_tol,args.normal_tol)), "invalid tolerance")
+    if args.worker:
+        worker(args)
+        return 0
+    require(args.fix02 and args.audit03 and args.out,"archives and output required")
+    require(args.threads>=2 and args.repeats>=2 and args.timeout>0,"invalid execution parameters")
+    require(not args.populated_fixture or (args.blender and args.populated_object),"populated fixture requires Blender and object name")
+    require(not args.lion_fixture or (args.blender and args.lion_object),"lion fixture requires Blender and object name")
+    out=args.out.resolve()
+    out.mkdir(parents=True,exist_ok=False)
+    report={"schema":"bse.fulltest01.audit04/1","build":BUILD,"production_qualification":False,
+            "coordinate_tolerance":args.co_tol,"normal_tolerance":args.normal_tol,
+            "status":"INCOMPLETE"}
+    write(out/"AUDIT04.json",report)
+    try:
+        seed,records=offline(args,out,report)
+        write(out/"AUDIT04.json",report)
+        if args.blender:
+            native(args,out,report,seed,records)
+    except Exception as exc:
+        report["execution_error"]=repr(exc)
+    states=[report.get(k,{}).get("status","NOT_OBSERVABLE") for k in "CDEFG"]
+    report["status"]="FAIL" if "execution_error" in report or "FAIL" in states else "PASS" if all(s=="PASS" for s in states) else "INCOMPLETE"
+    write(out/"AUDIT04.json",report)
+    return {"PASS":0,"FAIL":1,"INCOMPLETE":2}[report["status"]]
+
+if __name__=="__main__":
+    sys.exit(main())
