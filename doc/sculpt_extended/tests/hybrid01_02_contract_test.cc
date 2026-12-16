@@ -59,4 +59,31 @@ int main()
   assert(hybrid::propose(coupled,{2,4,6},coefficients));
   assert(coefficients.size()==6);
   for(int a=0;a<3;++a) assert(coefficients[a]+coefficients[a+3]==2*(a+1));
+  /* Small coupled responses need further projection passes even when
+   * a different reader has an order-one response. */
+  const double tiny = std::ldexp(1.0, -70);
+  const std::vector<std::vector<double>> disparate{
+    {1,0,0,0,0,0}, {0,1,0,0,0,0}, {0,0,1,0,0,0},
+    {0,0,0,1,1,0}, {0,0,0,0,1,0}, {0,0,0,0,0,1}};
+  assert(hybrid::propose(disparate, {1,2,3,tiny,2*tiny,-tiny}, coefficients));
+  assert(coefficients.size() == 6);
+  assert(double(coefficients[3]) == -tiny && double(coefficients[4]) == 2*tiny &&
+         double(coefficients[5]) == -tiny);
+  /* The 3x3 analytic pivot guard can route a small-scale response to the
+   * iterative fallback; both paths must honor the same stopping policy. */
+  const float weak = std::ldexp(1.0f, -45);
+  const std::array<sym::F3,3> weak_columns{{{1,0,0},{0,weak,0},{0,weak,weak}}};
+  assert(!low::propose_local_analytic({1,tiny,2*tiny}, weak_columns, out));
+  assert(low::propose_low({1,tiny,2*tiny}, weak_columns, out));
+  assert(double(out[1]) * double(weak) == -tiny);
+  assert(double(out[2]) * double(weak) == 2*tiny);
+  const auto saved_disparate = coefficients;
+  auto inconsistent = disparate;
+  inconsistent.push_back(disparate[3]);
+  inconsistent.push_back(disparate[4]);
+  inconsistent.push_back(disparate[5]);
+  assert(!hybrid::propose(inconsistent, {1,2,3,tiny,2*tiny,-tiny,0,2*tiny,-tiny},
+                          coefficients));
+  assert(coefficients == saved_disparate);
+
 }

@@ -117,7 +117,7 @@ inline bool propose_low(const symmetry::D3 &rhs,
   symmetry::F3 candidate{};
   if (rhs[0] != 0.0 || rhs[1] != 0.0 || rhs[2] != 0.0) {
     std::vector<float> solved;
-    if (!solve_tangent_low(matrix, values, solved) || solved.size() != 3)
+    if (!solve_tangent_low(matrix, values, solved, TangentLowConvergence::Componentwise) || solved.size() != 3)
       return false;
     std::copy(solved.begin(), solved.end(), candidate.begin());
   }
@@ -152,7 +152,7 @@ inline bool propose_coupled_low(const std::vector<std::vector<double>> &matrix,
     }
     std::vector<float> candidate;
     if (zero) candidate.assign(cols, 0.0f);
-    else if (!solve_tangent_low(matrix, rhs, candidate) || candidate.size() != cols)
+    else if (!solve_tangent_low(matrix, rhs, candidate, TangentLowConvergence::Componentwise) || candidate.size() != cols)
       return false;
     for (size_t r = 0; r < matrix.size(); r += 3) {
       symmetry::D3 expected{}, actual{};

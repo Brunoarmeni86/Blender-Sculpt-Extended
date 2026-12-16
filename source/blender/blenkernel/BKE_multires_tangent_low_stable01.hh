@@ -13,9 +13,13 @@ namespace blender::bke::multires_corrections {
  * decision. The independent full native reconstruction decides acceptance.
  * Successive orthogonal projections work on the small coupled system of
  * raw reader equations; no regularization that erases tiny residuals. */
+enum class TangentLowConvergence { Global, Componentwise };
+
 inline bool solve_tangent_low(const std::vector<std::vector<double>> &matrix,
                               const std::vector<double> &rhs,
-                              std::vector<float> &result)
+                              std::vector<float> &result,
+                              const TangentLowConvergence convergence =
+                                  TangentLowConvergence::Global)
 {
   result.clear();
   if (matrix.empty() || matrix.size() != rhs.size() || matrix.size() > 384) return false;
@@ -43,13 +47,20 @@ inline bool solve_tangent_low(const std::vector<std::vector<double>> &matrix,
       for (size_t c = 0; c < cols; ++c) x[c] += step * matrix[r][c];
     }
     double error = 0.0;
+    bool componentwise_converged = true;
     for (size_t r = 0; r < matrix.size(); ++r) {
       double residual = rhs[r];
       for (size_t c = 0; c < cols; ++c) residual -= matrix[r][c] * x[c];
       if (!std::isfinite(residual)) return false;
       error = std::max(error, std::abs(residual));
+      /* Separate validates every response component independently. A large
+       * reader must not terminate the proposal while a tiny reader is still
+       * inaccurate. Zero RHS rows retain an exact-zero stopping budget. */
+      componentwise_converged &= std::abs(residual) <= std::abs(rhs[r]) * 1.0e-12;
     }
-    if (error <= scale * 1.0e-12) break;
+    if (convergence == TangentLowConvergence::Componentwise ? componentwise_converged :
+                                                            error <= scale * 1.0e-12)
+      break;
   }
   for (double v : x) {
     if (!std::isfinite(v) || std::abs(v) > std::numeric_limits<float>::max()) {
