@@ -5826,6 +5826,7 @@ void set_visible(MultiresSculptLayer &layer, const bool visible)
 
 void clear(MultiresModifierData &mmd)
 {
+  blender::bke::sculpt_cold_v01::Scope cold_trace("multires.layers_clear", &mmd);
   /* Invalidate only the layer payloads this modifier actually owns. */
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
     weight_hot_delta_cache_invalidate(&layer);
@@ -6008,7 +6009,10 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
                       const Span<bool> retained_corners = {},
                       SeparateCopyJournal *journal = nullptr)
 {
+  blender::bke::sculpt_cold_v01::Scope cold_trace("multires.layers_copy", &src);
   const auto fixture_read = subdiv::displacement_lock_multires_fixture_read();
+  cold_trace.mark("fixture_lock");
+  const bool passive = blender::bke::sculpt_cold_v01::path() != nullptr;
   static const bool trace = [] {
     const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
     const bool disposable = fixture && std::strcmp(fixture, "1") == 0;
@@ -6024,7 +6028,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
   dst.sculpt_layers.clear_no_delete();
   dst.sculpt_color_attributes.clear_no_delete();
   /* Generic modifier copies are shallow: do not free the source binding. */
-  dst.sculpt_corner_ids = src.sculpt_corner_ids ? copy_measured_payload(src.sculpt_corner_ids, trace ? &binding_bytes : nullptr, journal) : nullptr;
+  dst.sculpt_corner_ids = src.sculpt_corner_ids ? copy_measured_payload(src.sculpt_corner_ids, (trace || passive) ? &binding_bytes : nullptr, journal) : nullptr;
   dst.sculpt_corner_ids_num = src.sculpt_corner_ids_num;
   BLI_strncpy(dst.sculpt_color_attribute, src.sculpt_color_attribute,
               sizeof(dst.sculpt_color_attribute));
@@ -6045,7 +6049,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
         destination->grids[i].level = source.grids[i].level;
         destination->grids[i].totcolor = source.grids[i].totcolor;
         destination->grids[i].colors = source.grids[i].colors ?
-            copy_measured_payload(source.grids[i].colors, trace ? &color_bytes : nullptr, journal) : nullptr;
+            copy_measured_payload(source.grids[i].colors, (trace || passive) ? &color_bytes : nullptr, journal) : nullptr;
       }
     }
     BLI_addtail(&dst.sculpt_color_attributes, destination);
@@ -6061,7 +6065,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
   dst.sculpt_layer_uid_high_water = src.sculpt_layer_uid_high_water;
   for (const MultiresSculptLayer &src_layer : src.sculpt_layers) {
     auto *dst_layer = record_copy_allocation(MEM_new<MultiresSculptLayer>("multires sculpt layer copy"), journal);
-    copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high, omit_corrections, retained_corners, journal);
+    copy_layer(*dst_layer, src_layer, (trace || passive) ? &layer_bytes : nullptr, omit_high, omit_corrections, retained_corners, journal);
     BLI_addtail(&dst.sculpt_layers, dst_layer);
   }
   if (!omit_color_faceset && src.sculpt_color_grids && src.sculpt_color_grids_num > 0) {
@@ -6076,7 +6080,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
       dst.sculpt_color_grids[i].totcolor = src.sculpt_color_grids[i].totcolor;
       dst.sculpt_color_grids[i].level = src.sculpt_color_grids[i].level;
       if (src.sculpt_color_grids[i].colors) {
-        dst.sculpt_color_grids[i].colors = copy_measured_payload(src.sculpt_color_grids[i].colors, trace ? &color_bytes : nullptr, journal);
+        dst.sculpt_color_grids[i].colors = copy_measured_payload(src.sculpt_color_grids[i].colors, (trace || passive) ? &color_bytes : nullptr, journal);
       }
     }
   }
@@ -6100,12 +6104,21 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
       dst.sculpt_face_set_grids[i].uniform_id = src.sculpt_face_set_grids[i].uniform_id;
       dst.sculpt_face_set_grids[i].storage_version = src.sculpt_face_set_grids[i].storage_version;
       if (src.sculpt_face_set_grids[i].ids) {
-        dst.sculpt_face_set_grids[i].ids = copy_measured_payload(src.sculpt_face_set_grids[i].ids, trace ? &face_set_bytes : nullptr, journal);
+        dst.sculpt_face_set_grids[i].ids = copy_measured_payload(src.sculpt_face_set_grids[i].ids, (trace || passive) ? &face_set_bytes : nullptr, journal);
       }
     }
   }
   dst.sculpt_layer_active = dst.sculpt_layers.is_empty() ? 0 :
                                std::clamp(dst.sculpt_layer_active, 0, dst.sculpt_layers.count() - 1);
+  if (passive) {
+    blender::bke::sculpt_cold_v01::event(
+        "LAYER_COPY_BYTES", "source=%p layers=%d layer_bytes=%llu color_bytes=%llu face_set_bytes=%llu binding_bytes=%llu",
+        static_cast<const void *>(&src), src.sculpt_layers.count(),
+        static_cast<unsigned long long>(layer_bytes),
+        static_cast<unsigned long long>(color_bytes),
+        static_cast<unsigned long long>(face_set_bytes),
+        static_cast<unsigned long long>(binding_bytes));
+  }
   if (trace) {
     std::printf("[AUDIT17_LAYER_COPY] layers=%d layer_bytes=%llu color_bytes=%llu "
                 "face_set_bytes=%llu binding_bytes=%llu copy_ms=%.3f authority=0\n",
