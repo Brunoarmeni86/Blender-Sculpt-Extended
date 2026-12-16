@@ -2870,6 +2870,45 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: detached correction candidate has invalid mesh storage");
       return;
     }
+    /* SUB-CORR02-A2a: calculate the next High grid layout without allocating
+     * or touching source pages. Grid side at multires level L is
+     * 2^(L-1) + 1; reject unsupported or inconsistent descriptors before
+     * attempting a correction-aware resample in A2b. */
+    const uint64_t target_side = (uint64_t(1) << (top_level - 1)) + 1;
+    const uint64_t target_samples = target_side * target_side;
+    bool high_layout_valid = top_level > verify02_before_level &&
+                             top_level <= 13 &&
+                             target_samples <= uint64_t(std::numeric_limits<int>::max());
+    uint64_t total_high_samples = 0;
+    for (const HighSnapshot &witness : high_snapshots) {
+      if (!high_layout_valid) {
+        break;
+      }
+      const uint64_t source_side = (uint64_t(1) << (witness.level - 1)) + 1;
+      const uint64_t source_samples = source_side * source_side;
+      high_layout_valid = witness.level >= 1 &&
+                          witness.level <= verify02_before_level &&
+                          witness.count == int(source_samples) &&
+                          total_high_samples <=
+                              std::numeric_limits<uint64_t>::max() - target_samples;
+      if (high_layout_valid) {
+        total_high_samples += target_samples;
+      }
+    }
+    if (verify02_trace) {
+      std::printf("[SUBCORR02_HIGH_LAYOUT] valid=%d target_level=%d side=%llu "
+                  "samples_per_grid=%llu total_samples=%llu\n",
+                  int(high_layout_valid),
+                  top_level,
+                  static_cast<unsigned long long>(target_side),
+                  static_cast<unsigned long long>(target_samples),
+                  static_cast<unsigned long long>(total_high_samples));
+    }
+    if (!high_layout_valid) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: invalid compensated High target layout");
+      return;
+    }
     /* SUB-CORR02-A1: qualify the read-only mesh candidate against the
      * independent High witness before any rebase is permitted. Copy-for-eval
      * may share backing pages: byte equality is required, not ownership. */
