@@ -2909,6 +2909,54 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: invalid compensated High target layout");
       return;
     }
+    /* SUB-CORR02-A2b: prepare an independently owned target-grid directory.
+     * This is a bounded allocation pilot, not yet a geometric rebase: target
+     * samples are intentionally left unpopulated and must never be published.
+     * Avoid multiplying large sample counts before checking the byte budget. */
+    constexpr uint64_t pilot_limit_bytes = uint64_t(256) * 1024 * 1024;
+    const uint64_t bytes_per_grid = target_samples * sizeof(float[3]);
+    const bool pilot_budget_valid =
+        bytes_per_grid > 0 && total_high_samples <= pilot_limit_bytes / sizeof(float[3]);
+    if (!pilot_budget_valid) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: correction target pilot exceeds memory limit");
+      return;
+    }
+    struct TargetHighGrid {
+      int level;
+      std::vector<float> samples;
+    };
+    std::vector<TargetHighGrid> target_high_grids;
+    try {
+      target_high_grids.reserve(high_snapshots.size());
+      for (size_t corner = 0; corner < high_snapshots.size(); ++corner) {
+        TargetHighGrid grid;
+        grid.level = top_level;
+        grid.samples.resize(size_t(target_samples) * 3);
+        target_high_grids.push_back(std::move(grid));
+      }
+    }
+    catch (const std::bad_alloc &) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: insufficient memory for detached target High grids");
+      return;
+    }
+    bool target_high_storage_valid = target_high_grids.size() == high_snapshots.size();
+    for (const TargetHighGrid &grid : target_high_grids) {
+      target_high_storage_valid &= grid.level == top_level &&
+                                   grid.samples.size() == size_t(target_samples) * 3;
+    }
+    if (verify02_trace) {
+      std::printf("[SUBCORR02_TARGET_HIGH_ALLOC] valid=%d grids=%llu bytes=%llu\n",
+                  int(target_high_storage_valid),
+                  static_cast<unsigned long long>(target_high_grids.size()),
+                  static_cast<unsigned long long>(total_high_samples * sizeof(float[3])));
+    }
+    if (!target_high_storage_valid) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: invalid detached target High allocation");
+      return;
+    }
     /* SUB-CORR02-A1: qualify the read-only mesh candidate against the
      * independent High witness before any rebase is permitted. Copy-for-eval
      * may share backing pages: byte equality is required, not ownership. */
