@@ -4702,11 +4702,11 @@ catch (...) {
   return false;
 }
 
-  using EvalOwner = std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)>;
-  static auto hybrid_native_response_evaluator(const Mesh &mesh, const MultiresModifierData &mmd)
+static auto hybrid_native_response_evaluator(const Mesh &mesh, const MultiresModifierData &mmd)
   {
     using namespace bke::subdiv;
     using bke::multires_layers::correction_stage_present;
+    using EvalOwner = std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)>;
     Settings settings;
     BKE_multires_subdiv_settings_init(&settings, &mmd);
     EvalOwner eval(new_from_mesh(&settings, &mesh), bke::subdiv::free);
