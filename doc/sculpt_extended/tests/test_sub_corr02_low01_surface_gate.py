@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic MRGEO03 regression for SUB-CORR02-LOW01; no native authority."""
 import struct
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,6 +27,10 @@ class LowGateTests(unittest.TestCase):
             self.assertEqual(result["status"], "DIAGNOSTIC_PASS")
             self.assertFalse(result["publish_allowed"])
             self.assertFalse(result["production_authority"])
+            self.assertEqual(set(result["inputs"]), {"high", "axis", "low"})
+            for name, path in zip(("high", "axis", "low"), paths):
+                self.assertEqual(result["inputs"][name]["sha256"],
+                                 hashlib.sha256(path.read_bytes()).hexdigest())
 
     def test_protected_sample_change_fails(self):
         with tempfile.TemporaryDirectory() as root:
