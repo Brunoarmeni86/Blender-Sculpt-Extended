@@ -3185,6 +3185,228 @@ void multiresModifier_subdivide_to_level(Object *object,
         return;
       }
     }
+    /* SUB-CORR03-CARRY: independently owned target-lattice candidate.
+     * This carries only coincident correction records, not a solver for
+     * newly inserted samples. It MUST NOT publish, even if its finite set
+     * of retained-sample witnesses passes. */
+    if (multires_subdivide_flag_v01("BLENDER_SUBCORR_RETAINED_CANDIDATE_PROBE")) {
+      using namespace bke::subdiv;
+      const int old_level = detached_modifier.totlvl;
+      const int layer_count = detached_modifier.sculpt_layers.count();
+      bool valid = mode == MultiresSubdivideModeType::CatmullClark &&
+                   multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PRESERVE_RETAINED") &&
+                   old_level >= 2 && top_level <= 9 && layer_count > 0 && layer_count <= 16 &&
+                   !mmd->sculpt_displacement_enabled && !mmd->sculpt_shrinkwrap_enabled &&
+                   mesh->corners_num <= int64_t(1048576) / int64_t(target_samples);
+      int64_t axis_carried = 0, low_carried = 0, samples_checked = 0;
+      int states_checked = 0;
+      double max_error = 0.0;
+      try {
+        if (valid) {
+          Object scratch_object = dna::shallow_copy(*object);
+          scratch_object.data = &candidate_mesh->id;
+          Mesh *target_base = multires_subdivide_layer_surface(
+              &scratch_object, detached_modifier, nullptr, top_level, mode);
+          BLI_SCOPED_DEFER([&]() { if (target_base) BKE_id_free(nullptr, target_base); });
+          const MDisps *base = target_base ? static_cast<const MDisps *>(
+              CustomData_get_layer(&target_base->corner_data, CD_MDISPS)) : nullptr;
+          valid = target_base && target_base->corners_num == mesh->corners_num && base &&
+                  MEM_allocN_len(base) >= size_t(mesh->corners_num) * sizeof(MDisps);
+          MultiresModifierData target{};
+          target.totlvl = top_level;
+          target.lvl = top_level;
+          target.sculptlvl = top_level;
+          target.renderlvl = top_level;
+          target.flags = detached_modifier.flags;
+          target.quality = detached_modifier.quality;
+          target.uv_smooth = detached_modifier.uv_smooth;
+          target.boundary_smooth = detached_modifier.boundary_smooth;
+          target.modifier.persistent_uid = detached_modifier.modifier.persistent_uid;
+          BLI_SCOPED_DEFER([&]() { bke::multires_layers::clear(target); });
+          if (valid) {
+            bke::multires_layers::copy(target, detached_modifier);
+            target.sculpt_layer_recording = 0;
+            valid = target.sculpt_layers.count() == layer_count &&
+                    target.sculpt_corner_ids &&
+                    target.sculpt_corner_ids_num == mesh->corners_num &&
+                    target.sculpt_corner_ids != detached_modifier.sculpt_corner_ids &&
+                    std::equal(corner_identity_snapshot.begin(), corner_identity_snapshot.end(),
+                               target.sculpt_corner_ids);
+          }
+          std::unordered_map<int, int> corner_by_id;
+          for (int g = 0; valid && g < mesh->corners_num; ++g) {
+            valid = corner_by_id.emplace(corner_identity_snapshot[g], g).second;
+          }
+          auto *old = static_cast<const MultiresSculptLayer *>(detached_modifier.sculpt_layers.first);
+          auto *next = static_cast<MultiresSculptLayer *>(target.sculpt_layers.first);
+          for (; valid && old && next; old = old->next, next = next->next) {
+            valid = old->level == old_level && next->level == old_level &&
+                    old->sculpt_uid == next->sculpt_uid &&
+                    next->grids_num == mesh->corners_num && next->disps &&
+                    next->disps != old->disps &&
+                    next->axis_stage_num == old->axis_stage_num &&
+                    next->residual_stage_num == old->residual_stage_num &&
+                    (!old->axis_stage_num || (next->axis_stage &&
+                                             next->axis_stage != old->axis_stage)) &&
+                    (!old->residual_stage_num || (next->residual_stage &&
+                                                 next->residual_stage != old->residual_stage));
+            if (!valid) break;
+            Mesh *unit = multires_subdivide_layer_surface(
+                &scratch_object, detached_modifier, old, top_level, mode, nullptr, {}, true);
+            BLI_SCOPED_DEFER([&]() { if (unit) BKE_id_free(nullptr, unit); });
+            MDisps *grids = unit ? static_cast<MDisps *>(CustomData_get_layer_for_write(
+                &unit->corner_data, CD_MDISPS, unit->corners_num)) : nullptr;
+            valid = unit && unit->corners_num == mesh->corners_num && grids &&
+                    MEM_allocN_len(grids) >= size_t(mesh->corners_num) * sizeof(MDisps) &&
+                    multires_stage_subdivided_layer(
+                        *old, base, grids, mesh->corners_num, top_level, true) &&
+                    multires_restore_retained_layer_deltas(
+                        *old, grids, mesh->corners_num, top_level);
+            if (!valid) break;
+            /* Persistent identity is unchanged, only the sample address moves.
+             * Validate the source and retained target High byte witnesses. */
+            const auto carry = [&](const auto &source, auto &destination) {
+              const auto found = corner_by_id.find(source.corner_id);
+              int sample = -1;
+              if (found == corner_by_id.end() ||
+                  !bke::multires_corrections::hybrid::coincident_subdivide_sample(
+                      old_level, top_level, source.sample, sample)) return false;
+              const int g = found->second;
+              if (!old->disps[g].disps || source.sample < 0 ||
+                  source.sample >= old->disps[g].totdisp || sample < 0 ||
+                  sample >= grids[g].totdisp || !grids[g].disps ||
+                  std::memcmp(old->disps[g].disps[source.sample], source.high, sizeof(float[3])) ||
+                  std::memcmp(grids[g].disps[sample], source.high, sizeof(float[3]))) return false;
+              destination = source;
+              destination.sample = sample;
+              return true;
+            };
+            for (int i = 0; valid && i < old->axis_stage_num; ++i) {
+              valid = carry(old->axis_stage[i], next->axis_stage[i]);
+              axis_carried += int(valid);
+            }
+            for (int i = 0; valid && i < old->residual_stage_num; ++i) {
+              valid = carry(old->residual_stage[i], next->residual_stage[i]);
+              low_carried += int(valid);
+            }
+            if (!valid) break;
+            /* Swap into the private modifier only. The disposable unit mesh
+             * takes ownership of the old private grids and retires them. */
+            multires_publish_subdivided_layer(*next, grids, top_level);
+            valid = bke::multires_layers::axis_stage_valid(*next) &&
+                    bke::multires_layers::residual_stage_valid(*next);
+          }
+          valid &= !old && !next;
+          /* Independent native CCG evaluation of the original and carried
+           * candidate, with immutable borrowed layer-control descriptors. */
+          const int old_side = grid_size_from_level(old_level);
+          const int new_side = grid_size_from_level(top_level);
+          const int stride = (new_side - 1) / (old_side - 1);
+          const auto reconstruct = [](const Mesh &surface, const MultiresModifierData &view,
+                                      const int side) -> std::unique_ptr<SubdivCCG> {
+            Settings settings;
+            BKE_multires_subdiv_settings_init(&settings, &view);
+            std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> eval(
+                new_from_mesh(&settings, &surface), bke::subdiv::free);
+            if (!eval) return {};
+            displacement_attach_from_multires(eval.get(), &surface, &view);
+            if (!eval->displacement_evaluator ||
+                (bke::multires_layers::correction_stage_present(view) &&
+                 !displacement_bind_staged_corrections(*eval, surface, view)) ||
+                !eval_begin_from_mesh(eval.get(), &surface, SUBDIV_EVALUATOR_TYPE_CPU)) return {};
+            const SubdivToCCGSettings settings_ccg{2 * side - 1, true, false};
+            return BKE_subdiv_to_ccg(*eval.release(), settings_ccg, surface, nullptr, false);
+          };
+          const auto verify = [&](const int isolated, const float strength, const bool plain) {
+            MultiresModifierData before = dna::shallow_copy(detached_modifier);
+            MultiresModifierData after = dna::shallow_copy(target);
+            before.sculpt_layers = {};
+            after.sculpt_layers = {};
+            std::vector<MultiresSculptLayer> a(size_t(layer_count), MultiresSculptLayer{});
+            std::vector<MultiresSculptLayer> b(size_t(layer_count), MultiresSculptLayer{});
+            auto *src = static_cast<const MultiresSculptLayer *>(detached_modifier.sculpt_layers.first);
+            auto *dst = static_cast<const MultiresSculptLayer *>(target.sculpt_layers.first);
+            for (int i = 0; i < layer_count; ++i, src = src->next, dst = dst->next) {
+              if (!src || !dst) return false;
+              a[i] = *src;
+              b[i] = *dst;
+              for (auto *l : {&a[i], &b[i]}) {
+                l->next = l->prev = nullptr;
+                if (isolated != -1) {
+                  l->flag &= ~MULTIRES_SCULPT_LAYER_VISIBLE;
+                  if (i == isolated) {
+                    l->flag |= MULTIRES_SCULPT_LAYER_VISIBLE;
+                    l->strength = strength;
+                  }
+                }
+                if (plain) {
+                  l->axis_stage = nullptr;
+                  l->axis_stage_num = 0;
+                  l->residual_stage = nullptr;
+                  l->residual_stage_num = 0;
+                }
+              }
+              BLI_addtail(&before.sculpt_layers, &a[i]);
+              BLI_addtail(&after.sculpt_layers, &b[i]);
+            }
+            auto original = reconstruct(*candidate_mesh, before, old_side);
+            auto carried = reconstruct(*target_base, after, new_side);
+            if (!original || !carried || original->grid_size != old_side ||
+                carried->grid_size != new_side ||
+                original->positions.size() != int64_t(mesh->corners_num) * old_side * old_side ||
+                carried->positions.size() != int64_t(mesh->corners_num) * new_side * new_side) return false;
+            bool matched = true;
+            for (int g = 0; g < mesh->corners_num; ++g) {
+              for (int y = 0; y < old_side; ++y) {
+                for (int x = 0; x < old_side; ++x) {
+                  const float3 &p = original->positions[int64_t(g)*old_side*old_side+y*old_side+x];
+                  const float3 &q = carried->positions[int64_t(g)*new_side*new_side+
+                                                        y*stride*new_side+x*stride];
+                  for (int axis = 0; axis < 3; ++axis) {
+                    const double error = std::abs(double(p[axis]) - double(q[axis]));
+                    if (!std::isfinite(error)) return false;
+                    max_error = std::max(max_error, error);
+                    matched &= error <= 1.0e-6 * std::max(1.0, std::abs(double(p[axis])));
+                  }
+                  ++samples_checked;
+                }
+              }
+            }
+            ++states_checked;
+            return matched;
+          };
+          if (valid) {
+            /* Always exercise all states, even if one witness differs. */
+            const auto checked = [&](const int isolated, const float strength, const bool plain) {
+              const bool ok = verify(isolated, strength, plain);
+              std::printf("[SUBCORR03_RETAINED_STATE] isolated=%d strength=%.9g plain=%d valid=%d\n",
+                          isolated, double(strength), int(plain), int(ok));
+              return ok;
+            };
+            bool matched = checked(-2, 0.0f, false);
+            matched = checked(-1, 0.0f, false) && matched;
+            matched = checked(-1, 0.0f, true) && matched;
+            for (int i = 0; i < layer_count; ++i) {
+              for (float weight : {1.0f, -1.0f}) {
+                matched = checked(i, weight, false) && matched;
+                matched = checked(i, weight, true) && matched;
+              }
+            }
+            valid = matched && states_checked == 3 + 4 * layer_count;
+          }
+        }
+      }
+      catch (const std::bad_alloc &) { valid = false; }
+      catch (const std::length_error &) { valid = false; }
+      catch (const MultiresReshapeEvaluatorFailure &) { valid = false; }
+      std::printf("[SUBCORR03_RETAINED_CANDIDATE] valid=%d axis=%lld low=%lld "
+                  "states=%d samples=%lld max_error=%.17g inserted_samples=unverified "
+                  "published=0\n", int(valid), static_cast<long long>(axis_carried),
+                  static_cast<long long>(low_carried), states_checked,
+                  static_cast<long long>(samples_checked), max_error);
+      /* Keep the original refusal and source-byte rollback witness active
+       * even when a candidate fails. Neither outcome grants publication. */
+    }
     /* SUB-CORR02-NATIVE01: exercise the existing Blender subdivision
      * evaluator on an isolated base-surface output. This probe does not
      * reconstruct Axis/Low and never publishes evaluated grids. Keep it
