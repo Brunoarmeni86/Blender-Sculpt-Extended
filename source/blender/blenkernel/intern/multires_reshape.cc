@@ -3076,10 +3076,12 @@ void multiresModifier_subdivide_to_level(Object *object,
            * world-space surface: the Axis tangent_z term and Low residual
            * must be applied through the native displacement evaluator before
            * any geometric equivalence or publication can be claimed. */
+          enum class CorrectionDomain : uint8_t { AxisTangent, LowResidual };
           struct SparseCorrectionSample {
             int corner = -1;
             int sample = -1;
-            float tangent[3] = {0.0f, 0.0f, 0.0f};
+            CorrectionDomain domain = CorrectionDomain::AxisTangent;
+            float value[3] = {0.0f, 0.0f, 0.0f};
           };
           std::vector<SparseCorrectionSample> reconstructed_terms;
           if (records_bound) {
@@ -3099,8 +3101,9 @@ void multiresModifier_subdivide_to_level(Object *object,
                 SparseCorrectionSample sample;
                 sample.corner = resolve_corner(record.corner_id);
                 sample.sample = record.sample;
-                sample.tangent[2] = record.tangent_z;
-                records_bound &= sample.corner >= 0 && std::isfinite(sample.tangent[2]);
+                sample.domain = CorrectionDomain::AxisTangent;
+                sample.value[2] = record.tangent_z;
+                records_bound &= sample.corner >= 0 && std::isfinite(sample.value[2]);
                 reconstructed_terms.push_back(sample);
               }
               for (int term = 0; term < layer.residual_stage_num; ++term) {
@@ -3109,8 +3112,9 @@ void multiresModifier_subdivide_to_level(Object *object,
                 sample.corner = resolve_corner(record.corner_id);
                 sample.sample = record.sample;
                 for (int axis = 0; axis < 3; ++axis) {
-                  sample.tangent[axis] = record.low[axis];
-                  records_bound &= std::isfinite(sample.tangent[axis]);
+                  sample.domain = CorrectionDomain::LowResidual;
+                  sample.value[axis] = record.low[axis];
+                  records_bound &= std::isfinite(sample.value[axis]);
                 }
                 records_bound &= sample.corner >= 0;
                 reconstructed_terms.push_back(sample);
@@ -3123,7 +3127,9 @@ void multiresModifier_subdivide_to_level(Object *object,
           records_bound &= reconstructed_terms.size() ==
                            size_t(layer.axis_stage_num) +
                                size_t(layer.residual_stage_num);
-          /* SUB-CORR02-AUDIT01: keep this diagnostic sparse. Allocating one
+          /* SUB-CORR02-AUDIT02: Axis tangent and Low residual are distinct
+           * evaluator domains. Never sum them into one tangent vector.
+           * SUB-CORR02-AUDIT01: keep this diagnostic sparse. Allocating one
            * dense buffer per High grid multiplied memory by every corner
            * although Axis/Low stages are bounded sparse descriptors. It also
            * produced an unused full-grid copy. Accumulate only addressed
@@ -3131,7 +3137,8 @@ void multiresModifier_subdivide_to_level(Object *object,
           struct AccumulatedCorrection {
             int corner;
             int sample;
-            float tangent[3];
+            CorrectionDomain domain;
+            float value[3];
           };
           std::vector<AccumulatedCorrection> sparse_witness;
           if (records_bound) {
@@ -3147,20 +3154,21 @@ void multiresModifier_subdivide_to_level(Object *object,
                 auto found = std::find_if(
                     sparse_witness.begin(), sparse_witness.end(),
                     [&](const AccumulatedCorrection &entry) {
-                      return entry.corner == term.corner && entry.sample == term.sample;
+                      return entry.corner == term.corner && entry.sample == term.sample &&
+                             entry.domain == term.domain;
                     });
                 if (found == sparse_witness.end()) {
-                  sparse_witness.push_back({term.corner, term.sample,
+                  sparse_witness.push_back({term.corner, term.sample, term.domain,
                                             {0.0f, 0.0f, 0.0f}});
                   found = sparse_witness.end() - 1;
                 }
                 for (int axis = 0; axis < 3; ++axis) {
-                  const float sum = found->tangent[axis] + term.tangent[axis];
+                  const float sum = found->value[axis] + term.value[axis];
                   if (!std::isfinite(sum)) {
                     records_bound = false;
                     break;
                   }
-                  found->tangent[axis] = sum;
+                  found->value[axis] = sum;
                 }
                 if (!records_bound) {
                   break;
