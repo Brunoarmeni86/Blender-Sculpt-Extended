@@ -2615,7 +2615,50 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: incomplete detached correction staging receipt");
       return;
     }
-    /* Preserve an explicit count for future D3 ownership ledger integration. */
+    /* SUB-CORR01-D3b: non-owning ledger of the independently allocated
+     * snapshot buffers. The vectors remain the sole owners: never free these
+     * addresses through a second allocator or hand them to DNA structures.
+     * A duplicate address or overlap with a source payload is a hard refusal. */
+    std::vector<const void *> staged_page_addresses;
+    try {
+      staged_page_addresses.reserve(size_t(mesh->corners_num) +
+                                    size_t(mmd->sculpt_layers.count()) * 2 +
+                                    size_t(mesh->corners_num) *
+                                        size_t(mmd->sculpt_layers.count()) + 1);
+      const auto record_page = [&](const void *ptr) {
+        if (!ptr) {
+          return true;
+        }
+        if (std::find(staged_page_addresses.begin(), staged_page_addresses.end(), ptr) !=
+            staged_page_addresses.end())
+        {
+          return false;
+        }
+        staged_page_addresses.push_back(ptr);
+        return true;
+      };
+      bool ledger_valid = record_page(corner_identity_snapshot.data());
+      for (const HighSnapshot &grid : high_snapshots) {
+        ledger_valid &= record_page(grid.samples.data());
+      }
+      for (const CorrectionSnapshot &layer : correction_snapshots) {
+        ledger_valid &= record_page(layer.axis.data());
+        ledger_valid &= record_page(layer.low.data());
+        for (const std::vector<float> &page : layer.high_pages) {
+          ledger_valid &= record_page(page.data());
+        }
+      }
+      if (!ledger_valid) {
+        BKE_modifier_set_error(object, &mmd->modifier,
+                               "Cannot subdivide: duplicate correction staging allocation");
+        return;
+      }
+    }
+    catch (const std::bad_alloc &) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: insufficient memory for correction ownership ledger");
+      return;
+    }
     (void)staged_correction_bytes;
     /* A read-only second census ensures that staging did not silently
      * relax the source identity/ownership contract. */
