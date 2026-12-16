@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Synthetic MRGEO03 regression for SUB-CORR02-LOW01; no native authority."""
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+from sub_corr02_low01_surface_gate import inspect
+
+
+def write_grid(path, positions, mask=0.0, hidden=0):
+    # L1: 2x2 samples in one grid; each sample is 3 floats + mask + hidden.
+    with path.open("wb") as stream:
+        stream.write(b"MRGEO03\\0")
+        stream.write(struct.pack("<4Q", 1, 1, 4, 4))
+        for xyz in positions:
+            stream.write(struct.pack("<4fB", *xyz, mask, hidden))
+
+
+class LowGateTests(unittest.TestCase):
+    def test_equal_surfaces_are_diagnostic_only(self):
+        with tempfile.TemporaryDirectory() as root:
+            paths = [Path(root) / (name + ".mrgeo") for name in ("high", "axis", "low")]
+            for path in paths:
+                write_grid(path, [(0.0, 0.0, 0.0)] * 4)
+            result = inspect(*paths)
+            self.assertEqual(result["status"], "DIAGNOSTIC_PASS")
+            self.assertFalse(result["publish_allowed"])
+            self.assertFalse(result["production_authority"])
+
+    def test_protected_sample_change_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            paths = [Path(root) / (name + ".mrgeo") for name in ("high", "axis", "low")]
+            write_grid(paths[0], [(0.0, 0.0, 0.0)] * 4, mask=1.0)
+            write_grid(paths[1], [(0.0, 0.0, 0.0)] * 4, mask=1.0)
+            write_grid(paths[2], [(1.0, 0.0, 0.0)] * 4, mask=1.0)
+            result = inspect(*paths)
+            self.assertEqual(result["status"], "DIAGNOSTIC_FAIL")
+            self.assertGreater(result["axis_to_low"]["protected_changed"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
