@@ -108,10 +108,30 @@ def worker(args):
     obj.data.vertices[0].co.x-=0.125
     mod=obj.modifiers.new("FULLTEST01_MULTIRES","MULTIRES")
     finished(bpy.ops.object.multires_subdivide(modifier=mod.name), "initial subdivision")
+    if not args.probe_missing_undo:
+        # Blender intentionally leaves the Undo stack uninitialized in background.
+        # Seed history in Object Mode, as in the existing SYM01 native harness.
+        print("FULLTEST01_PHASE UNDO_INIT_BEGIN", flush=True)
+        bpy.context.preferences.edit.use_global_undo = True
+        finished(bpy.ops.ed.undo_push("EXEC_DEFAULT", True,
+                                     message="FULLTEST01 diagnostic initial state"), "Undo initialization")
+        print("FULLTEST01_PHASE UNDO_INIT_END", flush=True)
     finished(bpy.ops.object.mode_set(mode="SCULPT"), "enter Sculpt")
     for _ in range(2):
         finished(bpy.ops.sculpt.multires_layer_add(), "add layer")
-    finished(bpy.ops.paint.mask_flood_fill(mode="VALUE",value=0.25), "mask fill")
+    if args.probe_missing_undo:
+        print("FULLTEST01_PHASE MISSING_UNDO_PROBE", flush=True)
+        try:
+            result = bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="VALUE", value=0.25)
+        except RuntimeError as exc:
+            require("requires an initialized Undo stack" in str(exc), "unexpected refusal: "+str(exc))
+        else:
+            require(False, "expected explicit missing Undo refusal, got "+repr(result))
+        save(args.receipt, dict(result="PASS", build_hash=observed, missing_undo_refused=True))
+        return
+    print("FULLTEST01_PHASE MASK_FILL_BEGIN", flush=True)
+    finished(bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="VALUE", value=0.25), "mask fill")
+    print("FULLTEST01_PHASE MASK_FILL_END", flush=True)
     finished(bpy.ops.object.mode_set(mode="OBJECT"), "flush Sculpt")
     obj=bpy.context.active_object
     mod=obj.modifiers[0]
@@ -196,6 +216,29 @@ def main(args):
             return dict(exit_code=code,seconds=time.monotonic()-start)
         except Exception as exc:
             return dict(exit_code=-1,error=repr(exc),seconds=time.monotonic()-start)
+
+    # A separate unseeded process proves the native refusal without contaminating
+    # the initialized matrix fixtures or timing measurements.
+    case=root/"missing_undo_probe"
+    case.mkdir()
+    receipt=case/"receipt.json"
+    row=run(case,[str(exe),"--background","--factory-startup","--disable-autoexec",
+                  "--python-exit-code","19","--python",str(Path(__file__).resolve()),"--",
+                  "--worker","--probe-missing-undo","--commit",args.commit,
+                  "--receipt",str(receipt)],environment(case,{k:"0" for k in FLAGS}),args.timeout)
+    try:
+        row["receipt"]=json.loads(receipt.read_text(encoding="utf-8"))
+    except Exception as exc:
+        row["receipt_error"]=repr(exc)
+    row["result"]="PASS" if (row["exit_code"]==0 and
+        row.get("receipt",{}).get("result")=="PASS" and
+        row.get("receipt",{}).get("missing_undo_refused") is True) else "FAIL"
+    report["other"]["missing_undo_probe"]=row
+    save(target,report)
+    if row["result"]!="PASS":
+        report["status"]="FAIL_MISSING_UNDO_PREFLIGHT"
+        save(target,report)
+        return 1
 
     artist=None
     if args.artist_fixture:
@@ -285,6 +328,7 @@ def main(args):
 if __name__=="__main__":
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--worker",action="store_true")
+    ap.add_argument("--probe-missing-undo",action="store_true",help=argparse.SUPPRESS)
     ap.add_argument("--blender",type=Path)
     ap.add_argument("--source",type=Path)
     ap.add_argument("--commit",required=True)
