@@ -2640,6 +2640,15 @@ void multiresModifier_subdivide_to_level(Object *object,
         high_snapshots.size() == size_t(mesh->corners_num) &&
         corner_identity_snapshot.size() == size_t(mesh->corners_num) &&
         staged_high_samples > 0;
+    if (verify02_trace) {
+      std::printf("[SUBCORR_VERIFY02_STAGE] high_samples=%zu correction_bytes=%zu "
+                  "high_grids=%zu layer_snapshots=%zu receipt_valid=%d\n",
+                  staged_high_samples,
+                  staged_correction_bytes,
+                  high_snapshots.size(),
+                  correction_snapshots.size(),
+                  int(stage_receipt_valid));
+    }
     if (!stage_receipt_valid) {
       BKE_modifier_set_error(object, &mmd->modifier,
                              "Cannot subdivide: incomplete detached correction staging receipt");
@@ -2677,6 +2686,10 @@ void multiresModifier_subdivide_to_level(Object *object,
         for (const std::vector<float> &page : layer.high_pages) {
           ledger_valid &= record_page(page.data());
         }
+      }
+      if (verify02_trace) {
+        std::printf("[SUBCORR_VERIFY02_LEDGER] pages=%zu unique=%d\n",
+                    staged_page_addresses.size(), int(ledger_valid));
       }
       if (!ledger_valid) {
         BKE_modifier_set_error(object, &mmd->modifier,
@@ -2782,6 +2795,14 @@ void multiresModifier_subdivide_to_level(Object *object,
       }
       source_layer = source_layer->next;
       copied_layer = copied_layer->next;
+    }
+    if (verify02_trace) {
+      std::printf("[SUBCORR_VERIFY02_COPY] source_layers=%d detached_layers=%d "
+                  "ownership_valid=%d traversal_complete=%d\n",
+                  mmd->sculpt_layers.count(),
+                  detached_modifier.sculpt_layers.count(),
+                  int(copied_layers_valid),
+                  int(!source_layer && !copied_layer));
     }
     if (!copied_layers_valid || source_layer || copied_layer) {
       BKE_modifier_set_error(object, &mmd->modifier,
