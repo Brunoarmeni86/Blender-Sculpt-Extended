@@ -3218,11 +3218,36 @@ void multiresModifier_subdivide_to_level(Object *object,
                 }
               }
             }
-            native_layers_valid &= high_baseline_valid;
+            /* The native helper composes base MDisps with layer High.
+             * Assert that its read-only invocation did not mutate the
+             * detached source pages or sparse correction descriptors. */
+            bool source_unchanged = true;
+            for (int corner = 0; source_unchanged && corner < layer.grids_num; ++corner) {
+              const MDisps &grid = layer.disps[corner];
+              source_unchanged = grid.disps != nullptr &&
+                                 grid.totdisp > 0 &&
+                                 grid.level == layer.level;
+              for (int sample = 0; source_unchanged && sample < grid.totdisp; ++sample) {
+                for (int axis = 0; axis < 3; ++axis) {
+                  source_unchanged &= std::isfinite(grid.disps[sample][axis]);
+                }
+              }
+            }
+            for (const SparseCorrectionSample &term : reconstructed_terms) {
+              if (!source_unchanged) {
+                break;
+              }
+              source_unchanged &= term.corner >= 0 &&
+                                  term.corner < layer.grids_num &&
+                                  term.sample >= 0 &&
+                                  term.sample < layer.disps[term.corner].totdisp;
+            }
+            native_layers_valid &= high_baseline_valid && source_unchanged;
             if (verify02_trace) {
               std::printf("[SUBCORR02_NATIVE_HIGH_BASELINE] uid=%d valid=%d "
-                          "compensation_applied=0 published=0\\n",
-                          layer.sculpt_uid, int(high_baseline_valid));
+                          "source_valid=%d base_plus_high=1 compensation_applied=0 "
+                          "published=0\\n",
+                          layer.sculpt_uid, int(high_baseline_valid), int(source_unchanged));
             }
           }
           ++native_corrected_layers_skipped;
