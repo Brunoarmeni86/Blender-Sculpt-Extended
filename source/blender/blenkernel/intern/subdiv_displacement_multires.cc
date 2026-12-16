@@ -1593,6 +1593,12 @@ bool displacement_bind_staged_corrections(Subdiv &subdiv,
     if (records[j-1].ptex == records[j].ptex && records[j-1].ordinal == records[j].ordinal &&
         records[j-1].slot == records[j].slot) return false;
   }
+  /* Validate and install Axis before publishing Low residual storage. A rejected
+   * Axis binding must not leave the private evaluator with active Low terms.
+   * The caller still discards this fresh binding on any failure. */
+  if (!typed_axis.is_empty() &&
+      !displacement_set_multires_axis_shadow(subdiv, *typed_owner, typed_axis.as_span()))
+    return false;
   subdiv.rc2_bound_residuals.reinitialize(records.size());
   std::copy(records.begin(), records.end(), subdiv.rc2_bound_residuals.begin());
   /* Precompute the contiguous face/layer spans. The bounded record count
@@ -1611,9 +1617,6 @@ bool displacement_bind_staged_corrections(Subdiv &subdiv,
   subdiv.rc2_bound_residual_area = area;
   subdiv.rc2_force_scalar = true;
 
-  if (!typed_axis.is_empty() &&
-      !displacement_set_multires_axis_shadow(subdiv, *typed_owner, typed_axis.as_span()))
-    return false;
   /* Set only after the entire typed binding completed. Explicit shadow
    * substitutions are intentionally not eligible for descriptor retarget. */
   static_cast<MultiresDisplacementData *>(binding->user_data)->staged_binding_complete =
