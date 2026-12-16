@@ -19,12 +19,16 @@ def inspect(high: Path, axis: Path, low: Path) -> dict:
         for i in range(3) for j in range(i + 1, 3)
     ):
         raise ValueError("High, Axis and Low must be distinct evidence files")
+    initial_hashes = [file_sha256(path) for path in paths]
     layouts = [load_surface(path)[0] for path in paths]
     if not (layouts[0] == layouts[1] == layouts[2]):
         raise ValueError("High/Axis/Low binary grid layouts differ")
     high_axis = compare(high, axis)
     axis_low = compare(axis, low)
     high_low = compare(high, low)
+    final_hashes = [file_sha256(path) for path in paths]
+    if initial_hashes != final_hashes:
+        raise ValueError("High/Axis/Low evidence changed during comparison")
     checks = (high_axis, axis_low, high_low)
     safe = all(
         item["nonfinite_samples"] == 0
@@ -38,8 +42,8 @@ def inspect(high: Path, axis: Path, low: Path) -> dict:
         "production_authority": False,
         "publish_allowed": False,
         "status": "DIAGNOSTIC_PASS" if safe else "DIAGNOSTIC_FAIL",
-        "inputs": {name: {"path": str(path.resolve()), "sha256": file_sha256(path)}
-                   for name, path in zip(("high", "axis", "low"), paths)},
+        "inputs": {name: {"path": str(path.resolve()), "sha256": digest}
+                   for name, path, digest in zip(("high", "axis", "low"), paths, final_hashes)},
         "layout": {"level": layouts[0][0], "grids": layouts[0][1],
                    "samples_per_grid": layouts[0][2]},
         "high_to_axis": high_axis,
