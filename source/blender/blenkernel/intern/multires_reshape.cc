@@ -2405,6 +2405,25 @@ void multiresModifier_subdivide_to_level(Object *object,
         return;
       }
     }
+    /* SUB-CORR01-D1: construct and discard a detached, read-only mesh candidate.
+     * BKE_mesh_copy_for_eval may retain shared/COW CustomData pages: never
+     * write to this candidate or treat it as an independently owned master.
+     * The modifier's correction lanes are deliberately not copied here.
+     * D2 must explicitly deep-copy those lanes before enabling rebase. */
+    Mesh *candidate_mesh = BKE_mesh_copy_for_eval(*mesh);
+    if (!candidate_mesh) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: failed to prepare detached correction candidate");
+      return;
+    }
+    BLI_SCOPED_DEFER([&]() { BKE_id_free(nullptr, candidate_mesh); });
+    if (candidate_mesh->corners_num != mesh->corners_num ||
+        !multires_subdivide_mask_storage_valid(*candidate_mesh))
+    {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: detached correction candidate has invalid mesh storage");
+      return;
+    }
     BKE_modifier_set_error(object, &mmd->modifier,
                            "Cannot subdivide compensated Sculpt Layers: correction-aware rebase required");
     return;
