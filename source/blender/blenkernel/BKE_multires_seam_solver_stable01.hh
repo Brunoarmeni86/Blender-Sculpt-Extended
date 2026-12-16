@@ -101,7 +101,8 @@ struct ComponentCensus {
 };
 template<typename Footprint>
 ComponentCensus overlap_components(std::size_t targets,std::size_t unique_budget,
-                                   std::size_t visit_budget,Footprint footprint)
+                                   std::size_t visit_budget,Footprint footprint,
+                                   std::vector<std::size_t> *partition = nullptr)
 {
   if (!targets || targets>128 || !unique_budget || !visit_budget) return {};
   std::array<std::size_t,128> parent{},sizes{};
@@ -136,6 +137,13 @@ ComponentCensus overlap_components(std::size_t targets,std::size_t unique_budget
   result.visits=visits;
   for (std::size_t size : sizes) {
     if (size) { ++result.components; result.largest=std::max(result.largest,size); }
+  }
+  /* HYBRID02: deterministic root labels, committed only after complete
+   * conservative coverage. Labels are scheduling hints, not authority. */
+  if (partition) {
+    std::vector<std::size_t> labels(targets);
+    for (std::size_t i = 0; i < targets; ++i) labels[i] = root(i);
+    partition->swap(labels);
   }
   return result;
 }
