@@ -169,7 +169,10 @@ def native_snapshot(obj):
         h.update(array("Q", [len(seq)]).tobytes())
         for item in seq:
             h.update(array("I", [len(item.vertices), *item.vertices]).tobytes())
-    return v, h.hexdigest()
+    normals = array("f", [0]) * len(v)
+    mesh.vertices.foreach_get("normal", normals)
+    require(all(math.isfinite(x) for x in normals), "nonfinite vertex normals")
+    return v, h.hexdigest(), normals
 
 def delta(a, b):
     require(len(a[0]) == len(b[0]) and a[1] == b[1], "indexed topology changed")
@@ -180,6 +183,9 @@ def delta(a, b):
         maximum = max(maximum, q)
         squares += q
     return {"max": math.sqrt(maximum), "rms": math.sqrt(squares/n)}
+
+def normal_delta(a, b):
+    return delta((a[2], a[1]), (b[2], b[1]))
 
 def meta(mod):
     return [[l.name, l.sculpt_uid, l.strength, l.residual_stage_count] for l in mod.sculpt_layers]
@@ -277,11 +283,14 @@ def worker(args):
     mod = obj.modifiers[0]
     reopened = native_snapshot(obj)
     checks["reopen_surface"] = guarded(lambda: check(delta(after,reopened)["max"] == 0, metrics=delta(after,reopened)))
+    checks["reopen_normals"] = guarded(lambda: check(normal_delta(after,reopened)["max"] <= args.normal_tol, metrics=normal_delta(after,reopened)))
     checks["reopen_metadata"] = check(meta(mod) == source_meta)
     checks["reopen_base_mask"] = unknown("no base mask RNA attribute") if after_mask is None else check(masks(obj)==after_mask)
     # Native cross-process comparison payload (not raw multires storage).
     with (args.receipt.parent/"coordinates.f32").open("wb") as stream:
         after[0].tofile(stream)
+    with (args.receipt.parent/"normals.f32").open("wb") as stream:
+        after[2].tofile(stream)
     write(args.receipt, {"checks":checks,"build_hash":bpy.app.build_hash.decode(),"level":level+1,
                          "seconds":seconds,"peak_working_set_bytes":peak_memory(),"topology":after[1],
                          "vertices":len(after[0])//3,"requested_flags":{k:v for k,v in os.environ.items() if k.startswith(P)}})
@@ -307,7 +316,7 @@ def native(args, out, report, seed, records):
             env[key]=str(case/val)
         env.update(flags)
         env[P+"PROFILE"]="1"
-        cmd=[str(exe),"--background","--factory-startup","--disable-autoexec","--threads",str(threads),"--python-exit-code","19","--python",str(Path(__file__).resolve()),"--","--worker","--fixture",str(local),"--object",obj,"--kind",kind,"--receipt",str(case/"receipt.json"),"--co-tol",str(args.co_tol)]
+        cmd=[str(exe),"--background","--factory-startup","--disable-autoexec","--threads",str(threads),"--python-exit-code","19","--python",str(Path(__file__).resolve()),"--","--worker","--fixture",str(local),"--object",obj,"--kind",kind,"--receipt",str(case/"receipt.json"),"--co-tol",str(args.co_tol),"--normal-tol",str(args.normal_tol)]
         with (case/"process.log").open("wb") as log:
             proc=subprocess.run(cmd,cwd=case,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=args.timeout)
         require(digest(fixture)==original_hash and digest(exe)==BINARY,"input or executable changed")
@@ -319,7 +328,12 @@ def native(args, out, report, seed, records):
             v.fromfile(stream,3*r["vertices"])
             require(not stream.read(1),"unexpected coordinate payload size")
         require(all(math.isfinite(x) for x in v),"nonfinite receipt")
-        return r,(v,r["topology"]),marker_checks((case/"process.log").read_text(errors="replace"),flags)
+        normals=array("f")
+        with (case/"normals.f32").open("rb") as stream:
+            normals.fromfile(stream,3*r["vertices"])
+            require(not stream.read(1),"unexpected normal payload size")
+        require(all(math.isfinite(x) for x in normals),"nonfinite normal receipt")
+        return r,(v,r["topology"],normals),marker_checks((case/"process.log").read_text(errors="replace"),flags)
     c=report["C"]["checks"]; d=report["D"]["checks"]; e=report["E"]["checks"]
     oracle=None
     for repeat in range(args.repeats):
@@ -332,6 +346,7 @@ def native(args, out, report, seed, records):
                 require(oracle is not None,"serial oracle unavailable")
                 c[name+"/exact"]=guarded(lambda: check(delta(oracle,s)["max"]==0,metrics=delta(oracle,s)))
                 c[name+"/numeric_topology"]=guarded(lambda: check(delta(oracle,s)["max"]<=args.co_tol,metrics=delta(oracle,s)))
+                c[name+"/normals"]=guarded(lambda: check(normal_delta(oracle,s)["max"]<=args.normal_tol,metrics=normal_delta(oracle,s)))
                 d.update({name+"/"+k:v for k,v in m.items()})
                 e.update({name+"/"+k:v for k,v in r["checks"].items() if "mask" in k or "reopen" in k})
             except Exception as exc:
@@ -362,6 +377,7 @@ def native(args, out, report, seed, records):
                     if g_oracle is None:  # first run is the reference warm-up
                         g_oracle=s
                     g[name+"/numeric_topology"]=guarded(lambda: check(delta(g_oracle,s)["max"]<=args.co_tol,metrics=delta(g_oracle,s)))
+                    g[name+"/normals"]=guarded(lambda: check(normal_delta(g_oracle,s)["max"]<=args.normal_tol,metrics=normal_delta(g_oracle,s)))
                     if i:
                         samples[label].append(r)
                 except Exception as exc:
