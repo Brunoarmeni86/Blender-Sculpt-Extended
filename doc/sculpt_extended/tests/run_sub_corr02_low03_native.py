@@ -196,6 +196,44 @@ def evaluate_local_low(log, retained, source):
             "all_inserted_samples":"NOT_OBSERVABLE","coupled_seams":"NOT_OBSERVABLE",
             "publication_allowed":False}
 
+def evaluate_coupled_low(log, retained):
+    expected = {r["layer"] for r in retained["states"]
+                if r["layer"] >= 0 and r["weight"] == 1.0 and r["plain"] == 0}
+    states = {}
+    for line in log.splitlines():
+        if not line.startswith("[SUBCORR04_COUPLED_LOW] "):
+            continue
+        row = dict(re.findall(r"(\w+)=([^\s]+)", line))
+        layer = int(row["isolated"])
+        require(layer in expected and layer not in states, "unexpected or duplicate coupled layer")
+        require(all(row[k] == v for k,v in (("internal_seam","1"),
+                    ("rounded_carrier","1"),("published","0"))), "invalid coupled authority")
+        keys = ("attempted","solved","replay","writers","readers","shared","installed","outside","scanned")
+        values = {k:int(row[k]) for k in keys}
+        a,s,r,w,n,h,i,o,c = (values[k] for k in keys)
+        rhs = float(row["rhs_max"])
+        require(0 <= r <= s <= a <= 1 and 0 <= c <= 32 and o >= 0 and
+                0 <= i <= 2*s and math.isfinite(rhs) and rhs >= 0,
+                "invalid coupled counters")
+        if a:
+            require(w == 2 and 2 <= h <= n <= 128 and c > 0 and rhs > 0,
+                    "missing shared reader closure")
+            require(not r or (i == 2 and o == 0), "invalid coupled replay")
+        else:
+            require(w == n == h == i == o == 0 and rhs == 0, "invalid unexercised witness")
+        status = "PASS" if r else "FAIL" if a else "NOT_EXERCISED"
+        states[layer] = {"status":status, **values, "rhs_max":rhs}
+    for layer in expected-set(states):
+        states[layer] = {"status":"NOT_OBSERVABLE"}
+    coverage = bool(expected) and all(v["status"] != "NOT_OBSERVABLE" for v in states.values())
+    statuses = {v["status"] for v in states.values()}
+    status = ("FAIL" if "FAIL" in statuses else "NOT_OBSERVABLE" if not coverage else
+              "PASS" if statuses == {"PASS"} else "NOT_EXERCISED")
+    return {"status":status, "coverage":"PASS" if coverage else "NOT_OBSERVABLE",
+            "states":states, "scope":"two-writer internal PTEX patch seam against rounded carrier",
+            "all_inserted_samples":"NOT_OBSERVABLE", "outer_seams":"NOT_OBSERVABLE",
+            "publication_allowed":False}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blender", type=Path, required=True)
@@ -205,11 +243,12 @@ def main():
     parser.add_argument("--retained-candidate", action="store_true")
     parser.add_argument("--target-reference", action="store_true")
     parser.add_argument("--local-low", action="store_true")
+    parser.add_argument("--coupled-low", action="store_true")
     parser.add_argument("--native-commit")
     parser.add_argument("--native-sha256")
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
-    if args.retained_candidate or args.target_reference or args.local_low:
+    if args.retained_candidate or args.target_reference or args.local_low or args.coupled_low:
         require(args.native_commit and re.fullmatch(r"[0-9a-f]{40}",args.native_commit) and
                 args.native_sha256 and re.fullmatch(r"[0-9a-f]{64}",args.native_sha256),
                 "candidate requires a pinned native commit and SHA256")
@@ -228,6 +267,8 @@ def main():
             profiles.append(("TARGET_REFERENCE", False))
         if args.local_low:
             profiles.append(("LOCAL_LOW", False))
+        if args.coupled_low:
+            profiles.append(("COUPLED_LOW", False))
         for name, transfer in profiles:
             try:
                 env = dict(os.environ)
@@ -238,13 +279,15 @@ def main():
                 env["BLENDER_SUBCORR_LOW03_SOURCE_PROBE"] = "1"
                 if transfer:
                     env["BLENDER_SUBCORR_LOW03_TRANSFER_PROBE"] = "1"
-                if name in ("RETAINED","TARGET_REFERENCE","LOCAL_LOW"):
+                if name in ("RETAINED","TARGET_REFERENCE","LOCAL_LOW","COUPLED_LOW"):
                     env["BLENDER_SUBCORR_RETAINED_CANDIDATE_PROBE"] = "1"
                     env["BLENDER_SCULPT_SUBDIVIDE_PRESERVE_RETAINED"] = "1"
-                if name in ("TARGET_REFERENCE","LOCAL_LOW"):
+                if name in ("TARGET_REFERENCE","LOCAL_LOW","COUPLED_LOW"):
                     env["BLENDER_SUBCORR_TARGET_REFERENCE_PROBE"] = "1"
                 if name == "LOCAL_LOW":
                     env["BLENDER_SUBCORR_LOCAL_LOW_PROBE"] = "1"
+                if name == "COUPLED_LOW":
+                    env["BLENDER_SUBCORR_COUPLED_LOW_PROBE"] = "1"
                 command = [str(blender), "-b", str(blend), "--python-exit-code", "17",
                            "--python", str(Path(__file__).resolve()), "--", "--worker"]
                 result = subprocess.run(command, env=env, stdout=subprocess.PIPE,
@@ -253,16 +296,20 @@ def main():
                 (output / (name + ".log")).write_text(result.stdout, encoding="utf-8")
                 require(result.returncode == 0, f"{name}: Blender exit {result.returncode}")
                 report["cases"][name] = evaluate(result.stdout, transfer)
-                if name in ("RETAINED","TARGET_REFERENCE","LOCAL_LOW"):
+                if name in ("RETAINED","TARGET_REFERENCE","LOCAL_LOW","COUPLED_LOW"):
                     retained = evaluate_retained(result.stdout,args.native_commit)
                     report["cases"][name]["retained"] = retained
-                    if name in ("TARGET_REFERENCE","LOCAL_LOW"):
+                    if name in ("TARGET_REFERENCE","LOCAL_LOW","COUPLED_LOW"):
                         target = evaluate_target_reference(result.stdout,retained,report["cases"][name]["source"])
                         report["cases"][name]["target_reference"] = target
                         if name == "LOCAL_LOW":
                             local = evaluate_local_low(result.stdout,retained,report["cases"][name]["source"])
                             report["cases"][name]["local_low"] = local
                             require(local["status"]=="PASS","singleton solver failed or not exercised")
+                        elif name == "COUPLED_LOW":
+                            coupled = evaluate_coupled_low(result.stdout,retained)
+                            report["cases"][name]["coupled_low"] = coupled
+                            require(coupled["status"]=="PASS","coupled solver failed or not exercised on every isolated layer")
                         else:
                             require(all(target[k]=="PASS" for k in ("coverage","reference","retained","inserted","boundary")),"target reference mismatch or incomplete coverage")
                     require(all(s=="PASS" for s in retained["checks"].values()),"retained candidate not qualified")
