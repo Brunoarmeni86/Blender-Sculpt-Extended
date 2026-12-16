@@ -72,6 +72,26 @@ def require(ok, message):
     if not ok:
         raise RuntimeError(message)
 
+def v07_counters(fields):
+    rows = []
+    for d in fields:
+        try:
+            eligible, side, unique, fallback, source, emitted = (
+                int(d[k]) for k in ("eligible", "side", "unique_grids",
+                                    "fallback_grids", "source_visits", "emitted_visits"))
+            ok = (eligible in (0, 1) and side > 0 and
+                  min(unique, fallback, source, emitted) >= 0 and
+                  emitted <= source and (eligible == 1 or unique == 0) and
+                  (unique == 0 or emitted >= unique * side * side) and
+                  (unique != 0 or source == emitted))
+            rows.append(check(ok, counters=d, saved_visits=source-emitted))
+        except (KeyError, ValueError, TypeError) as exc:
+            rows.append(check(False, error=repr(exc), counters=d))
+    if not rows:
+        return unknown("no V07 counter records")
+    return check(all(r["status"] == "PASS" for r in rows), invocations=rows,
+                 scope="completed traversal counters; not transaction publication")
+
 def marker_checks(log, flags):
     rows = {}
     for flag, (tag, active) in MARKERS.items():
@@ -99,6 +119,8 @@ def marker_checks(log, flags):
                       "completed_execution": "NOT_OBSERVABLE",
                       "validated": "NOT_OBSERVABLE",
                       "records": fields, "fallback_records": fallback}
+        if flag == "LAST_WRITER_V07" and (enabled or fields):
+            rows[flag+"_counter_integrity"] = v07_counters(fields)
     return rows
 
 def compare_audit03(row, co_tol, no_tol):
