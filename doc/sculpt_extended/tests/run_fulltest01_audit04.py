@@ -357,6 +357,20 @@ def corr01_strength_variants(obj, mod):
             mod.sculpt_layers[i].strength = row[2]
     require(meta(mod) == original and bitwise_equal(full,native_snapshot(obj)),
             "strength variant restoration failed")
+    original_visibility = [bool(l.visible) for l in mod.sculpt_layers]
+    try:
+        for i,layer in enumerate(mod.sculpt_layers):
+            layer.visible = i % 2 == 0
+        if [bool(l.visible) for l in mod.sculpt_layers] != [i % 2 == 0 for i in range(len(original))]:
+            unsupported.append("visibility")
+        else:
+            variants["visibility"] = native_snapshot(obj)
+    finally:
+        for layer, visible in zip(mod.sculpt_layers,original_visibility):
+            layer.visible = visible
+    require([bool(l.visible) for l in mod.sculpt_layers] == original_visibility and
+            meta(mod)==original and bitwise_equal(full,native_snapshot(obj)),
+            "visibility variant restoration failed")
     return variants, unsupported
 
 def contribution(full, muted):
@@ -400,6 +414,7 @@ def worker(args):
     require(0 < level < 7, "unsupported source level")
     mod.levels = level
     source_meta = meta(mod)
+    source_visibility = [bool(l.visible) for l in mod.sculpt_layers]
     before_mask = masks(obj)
     checks = {}
     if args.kind == "populated":
@@ -415,6 +430,7 @@ def worker(args):
     mod.sculpt_levels = level+1
     after = native_snapshot(obj)
     checks["metadata"] = check(source_meta == meta(mod))
+    checks["visibility_metadata"] = check(source_visibility == [bool(l.visible) for l in mod.sculpt_layers])
     after_mask = masks(obj)
     checks["base_mask"] = unknown("no base mask RNA attribute") if before_mask is None else check(before_mask == after_mask)
     if args.kind == "populated":
@@ -465,6 +481,7 @@ def worker(args):
     checks["reopen_surface"] = guarded(lambda: check(delta(after,reopened)["max"] == 0, metrics=delta(after,reopened)))
     checks["reopen_normals"] = guarded(lambda: check(normal_delta(after,reopened)["max"] <= args.normal_tol, metrics=normal_delta(after,reopened)))
     checks["reopen_metadata"] = check(meta(mod) == source_meta)
+    checks["reopen_visibility_metadata"] = check(source_visibility == [bool(l.visible) for l in mod.sculpt_layers])
     if args.kind == "populated":
         reopened_meta, reopened_full, reopened_effects = layers(obj, mod)
         checks["reopen_layer_identity"] = check(reopened_meta == source_meta and set(reopened_effects) == set(high_effects))
