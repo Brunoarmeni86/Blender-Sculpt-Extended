@@ -1,0 +1,6 @@
+# CORE01-A/B
+Base ef0be9876ca73d24fa7095eae109bed5062d27a9.
+MOD_multires.cc:173–197 frees active and retained descriptors before layer payload; separately owned evaluated CCG not covered by this retirement. 1814 clears active runtime slot before consuming CCG build. 1271 S02 defaults enabled when both env controls unset; explicit enable requires both equal 1.
+deg_eval_runtime_backup_object.cc:60–70 moves modifier runtime into backup keyed by persistent_uid and clears source pointer. 158–171 restores matching runtime and frees unmatched entries via modifier type callback. Existing transfer mechanism is promising but does not prove survival across full graph destruction or mode change. Do not introduce global cache yet.
+Candidate: preserve topology-only slot across eligible temporary Object evaluation, independent of active descriptor; validate identity/settings before reuse, bound memory and preserve corrected-path exclusion. First inspect topology_matches_mesh and sample cache keys, runtime backup caller lifetime, and modifier copy costs.
+Tests: log backup/restore/free and S02 hit/store/decline reason, correlate by object/graph/modifier identity (not pointer alone). Test modifier removal/reorder, topology changes, undo, graph recreation, render and corrected layers. No functional patch or native validation.
