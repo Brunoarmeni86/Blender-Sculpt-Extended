@@ -6,6 +6,8 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+import sub_corr02_low01_surface_gate as gate
 from sub_corr02_low01_surface_gate import inspect
 
 
@@ -41,6 +43,25 @@ class LowGateTests(unittest.TestCase):
             write_grid(low, [(0.0, 0.0, 0.0)] * 4)
             with self.assertRaisesRegex(ValueError, "distinct evidence"):
                 inspect(high, axis, low)
+
+    def test_reject_evidence_modified_during_comparison(self):
+        with tempfile.TemporaryDirectory() as root:
+            paths = [Path(root) / (name + ".mrgeo") for name in ("high", "axis", "low")]
+            for path in paths:
+                write_grid(path, [(0.0, 0.0, 0.0)] * 4)
+            original_compare = gate.compare
+            calls = [0]
+
+            def compare_and_mutate(left, right):
+                result = original_compare(left, right)
+                calls[0] += 1
+                if calls[0] == 1:
+                    write_grid(paths[2], [(1.0, 0.0, 0.0)] * 4)
+                return result
+
+            with patch.object(gate, "compare", side_effect=compare_and_mutate):
+                with self.assertRaisesRegex(ValueError, "changed during comparison"):
+                    inspect(*paths)
 
     def test_equal_surfaces_are_diagnostic_only(self):
         with tempfile.TemporaryDirectory() as root:
