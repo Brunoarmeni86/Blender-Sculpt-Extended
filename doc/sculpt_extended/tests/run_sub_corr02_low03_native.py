@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Native LOW03 probe runner. Requires a built Blender and a persisted corrected fixture.
+
+This qualifies actual probe execution/refusal, not exact corrected subdivision.
+Never saves the input file or promotes the geometry-only carrier.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def worker():
+    import bpy
+    obj = bpy.data.objects.get("SeparateSource")
+    require(obj is not None and obj.type == "MESH" and obj.mode == "OBJECT",
+            "expected corrected Object-mode fixture SeparateSource")
+    require(len(obj.modifiers) == 1, "single modifier required")
+    mod = obj.modifiers[0]
+    require(mod.type == "MULTIRES", "Multires required")
+
+    def snapshot():
+        attr = obj.data.attributes.get(".sculpt_layer_corner_id_v2")
+        require(attr is not None and attr.domain == "CORNER", "corner IDs absent")
+        return {
+            "levels": [mod.total_levels, mod.levels, mod.sculpt_levels, mod.render_levels],
+            "layers": [(layer.name, layer.sculpt_uid, layer.residual_stage_count)
+                       for layer in mod.sculpt_layers],
+            "ids": [item.value for item in attr.data],
+            "vertices": [tuple(v.co) for v in obj.data.vertices],
+            "polygons": [tuple(p.vertices) for p in obj.data.polygons],
+        }
+
+    before = snapshot()
+    require(sum(layer[2] for layer in before["layers"]) > 0, "Low seed absent")
+    require(2 <= mod.total_levels < 9, "fixture outside bounded native probe")
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    try:
+        result = sorted(bpy.ops.object.multires_subdivide(
+            modifier=mod.name, mode="CATMULL_CLARK"))
+    except RuntimeError as err:
+        result = ["REFUSED", str(err)]
+    require(snapshot() == before, "RNA-visible original changed despite refusal")
+    print("[LOW03_NATIVE_WORKER] original_unchanged=1 result=" + json.dumps(result),
+          flush=True)
+
+
+def marker(log, tag):
+    lines = re.findall(r"^\[" + re.escape(tag) + r"\] ([^\r\n]*)", log, re.M)
+    require(len(lines) == 1, f"expected one {tag}, found {len(lines)}")
+    fields = dict(re.findall(r"(\w+)=(-?\d+)", lines[0]))
+    return {key: int(value) for key, value in fields.items()}
+
+
+def evaluate(log, transfer):
+    source = marker(log, "SUBCORR02_LOW03_SOURCE")
+    target = marker(log, "SUBCORR02_LOW03_TRANSFER")
+    require(source.get("valid") == 1 and source.get("snapshots_valid") == 1 and
+            source.get("samples", 0) > 0 and
+            source.get("expected_low", 0) > 0 and
+            source.get("bound_low") == source.get("expected_low") and
+            source.get("published") == 0, "source probe not qualified")
+    require(target.get("requested") == int(transfer) and
+            target.get("valid") == int(transfer) and
+            target.get("geometry_only") == 1 and target.get("rebase") == 0 and
+            target.get("published") == 0 and
+            target.get("target_level") == source.get("level", -2) + 1,
+            "transfer marker invalid")
+    require("[LOW03_NATIVE_WORKER] original_unchanged=1" in log,
+            "missing RNA refusal witness")
+    return {"source": source, "transfer": target, "publication_allowed": False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--blender", type=Path, required=True)
+    parser.add_argument("--blend", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--timeout", type=int, default=300)
+    args = parser.parse_args()
+    blender = args.blender.resolve(strict=True)
+    blend = args.blend.resolve(strict=True)
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    initial = hashlib.sha256(blend.read_bytes()).hexdigest()
+    report = {"fixture_sha256": initial, "production_authority": False, "cases": {}}
+    try:
+        for name, transfer in (("SOURCE", False), ("TRANSFER", True)):
+            env = dict(os.environ)
+            for key in list(env):
+                if key.startswith("BLENDER_SUBCORR_"):
+                    env.pop(key)
+            env["BLENDER_SUBCORR_VERIFY02_TRACE"] = "1"
+            env["BLENDER_SUBCORR_LOW03_SOURCE_PROBE"] = "1"
+            if transfer:
+                env["BLENDER_SUBCORR_LOW03_TRANSFER_PROBE"] = "1"
+            command = [str(blender), "-b", str(blend), "--python-exit-code", "17",
+                       "--python", str(Path(__file__).resolve()), "--", "--worker"]
+            result = subprocess.run(command, env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, timeout=args.timeout,
+                                    encoding="utf-8", errors="replace")
+            (output / (name + ".log")).write_text(result.stdout, encoding="utf-8")
+            require(result.returncode == 0, f"{name}: Blender exit {result.returncode}")
+            report["cases"][name] = evaluate(result.stdout, transfer)
+            require(hashlib.sha256(blend.read_bytes()).hexdigest() == initial,
+                    "input blend modified")
+        report["status"] = "DIAGNOSTIC_PASS"
+    except Exception as err:
+        report["status"] = "DIAGNOSTIC_FAIL"
+        report["error"] = str(err)
+        raise
+    finally:
+        (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    if "--" in sys.argv and sys.argv[sys.argv.index("--") + 1:] == ["--worker"]:
+        worker()
+    else:
+        main()
