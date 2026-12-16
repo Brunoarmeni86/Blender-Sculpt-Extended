@@ -241,5 +241,53 @@ class Low03ProvenanceContract(unittest.TestCase):
         self.assertNotIn("publish(", probe)
 
 
+    def test_b43_stack_requires_complete_strength_and_visibility_census(self):
+        log = (
+            "[SUBCORR02_LOW03_SOURCE] valid=1 level=3 samples=800 expected_low=2 "
+            "bound_low=2 snapshots_valid=1 published=0\n"
+            "[SUBCORR02_LOW03_TRANSFER] requested=1 valid=1 target_level=4 "
+            "geometry_only=1 rebase=0 published=0\n"
+            "[LOW03_NATIVE_WORKER] original_unchanged=1\n"
+            "[SUBCORR02_NATIVE_LAYERS] valid=1 evaluated=1 corrected_layers_skipped=1 "
+            "axis_terms=2 low_terms=2 published=0\n"
+            "[SUBCORR04_B43_HIGH] uid=1 valid=1 target_level=4 rebase=0 published=0\n"
+            "[SUBCORR04_B43_HIGH] uid=2 valid=1 target_level=4 rebase=0 published=0\n"
+            "[SUBCORR04_B43_HIGH_STAGE] valid=1 layers=2 published=0\n"
+            "[SUBCORR04_B43_RESIDUAL] uid=1 valid=1 axis=7 samples=800 "
+            "coincident_only=1 low_solved=0 published=0\n"
+            "[SUBCORR04_B43_FULL_RESIDUAL] uid=1 valid=1 samples=2592 "
+            "inserted=1792 low_solved=1 low=9 published=0\n"
+            "[SUBCORR04_B43_STACK] valid=1 layers=2 states=18 samples=46656 "
+            "stitched=1 published=0\n"
+        )
+        result = evaluate(log, True, False, True, True, True, True, True)
+        self.assertEqual(result["stack_probe"]["states"], 18)
+        self.assertFalse(result["publication_allowed"])
+        for bad in (
+            log.replace("states=18", "states=17"),
+            log.replace("samples=46656", "samples=46655"),
+            log.replace("stitched=1", "stitched=0"),
+            log.replace("stitched=1 published=0", "stitched=1 published=1"),
+            log.replace("STACK] valid=1", "STACK] valid=0"),
+            log.replace("STACK] valid=1 layers=2", "STACK] valid=1 layers=1"),
+            log.split("[SUBCORR04_B43_STACK]")[0],
+        ):
+            with self.assertRaises(RuntimeError):
+                evaluate(bad, True, False, True, True, True, True, True)
+
+    def test_b43_stack_reconstructs_each_state_and_never_publishes(self):
+        start = self.reshape.index("static bool multires_subcorr04_verify_stack(")
+        end = self.reshape.index("/* SUBCORR04-B43-B:", start)
+        probe = self.reshape[start:end]
+        for required in ("axis_stage_set_detached(", "residual_stage_set_detached(",
+                         "BKE_subdiv_to_ccg(", "displacement_bind_staged_corrections(",
+                         "multires_reshape_from_ccg_impl(", "response::exact(a, b)",
+                         "0.0f, 0.25f, 0.5f, 1.0f, -1.0f, 1.5f",
+                         "controls[i].visible = false", "!verify(original)"):
+            self.assertIn(required, probe)
+        self.assertNotIn("multires_set_tot_level(", probe)
+        self.assertNotIn("publish(", probe)
+
+
 if __name__ == "__main__":
     unittest.main()
