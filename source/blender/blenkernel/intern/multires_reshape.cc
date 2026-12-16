@@ -3179,6 +3179,60 @@ void multiresModifier_subdivide_to_level(Object *object,
               records_bound = false;
             }
           }
+          /* SUB-CORR02-LOW02: independently reconstruct the sparse Low
+           * residual witness, without reinterpreting it as tangent MDisps.
+           * This is a read-only domain-integrity check, NOT a world-space
+           * surface evaluator. Low remains excluded from publication. */
+          if (records_bound && BLI_getenv("BLENDER_SUBCORR_LOW_CANDIDATE_PROBE")) {
+            bool low_valid = true;
+            uint64_t low_samples = 0;
+            double low_squared_norm = 0.0;
+            double low_max_norm = 0.0;
+            for (const AccumulatedCorrection &term : sparse_witness) {
+              if (term.domain != CorrectionDomain::LowResidual) {
+                continue;
+              }
+              /* Re-derive each accumulated Low sample from the independent
+               * source records, including persistent corner identity. */
+              double expected[3] = {0.0, 0.0, 0.0};
+              int matches = 0;
+              const int corner_id = detached_modifier.sculpt_corner_ids[term.corner];
+              for (int i = 0; i < layer.residual_stage_num; ++i) {
+                const auto &record = layer.residual_stage[i];
+                if (record.corner_id != corner_id || record.sample != term.sample) {
+                  continue;
+                }
+                ++matches;
+                for (int axis = 0; axis < 3; ++axis) {
+                  expected[axis] += double(record.low[axis]);
+                }
+              }
+              double squared = 0.0;
+              for (int axis = 0; axis < 3; ++axis) {
+                const float expected_float = float(expected[axis]);
+                low_valid &= std::isfinite(expected[axis]) &&
+                             std::isfinite(expected_float) &&
+                             expected_float == term.value[axis];
+                squared += expected[axis] * expected[axis];
+              }
+              low_valid &= matches == 1 && std::isfinite(squared);
+              low_squared_norm += squared;
+              low_max_norm = std::max(low_max_norm, std::sqrt(squared));
+              ++low_samples;
+            }
+            low_valid &= low_samples == uint64_t(layer.residual_stage_num) &&
+                         std::isfinite(low_squared_norm) &&
+                         std::isfinite(low_max_norm);
+            native_layers_valid &= low_valid;
+            if (verify02_trace) {
+              std::printf("[SUBCORR02_LOW_CANDIDATE] uid=%d valid=%d "
+                          "samples=%llu squared_norm=%.17g max_norm=%.17g "
+                          "native_surface=0 published=0\\n",
+                          layer.sculpt_uid, int(low_valid),
+                          static_cast<unsigned long long>(low_samples),
+                          low_squared_norm, low_max_norm);
+            }
+          }
           native_layers_valid &= records_bound;
           if (records_bound) {
             native_axis_terms += uint64_t(layer.axis_stage_num);
