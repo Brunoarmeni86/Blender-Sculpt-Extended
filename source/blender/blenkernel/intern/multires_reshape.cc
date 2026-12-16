@@ -22,6 +22,7 @@
 #include "BKE_multires_separate_correction_plan.hh"
 #include "BKE_multires_separate_low_response.hh"
 #include "BKE_multires_hybrid_response.hh"
+#include "BKE_multires_hybrid_subdivide.hh"
 #include "BKE_subdiv_eval.hh"
 #include "BKE_object.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
@@ -3470,6 +3471,22 @@ void multiresModifier_subdivide_to_level(Object *object,
               for (int sample = 0; high_baseline_valid && sample < grid.totdisp; ++sample) {
                 for (int axis = 0; axis < 3; ++axis) {
                   high_baseline_valid &= std::isfinite(grid.disps[sample][axis]);
+                }
+              }
+            }
+            /* HYBRID03-C2: bind each sparse source witness to a coincident
+             * target High sample. This checks identity and lattice bounds,
+             * not correction equivalence or permission to write. */
+            if (high_baseline_valid) {
+              for (const SparseCorrectionSample &term : reconstructed_terms) {
+                int target_sample = -1;
+                if (term.corner < 0 || term.corner >= mesh->corners_num ||
+                    !bke::multires_corrections::hybrid::coincident_subdivide_sample(
+                        layer.level, top_level, term.sample, target_sample) ||
+                    target_sample >= high_grids[term.corner].totdisp)
+                {
+                  high_baseline_valid = false;
+                  break;
                 }
               }
             }
