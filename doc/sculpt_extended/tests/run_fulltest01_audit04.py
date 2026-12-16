@@ -24,6 +24,7 @@ import zipfile
 
 BUILD = "fb7c0b0f680e25295d72a7f65167113bb4954f80"
 BINARY = "1364db12bcdc7d84beb61fe22521fdd5ef9ac5bb2a2b7ce2ce25c8e0f5694ff4"
+NATIVE_BUILDS = { "fix02": (BUILD, BINARY), "h2": ("9bf8d3c88fc0597cfcb2b23c5e5dcbd5a78a1727", "4c39129a5dc2875b5a0ee082a2b3fa86b37779e77b618e0600b2e6c2113723ba") }
 PROFILES = ("P00_REFERENCE", "P01_COMPACT", "P02_V08_V10", "P03_V07_V10",
             "P04_CCG_AUTO", "P05_SUPPORT_SCRATCH", "P06_DENSE_TANGENT")
 CASES = tuple(f"{p}_{i:02}" for p in PROFILES for i in range(3))
@@ -336,7 +337,7 @@ def peak_memory():
 
 def worker(args):
     import bpy
-    require(bpy.app.background and re.fullmatch(r"[0-9a-f]{7,40}",bpy.app.build_hash.decode()) and BUILD.startswith(bpy.app.build_hash.decode()), "FIX02 native identity mismatch")
+    require(bpy.app.background and re.fullmatch(r"[0-9a-f]{7,40}",bpy.app.build_hash.decode()) and NATIVE_BUILDS[args.native_build][0].startswith(bpy.app.build_hash.decode()), "native identity mismatch")
     bpy.ops.wm.open_mainfile(filepath=str(args.fixture), load_ui=False)
     obj = bpy.data.objects[args.object]
     require(obj.type == "MESH" and obj.mode == "OBJECT" and len(obj.modifiers) == 1 and obj.modifiers[0].type == "MULTIRES", "ordinary single Multires mesh required")
@@ -424,7 +425,9 @@ def worker(args):
 
 def native(args, out, report, seed, records):
     exe = args.blender.resolve(strict=True)
-    require(digest(exe)==BINARY, "FIX02 binary digest mismatch")
+    native_commit, native_digest = NATIVE_BUILDS[args.native_build]
+    require(digest(exe)==native_digest, "native binary digest mismatch")
+    report["native_identity"] = {"commit":native_commit,"sha256":native_digest,"profile":args.native_build}
     baseline = records["P00_REFERENCE_00"]["requested_flags"]
     optimized = records["P03_V07_V10_00"]["requested_flags"]
     dense = records["P06_DENSE_TANGENT_00"]["requested_flags"]
@@ -443,13 +446,13 @@ def native(args, out, report, seed, records):
             env[key]=str(case/val)
         env.update(flags)
         env[P+"PROFILE"]="1"
-        cmd=[str(exe),"--background","--factory-startup","--disable-autoexec","--threads",str(threads),"--python-exit-code","19","--python",str(Path(__file__).resolve()),"--","--worker","--fixture",str(local),"--object",obj,"--kind",kind,"--receipt",str(case/"receipt.json"),"--co-tol",str(args.co_tol),"--normal-tol",str(args.normal_tol)]
+        cmd=[str(exe),"--background","--factory-startup","--disable-autoexec","--threads",str(threads),"--python-exit-code","19","--python",str(Path(__file__).resolve()),"--","--worker","--native-build",args.native_build,"--fixture",str(local),"--object",obj,"--kind",kind,"--receipt",str(case/"receipt.json"),"--co-tol",str(args.co_tol),"--normal-tol",str(args.normal_tol)]
         with (case/"process.log").open("wb") as log:
             proc=subprocess.run(cmd,cwd=case,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=args.timeout)
-        require(digest(fixture)==original_hash and digest(exe)==BINARY,"input or executable changed")
+        require(digest(fixture)==original_hash and digest(exe)==native_digest,"input or executable changed")
         require(proc.returncode==0, f"{name}: worker exit {proc.returncode}")
         r=json.loads((case/"receipt.json").read_text())
-        require(BUILD.startswith(r["build_hash"]),"worker build mismatch")
+        require(re.fullmatch(r"[0-9a-f]{7,40}",r["build_hash"]) and native_commit.startswith(r["build_hash"]),"worker build mismatch")
         v=array("f")
         with (case/"coordinates.f32").open("rb") as stream:
             v.fromfile(stream,3*r["vertices"])
@@ -554,6 +557,7 @@ def main():
     ap.add_argument("--audit03",type=Path)
     ap.add_argument("--out",type=Path)
     ap.add_argument("--blender",type=Path)
+    ap.add_argument("--native-build",choices=tuple(NATIVE_BUILDS),default="fix02")
     ap.add_argument("--populated-fixture",type=Path)
     ap.add_argument("--populated-object")
     ap.add_argument("--lion-fixture",type=Path)
