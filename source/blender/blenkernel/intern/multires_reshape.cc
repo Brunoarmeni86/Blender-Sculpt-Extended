@@ -3326,6 +3326,7 @@ void multiresModifier_subdivide_to_level(Object *object,
           const auto compare_reference = [&](SubdivCCG &original,
                                              const SubdivCCG &carried,
                                              const MultiresModifierData &source_view,
+                                             const MultiresModifierData &target_view,
                                              const int isolated,
                                              const float strength,
                                              const bool plain) {
@@ -3405,6 +3406,166 @@ void multiresModifier_subdivide_to_level(Object *object,
                 reference_valid &= retained_count == int64_t(mesh->corners_num)*old_side*old_side &&
                                    retained_count + inserted_count == carried.positions.size() &&
                                    boundary_count == int64_t(mesh->corners_num)*(4*new_side-4);
+                /* SUB-CORR04-B1: opt-in singleton interior writer pilot.
+                 * Reuse the native raw response and hybrid solver; the RHS
+                 * comes from the rounded carrier's raw evaluation, not a
+                 * subtraction of stitched float coordinates. A successful
+                 * proposal only affects a private replay descriptor. */
+                if (multires_subdivide_flag_v01("BLENDER_SUBCORR_LOCAL_LOW_PROBE") &&
+                    isolated >= 0 && strength == 1.0f && !plain) {
+                  namespace response = bke::multires_corrections::symmetry;
+                  namespace solve = bke::multires_corrections::separate;
+                  int attempted = 0, solved = 0, replayed = 0, outside = 0, examined = 0;
+                  int selected_grid = -1, selected_sample = -1;
+                  double rhs_max = 0.0;
+                  const auto run_local = [&]() {
+                    if (!reference_valid) return;
+                    auto *layer = static_cast<const MultiresSculptLayer *>(
+                        target_view.sculpt_layers.first);
+                    for (int i = 0; layer && i < isolated; ++i) layer = layer->next;
+                    if (!layer || !bke::multires_layers::is_effective(*layer) ||
+                        !layer->disps || !bke::multires_layers::residual_stage_valid(*layer) ||
+                        !reference->subdiv || !carried.subdiv) return;
+                    const auto faces = target_base->faces();
+                    const Span<int> grid_faces = target_base->corner_to_face_map();
+                    const int area = new_side * new_side;
+                    const auto coord = [&](Subdiv &eval, int g, int i,
+                                           int &ptex, float &u, float &v) {
+                      if (!grid_faces.index_range().contains(g)) return false;
+                      const int f = grid_faces[g];
+                      const auto offsets = face_ptex_offset_get(&eval);
+                      if (!faces.index_range().contains(f) || faces[f].size()!=4 ||
+                          !faces[f].contains(g) || offsets.size()!=faces.size()+1 ||
+                          offsets[f+1]-offsets[f]!=1) return false;
+                      ptex = offsets[f];
+                      const float inv = 1.0f / float(new_side-1);
+                      rotate_grid_to_quad(g-faces[f].start(), (i%new_side)*inv,
+                                          (i/new_side)*inv, &u, &v);
+                      return true;
+                    };
+                    const auto raw = [](Subdiv &eval, int p, float u, float v,
+                                        response::RawPoint &out) {
+                      float3 limit, du, dv, displacement;
+                      eval_limit_point_and_derivatives(&eval,p,u,v,limit,du,dv);
+                      eval_displacement(&eval,p,u,v,du,dv,displacement);
+                      const float3 final = eval_final_point(&eval,p,u,v);
+                      out = {{limit.x,limit.y,limit.z},
+                             {displacement.x,displacement.y,displacement.z},
+                             {final.x,final.y,final.z}, {}};
+                      return eval_bound_multires_residual_rc2(&eval,p,u,v,out.low);
+                    };
+                    /* Only probe singleton interior writers at a newly
+                     * inserted sample. Full face enumeration checks that
+                     * every other represented reader is outside its closure. */
+                    for (int g=0; g<mesh->corners_num && !attempted; ++g) {
+                      const MDisps &grid = layer->disps[g];
+                      if (!grid.disps || grid.totdisp!=area || grid.level!=top_level) continue;
+                      for (int y=1; y<new_side-1 && !attempted; ++y) {
+                        for (int x=1; x<new_side-1 && !attempted; ++x) {
+                          if (x%stride==0 && y%stride==0) continue;
+                          const int i=y*new_side+x;
+                          int p, rp;
+                          float u,v,ru,rv;
+                          if (!coord(*carried.subdiv,g,i,p,u,v) ||
+                              !coord(*reference->subdiv,g,i,rp,ru,rv)) continue;
+                          std::array<uint64_t,4> reads{};
+                          int n=0;
+                          const uint64_t slot=uint64_t(g)*area+i;
+                          if (!displacement_raw_read_slots_rc2(*carried.subdiv,layer->disps,
+                                                              p,u,v,reads,n) ||
+                              n!=1 || reads[0]!=slot) continue;
+                          response::RawPoint desired{}, baseline{};
+                          response::D3 rhs{};
+                          if (!raw(*reference->subdiv,rp,ru,rv,desired) ||
+                              !raw(*carried.subdiv,p,u,v,baseline) ||
+                              !solve::response_rhs(desired,baseline,rhs) ||
+                              (rhs[0]==0.0 && rhs[1]==0.0 && rhs[2]==0.0)) continue;
+                          if (++examined > 32) return;
+                          int references=0;
+                          bool closure=true;
+                          for (int other : faces[grid_faces[g]]) {
+                            for (int j=0; closure && j<area; ++j) {
+                              int op; float ou,ov;
+                              std::array<uint64_t,4> rr{};
+                              int count=0;
+                              closure=coord(*carried.subdiv,other,j,op,ou,ov) &&
+                                  displacement_raw_read_slots_rc2(*carried.subdiv,layer->disps,
+                                                                 op,ou,ov,rr,count) &&
+                                  count>=0 && count<=4;
+                              for (int k=0; closure && k<count; ++k)
+                                references += rr[k]==slot;
+                            }
+                          }
+                          if (!closure || references!=1) continue;
+                          attempted=1;
+                          selected_grid=g; selected_sample=i;
+                          rhs_max=std::max({std::abs(rhs[0]),std::abs(rhs[1]),std::abs(rhs[2])});
+                          std::vector<float> coefficients;
+                          const bool proposed=bke::multires_corrections::hybrid::propose_native(
+                              1,1,[&](size_t, response::D3 &r) {r=rhs; return true;},
+                              [&](size_t,size_t,size_t axis,response::F3 &r) {
+                                float3 col;
+                                if (!displacement_raw_layer_response_stable01(
+                                        *carried.subdiv,layer->disps,p,u,v,g,i,int(axis),col))
+                                  return false;
+                                r={col.x,col.y,col.z};
+                                return true;
+                              },coefficients);
+                          if (!proposed || coefficients.size()!=3) return;
+                          solved=1;
+                          std::vector<MultiresLayerResidualStage> records;
+                          for (int k=0;k<layer->residual_stage_num;++k)
+                            records.push_back(layer->residual_stage[k]);
+                          MultiresLayerResidualStage term{};
+                          term.corner_id=target_view.sculpt_corner_ids[g];
+                          term.sample=i;
+                          std::copy_n(grid.disps[i],3,term.high);
+                          std::copy_n(coefficients.data(),3,term.low);
+                          records.push_back(term);
+                          std::sort(records.begin(),records.end(),[](const auto &a,const auto &b) {
+                            return a.corner_id!=b.corner_id ? a.corner_id<b.corner_id :
+                                                            a.sample<b.sample;
+                          });
+                          MultiresModifierData trial=dna::shallow_copy(target_view);
+                          trial.sculpt_layers={};
+                          MultiresSculptLayer trial_layer=*layer;
+                          trial_layer.next=trial_layer.prev=nullptr;
+                          trial_layer.residual_stage=MEM_new_array<MultiresLayerResidualStage>(
+                              records.size(),"SUBCORR04 private singleton Low");
+                          if (!trial_layer.residual_stage) return;
+                          BLI_SCOPED_DEFER([&]() { MEM_SAFE_DELETE(trial_layer.residual_stage); });
+                          trial_layer.residual_stage_num=int(records.size());
+                          std::copy(records.begin(),records.end(),trial_layer.residual_stage);
+                          if (!bke::multires_layers::residual_stage_valid(trial_layer)) return;
+                          BLI_addtail(&trial.sculpt_layers,&trial_layer);
+                          auto replay=reconstruct(*target_base,trial,new_side);
+                          if (!replay || !replay->subdiv ||
+                              replay->positions.size()!=carried.positions.size()) return;
+                          response::D3 actual{};
+                          const float3 point=eval_final_point(replay->subdiv,p,u,v);
+                          const response::F3 actual_final{point.x,point.y,point.z};
+                          if (!eval_bound_multires_residual_rc2(replay->subdiv,p,u,v,actual) ||
+                              !solve::response_matches(rhs,actual) ||
+                              !response::exact(desired.final,actual_final)) return;
+                          for (int64_t k=0;k<replay->positions.size();++k) {
+                            if (k==int64_t(slot)) continue;
+                            const float3 &a=carried.positions[k], &b=replay->positions[k];
+                            outside += std::memcmp(&a,&b,sizeof(float3))!=0;
+                          }
+                          replayed=outside==0 &&
+                              std::memcmp(&reference->positions[slot],&replay->positions[slot],
+                                          sizeof(float3))==0;
+                        }
+                      }
+                    }
+                  };
+                  run_local();
+                  std::printf("[SUBCORR04_LOCAL_LOW] isolated=%d attempted=%d solved=%d replay=%d "
+                               "grid=%d sample=%d outside=%d examined=%d rhs_max=%.17g "
+                              "rounded_carrier=1 published=0\n",isolated,attempted,solved,replayed,
+                              selected_grid,selected_sample,outside,examined,rhs_max);
+                }
+
               }
             }
             std::printf("[SUBCORR04_TARGET_REFERENCE] isolated=%d strength=%.9g plain=%d "
@@ -3475,7 +3636,7 @@ void multiresModifier_subdivide_to_level(Object *object,
               }
             }
             if (target_reference_probe) {
-              compare_reference(*original, *carried, before, isolated, strength, plain);
+              compare_reference(*original, *carried, before, after, isolated, strength, plain);
             }
             ++states_checked;
             return matched;
