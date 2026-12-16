@@ -2710,6 +2710,45 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: invalid detached modifier header");
       return;
     }
+    /* SUB-CORR01-D3c3: use the existing native deep-copy implementation
+     * rather than installing vector-backed pointers into DNA. clear() owns
+     * and destroys every copied layer, binding, color and Face Set payload.
+     * This modifier is never published and cannot modify the live owner. */
+    bke::multires_layers::copy(detached_modifier, *mmd);
+    BLI_SCOPED_DEFER([&]() { bke::multires_layers::clear(detached_modifier); });
+    bool copied_layers_valid =
+        detached_modifier.sculpt_layers.count() == mmd->sculpt_layers.count() &&
+        detached_modifier.sculpt_corner_ids_num == mmd->sculpt_corner_ids_num &&
+        detached_modifier.sculpt_corner_ids != mmd->sculpt_corner_ids &&
+        detached_modifier.sculpt_corner_ids != nullptr &&
+        std::equal(corner_identity_snapshot.begin(),
+                   corner_identity_snapshot.end(),
+                   detached_modifier.sculpt_corner_ids);
+    auto *source_layer = static_cast<const MultiresSculptLayer *>(mmd->sculpt_layers.first);
+    auto *copied_layer = static_cast<const MultiresSculptLayer *>(
+        detached_modifier.sculpt_layers.first);
+    while (copied_layers_valid && source_layer && copied_layer) {
+      copied_layers_valid =
+          source_layer != copied_layer &&
+          source_layer->disps != copied_layer->disps &&
+          source_layer->axis_stage != copied_layer->axis_stage &&
+          source_layer->residual_stage != copied_layer->residual_stage &&
+          bke::multires_layers::axis_stage_valid(*copied_layer) &&
+          bke::multires_layers::residual_stage_valid(*copied_layer);
+      for (int corner = 0; copied_layers_valid && corner < source_layer->grids_num; ++corner) {
+        if (source_layer->disps[corner].disps) {
+          copied_layers_valid &=
+              source_layer->disps[corner].disps != copied_layer->disps[corner].disps;
+        }
+      }
+      source_layer = source_layer->next;
+      copied_layer = copied_layer->next;
+    }
+    if (!copied_layers_valid || source_layer || copied_layer) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: detached native layer ownership invalid");
+      return;
+    }
     /* A read-only second census ensures that staging did not silently
      * relax the source identity/ownership contract. */
     const auto post_inventory = bke::multires_layers::inspect_storage(*mmd, *mesh, true);
