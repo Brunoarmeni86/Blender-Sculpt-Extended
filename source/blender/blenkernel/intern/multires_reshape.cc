@@ -2383,11 +2383,11 @@ void multiresModifier_subdivide_to_level(Object *object,
   const bool verify02_compensated = bke::multires_layers::correction_stage_present(*mmd);
   if (verify02_trace) {
     std::printf("[SUBCORR_VERIFY02_ENTRY] old_level=%d requested_level=%d corners=%d "
-                "layers=%lld compensated=%d\n",
+                "layers=%d compensated=%d\n",
                 verify02_before_level,
                 top_level,
                 mesh->corners_num,
-                static_cast<long long>(mmd->sculpt_layers.size()),
+                mmd->sculpt_layers.count(),
                 int(verify02_compensated));
   }
   MultiresSubdivisionPhaseTimer all_timer("subdivide_total", "all", top_level, mesh->corners_num);
