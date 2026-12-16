@@ -2834,6 +2834,71 @@ void multiresModifier_subdivide_to_level(Object *object,
                   mmd->totlvl,
                   int(verify02_compensated));
     }
+    /* VERIFY02-D: compare live payload bytes with the detached snapshots
+     * immediately before fail-closed. This checks staging did not mutate the
+     * source; it does not certify Undo/Redo or the unimplemented rebase. */
+    bool source_unchanged = mmd->totlvl == verify02_before_level &&
+                            mmd->sculpt_layers.count() == int(correction_snapshots.size()) &&
+                            mmd->sculpt_corner_ids_num == int(corner_identity_snapshot.size()) &&
+                            mmd->sculpt_corner_ids != nullptr &&
+                            std::memcmp(mmd->sculpt_corner_ids,
+                                        corner_identity_snapshot.data(),
+                                        corner_identity_snapshot.size() * sizeof(int)) == 0;
+    const MDisps *current_high = static_cast<const MDisps *>(
+        CustomData_get_layer(&mesh->corner_data, CD_MDISPS));
+    source_unchanged &= current_high != nullptr &&
+                        high_snapshots.size() == size_t(mesh->corners_num);
+    for (int corner = 0; source_unchanged && corner < mesh->corners_num; ++corner) {
+      const HighSnapshot &snapshot = high_snapshots[corner];
+      const MDisps &grid = current_high[corner];
+      source_unchanged = grid.level == snapshot.level && grid.totdisp == snapshot.count &&
+                         (snapshot.samples.empty() ||
+                          (grid.disps && std::memcmp(grid.disps,
+                                                    snapshot.samples.data(),
+                                                    snapshot.samples.size() * sizeof(float)) == 0));
+    }
+    int verify02_check_layer = 0;
+    for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
+      if (!source_unchanged) {
+        break;
+      }
+      const CorrectionSnapshot &snapshot = correction_snapshots[verify02_check_layer++];
+      source_unchanged = layer.grids_num == int(snapshot.high_pages.size()) &&
+                         size_t(layer.axis_stage_num) * sizeof(*layer.axis_stage) ==
+                             snapshot.axis.size() &&
+                         size_t(layer.residual_stage_num) * sizeof(*layer.residual_stage) ==
+                             snapshot.low.size() &&
+                         (snapshot.axis.empty() ||
+                          (layer.axis_stage &&
+                           std::memcmp(layer.axis_stage, snapshot.axis.data(),
+                                       snapshot.axis.size()) == 0)) &&
+                         (snapshot.low.empty() ||
+                          (layer.residual_stage &&
+                           std::memcmp(layer.residual_stage, snapshot.low.data(),
+                                       snapshot.low.size()) == 0));
+      for (int corner = 0; source_unchanged && corner < layer.grids_num; ++corner) {
+        const MDisps &grid = layer.disps[corner];
+        const std::vector<float> &page = snapshot.high_pages[corner];
+        source_unchanged = grid.totdisp == snapshot.high_counts[corner] &&
+                           grid.level == snapshot.high_levels[corner] &&
+                           (page.empty() ||
+                            (grid.disps && std::memcmp(grid.disps, page.data(),
+                                                       page.size() * sizeof(float)) == 0));
+      }
+    }
+    if (verify02_trace) {
+      std::printf("[SUBCORR_VERIFY02_ROLLBACK_WITNESS] unchanged=%d old_level=%d "
+                  "current_level=%d checked_layers=%d\n",
+                  int(source_unchanged),
+                  verify02_before_level,
+                  mmd->totlvl,
+                  verify02_check_layer);
+    }
+    if (!source_unchanged) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: correction source changed during staging");
+      return;
+    }
     BKE_modifier_set_error(object, &mmd->modifier,
                            "Cannot subdivide compensated Sculpt Layers: correction-aware rebase required");
     return;
