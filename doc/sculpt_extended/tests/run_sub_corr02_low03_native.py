@@ -7,6 +7,7 @@ Never saves the input file or promotes the geometry-only carrier.
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -33,8 +34,8 @@ def worker():
         require(attr is not None and attr.domain == "CORNER", "corner IDs absent")
         return {
             "levels": [mod.total_levels, mod.levels, mod.sculpt_levels, mod.render_levels],
-            "layers": [(layer.name, layer.sculpt_uid, layer.residual_stage_count)
-                       for layer in mod.sculpt_layers],
+            "layers": [(layer.name, layer.sculpt_uid, layer.residual_stage_count,
+                        layer.strength, bool(layer.visible)) for layer in mod.sculpt_layers],
             "ids": [item.value for item in attr.data],
             "vertices": [tuple(v.co) for v in obj.data.vertices],
             "polygons": [tuple(p.vertices) for p in obj.data.polygons],
@@ -51,6 +52,8 @@ def worker():
     except RuntimeError as err:
         result = ["REFUSED", str(err)]
     require(snapshot() == before, "RNA-visible original changed despite refusal")
+    print("[SUBCORR03_WORKER] build="+bpy.app.build_hash.decode()+
+          " layers="+str(len(before["layers"]))+" low="+str(sum(l[2] for l in before["layers"])), flush=True)
     print("[LOW03_NATIVE_WORKER] original_unchanged=1 result=" + json.dumps(result),
           flush=True)
 
@@ -81,39 +84,93 @@ def evaluate(log, transfer):
     return {"source": source, "transfer": target, "publication_allowed": False}
 
 
+def evaluate_retained(log, commit):
+    worker_info = re.findall(r"^\[SUBCORR03_WORKER\] build=([0-9a-f]{7,40}) layers=(\d+) low=(\d+)$",log,re.M)
+    require(len(worker_info)==1 and commit.startswith(worker_info[0][0]),"native commit mismatch")
+    _, count, expected_low = worker_info[0]
+    count, expected_low = int(count), int(expected_low)
+    require(count>0 and expected_low>0,"invalid corrected fixture witness")
+    result = marker(log,"SUBCORR03_RETAINED_CANDIDATE")
+    errors = re.findall(r"^\[SUBCORR03_RETAINED_CANDIDATE\][^\n]*?\bmax_error=([^\s]+)",log,re.M)
+    require(len(errors)==1,"missing native error metric")
+    result["max_error"] = float(errors[0])
+    require(math.isfinite(result["max_error"]) and result["max_error"]>=0,"invalid native error metric")
+    states = re.findall(r"^\[SUBCORR03_RETAINED_STATE\] isolated=(-?\d+) strength=(-?\d+(?:\.\d+)?) plain=([01]) valid=([01])$",log,re.M)
+    expected = {(-2,0.0,0),(-1,0.0,0),(-1,0.0,1)}
+    expected.update((i,w,p) for i in range(count) for w in (-1.0,1.0) for p in (0,1))
+    seen = [(int(i),float(w),int(p),int(ok)) for i,w,p,ok in states]
+    refusal = marker(log,"SUBCORR_VERIFY02_ROLLBACK_WITNESS")
+    checks = {
+        "native_candidate": result.get("valid")==1 and result.get("published")==0,
+        "low_record_count": result.get("low")==expected_low,
+        "state_coverage": len(seen)==len(expected) and {(i,w,p) for i,w,p,_ in seen}==expected and result.get("states")==len(expected),
+        "native_geometry": bool(seen) and all(ok==1 for _,_,_,ok in seen) and result.get("samples",0)>0,
+        "source_rollback": refusal.get("unchanged")==1 and refusal.get("checked_layers")==count and refusal.get("old_level")==refusal.get("current_level"),
+        "rna_refusal": "[LOW03_NATIVE_WORKER] original_unchanged=1" in log,
+    }
+    return {"checks":{key:"PASS" if ok else "FAIL" for key,ok in checks.items()},
+            "states":[{"layer":i,"weight":w,"plain":p,"status":"PASS" if ok else "FAIL"} for i,w,p,ok in seen],
+            "candidate":result,"publication_allowed":False,
+            "inserted_samples":"NOT_OBSERVABLE","undo_redo":"NOT_OBSERVABLE",
+            "companion_storage":"NOT_OBSERVABLE","axis_count_independent":"NOT_OBSERVABLE"}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blender", type=Path, required=True)
     parser.add_argument("--blend", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--retained-candidate", action="store_true")
+    parser.add_argument("--native-commit")
+    parser.add_argument("--native-sha256")
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
+    if args.retained_candidate:
+        require(args.native_commit and re.fullmatch(r"[0-9a-f]{40}",args.native_commit) and
+                args.native_sha256 and re.fullmatch(r"[0-9a-f]{64}",args.native_sha256),
+                "candidate requires a pinned native commit and SHA256")
+        require(hashlib.sha256(blender.read_bytes()).hexdigest()==args.native_sha256,"binary digest mismatch")
     blend = args.blend.resolve(strict=True)
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     initial = hashlib.sha256(blend.read_bytes()).hexdigest()
-    report = {"fixture_sha256": initial, "production_authority": False, "cases": {}}
+    report = {"fixture_sha256": initial, "production_authority": False, "cases": {},
+              "native_commit":args.native_commit,"native_sha256":args.native_sha256}
     try:
-        for name, transfer in (("SOURCE", False), ("TRANSFER", True)):
-            env = dict(os.environ)
-            for key in list(env):
-                if key.startswith("BLENDER_SUBCORR_"):
-                    env.pop(key)
-            env["BLENDER_SUBCORR_VERIFY02_TRACE"] = "1"
-            env["BLENDER_SUBCORR_LOW03_SOURCE_PROBE"] = "1"
-            if transfer:
-                env["BLENDER_SUBCORR_LOW03_TRANSFER_PROBE"] = "1"
-            command = [str(blender), "-b", str(blend), "--python-exit-code", "17",
-                       "--python", str(Path(__file__).resolve()), "--", "--worker"]
-            result = subprocess.run(command, env=env, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, timeout=args.timeout,
-                                    encoding="utf-8", errors="replace")
-            (output / (name + ".log")).write_text(result.stdout, encoding="utf-8")
-            require(result.returncode == 0, f"{name}: Blender exit {result.returncode}")
-            report["cases"][name] = evaluate(result.stdout, transfer)
-            require(hashlib.sha256(blend.read_bytes()).hexdigest() == initial,
-                    "input blend modified")
+        profiles = [("SOURCE", False), ("TRANSFER", True)]
+        if args.retained_candidate:
+            profiles.append(("RETAINED", False))
+        for name, transfer in profiles:
+            try:
+                env = dict(os.environ)
+                for key in list(env):
+                    if key.upper().startswith(("BLENDER_SUBCORR_", "BLENDER_SCULPT_SUBDIVIDE_")):
+                        env.pop(key)
+                env["BLENDER_SUBCORR_VERIFY02_TRACE"] = "1"
+                env["BLENDER_SUBCORR_LOW03_SOURCE_PROBE"] = "1"
+                if transfer:
+                    env["BLENDER_SUBCORR_LOW03_TRANSFER_PROBE"] = "1"
+                if name == "RETAINED":
+                    env["BLENDER_SUBCORR_RETAINED_CANDIDATE_PROBE"] = "1"
+                    env["BLENDER_SCULPT_SUBDIVIDE_PRESERVE_RETAINED"] = "1"
+                command = [str(blender), "-b", str(blend), "--python-exit-code", "17",
+                           "--python", str(Path(__file__).resolve()), "--", "--worker"]
+                result = subprocess.run(command, env=env, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, timeout=args.timeout,
+                                        encoding="utf-8", errors="replace")
+                (output / (name + ".log")).write_text(result.stdout, encoding="utf-8")
+                require(result.returncode == 0, f"{name}: Blender exit {result.returncode}")
+                report["cases"][name] = evaluate(result.stdout, transfer)
+                if name == "RETAINED":
+                    retained = evaluate_retained(result.stdout,args.native_commit)
+                    report["cases"][name]["retained"] = retained
+                    require(all(s=="PASS" for s in retained["checks"].values()),"retained candidate not qualified")
+                require(hashlib.sha256(blend.read_bytes()).hexdigest() == initial,
+                        "input blend modified")
+            except Exception as err:
+                report["cases"].setdefault(name,{})["error"] = str(err)
+            require(hashlib.sha256(blend.read_bytes()).hexdigest()==initial,"input blend modified")
+        require(all("error" not in case for case in report["cases"].values()),"one or more diagnostic cases failed")
         report["status"] = "DIAGNOSTIC_PASS"
     except Exception as err:
         report["status"] = "DIAGNOSTIC_FAIL"
