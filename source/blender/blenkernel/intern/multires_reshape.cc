@@ -2956,6 +2956,59 @@ void multiresModifier_subdivide_to_level(Object *object,
                                "Cannot subdivide: native detached base evaluation failed");
         return;
       }
+
+      /* SUB-CORR02-NATIVE02: compare the native base surface with the
+       * source-independent snapshots, but never confuse a successful base
+       * evaluation with correction-aware layer reconstruction. */
+      bool native_layers_valid = true;
+      int native_layers_checked = 0;
+      for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
+        if (!native_layers_valid) {
+          break;
+        }
+        /* The native helper expects an ordinary layer displacement surface.
+         * Corrected layers carry additional Axis/Low semantics; evaluating
+         * them as plain layers would silently drop those contributions. */
+        if (bke::multires_layers::correction_stage_present(layer)) {
+          if (verify02_trace) {
+            std::printf("[SUBCORR02_NATIVE_LAYER] uid=%d skipped=1 "
+                        "reason=correction_stage_requires_rebase\n",
+                        layer.sculpt_uid);
+          }
+          continue;
+        }
+        Mesh *evaluated_layer = multires_subdivide_layer_surface(
+            object, *mmd, &layer, top_level, mode, nullptr, {}, true);
+        BLI_SCOPED_DEFER([&]() {
+          if (evaluated_layer) {
+            BKE_id_free(nullptr, evaluated_layer);
+          }
+        });
+        const MDisps *layer_grids = evaluated_layer ?
+            static_cast<const MDisps *>(
+                CustomData_get_layer(&evaluated_layer->corner_data, CD_MDISPS)) :
+            nullptr;
+        native_layers_valid = evaluated_layer &&
+                              evaluated_layer->corners_num == mesh->corners_num &&
+                              layer_grids != nullptr;
+        for (int corner = 0; native_layers_valid && corner < mesh->corners_num; ++corner) {
+          native_layers_valid = layer_grids[corner].level == top_level &&
+                                layer_grids[corner].totdisp == int(target_samples) &&
+                                layer_grids[corner].disps != nullptr;
+        }
+        ++native_layers_checked;
+      }
+      if (verify02_trace) {
+        std::printf("[SUBCORR02_NATIVE_LAYERS] valid=%d evaluated=%d "
+                    "corrected_layers_skipped=1 published=0\n",
+                    int(native_layers_valid),
+                    native_layers_checked);
+      }
+      if (!native_layers_valid) {
+        BKE_modifier_set_error(object, &mmd->modifier,
+                               "Cannot subdivide: native detached layer evaluation failed");
+        return;
+      }
     }
     /* The bilinear pilot is diagnostic, not a valid correction-aware rebase.
      * Do not allocate potentially hundreds of MiB on every normal
