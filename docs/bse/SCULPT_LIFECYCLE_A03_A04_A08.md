@@ -1,0 +1,9 @@
+# A03/A04/A08 — teardown and retained assets
+Source base ef0be9876ca73d24fa7095eae109bed5062d27a9.
+paint.cc:2113–2225: free_pbvh observes channel revisions, retires owner, resets tree, unbinds lifetime, clears adjacency arrays, preview, boundary, fake neighbors, islands and active elements. Existing paint.free_pbvh scope aggregates these costs. Session free then deletes session. CCG pointer is a view; do not extend its lifetime implicitly.
+multires.cc:17591 onward: recovery admission precedes no-session/no-view/clean coords-hidden-masks return. Public wrapper also acquires native boundary and checks witness. Instrument wrapper separately; clean path is already present. Do not bypass recovery or dirty-channel guards.
+subdiv.cc:310–410: retained CPU topology descriptor shares prepared assets, requires matching topology and no evaluator/displacement on retained descriptor. release_topology resets shared owner or deletes exclusive refiner. free deletes spare evaluator first, defers GPU evaluator retirement, otherwise deletes CPU evaluator, releases topology, detaches displacement and deletes descriptor. Existing PERF06 retained-assets checks do not prove eligibility across mode transitions.
+## Proposed instrumentation
+Separate wall/CPU timing for boundary, witness, recovery, dirty state, owner retire, PBVH reset, adjacency clear, boundary/island caches, session destructor, evaluator spare/main, topology release, displacement detach and descriptor destruction. Record live bytes before/after and actual resource identities without retaining pointers. Diagnostic off by default; measure overhead separately.
+## Next
+Trace native boundary gate and recovery admission implementations; inspect retained asset ownership callers and PBVH member teardown. No production code change, no measured causal attribution. Validate clean and dirty channels independently.
