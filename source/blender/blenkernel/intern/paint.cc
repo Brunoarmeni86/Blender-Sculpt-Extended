@@ -2167,6 +2167,7 @@ void BKE_sculptsession_bm_to_me_for_render(Object *object)
 
 void BKE_sculptsession_free(Object *ob)
 {
+  blender::bke::sculpt_cold_v01::Scope cold_trace("paint.session_free", ob);
   if (ob && ob->runtime->sculpt_session) {
     SculptSession *ss = ob->runtime->sculpt_session;
 
@@ -2175,9 +2176,12 @@ void BKE_sculptsession_free(Object *ob)
       BM_mesh_free(ss->bm);
     }
 
+    cold_trace.mark("bmesh");
     BKE_sculptsession_free_pbvh(*ob);
+    cold_trace.mark("pbvh");
 
     MEM_delete(ss);
+    cold_trace.mark("session_delete");
 
     ob->runtime->sculpt_session = nullptr;
   }
