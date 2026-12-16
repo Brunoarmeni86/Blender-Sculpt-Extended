@@ -23,6 +23,7 @@
 #include "BKE_multires_separate_low_response.hh"
 #include "BKE_multires_hybrid_response.hh"
 #include "BKE_multires_canonical_seam_perf06.hh"
+#include "BKE_multires_canonical_seam_native.hh"
 #include "BKE_multires_hybrid_subdivide.hh"
 #include "BKE_subdiv_eval.hh"
 #include "BKE_object.hh"
@@ -3824,6 +3825,7 @@ void multiresModifier_subdivide_to_level(Object *object,
                     int reject_read=0, reject_duplicate=0, reject_retained=0;
                     int reject_limit=0, reject_rhs=0, reject_coverage=0, reject_zero=0;
                     int reject_lookup=0, reject_size=0, reject_members=0;
+                    int global_checked=0, global_failed=0, global_mismatch=0;
                     double rhs_max = 0.0;
                     const auto run_external = [&]() {
                       if (!reference_valid || !carried.subdiv || !reference->subdiv ||
@@ -3965,9 +3967,19 @@ void multiresModifier_subdivide_to_level(Object *object,
                         if (!closed) continue;
                         if (visited!=3) { ++reject_coverage; continue; }
                         if (maximum==0.0) { ++reject_zero; continue; }
+                        auto global = closure;
                         if (!seam::Plan::forward_closure(extent,closure,lookup)) {
                           ++reject_lookup; continue;
                         }
+                        ++global_checked;
+                        if (!seam::Plan::forward_closure_global(
+                                extent, global, [&](int stage, const auto &add) {
+                                  return multires_perf06_enumerate_seam_stage(
+                                      carried, faces, stage, add);
+                                })) {
+                          ++global_failed; continue;
+                        }
+                        if (global != closure) { ++global_mismatch; continue; }
                         if (closure.size()!=2) { ++reject_size; continue; }
                         if (!closure.count(writers[0]) || !closure.count(writers[1])) {
                           ++reject_members; continue;
@@ -4098,6 +4110,9 @@ void multiresModifier_subdivide_to_level(Object *object,
                       }
                     };
                     run_external();
+                    std::printf("[SUBCORR04_EXTERNAL_CLOSURE] isolated=%d checked=%d "
+                                "failed=%d mismatch=%d published=0\n",
+                                isolated, global_checked, global_failed, global_mismatch);
                     std::printf("[SUBCORR04_EXTERNAL_REJECTIONS] isolated=%d scanned=%d "
                                 "raw_read=%d duplicate=%d retained=%d reader_limit=%d rhs=%d "
                                 "coverage=%d zero_rhs=%d closure_lookup=%d closure_size=%d "
