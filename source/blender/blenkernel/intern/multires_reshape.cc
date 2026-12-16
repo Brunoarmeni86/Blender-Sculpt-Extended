@@ -1476,6 +1476,144 @@ static bool multires_stage_subdivided_layer(const MultiresSculptLayer &layer,
   return valid.load(std::memory_order_relaxed);
 }
 
+/* B43-C1/C2: compare the unrounded native unit-layer response at every
+ * coincident lattice sample. A reference at newly inserted samples requires
+ * the independently transferred source carrier; do not infer it from L3
+ * nearest-neighbor reads. The result is a solver RHS, not a Low binding. */
+static bool multires_subcorr04_coincident_residual(
+    const Mesh &source_mesh,
+    const MultiresModifierData &source_mmd,
+    const MultiresSculptLayer &source_layer,
+    const Mesh &target_base,
+    Mesh &target_high,
+    const int target_level,
+    const std::vector<MultiresLayerAxisStage> &axis,
+    std::vector<bke::multires_corrections::symmetry::D3> &out)
+try
+{
+  using namespace bke::subdiv;
+  using namespace bke::multires_layers;
+  namespace response = bke::multires_corrections::symmetry;
+  const int old_level = source_mmd.totlvl;
+  const int corners = source_mesh.corners_num;
+  if (old_level < 2 || target_level != old_level + 1 || target_level > 9 ||
+      corners <= 0 || target_base.corners_num != corners ||
+      target_high.corners_num != corners || source_layer.level != old_level ||
+      source_layer.base_deltas || source_layer.base_verts_num ||
+      source_mmd.sculpt_displacement_enabled || source_mmd.sculpt_shrinkwrap_enabled ||
+      !source_mmd.sculpt_corner_ids || source_mmd.sculpt_corner_ids_num != corners)
+    return false;
+  const int side = grid_size_from_level(old_level);
+  const int next_side = grid_size_from_level(target_level);
+  const int area = side * side;
+  const int next_area = next_side * next_side;
+  if (int64_t(corners) * next_area > 131072) return false;
+  const auto faces = source_mesh.faces();
+  const auto new_faces = target_base.faces();
+  if (faces.size() != new_faces.size() ||
+      !std::equal(source_mesh.corner_verts().begin(), source_mesh.corner_verts().end(),
+                  target_base.corner_verts().begin())) return false;
+  auto *high = static_cast<MDisps *>(CustomData_get_layer_for_write(
+      &target_high.corner_data, CD_MDISPS, corners));
+  if (!high || MEM_allocN_len(high) < size_t(corners) * sizeof(MDisps)) return false;
+
+  /* Independent descriptors borrow only validated High pages. Axis receives
+   * its own native allocation using the existing detached metadata setter. */
+  MultiresModifierData old_view = dna::shallow_copy(source_mmd);
+  MultiresModifierData new_view = dna::shallow_copy(source_mmd);
+  old_view.sculpt_layers = {};
+  new_view.sculpt_layers = {};
+  new_view.totlvl = new_view.lvl = new_view.sculptlvl = new_view.renderlvl = target_level;
+  MultiresSculptLayer old_layer = source_layer;
+  old_layer.next = old_layer.prev = nullptr;
+  old_layer.flag |= MULTIRES_SCULPT_LAYER_VISIBLE;
+  old_layer.strength = 1.0f;
+  MultiresSculptLayer new_layer = old_layer;
+  new_layer.level = target_level;
+  new_layer.disps = high;
+  new_layer.axis_stage = nullptr;
+  new_layer.axis_stage_num = 0;
+  new_layer.residual_stage = nullptr;
+  new_layer.residual_stage_num = 0;
+  MultiresSculptLayer axis_owner{};
+  axis_owner.level = target_level;
+  axis_owner.sculpt_uid = source_layer.sculpt_uid;
+  BLI_SCOPED_DEFER([&]() { MEM_SAFE_DELETE(axis_owner.axis_stage); });
+  if (!axis.empty() &&
+      !axis_stage_set_detached(axis_owner, Span<MultiresLayerAxisStage>(axis.data(), axis.size())))
+    return false;
+  new_layer.axis_stage = axis_owner.axis_stage;
+  new_layer.axis_stage_num = axis_owner.axis_stage_num;
+  BLI_addtail(&old_view.sculpt_layers, &old_layer);
+  BLI_addtail(&new_view.sculpt_layers, &new_layer);
+  MultiresModifierData old_muted = dna::shallow_copy(old_view);
+  MultiresModifierData new_muted = dna::shallow_copy(new_view);
+  old_muted.sculpt_layers = {};
+  new_muted.sculpt_layers = {};
+  using EvalOwner = std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)>;
+  const auto evaluator = [](const Mesh &mesh, const MultiresModifierData &mmd) {
+    Settings settings;
+    BKE_multires_subdiv_settings_init(&settings, &mmd);
+    EvalOwner eval(new_from_mesh(&settings, &mesh), bke::subdiv::free);
+    if (eval) {
+      displacement_attach_from_multires(eval.get(), &mesh, &mmd);
+      if (!eval->displacement_evaluator ||
+          (correction_stage_present(mmd) &&
+           !displacement_bind_staged_corrections(*eval, mesh, mmd)) ||
+          !eval_begin_from_mesh(eval.get(), &mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+        eval.reset();
+    }
+    return eval;
+  };
+  auto before = evaluator(source_mesh, old_view);
+  auto after = evaluator(target_base, new_view);
+  auto before_muted = evaluator(source_mesh, old_muted);
+  auto after_muted = evaluator(target_base, new_muted);
+  if (!before || !after || !before_muted || !after_muted) return false;
+  const Span<int> op = face_ptex_offset_get(before.get());
+  const Span<int> np = face_ptex_offset_get(after.get());
+  const Span<int> om = face_ptex_offset_get(before_muted.get());
+  const Span<int> nm = face_ptex_offset_get(after_muted.get());
+  if (op.size() != faces.size() + 1 || np.size() != op.size() ||
+      om.size() != op.size() || nm.size() != op.size()) return false;
+  const auto f3 = [](const float3 &v) { return response::F3{v.x, v.y, v.z}; };
+  const auto raw = [&](Subdiv &eval, int ptex, float u, float v, response::RawPoint &point) {
+    float3 limit, du, dv, displacement;
+    eval_limit_point_and_derivatives(&eval, ptex, u, v, limit, du, dv);
+    eval_displacement(&eval, ptex, u, v, du, dv, displacement);
+    point = {f3(limit), f3(displacement), f3(eval_final_point(&eval, ptex, u, v)), {}};
+    return eval_bound_multires_residual_rc2(&eval, ptex, u, v, point.low);
+  };
+  std::vector<response::D3> staged(size_t(corners) * area);
+  for (const int f : faces.index_range()) {
+    if (faces[f].size() != 4 || new_faces[f].size() != 4 ||
+        faces[f].start() != new_faces[f].start() ||
+        op[f+1] - op[f] != 1 || np[f+1] - np[f] != 1 ||
+        om[f+1] - om[f] != 1 || nm[f+1] - nm[f] != 1) return false;
+    for (const int g : faces[f]) {
+      for (int i = 0; i < area; ++i) {
+        float u, v;
+        rotate_grid_to_quad(g - faces[f].start(), float(i % side) / float(side - 1),
+                            float(i / side) / float(side - 1), &u, &v);
+        response::RawPoint a{}, am{}, b{}, bm{};
+        response::D3 old_base{}, old_delta{}, new_base{}, new_delta{};
+        if (!raw(*before, op[f], u, v, a) || !raw(*before_muted, om[f], u, v, am) ||
+            !raw(*after, np[f], u, v, b) || !raw(*after_muted, nm[f], u, v, bm) ||
+            !response::native_marginal(a, am, old_base, old_delta) ||
+            !response::native_marginal(b, bm, new_base, new_delta)) return false;
+        response::D3 &rhs = staged[size_t(g) * area + i];
+        for (int k = 0; k < 3; ++k) rhs[k] = old_delta[k] - new_delta[k];
+        if (!response::finite_vector(rhs)) return false;
+      }
+    }
+  }
+  out.swap(staged);
+  return true;
+}
+catch (...) {
+  return false;
+}
+
 /* SUBCORR04-B43-B: the reader consumes an already extracted High candidate.
  * Its unit-strength views are borrowed and never own correction storage.
  * No Axis/Low solve, no change to any live descriptor, no publication. */
@@ -3380,7 +3518,8 @@ void multiresModifier_subdivide_to_level(Object *object,
        * A High-only candidate is never installed in a DNA layer or published.
        * Keeping the native mesh owner avoids a second copy of its pages. */
       const bool reader_probe = multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_READER_PROBE");
-      const bool high_stage = reader_probe ||
+      const bool residual_probe = multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_RESIDUAL_PROBE");
+      const bool high_stage = reader_probe || residual_probe ||
           multires_subdivide_flag_v01("BLENDER_SUBCORR_B43_HIGH_STAGE");
       const auto free_high_mesh = [](Mesh *value) {
         if (value) {
@@ -3395,6 +3534,8 @@ void multiresModifier_subdivide_to_level(Object *object,
         float strength;
         int flag;
         HighMeshOwner mesh;
+        std::vector<MultiresLayerAxisStage> axis;
+        std::vector<bke::multires_corrections::symmetry::D3> coincident_rhs;
       };
       std::vector<HighCandidate> high_candidates;
       std::unordered_set<const void *> high_pages;
@@ -3830,8 +3971,11 @@ void multiresModifier_subdivide_to_level(Object *object,
              * term; Low is a distinct residual domain and MUST NOT be added
              * to these displacement samples. This is diagnostic only and
              * does not establish a fully compensated geometric rebase. */
+            std::vector<MultiresLayerAxisStage> target_axis;
+            bool target_axis_valid = true;
             if (high_baseline_valid && source_unchanged &&
-                BLI_getenv("BLENDER_SUBCORR_AXIS_CANDIDATE_PROBE"))
+                (BLI_getenv("BLENDER_SUBCORR_AXIS_CANDIDATE_PROBE") ||
+                 (residual_probe && layer.axis_stage_num > 0)))
             {
               Mesh *axis_source = BKE_mesh_copy_for_eval(*candidate_mesh);
               if (!axis_source) {
@@ -3883,7 +4027,40 @@ void multiresModifier_subdivide_to_level(Object *object,
                       &axis_object, detached_modifier, &axis_layer, top_level, mode, nullptr, {}, true);
                   axis_valid = axis_evaluated != nullptr;
                   if (axis_evaluated) {
-                    BKE_id_free(nullptr, axis_evaluated);
+                    BLI_SCOPED_DEFER([&]() { BKE_id_free(nullptr, axis_evaluated); });
+                    if (residual_probe) {
+                      /* Both native outputs contain base plus unit High.
+                       * Their z difference is a target tangent Axis proposal;
+                       * transverse and boundary responses remain in the RHS. */
+                      const auto *ag = static_cast<const MDisps *>(
+                          CustomData_get_layer(&axis_evaluated->corner_data, CD_MDISPS));
+                      const int side = bke::subdiv::grid_size_from_level(top_level);
+                      target_axis_valid = ag && axis_evaluated->corners_num == mesh->corners_num &&
+                          MEM_allocN_len(ag) >= size_t(mesh->corners_num) * sizeof(MDisps);
+                      try {
+                        for (int g = 0; target_axis_valid && g < mesh->corners_num; ++g) {
+                          target_axis_valid = ag[g].level == top_level &&
+                              ag[g].totdisp == side * side && ag[g].disps &&
+                              MEM_allocN_len(ag[g].disps) >= size_t(side) * side * sizeof(float[3]);
+                          for (int y = 1; target_axis_valid && y < side - 1; ++y) {
+                            for (int x = 1; target_axis_valid && x < side - 1; ++x) {
+                              const int i = y * side + x;
+                              const float z = float(double(ag[g].disps[i][2]) -
+                                                    double(high_grids[g].disps[i][2]));
+                              if (!std::isfinite(z)) { target_axis_valid = false; break; }
+                              if (z == 0.0f) continue;
+                              if (target_axis.size() >= 512) { target_axis_valid = false; break; }
+                              MultiresLayerAxisStage record{};
+                              record.corner_id = detached_modifier.sculpt_corner_ids[g];
+                              record.sample = i;
+                              record.tangent_z = z;
+                              target_axis.push_back(record);
+                            }
+                          }
+                        }
+                      }
+                      catch (const std::bad_alloc &) { target_axis_valid = false; }
+                    }
                   }
                 }
                 native_layers_valid &= axis_valid;
@@ -3897,6 +4074,38 @@ void multiresModifier_subdivide_to_level(Object *object,
             if (high_stage) {
               high_baseline_valid = high_baseline_valid && source_unchanged &&
                                     retain_high(layer, high_baseline);
+            }
+            if (residual_probe && high_baseline_valid && source_unchanged) {
+              HighCandidate &entry = high_candidates.back();
+              const auto *grids = static_cast<const MDisps *>(
+                  CustomData_get_layer(&entry.mesh->corner_data, CD_MDISPS));
+              /* Bind each proposed Axis record to the exact newly extracted
+               * High value, never to its old L3 witness. */
+              for (auto &record : target_axis) {
+                const auto *ids = detached_modifier.sculpt_corner_ids;
+                const auto *found = std::find(ids, ids + mesh->corners_num, record.corner_id);
+                if (!grids || found == ids + mesh->corners_num) {
+                  target_axis_valid = false;
+                  break;
+                }
+                std::copy_n(grids[found - ids].disps[record.sample], 3, record.high);
+              }
+              std::sort(target_axis.begin(), target_axis.end(), [](const auto &a, const auto &b) {
+                return a.corner_id != b.corner_id ? a.corner_id < b.corner_id : a.sample < b.sample;
+              });
+              entry.axis = std::move(target_axis);
+              const bool residual_valid = target_axis_valid && native_layers_valid &&
+                  multires_subcorr04_coincident_residual(*candidate_mesh, detached_modifier, layer,
+                                                        *evaluated_base, *entry.mesh, top_level,
+                                                        entry.axis, entry.coincident_rhs);
+              native_layers_valid &= residual_valid;
+              if (verify02_trace) {
+                std::printf("[SUBCORR04_B43_RESIDUAL] uid=%d valid=%d axis=%llu samples=%llu "
+                            "coincident_only=1 low_solved=0 published=0\n",
+                            layer.sculpt_uid, int(residual_valid),
+                            static_cast<unsigned long long>(entry.axis.size()),
+                            static_cast<unsigned long long>(entry.coincident_rhs.size()));
+              }
             }
             if (reader_probe) {
               const bool readers_valid = high_baseline_valid && source_unchanged &&
