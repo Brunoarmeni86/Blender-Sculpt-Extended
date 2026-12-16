@@ -19,6 +19,7 @@
 #include "BLI_task.h"
 #include "BLI_time.h"
 
+#include "BKE_sculpt_cold_start_profile.hh"
 #include "BKE_global.hh"
 
 #include "DNA_modifier_types.h"
@@ -425,6 +426,7 @@ void deg_evaluate_on_refresh(Depsgraph *graph)
     return;
   }
 
+  blender::bke::sculpt_cold_v01::Scope cold_trace("depsgraph.refresh", graph);
   /* The update counts can be used to check if the Depsgraph was changed since the last time it was
    * cached by comparing its current update count with the one stored at the moment the Depsgraph
    * data were cached.
@@ -491,6 +493,7 @@ void deg_evaluate_on_refresh(Depsgraph *graph)
   TaskPool *task_pool = deg_evaluate_task_pool_create(&state);
 
   evaluate_graph_threaded_stage(&state, task_pool, EvaluationStage::COPY_ON_EVAL);
+  cold_trace.mark("copy_on_eval");
 
   if (graph->has_animated_visibility || graph->need_update_nodes_visibility) {
     /* Update pending parents including only the ones which are affecting operations which are
@@ -509,11 +512,15 @@ void deg_evaluate_on_refresh(Depsgraph *graph)
     state.need_update_pending_parents = true;
   }
 
+  cold_trace.mark("dynamic_visibility");
   evaluate_graph_threaded_stage(&state, task_pool, EvaluationStage::THREADED_EVALUATION);
+  cold_trace.mark("threaded_evaluation");
 
   BLI_task_pool_free(task_pool);
+  cold_trace.mark("pool_free");
 
   evaluate_graph_single_threaded_if_needed(&state);
+  cold_trace.mark("single_threaded");
 
   /* Finalize statistics gathering. This is because we only gather single
    * operation timing here, without aggregating anything to avoid any extra
