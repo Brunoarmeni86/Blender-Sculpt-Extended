@@ -2387,7 +2387,7 @@ void multiresModifier_subdivide_to_level(Object *object,
                 verify02_before_level,
                 top_level,
                 mesh->corners_num,
-                static_cast<long long>(mmd->sculpt_layers.size()),
+                static_cast<long long>(BLI_listbase_count(&mmd->sculpt_layers)),
                 int(verify02_compensated));
   }
   MultiresSubdivisionPhaseTimer all_timer("subdivide_total", "all", top_level, mesh->corners_num);
