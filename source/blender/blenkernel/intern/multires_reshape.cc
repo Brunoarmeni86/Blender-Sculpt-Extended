@@ -2889,6 +2889,7 @@ void multiresModifier_subdivide_to_level(Object *object,
       high_layout_valid = witness.level >= 1 &&
                           witness.level <= verify02_before_level &&
                           witness.count == int(source_samples) &&
+                          witness.samples.size() == size_t(source_samples) * 3 &&
                           total_high_samples <=
                               std::numeric_limits<uint64_t>::max() - target_samples;
       if (high_layout_valid) {
@@ -3054,6 +3055,57 @@ void multiresModifier_subdivide_to_level(Object *object,
     if (!inherited_samples_valid) {
       BKE_modifier_set_error(object, &mmd->modifier,
                              "Cannot subdivide: inherited High samples changed in detached pilot");
+      return;
+    }
+    /* SUB-CORR02-A2e: verify that every target-grid boundary is a
+     * deterministic resample of its own source boundary. This does not
+     * establish agreement between adjacent face corners: orientation and
+     * topology-aware seam reconciliation belong to the native rebase. */
+    bool boundary_resampling_valid = true;
+    uint64_t boundary_samples_checked = 0;
+    for (size_t corner = 0; boundary_resampling_valid && corner < high_snapshots.size(); ++corner) {
+      const HighSnapshot &source = high_snapshots[corner];
+      const TargetHighGrid &target = target_high_grids[corner];
+      const size_t source_side = (size_t(1) << (source.level - 1)) + 1;
+      const size_t destination_side = size_t(target_side);
+      for (size_t t = 0; boundary_resampling_valid && t < destination_side; ++t) {
+        const size_t numerator = t * (source_side - 1);
+        const size_t i0 = numerator / (destination_side - 1);
+        const size_t i1 = std::min(i0 + 1, source_side - 1);
+        const double f = double(numerator % (destination_side - 1)) /
+                         double(destination_side - 1);
+        for (int edge = 0; boundary_resampling_valid && edge < 4; ++edge) {
+          const size_t sx0 = edge == 0 ? i0 : edge == 1 ? source_side - 1 :
+                             edge == 2 ? i0 : 0;
+          const size_t sy0 = edge == 0 ? 0 : edge == 1 ? i0 :
+                             edge == 2 ? source_side - 1 : i0;
+          const size_t sx1 = edge == 0 ? i1 : edge == 1 ? source_side - 1 :
+                             edge == 2 ? i1 : 0;
+          const size_t sy1 = edge == 0 ? 0 : edge == 1 ? i1 :
+                             edge == 2 ? source_side - 1 : i1;
+          const size_t dx = edge == 0 ? t : edge == 1 ? destination_side - 1 :
+                            edge == 2 ? t : 0;
+          const size_t dy = edge == 0 ? 0 : edge == 1 ? t :
+                            edge == 2 ? destination_side - 1 : t;
+          for (size_t component = 0; component < 3; ++component) {
+            const double v0 = source.samples[(sy0 * source_side + sx0) * 3 + component];
+            const double v1 = source.samples[(sy1 * source_side + sx1) * 3 + component];
+            const float expected = float((1.0 - f) * v0 + f * v1);
+            boundary_resampling_valid &= expected ==
+                target.samples[(dy * destination_side + dx) * 3 + component];
+          }
+          ++boundary_samples_checked;
+        }
+      }
+    }
+    if (verify02_trace) {
+      std::printf("[SUBCORR02_BOUNDARY_PILOT] valid=%d checked=%llu topology_seams=unverified\n",
+                  int(boundary_resampling_valid),
+                  static_cast<unsigned long long>(boundary_samples_checked));
+    }
+    if (!boundary_resampling_valid) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: detached High boundary resampling mismatch");
       return;
     }
     /* SUB-CORR02-A1: qualify the read-only mesh candidate against the
