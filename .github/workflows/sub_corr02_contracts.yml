@@ -1,0 +1,54 @@
+name: SUB-CORR02 static and diagnostic contracts
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/sub-corr01-bc-preflight
+    paths:
+      - 'doc/sculpt_extended/tests/**'
+      - 'source/blender/blenkernel/intern/multires_reshape.cc'
+      - 'source/blender/blenkernel/intern/multires_sculpt_layers.cc'
+      - 'source/blender/makesdna/DNA_modifier_types.h'
+      - '.github/workflows/sub_corr02_contracts.yml'
+  pull_request:
+    paths:
+      - 'doc/sculpt_extended/tests/**'
+      - 'source/blender/blenkernel/intern/multires_reshape.cc'
+      - 'source/blender/blenkernel/intern/multires_sculpt_layers.cc'
+      - 'source/blender/makesdna/DNA_modifier_types.h'
+      - '.github/workflows/sub_corr02_contracts.yml'
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            doc/sculpt_extended/tests
+            source/blender/blenkernel/intern/multires_reshape.cc
+            source/blender/blenkernel/intern/multires_sculpt_layers.cc
+            source/blender/makesdna/DNA_modifier_types.h
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install diagnostic dependency
+        run: python -m pip install 'numpy>=1.26,<3'
+      - name: Compile Python contracts
+        run: |
+          python -m py_compile doc/sculpt_extended/tests/sub_corr02_low01_surface_gate.py
+          python -m py_compile doc/sculpt_extended/tests/test_sub_corr02_low01_surface_gate.py
+          python -m py_compile doc/sculpt_extended/tests/test_sub_corr02_low02_source_contract.py
+          python -m py_compile doc/sculpt_extended/tests/test_sub_corr02_low03_provenance_contract.py
+      - name: Execute LOW01 LOW02 LOW03 tests
+        working-directory: doc/sculpt_extended/tests
+        run: |
+          python -m unittest -v \
+            test_sub_corr02_low01_surface_gate \
+            test_sub_corr02_low02_source_contract \
+            test_sub_corr02_low03_provenance_contract
