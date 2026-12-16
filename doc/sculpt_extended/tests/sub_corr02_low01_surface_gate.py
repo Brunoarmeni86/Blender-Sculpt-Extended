@@ -14,7 +14,7 @@ from audit03_surface_compare import compare, load_surface
 def inspect(high: Path, axis: Path, low: Path) -> dict:
     layouts = [load_surface(path)[0] for path in (high, axis, low)]
     if not (layouts[0] == layouts[1] == layouts[2]):
-        raise ValueError("High/Axis/Low layout or persistent grid identity differs")
+        raise ValueError("High/Axis/Low binary grid layouts differ")
     high_axis = compare(high, axis)
     axis_low = compare(axis, low)
     high_low = compare(high, low)
