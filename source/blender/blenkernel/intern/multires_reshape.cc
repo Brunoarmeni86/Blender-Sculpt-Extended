@@ -2870,6 +2870,36 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: detached correction candidate has invalid mesh storage");
       return;
     }
+    /* SUB-CORR02-A1: qualify the read-only mesh candidate against the
+     * independent High witness before any rebase is permitted. Copy-for-eval
+     * may share backing pages: byte equality is required, not ownership. */
+    const MDisps *candidate_high = static_cast<const MDisps *>(
+        CustomData_get_layer(&candidate_mesh->corner_data, CD_MDISPS));
+    bool candidate_high_valid = candidate_high != nullptr &&
+                                candidate_mesh->corners_num == mesh->corners_num &&
+                                high_snapshots.size() == size_t(mesh->corners_num);
+    for (int corner = 0; candidate_high_valid && corner < mesh->corners_num; ++corner) {
+      const HighSnapshot &witness = high_snapshots[corner];
+      const MDisps &grid = candidate_high[corner];
+      candidate_high_valid = grid.level == witness.level &&
+                             grid.totdisp == witness.count &&
+                             (witness.samples.empty() ||
+                              (grid.disps &&
+                               std::memcmp(grid.disps,
+                                           witness.samples.data(),
+                                           witness.samples.size() * sizeof(float)) == 0));
+    }
+    if (verify02_trace) {
+      std::printf("[SUBCORR02_CANDIDATE_HIGH] valid=%d corners=%d requested_level=%d\n",
+                  int(candidate_high_valid),
+                  candidate_mesh->corners_num,
+                  top_level);
+    }
+    if (!candidate_high_valid) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: detached candidate High does not match source");
+      return;
+    }
     if (verify02_trace) {
       std::printf("[SUBCORR_VERIFY02_REFUSED] old_level=%d current_level=%d "
                   "compensated=%d reason=rebase_required\n",
