@@ -114,6 +114,47 @@ def evaluate_retained(log, commit):
             "inserted_samples":"NOT_OBSERVABLE","undo_redo":"NOT_OBSERVABLE",
             "companion_storage":"NOT_OBSERVABLE","axis_count_independent":"NOT_OBSERVABLE"}
 
+def evaluate_target_reference(log, retained, source):
+    """Rounded carrier comparison, not a Low solver or seam continuity proof."""
+    expected = {(r["layer"],r["weight"],r["plain"]) for r in retained["states"]}
+    side = (1 << (source["level"]-1)) + 1
+    target_side = 2*side-1
+    require(source["samples"]>0 and source["samples"]%(side*side)==0,"invalid source lattice")
+    corners = source["samples"]//(side*side)
+    counts = (corners*side*side, corners*(target_side*target_side-side*side),
+              corners*(4*target_side-4))
+    records = {}
+    for line in log.splitlines():
+        if not line.startswith("[SUBCORR04_TARGET_REFERENCE] "):
+            continue
+        fields = dict(re.findall(r"(\w+)=([^\s]+)",line))
+        key = (int(fields["isolated"]),float(fields["strength"]),int(fields["plain"]))
+        require(key not in records,"duplicate target reference state")
+        require(fields["published"]=="0" and fields["rounded_geometry"]=="1" and
+                fields["low_rhs"]=="0","invalid reference authority")
+        for metric in ("roundtrip_error","retained_error","inserted_error","boundary_error"):
+            value = float(fields[metric])
+            require(math.isfinite(value) and value>=0,"invalid reference metric")
+            fields[metric] = value
+        for flag in ("roundtrip","reference","retained_match","inserted_match","boundary_match"):
+            require(fields[flag] in ("0","1"),"invalid reference flag")
+        complete = (fields["roundtrip"]=="1" and fields["reference"]=="1" and
+                    tuple(int(fields[k]) for k in ("retained","inserted","boundary"))==counts)
+        records[key] = {"metrics":fields,"reference":"PASS" if complete else "FAIL",
+                        **{name:"PASS" if complete and fields[name+"_match"]=="1" else
+                           "FAIL" if complete else "NOT_OBSERVABLE"
+                           for name in ("retained","inserted","boundary")}}
+    coverage = bool(expected) and set(records)==expected and retained["checks"]["state_coverage"]=="PASS"
+    def result(name):
+        return "PASS" if coverage and all(r[name]=="PASS" for r in records.values()) else "FAIL"
+    return {"coverage":"PASS" if coverage else "FAIL",
+            "reference":result("reference"),"retained":result("retained"),
+            "inserted":result("inserted"),"boundary":result("boundary"),
+            "states":[{"layer":k[0],"weight":k[1],"plain":k[2],**r} for k,r in records.items()],
+            "scope":"rounded geometric reference only",
+            "native_seam_continuity":"NOT_OBSERVABLE","unrounded_low_rhs":"NOT_OBSERVABLE",
+            "publication_allowed":False}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blender", type=Path, required=True)
@@ -121,11 +162,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--retained-candidate", action="store_true")
+    parser.add_argument("--target-reference", action="store_true")
     parser.add_argument("--native-commit")
     parser.add_argument("--native-sha256")
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
-    if args.retained_candidate:
+    if args.retained_candidate or args.target_reference:
         require(args.native_commit and re.fullmatch(r"[0-9a-f]{40}",args.native_commit) and
                 args.native_sha256 and re.fullmatch(r"[0-9a-f]{64}",args.native_sha256),
                 "candidate requires a pinned native commit and SHA256")
@@ -140,6 +182,8 @@ def main():
         profiles = [("SOURCE", False), ("TRANSFER", True)]
         if args.retained_candidate:
             profiles.append(("RETAINED", False))
+        if args.target_reference:
+            profiles.append(("TARGET_REFERENCE", False))
         for name, transfer in profiles:
             try:
                 env = dict(os.environ)
@@ -150,9 +194,11 @@ def main():
                 env["BLENDER_SUBCORR_LOW03_SOURCE_PROBE"] = "1"
                 if transfer:
                     env["BLENDER_SUBCORR_LOW03_TRANSFER_PROBE"] = "1"
-                if name == "RETAINED":
+                if name in ("RETAINED","TARGET_REFERENCE"):
                     env["BLENDER_SUBCORR_RETAINED_CANDIDATE_PROBE"] = "1"
                     env["BLENDER_SCULPT_SUBDIVIDE_PRESERVE_RETAINED"] = "1"
+                if name == "TARGET_REFERENCE":
+                    env["BLENDER_SUBCORR_TARGET_REFERENCE_PROBE"] = "1"
                 command = [str(blender), "-b", str(blend), "--python-exit-code", "17",
                            "--python", str(Path(__file__).resolve()), "--", "--worker"]
                 result = subprocess.run(command, env=env, stdout=subprocess.PIPE,
@@ -161,9 +207,13 @@ def main():
                 (output / (name + ".log")).write_text(result.stdout, encoding="utf-8")
                 require(result.returncode == 0, f"{name}: Blender exit {result.returncode}")
                 report["cases"][name] = evaluate(result.stdout, transfer)
-                if name == "RETAINED":
+                if name in ("RETAINED","TARGET_REFERENCE"):
                     retained = evaluate_retained(result.stdout,args.native_commit)
                     report["cases"][name]["retained"] = retained
+                    if name == "TARGET_REFERENCE":
+                        target = evaluate_target_reference(result.stdout,retained,report["cases"][name]["source"])
+                        report["cases"][name]["target_reference"] = target
+                        require(all(target[k]=="PASS" for k in ("coverage","reference","retained","inserted","boundary")),"target reference mismatch or incomplete coverage")
                     require(all(s=="PASS" for s in retained["checks"].values()),"retained candidate not qualified")
                 require(hashlib.sha256(blend.read_bytes()).hexdigest() == initial,
                         "input blend modified")
