@@ -2744,6 +2744,13 @@ void multiresModifier_subdivide_to_level(Object *object,
     detached_modifier.lvl = mmd->lvl;
     detached_modifier.sculptlvl = mmd->sculptlvl;
     detached_modifier.renderlvl = mmd->renderlvl;
+    /* Keep scalar evaluation settings identical without borrowing any DNA
+     * owning pointer. Procedural stages are not supported by LOW03. */
+    detached_modifier.flags = mmd->flags;
+    detached_modifier.quality = mmd->quality;
+    detached_modifier.uv_smooth = mmd->uv_smooth;
+    detached_modifier.boundary_smooth = mmd->boundary_smooth;
+    detached_modifier.modifier.persistent_uid = mmd->modifier.persistent_uid;
     if (detached_modifier.totlvl != mmd->totlvl ||
         detached_modifier.sculpt_corner_ids != nullptr ||
         detached_modifier.sculpt_corner_ids_num != 0 ||
@@ -2923,6 +2930,197 @@ void multiresModifier_subdivide_to_level(Object *object,
       BKE_modifier_set_error(object, &mmd->modifier,
                              "Cannot subdivide: invalid compensated High target layout");
       return;
+    }
+    /* SUB-CORR02 LOW03-C1/C2: opt-in exact-source-level compensated
+     * reconstruction and disposable geometry transfer. Never bind correction
+     * records to the target lattice or flatten them into authoritative High.
+     * The old master and the private modifier remain immutable during reads. */
+    if (multires_subdivide_flag_v01("BLENDER_SUBCORR_LOW03_SOURCE_PROBE")) {
+      using namespace bke::subdiv;
+      const int level = detached_modifier.totlvl;
+      bool source_valid = level >= 2 && level <= 9 &&
+                          !mmd->sculpt_displacement_enabled &&
+                          !mmd->sculpt_shrinkwrap_enabled &&
+                          candidate_mesh->corners_num > 0;
+      const int side = source_valid ? grid_size_from_level(level) : 0;
+      const int64_t count = int64_t(candidate_mesh->corners_num) * side * side;
+      source_valid &= count > 0 && count <= 1048576;
+      uint64_t expected_low = 0;
+      for (const MultiresSculptLayer &entry : detached_modifier.sculpt_layers) {
+        if (bke::multires_layers::is_effective(entry)) {
+          expected_low += uint64_t(entry.residual_stage_num);
+        }
+      }
+      uint64_t bound_low = 0;
+      bool transfer_valid = false;
+      const bool transfer = multires_subdivide_flag_v01(
+          "BLENDER_SUBCORR_LOW03_TRANSFER_PROBE");
+      try {
+        /* Like the existing Separate corrected witness, the CCG takes
+         * ownership of the fresh CPU evaluator. The CCG must retire before
+         * the private modifier/mesh or any of their borrowed pages. */
+        const auto reconstruct = [&]() -> std::unique_ptr<SubdivCCG> {
+          Settings settings;
+          BKE_multires_subdiv_settings_init(&settings, &detached_modifier);
+          std::unique_ptr<Subdiv, decltype(&bke::subdiv::free)> eval(
+              new_from_mesh(&settings, candidate_mesh), bke::subdiv::free);
+          if (!eval) return {};
+          displacement_attach_from_multires(eval.get(), candidate_mesh, &detached_modifier);
+          if (!eval->displacement_evaluator ||
+              !displacement_bind_staged_corrections(*eval, *candidate_mesh, detached_modifier) ||
+              !eval->rc2_force_scalar ||
+              uint64_t(eval->rc2_bound_residuals.size()) != expected_low ||
+              !eval_begin_from_mesh(eval.get(), candidate_mesh, SUBDIV_EVALUATOR_TYPE_CPU))
+          {
+            return {};
+          }
+          bound_low = uint64_t(eval->rc2_bound_residuals.size());
+          const SubdivToCCGSettings ccg_settings{2 * side - 1, true, false};
+          return BKE_subdiv_to_ccg(*eval.release(), ccg_settings, *candidate_mesh, nullptr, false);
+        };
+        const auto finite_surface = [&](const SubdivCCG &ccg) {
+          if (ccg.level != level || ccg.grid_size != side ||
+              ccg.grid_area != side * side ||
+              ccg.grids_num != candidate_mesh->corners_num || ccg.positions.size() != count)
+          {
+            return false;
+          }
+          for (const float3 &p : ccg.positions) {
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return false;
+          }
+          return true;
+        };
+        if (source_valid) {
+          auto source_surface = reconstruct();
+          auto replay = reconstruct();
+          source_valid = source_surface && replay &&
+                         finite_surface(*source_surface) && finite_surface(*replay);
+          for (int64_t i = 0; source_valid && i < count; ++i) {
+            const float3 &a = source_surface->positions[i];
+            const float3 &b = replay->positions[i];
+            source_valid = std::memcmp(&a, &b, sizeof(float3)) == 0;
+          }
+          replay.reset();
+          if (source_valid && transfer &&
+              mesh->corners_num <= int64_t(1048576) / int64_t(target_samples))
+          {
+            /* The native reshape and subdivision routes can make a rounded
+             * geometry-only carrier. It is an experiment, not a Low solver,
+             * not a layer delta, and must never be published or used as an
+             * exact oracle for a different subdivision mode. */
+            Mesh *carrier = BKE_mesh_copy_for_eval(*candidate_mesh);
+            BLI_SCOPED_DEFER([&]() { if (carrier) BKE_id_free(nullptr, carrier); });
+            if (carrier && multires_reshape_from_ccg_impl(level, carrier, source_surface.get(), true)) {
+              source_surface.reset();
+              Object carrier_object = dna::shallow_copy(*object);
+              carrier_object.data = &carrier->id;
+              Mesh *target = multires_subdivide_layer_surface(
+                  &carrier_object, detached_modifier, nullptr, top_level, mode);
+              BLI_SCOPED_DEFER([&]() { if (target) BKE_id_free(nullptr, target); });
+              const auto *grids = target ? static_cast<const MDisps *>(
+                  CustomData_get_layer(&target->corner_data, CD_MDISPS)) : nullptr;
+              transfer_valid = target && target->corners_num == mesh->corners_num && grids &&
+                               MEM_allocN_len(grids) >= size_t(mesh->corners_num) * sizeof(MDisps);
+              for (int g = 0; transfer_valid && g < mesh->corners_num; ++g) {
+                const MDisps &grid = grids[g];
+                transfer_valid = grid.level == top_level && grid.totdisp == int(target_samples) &&
+                                 grid.disps &&
+                                 MEM_allocN_len(grid.disps) >= target_samples * sizeof(float[3]);
+                for (int i = 0; transfer_valid && i < grid.totdisp; ++i) {
+                  for (int axis = 0; axis < 3; ++axis) {
+                    transfer_valid &= std::isfinite(grid.disps[i][axis]);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      catch (const std::bad_alloc &) {
+        source_valid = false;
+      }
+      catch (const std::length_error &) {
+        source_valid = false;
+      }
+      catch (const MultiresReshapeEvaluatorFailure &) {
+        source_valid = false;
+      }
+      /* Compare both the original and the detached payloads against the
+       * pre-probe snapshots after all readers have retired. The snapshots
+       * cover High, Axis, Low and corner identity, not all companion data. */
+      const auto matches_snapshot = [&](const Mesh &check_mesh,
+                                        const MultiresModifierData &check_mmd) {
+        if (check_mmd.totlvl != level ||
+            check_mesh.corners_num != mesh->corners_num ||
+            check_mmd.sculpt_layers.count() != int(correction_snapshots.size()) ||
+            !check_mmd.sculpt_corner_ids ||
+            check_mmd.sculpt_corner_ids_num != int(corner_identity_snapshot.size()) ||
+            !std::equal(corner_identity_snapshot.begin(), corner_identity_snapshot.end(),
+                        check_mmd.sculpt_corner_ids))
+        {
+          return false;
+        }
+        const auto *base = static_cast<const MDisps *>(
+            CustomData_get_layer(&check_mesh.corner_data, CD_MDISPS));
+        if (!base || MEM_allocN_len(base) < size_t(mesh->corners_num) * sizeof(MDisps)) {
+          return false;
+        }
+        const auto bytes_match = [](const void *p, const size_t n, const auto &snapshot) {
+          const size_t bytes = snapshot.size() * sizeof(snapshot[0]);
+          return n == bytes && (bytes == 0 ||
+                               (p && MEM_allocN_len(p) >= bytes &&
+                                std::memcmp(p, snapshot.data(), bytes) == 0));
+        };
+        for (int g = 0; g < mesh->corners_num; ++g) {
+          const auto &saved = high_snapshots[g];
+          const auto &grid = base[g];
+          if (grid.level != saved.level || grid.totdisp != saved.count ||
+              !bytes_match(grid.disps, size_t(grid.totdisp) * sizeof(float[3]), saved.samples))
+          {
+            return false;
+          }
+        }
+        int index = 0;
+        for (const MultiresSculptLayer &entry : check_mmd.sculpt_layers) {
+          const auto &saved = correction_snapshots[index++];
+          if (entry.grids_num != mesh->corners_num || !entry.disps ||
+              MEM_allocN_len(entry.disps) < size_t(entry.grids_num) * sizeof(MDisps) ||
+              !bytes_match(entry.axis_stage, size_t(entry.axis_stage_num) * sizeof(*entry.axis_stage),
+                           saved.axis) ||
+              !bytes_match(entry.residual_stage,
+                           size_t(entry.residual_stage_num) * sizeof(*entry.residual_stage), saved.low))
+          {
+            return false;
+          }
+          for (int g = 0; g < entry.grids_num; ++g) {
+            const MDisps &grid = entry.disps[g];
+            if (grid.level != saved.high_levels[g] || grid.totdisp != saved.high_counts[g] ||
+                !bytes_match(grid.disps, size_t(grid.totdisp) * sizeof(float[3]), saved.high_pages[g]))
+            {
+              return false;
+            }
+          }
+        }
+        return true;
+      };
+      const bool snapshots_valid = matches_snapshot(*mesh, *mmd) &&
+                                   matches_snapshot(*candidate_mesh, detached_modifier);
+      source_valid &= snapshots_valid;
+      if (verify02_trace) {
+        std::printf("[SUBCORR02_LOW03_SOURCE] valid=%d level=%d samples=%lld "
+                    "expected_low=%llu bound_low=%llu snapshots_valid=%d published=0\n",
+                    int(source_valid), level, static_cast<long long>(count),
+                    static_cast<unsigned long long>(expected_low),
+                    static_cast<unsigned long long>(bound_low), int(snapshots_valid));
+        std::printf("[SUBCORR02_LOW03_TRANSFER] requested=%d valid=%d target_level=%d "
+                    "geometry_only=1 rebase=0 published=0\n",
+                    int(transfer), int(transfer_valid), top_level);
+      }
+      if (!source_valid || (transfer && !transfer_valid)) {
+        BKE_modifier_set_error(object, &mmd->modifier,
+                               "Cannot subdivide: LOW03 detached source or transfer refused");
+        return;
+      }
     }
     /* SUB-CORR02-NATIVE01: exercise the existing Blender subdivision
      * evaluator on an isolated base-surface output. This probe does not
