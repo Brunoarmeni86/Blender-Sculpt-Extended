@@ -2423,12 +2423,43 @@ void multiresModifier_subdivide_to_level(Object *object,
     struct CorrectionSnapshot {
       std::vector<std::byte> axis;
       std::vector<std::byte> low;
+      /* Sparse layer High pages, including absent grids and their descriptors. */
+      std::vector<std::vector<float>> high_pages;
+      std::vector<int> high_counts;
+      std::vector<int> high_levels;
     };
     std::vector<CorrectionSnapshot> correction_snapshots;
     try {
       correction_snapshots.reserve(mmd->sculpt_layers.count());
       for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
         CorrectionSnapshot snapshot;
+        if (layer.grids_num != mesh->corners_num || !layer.disps) {
+          BKE_modifier_set_error(object, &mmd->modifier,
+                                 "Cannot subdivide: invalid layer High grid directory");
+          return;
+        }
+        snapshot.high_pages.reserve(layer.grids_num);
+        snapshot.high_counts.reserve(layer.grids_num);
+        snapshot.high_levels.reserve(layer.grids_num);
+        for (int corner = 0; corner < layer.grids_num; ++corner) {
+          const MDisps &grid = layer.disps[corner];
+          if (grid.totdisp < 0 || grid.level < 0 || grid.level > 13 ||
+              (grid.totdisp > 0 && !grid.disps))
+          {
+            BKE_modifier_set_error(object, &mmd->modifier,
+                                   "Cannot subdivide: invalid layer High grid descriptor");
+            return;
+          }
+          std::vector<float> page;
+          if (grid.totdisp > 0) {
+            const size_t count = size_t(grid.totdisp) * 3;
+            page.resize(count);
+            std::memcpy(page.data(), grid.disps, count * sizeof(float));
+          }
+          snapshot.high_counts.push_back(grid.totdisp);
+          snapshot.high_levels.push_back(grid.level);
+          snapshot.high_pages.push_back(std::move(page));
+        }
         if (layer.axis_stage_num > 0) {
           if (!layer.axis_stage || !bke::multires_layers::axis_stage_valid(layer)) {
             BKE_modifier_set_error(object, &mmd->modifier,
@@ -2535,6 +2566,15 @@ void multiresModifier_subdivide_to_level(Object *object,
     int layer_index = 0;
     for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
       const CorrectionSnapshot &snapshot = correction_snapshots[layer_index++];
+      for (int corner = 0; detached_payloads_valid && corner < layer.grids_num; ++corner) {
+        const MDisps &source = layer.disps[corner];
+        const std::vector<float> &page = snapshot.high_pages[corner];
+        detached_payloads_valid = snapshot.high_counts[corner] == source.totdisp &&
+                                  snapshot.high_levels[corner] == source.level &&
+                                  (page.empty() ||
+                                   static_cast<const void *>(page.data()) !=
+                                       static_cast<const void *>(source.disps));
+      }
       detached_payloads_valid &= snapshot.axis.empty() ||
                                  static_cast<const void *>(snapshot.axis.data()) !=
                                      static_cast<const void *>(layer.axis_stage);
