@@ -3184,6 +3184,47 @@ void multiresModifier_subdivide_to_level(Object *object,
             native_axis_terms += uint64_t(layer.axis_stage_num);
             native_low_terms += uint64_t(layer.residual_stage_num);
           }
+          /* Exercise the native subdivision evaluator on the detached High
+           * surface of a corrected layer. This deliberately excludes Axis/Low:
+           * it is a baseline geometry witness, NOT compensated evaluation.
+           * Never allow an invalid sparse correction to reach the evaluator. */
+          if (records_bound) {
+            Mesh *high_baseline = multires_subdivide_layer_surface(
+                &native_candidate_object, detached_modifier, &layer, top_level, mode, nullptr, {}, true);
+            BLI_SCOPED_DEFER([&]() {
+              if (high_baseline) {
+                BKE_id_free(nullptr, high_baseline);
+              }
+            });
+            const MDisps *high_grids = high_baseline ?
+                static_cast<const MDisps *>(
+                    CustomData_get_layer(&high_baseline->corner_data, CD_MDISPS)) :
+                nullptr;
+            bool high_baseline_valid = high_baseline &&
+                                       high_baseline->corners_num == mesh->corners_num &&
+                                       high_grids &&
+                                       MEM_allocN_len(high_grids) >=
+                                           size_t(mesh->corners_num) * sizeof(MDisps);
+            for (int corner = 0; high_baseline_valid && corner < mesh->corners_num; ++corner) {
+              const MDisps &grid = high_grids[corner];
+              high_baseline_valid = grid.level == top_level &&
+                                    grid.totdisp == int(target_samples) &&
+                                    grid.disps &&
+                                    MEM_allocN_len(grid.disps) >=
+                                        size_t(target_samples) * sizeof(float[3]);
+              for (int sample = 0; high_baseline_valid && sample < grid.totdisp; ++sample) {
+                for (int axis = 0; axis < 3; ++axis) {
+                  high_baseline_valid &= std::isfinite(grid.disps[sample][axis]);
+                }
+              }
+            }
+            native_layers_valid &= high_baseline_valid;
+            if (verify02_trace) {
+              std::printf("[SUBCORR02_NATIVE_HIGH_BASELINE] uid=%d valid=%d "
+                          "compensation_applied=0 published=0\\n",
+                          layer.sculpt_uid, int(high_baseline_valid));
+            }
+          }
           ++native_corrected_layers_skipped;
           if (verify02_trace) {
             std::printf("[SUBCORR02_NATIVE_LAYER] uid=%d skipped=1 valid=%d "
