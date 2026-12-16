@@ -2591,6 +2591,32 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: correction snapshot ownership or identity mismatch");
       return;
     }
+    /* SUB-CORR01-D3a: immutable staging receipt. Every buffer remains owned
+     * by its vector; no live DNA pointers are rebound and rollback is simply
+     * destruction of this scope. This is not yet a writable native modifier. */
+    size_t staged_high_samples = 0;
+    size_t staged_correction_bytes = 0;
+    for (const HighSnapshot &grid : high_snapshots) {
+      staged_high_samples += grid.samples.size();
+    }
+    for (const CorrectionSnapshot &layer : correction_snapshots) {
+      staged_correction_bytes += layer.axis.size() + layer.low.size();
+      for (const std::vector<float> &page : layer.high_pages) {
+        staged_high_samples += page.size();
+      }
+    }
+    const bool stage_receipt_valid =
+        correction_snapshots.size() == size_t(mmd->sculpt_layers.count()) &&
+        high_snapshots.size() == size_t(mesh->corners_num) &&
+        corner_identity_snapshot.size() == size_t(mesh->corners_num) &&
+        staged_high_samples > 0;
+    if (!stage_receipt_valid) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: incomplete detached correction staging receipt");
+      return;
+    }
+    /* Preserve an explicit count for future D3 ownership ledger integration. */
+    (void)staged_correction_bytes;
     /* A read-only second census ensures that staging did not silently
      * relax the source identity/ownership contract. */
     const auto post_inventory = bke::multires_layers::inspect_storage(*mmd, *mesh, true);
