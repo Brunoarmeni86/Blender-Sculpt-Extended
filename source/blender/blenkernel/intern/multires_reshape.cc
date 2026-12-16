@@ -3123,41 +3123,47 @@ void multiresModifier_subdivide_to_level(Object *object,
           records_bound &= reconstructed_terms.size() ==
                            size_t(layer.axis_stage_num) +
                                size_t(layer.residual_stage_num);
-          /* Keep the sparse reconstruction alive as an independently owned,
-           * dense tangent-domain witness. Multiple records may address the
-           * same sample; accumulate them rather than overwrite. The witness
-           * is not a corrected evaluated surface and is never published. */
-          std::vector<std::vector<float>> tangent_witness;
+          /* SUB-CORR02-AUDIT01: keep this diagnostic sparse. Allocating one
+           * dense buffer per High grid multiplied memory by every corner
+           * although Axis/Low stages are bounded sparse descriptors. It also
+           * produced an unused full-grid copy. Accumulate only addressed
+           * samples and reject non-finite sums before any native evaluation. */
+          struct AccumulatedCorrection {
+            int corner;
+            int sample;
+            float tangent[3];
+          };
+          std::vector<AccumulatedCorrection> sparse_witness;
           if (records_bound) {
             try {
-              tangent_witness.resize(size_t(layer.grids_num));
-              for (int corner = 0; corner < layer.grids_num; ++corner) {
-                const MDisps &grid = layer.disps[corner];
-                if (grid.totdisp < 0 ||
-                    size_t(grid.totdisp) > size_t(1) << 24)
+              sparse_witness.reserve(reconstructed_terms.size());
+              for (const SparseCorrectionSample &term : reconstructed_terms) {
+                if (term.corner < 0 || term.corner >= layer.grids_num ||
+                    term.sample < 0 || term.sample >= layer.disps[term.corner].totdisp)
                 {
                   records_bound = false;
                   break;
                 }
-                tangent_witness[corner].assign(size_t(grid.totdisp) * 3, 0.0f);
-              }
-              for (const SparseCorrectionSample &term : reconstructed_terms) {
-                if (!records_bound) {
-                  break;
-                }
-                const size_t offset = size_t(term.sample) * 3;
-                std::vector<float> &page = tangent_witness[term.corner];
-                if (offset + 3 > page.size()) {
-                  records_bound = false;
-                  break;
+                auto found = std::find_if(
+                    sparse_witness.begin(), sparse_witness.end(),
+                    [&](const AccumulatedCorrection &entry) {
+                      return entry.corner == term.corner && entry.sample == term.sample;
+                    });
+                if (found == sparse_witness.end()) {
+                  sparse_witness.push_back({term.corner, term.sample,
+                                            {0.0f, 0.0f, 0.0f}});
+                  found = sparse_witness.end() - 1;
                 }
                 for (int axis = 0; axis < 3; ++axis) {
-                  const float sum = page[offset + axis] + term.tangent[axis];
+                  const float sum = found->tangent[axis] + term.tangent[axis];
                   if (!std::isfinite(sum)) {
                     records_bound = false;
                     break;
                   }
-                  page[offset + axis] = sum;
+                  found->tangent[axis] = sum;
+                }
+                if (!records_bound) {
+                  break;
                 }
               }
             }
