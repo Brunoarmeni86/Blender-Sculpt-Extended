@@ -93,6 +93,7 @@
 #include "BKE_multires_xperf_normal_hybrid.hh"
 #include "BKE_multires_xperf_normal_tile.hh"
 #include "BKE_multires_canonical_seam_perf06.hh"
+#include "BKE_multires_canonical_seam_native.hh"
 #include "BKE_multires_seam_quantized_stable01.hh"
 #include "BKE_multires_correction_registry_stable01.hh"
 #include "BKE_multires_weighted_low_stable01.hh"
@@ -2692,94 +2693,6 @@ static std::unique_ptr<SubdivCCG> multires_perf06_full_reference(
 /* Independent full stage enumeration shared by PERF06 and RC2B.
  * This intentionally does not use the local reverse-index lookup. It is
  * diagnostic only and never grants writer, evaluator or publication authority. */
-template<typename Add>
-static bool multires_perf06_enumerate_seam_stage(const SubdivCCG &ccg,
-                                                const OffsetIndices<int> faces,
-                                                const int stage,
-                                                const Add &add)
-{
-  using namespace bke::multires_canonical_seam;
-  const int side=ccg.grid_size, area=ccg.grid_area;
-  if (stage<0 || stage>=6 || side<2 || area!=int64_t(side)*side ||
-      ccg.positions.size()!=int64_t(ccg.grids_num)*area) return false;
-  const auto slot = [&](int grid,int x,int y) -> Slot {
-    if (grid<0 || grid>=ccg.grids_num || x<0 || x>=side || y<0 || y>=side)
-      return uint64_t(ccg.positions.size());
-    return uint64_t(grid)*area+uint64_t(y)*side+x;
-  };
-  const auto inner = [&](const auto &add) {
-    for (const int face_i : faces.index_range()) {
-      const IndexRange face = faces[face_i];
-      if (face.is_empty() || face.size() > 64) {
-        return false;
-      }
-      int prev = int(face.last());
-      std::vector<Slot> center;
-      for (int grid : face) {
-        for (int i = 1; i < side; ++i) {
-          if (!add(Kind::Pair, {slot(prev, i, 0), slot(grid, 0, i)})) {
-            return false;
-          }
-        }
-        center.push_back(slot(grid, 0, 0));
-        prev = grid;
-      }
-      if (!add(Kind::Accumulate, center)) {
-        return false;
-      }
-    }
-    return true;
-  };
-  const auto edges = [&](const auto &add) {
-    for (const auto &edge : ccg.adjacent_edges) {
-      const auto &rows = edge.boundary_coords;
-      if (rows.size() <= 1) {
-        continue;
-      }
-      if (rows.size() > 64) {
-        return false;
-      }
-      for (const auto &row : rows) {
-        if (row.size() != int64_t(side) * 2) {
-          return false;
-        }
-      }
-      for (int i = 1; i < side * 2 - 1; ++i) {
-        std::vector<Slot> group;
-        for (const auto &row : rows) {
-          const auto &c = row[i];
-          group.push_back(slot(c.grid_index, c.x, c.y));
-        }
-        if (!add(Kind::Accumulate, group)) {
-          return false;
-        }
-      }
-    }
-    return true;
-  };
-  const auto verts = [&](const auto &add) {
-    for (const auto &vert : ccg.adjacent_verts) {
-      const auto &coords = vert.corner_coords;
-      if (coords.size() <= 1) {
-        continue;
-      }
-      if (coords.size() > 64) {
-        return false;
-      }
-      std::vector<Slot> group;
-      for (const auto &c : coords) {
-        group.push_back(slot(c.grid_index, c.x, c.y));
-      }
-      if (!add(Kind::Accumulate, group)) {
-        return false;
-      }
-    }
-    return true;
-  };
-  return stage<=1 ? inner(add) :
-         (stage==2 || stage==4) ? edges(add) : verts(add);
-}
-
 /* Common raw coordinate mapping for the PERF06 canonical replay and the
  * STABLE01 private solver. No evaluator, cache or write ownership here. */
 static bool multires_perf06_raw_coordinates(const SubdivCCG &ccg,
