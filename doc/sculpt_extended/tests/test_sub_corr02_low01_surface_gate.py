@@ -58,6 +58,27 @@ class LowGateTests(unittest.TestCase):
             self.assertEqual(result["status"], "DIAGNOSTIC_FAIL")
             self.assertGreater(result["axis_to_low"]["nonfinite_samples"], 0)
 
+    def test_hidden_protection_rejects_geometry_drift(self):
+        with tempfile.TemporaryDirectory() as root:
+            paths = [Path(root) / (name + ".mrgeo") for name in ("high", "axis", "low")]
+            for path in paths[:2]:
+                write_grid(path, [(0.0, 0.0, 0.0)] * 4, hidden=1)
+            write_grid(paths[2], [(0.0, 0.0, 1.0)] * 4, hidden=1)
+            result = inspect(*paths)
+            self.assertEqual(result["status"], "DIAGNOSTIC_FAIL")
+            self.assertEqual(result["axis_to_low"]["protected_changed"], 4)
+
+    def test_unprotected_geometry_drift_is_diagnostic_not_authorized(self):
+        with tempfile.TemporaryDirectory() as root:
+            paths = [Path(root) / (name + ".mrgeo") for name in ("high", "axis", "low")]
+            for path in paths[:2]:
+                write_grid(path, [(0.0, 0.0, 0.0)] * 4)
+            write_grid(paths[2], [(0.0, 0.0, 0.25)] * 4)
+            result = inspect(*paths)
+            self.assertEqual(result["status"], "DIAGNOSTIC_PASS")
+            self.assertEqual(result["axis_to_low"]["unprotected_changed"], 4)
+            self.assertFalse(result["publish_allowed"])
+
     def test_mask_drift_rejected(self):
         with tempfile.TemporaryDirectory() as root:
             paths = [Path(root) / (name + ".mrgeo") for name in ("high", "axis", "low")]
