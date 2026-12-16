@@ -62,7 +62,7 @@ def marker(log, tag):
     return {key: int(value) for key, value in fields.items()}
 
 
-def evaluate(log, transfer, reader_probe=False, high_stage=False):
+def evaluate(log, transfer, reader_probe=False, high_stage=False, residual_probe=False):
     source = marker(log, "SUBCORR02_LOW03_SOURCE")
     target = marker(log, "SUBCORR02_LOW03_TRANSFER")
     require(source.get("valid") == 1 and source.get("snapshots_valid") == 1 and
@@ -133,6 +133,28 @@ def evaluate(log, transfer, reader_probe=False, high_stage=False):
             require({item["uid"] for item in report["reader_probe"]} <= uids,
                     "reader UID absent from High stage")
         report["high_stage"] = high
+    if residual_probe:
+        require(high_stage and transfer, "residual probe requires detached High transfer")
+        layer_summary = marker(log, "SUBCORR02_NATIVE_LAYERS")
+        lines = re.findall(r"^\[SUBCORR04_B43_RESIDUAL\] ([^\r\n]*)", log, re.M)
+        residual = [{key: int(value) for key, value in re.findall(r"(\w+)=(-?\d+)", line)}
+                    for line in lines]
+        require(len(residual) == layer_summary.get("corrected_layers_skipped", -1)
+                and len(residual) > 0, "missing corrected-layer residual census")
+        high_uids = {item["uid"] for item in report["high_stage"]}
+        seen = set()
+        for item in residual:
+            uid = item.get("uid", 0)
+            require(uid in high_uids and uid not in seen and item.get("valid") == 1 and
+                    0 <= item.get("axis", -1) <= 512 and
+                    item.get("samples") == source["samples"] and
+                    item.get("coincident_only") == 1 and item.get("low_solved") == 0 and
+                    item.get("published") == 0, "invalid coincident residual receipt")
+            seen.add(uid)
+        if reader_probe:
+            require(seen == {item["uid"] for item in report["reader_probe"]},
+                    "residual and reader UID census differ")
+        report["coincident_residual"] = residual
     return report
 
 
@@ -146,6 +168,8 @@ def main():
                         help="also measure bounded dense High-only native reader footprints")
     parser.add_argument("--b43-high-stage", action="store_true",
                         help="require independent native High outputs for every layer")
+    parser.add_argument("--b43-residual-probe", action="store_true",
+                        help="measure native isolated High/Axis residual at coincident samples")
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
     blend = args.blend.resolve(strict=True)
@@ -164,12 +188,15 @@ def main():
             if transfer:
                 env["BLENDER_SUBCORR_LOW03_TRANSFER_PROBE"] = "1"
             reader_probe = args.b43_reader_probe and transfer
-            high_stage = (args.b43_high_stage or args.b43_reader_probe) and transfer
+            residual_probe = args.b43_residual_probe and transfer
+            high_stage = (args.b43_high_stage or args.b43_reader_probe or residual_probe) and transfer
             if high_stage:
                 env["BLENDER_SUBCORR_NATIVE_SURFACE_PROBE"] = "1"
                 env["BLENDER_SUBCORR_B43_HIGH_STAGE"] = "1"
             if reader_probe:
                 env["BLENDER_SUBCORR_B43_READER_PROBE"] = "1"
+            if residual_probe:
+                env["BLENDER_SUBCORR_B43_RESIDUAL_PROBE"] = "1"
             command = [str(blender), "-b", str(blend), "--python-exit-code", "17",
                        "--python", str(Path(__file__).resolve()), "--", "--worker"]
             result = subprocess.run(command, env=env, stdout=subprocess.PIPE,
@@ -177,7 +204,7 @@ def main():
                                     encoding="utf-8", errors="replace")
             (output / (name + ".log")).write_text(result.stdout, encoding="utf-8")
             require(result.returncode == 0, f"{name}: Blender exit {result.returncode}")
-            report["cases"][name] = evaluate(result.stdout, transfer, reader_probe, high_stage)
+            report["cases"][name] = evaluate(result.stdout, transfer, reader_probe, high_stage, residual_probe)
             require(hashlib.sha256(blend.read_bytes()).hexdigest() == initial,
                     "input blend modified")
         report["status"] = "DIAGNOSTIC_PASS"
