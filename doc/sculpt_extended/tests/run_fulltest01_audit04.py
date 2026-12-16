@@ -216,7 +216,12 @@ def layers(obj, mod):
         finally:
             mod.sculpt_layers[i].strength = row[2]
         require(delta(baseline, native_snapshot(obj))["max"] == 0, "layer strength restore changed surface")
+    require(meta(mod) == original, "layer metadata changed during isolation")
     return original, baseline, effects
+
+def contribution(full, muted):
+    require(len(full[0]) == len(muted[0]) and full[1] == muted[1], "layer topology mismatch")
+    return array("d", (a-b for a,b in zip(full[0], muted[0]))), full[1]
 
 def peak_memory():
     if os.name == "nt":
@@ -275,7 +280,15 @@ def worker(args):
         checks["common_level_surface"] = guarded(lambda: check(delta(surface,surf2)["max"] <= args.co_tol, metrics=delta(surface,surf2)))
         for k in effects:
             checks["isolated_layer/"+k] = guarded(lambda k=k: check(k in eff2 and delta(effects[k],eff2[k])["max"] <= args.co_tol, metrics=delta(effects[k],eff2[k])))
+        for k in effects:
+            checks["contribution/"+k] = guarded(lambda k=k: check(k in eff2 and delta(contribution(surface,effects[k]),contribution(surf2,eff2[k]))["max"] <= args.co_tol, metrics=delta(contribution(surface,effects[k]),contribution(surf2,eff2[k]))))
         mod.levels = level+1
+        _, high_surface, high_effects = layers(obj, mod)
+        for k, muted in high_effects.items():
+            values, topology = contribution(high_surface, muted)
+            with (args.receipt.parent/("layer_"+hashlib.sha256(k.encode()).hexdigest()+".f64")).open("wb") as stream:
+                values.tofile(stream)
+        checks["high_layer_identity"] = check(set(high_effects) == set(effects))
     dest = args.receipt.parent/"roundtrip.blend"
     finished(bpy.ops.wm.save_as_mainfile(filepath=str(dest)), "save")
     finished(bpy.ops.wm.open_mainfile(filepath=str(dest),load_ui=False), "reopen")
@@ -356,10 +369,27 @@ def native(args, out, report, seed, records):
     report.update(C=section(c), D=section(d), E=section(e))
     f=report["F"]["checks"]
     if args.populated_fixture:
+        layer_oracle = None
         for name,flags in (("F_reference",baseline),("F_optimized",optimized)):
             try:
                 r,s,m=run(name,args.populated_fixture.resolve(),args.populated_object,flags,args.threads,"populated")
                 f.update({name+"/"+k:v for k,v in r["checks"].items()})
+                payloads = {}
+                for p in (out/name).glob("layer_*.f64"):
+                    values = array("d")
+                    with p.open("rb") as stream:
+                        values.fromfile(stream, 3*r["vertices"])
+                        require(not stream.read(1), "unexpected layer payload size")
+                    require(all(math.isfinite(x) for x in values), "nonfinite layer contribution")
+                    payloads[p.name] = (values, r["topology"])
+                require(len(payloads) >= 2, "missing layer contribution payloads")
+                if name == "F_reference":
+                    layer_oracle = payloads
+                else:
+                    require(layer_oracle is not None, "reference layer payload unavailable")
+                    f["cross_profile_layer_identity"] = check(set(layer_oracle) == set(payloads))
+                    for key in layer_oracle.keys() & payloads.keys():
+                        f["cross_profile/"+key] = guarded(lambda key=key: check(delta(layer_oracle[key],payloads[key])["max"] <= args.co_tol, metrics=delta(layer_oracle[key],payloads[key])))
             except Exception as exc:
                 f[name]=check(False,error=repr(exc))
         f["populated_data"]=check(all(f.get(name+"/nonempty_evaluated_contributions",{}).get("status")=="PASS" for name in ("F_reference","F_optimized")))
