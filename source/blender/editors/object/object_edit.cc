@@ -36,6 +36,7 @@
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 
+#include "BKE_sculpt_cold_start_profile.hh"
 #include "BKE_anim_visualization.h"
 #include "BKE_armature.hh"
 #include "BKE_collection.hh"
@@ -2049,6 +2050,7 @@ static wmOperatorStatus object_mode_set_exec(bContext *C, wmOperator *op)
 {
   const bool use_submode = STREQ(op->idname, "OBJECT_OT_mode_set_with_submode");
   Object *ob = CTX_data_active_object(C);
+  blender::bke::sculpt_cold_v01::Scope cold_trace("object.mode_set", ob);
   eObjectMode mode = eObjectMode(RNA_enum_get(op->ptr, "mode"));
   const bool toggle = RNA_boolean_get(op->ptr, "toggle");
 
@@ -2119,6 +2121,7 @@ static wmOperatorStatus object_mode_set_exec(bContext *C, wmOperator *op)
     }
   }
 
+  cold_trace.mark("mode_switch");
   if (use_submode) {
     if (ob->type == OB_MESH) {
       if (ob->mode & OB_MODE_EDIT) {
@@ -2133,18 +2136,21 @@ static wmOperatorStatus object_mode_set_exec(bContext *C, wmOperator *op)
     }
   }
 
+  cold_trace.mark("submode");
   wmWindowManager *wm = CTX_wm_manager(C);
   if (wm) {
     if (WM_autosave_is_scheduled(wm)) {
       /* Note, this uses the global `ReportList` rather than the operator, as we do not want to
        * interpret this failure as a failure of switching modes. */
       const bool success = WM_autosave_write(wm, CTX_data_main(C), &wm->runtime->reports);
+      cold_trace.mark("autosave_write");
       if (!success) {
         WM_report_banner_show(wm, CTX_wm_window(C));
       }
     }
   }
 
+  cold_trace.mark("complete");
   return OPERATOR_FINISHED;
 }
 
