@@ -2974,7 +2974,8 @@ void multiresModifier_subdivide_to_level(Object *object,
        * evaluation with correction-aware layer reconstruction. */
       bool native_layers_valid = true;
       int native_layers_checked = 0;
-      for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
+      int native_corrected_layers_skipped = 0;
+      for (const MultiresSculptLayer &layer : detached_modifier.sculpt_layers) {
         if (!native_layers_valid) {
           break;
         }
@@ -2982,6 +2983,7 @@ void multiresModifier_subdivide_to_level(Object *object,
          * Corrected layers carry additional Axis/Low semantics; evaluating
          * them as plain layers would silently drop those contributions. */
         if (bke::multires_layers::correction_stage_present(layer)) {
+          ++native_corrected_layers_skipped;
           if (verify02_trace) {
             std::printf("[SUBCORR02_NATIVE_LAYER] uid=%d skipped=1 "
                         "reason=correction_stage_requires_rebase\n",
@@ -3012,9 +3014,10 @@ void multiresModifier_subdivide_to_level(Object *object,
       }
       if (verify02_trace) {
         std::printf("[SUBCORR02_NATIVE_LAYERS] valid=%d evaluated=%d "
-                    "corrected_layers_skipped=1 published=0\n",
+                    "corrected_layers_skipped=%d published=0\n",
                     int(native_layers_valid),
-                    native_layers_checked);
+                    native_layers_checked,
+                    native_corrected_layers_skipped);
       }
       if (!native_layers_valid) {
         BKE_modifier_set_error(object, &mmd->modifier,
