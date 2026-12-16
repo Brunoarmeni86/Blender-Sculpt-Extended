@@ -2780,9 +2780,21 @@ void multiresModifier_subdivide_to_level(Object *object,
            source_layer->residual_stage != copied_layer->residual_stage) &&
           bke::multires_layers::axis_stage_valid(*copied_layer) &&
           bke::multires_layers::residual_stage_valid(*copied_layer);
+      /* SUB-CORR02-A0: enforce complete descriptors before dereferencing
+       * copied grids or correction pages. A deep copy with missing storage
+       * must fail closed instead of crashing during verification. */
       copied_layers_valid &= copied_layer->grids_num == source_layer->grids_num &&
+                             (source_layer->grids_num == 0 ||
+                              (source_layer->disps && copied_layer->disps)) &&
+                             copied_layer->axis_stage_num == source_layer->axis_stage_num &&
+                             copied_layer->residual_stage_num == source_layer->residual_stage_num &&
+                             (!source_layer->axis_stage ||
+                              copied_layer->axis_stage != nullptr) &&
+                             (!source_layer->residual_stage ||
+                              copied_layer->residual_stage != nullptr) &&
                              (!source_layer->base_deltas ||
-                              source_layer->base_deltas != copied_layer->base_deltas);
+                              (copied_layer->base_deltas &&
+                               source_layer->base_deltas != copied_layer->base_deltas));
       for (int corner = 0; copied_layers_valid && corner < source_layer->grids_num; ++corner) {
         const MDisps &source_grid = source_layer->disps[corner];
         const MDisps &copy_grid = copied_layer->disps[corner];
