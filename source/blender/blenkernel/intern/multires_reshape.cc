@@ -2985,6 +2985,8 @@ void multiresModifier_subdivide_to_level(Object *object,
       int native_layers_checked = 0;
       int native_corrected_layers_skipped = 0;
       int native_layers_expected = 0;
+      uint64_t native_axis_terms = 0;
+      uint64_t native_low_terms = 0;
       for (const MultiresSculptLayer &layer : detached_modifier.sculpt_layers) {
         if (!bke::multires_layers::correction_stage_present(layer)) {
           ++native_layers_expected;
@@ -3011,6 +3013,10 @@ void multiresModifier_subdivide_to_level(Object *object,
               MEM_allocN_len(layer.disps) >=
                   size_t(mesh->corners_num) * sizeof(MDisps);
           native_layers_valid &= correction_valid;
+          if (correction_valid) {
+            native_axis_terms += uint64_t(layer.axis_stage_num);
+            native_low_terms += uint64_t(layer.residual_stage_num);
+          }
           ++native_corrected_layers_skipped;
           if (verify02_trace) {
             std::printf("[SUBCORR02_NATIVE_LAYER] uid=%d skipped=1 valid=%d "
@@ -3056,10 +3062,13 @@ void multiresModifier_subdivide_to_level(Object *object,
                                  detached_modifier.sculpt_layers.count();
       if (verify02_trace) {
         std::printf("[SUBCORR02_NATIVE_LAYERS] valid=%d evaluated=%d "
-                    "corrected_layers_skipped=%d published=0\n",
+                    "corrected_layers_skipped=%d axis_terms=%llu low_terms=%llu "
+                    "published=0\n",
                     int(native_layers_valid),
                     native_layers_checked,
-                    native_corrected_layers_skipped);
+                    native_corrected_layers_skipped,
+                    static_cast<unsigned long long>(native_axis_terms),
+                    static_cast<unsigned long long>(native_low_terms));
       }
       if (!native_layers_valid) {
         BKE_modifier_set_error(object, &mmd->modifier,
