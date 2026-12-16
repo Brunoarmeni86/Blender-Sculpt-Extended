@@ -20616,7 +20616,7 @@ void multiresModifier_sync_levels_ex(Object *ob_dst,
   {
     std::printf("[SUBCORR_VERIFY02_SYNC] src_total=%d dst_total=%d "
                 "src_layers=%lld dst_layers=%lld "
-                "src_correction=%d dst_correction=%d action=%s\\n",
+                "src_correction=%d dst_correction=%d action=%s\n",
                 int(mmd_src->totlvl),
                 int(mmd_dst->totlvl),
                 static_cast<long long>(mmd_src->sculpt_layers.count()),
@@ -20625,6 +20625,24 @@ void multiresModifier_sync_levels_ex(Object *ob_dst,
                 int(bke::multires_layers::correction_stage_present(*mmd_dst)),
                 mmd_src->totlvl == mmd_dst->totlvl ? "NOOP" :
                 (mmd_src->totlvl > mmd_dst->totlvl ? "SUBDIVIDE" : "DELETE_HIGHER"));
+  }
+  /* Diagnostic only: this synchronization helper is not the normal Multires
+   * subdivision operator. Never interpret missing trace output as an absent
+   * correction stage. Count corrected layers without touching their pages. */
+  if (subcorr_trace != nullptr && subcorr_trace[0] == '1' &&
+      subcorr_trace[1] == '\0')
+  {
+    int src_corrected_layers = 0;
+    int dst_corrected_layers = 0;
+    for (const MultiresSculptLayer &layer : mmd_src->sculpt_layers) {
+      src_corrected_layers += int(bke::multires_layers::correction_stage_present(layer));
+    }
+    for (const MultiresSculptLayer &layer : mmd_dst->sculpt_layers) {
+      dst_corrected_layers += int(bke::multires_layers::correction_stage_present(layer));
+    }
+    std::printf("[SUBCORR_VERIFY02_SYNC_LAYERS] src_corrected=%d dst_corrected=%d\n",
+                src_corrected_layers,
+                dst_corrected_layers);
   }
   if (mmd_src->totlvl == mmd_dst->totlvl) {
     return;
