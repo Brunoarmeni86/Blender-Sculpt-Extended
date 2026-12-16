@@ -2884,11 +2884,17 @@ void multiresModifier_subdivide_to_level(Object *object,
       if (!high_layout_valid) {
         break;
       }
+      /* Validate the level before shifting: malformed descriptors must not
+       * trigger a negative or oversized shift during preflight. */
+      if (witness.level < 1 || witness.level > verify02_before_level ||
+          witness.level > 13)
+      {
+        high_layout_valid = false;
+        break;
+      }
       const uint64_t source_side = (uint64_t(1) << (witness.level - 1)) + 1;
       const uint64_t source_samples = source_side * source_side;
-      high_layout_valid = witness.level >= 1 &&
-                          witness.level <= verify02_before_level &&
-                          witness.count == int(source_samples) &&
+      high_layout_valid = witness.count == int(source_samples) &&
                           witness.samples.size() == size_t(source_samples) * 3 &&
                           total_high_samples <=
                               std::numeric_limits<uint64_t>::max() - target_samples;
