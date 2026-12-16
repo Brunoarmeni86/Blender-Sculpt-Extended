@@ -2381,7 +2381,7 @@ void multiresModifier_subdivide_to_level(Object *object,
   const bool verify02_compensated = bke::multires_layers::correction_stage_present(*mmd);
   if (verify02_trace) {
     std::printf("[SUBCORR_VERIFY02_ENTRY] old_level=%d requested_level=%d corners=%d "
-                "layers=%lld compensated=%d\\n",
+                "layers=%lld compensated=%d\n",
                 verify02_before_level,
                 top_level,
                 mesh->corners_num,
@@ -2402,7 +2402,7 @@ void multiresModifier_subdivide_to_level(Object *object,
     const auto inventory = bke::multires_layers::inspect_storage(*mmd, *mesh, true);
     if (verify02_trace) {
       std::printf("[SUBCORR_VERIFY02_STORAGE] inventory_rejected=%d binding_matched=%d "
-                  "source_ownership_valid=%d\\n",
+                  "source_ownership_valid=%d\n",
                   int(inventory.rejected),
                   int(inventory.binding == bke::multires_owner::Binding::Matched),
                   int(bke::multires_layers::separate_source_ownership_valid(*mesh, *mmd)));
@@ -2424,7 +2424,7 @@ void multiresModifier_subdivide_to_level(Object *object,
       const bool axis_valid = bke::multires_layers::axis_stage_valid(layer);
       const bool low_valid = bke::multires_layers::residual_stage_valid(layer);
       if (verify02_trace) {
-        std::printf("[SUBCORR_VERIFY02_LAYER] index=%d axis_valid=%d low_valid=%d\\n",
+        std::printf("[SUBCORR_VERIFY02_LAYER] index=%d axis_valid=%d low_valid=%d\n",
                     verify02_layer_index, int(axis_valid), int(low_valid));
       }
       ++verify02_layer_index;
@@ -2808,7 +2808,7 @@ void multiresModifier_subdivide_to_level(Object *object,
     }
     if (verify02_trace) {
       std::printf("[SUBCORR_VERIFY02_REFUSED] old_level=%d current_level=%d "
-                  "compensated=%d reason=rebase_required\\n",
+                  "compensated=%d reason=rebase_required\n",
                   verify02_before_level,
                   mmd->totlvl,
                   int(verify02_compensated));
