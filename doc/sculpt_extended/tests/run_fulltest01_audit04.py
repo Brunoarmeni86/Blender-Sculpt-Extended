@@ -397,6 +397,8 @@ def worker(args):
             checks["corr01/solo/"+uid] = guarded(lambda uid=uid: check(delta(corr_solo[uid],corr_solo2[uid])["max"] <= args.co_tol, metrics=delta(corr_solo[uid],corr_solo2[uid])))
             checks["corr01/solo_minus_base/"+uid] = guarded(lambda uid=uid: check(delta(contribution(corr_solo[uid],corr_base),contribution(corr_solo2[uid],corr_base2))["max"] <= args.co_tol, metrics=delta(contribution(corr_solo[uid],corr_base),contribution(corr_solo2[uid],corr_base2))))
         del corr_base, corr_base2, corr_solo, corr_solo2
+        checks["corr01/indexed_topology"] = check(surface[1] == surf2[1] and len(surface[0]) == len(surf2[0]), scope="evaluated mesh only")
+        checks["corr01/native_retained_samples"] = unknown("native corner/grid identity mapping not exposed by evaluated mesh RNA")
         checks["common_level_surface"] = guarded(lambda: check(delta(surface,surf2)["max"] <= args.co_tol, metrics=delta(surface,surf2)))
         for k in effects:
             checks["isolated_layer/"+k] = guarded(lambda k=k: check(k in eff2 and delta(effects[k],eff2[k])["max"] <= args.co_tol, metrics=delta(effects[k],eff2[k])))
@@ -545,7 +547,11 @@ def native(args, out, report, seed, records):
     if args.populated_fixture:
         layer_oracle = None
         surface_oracle = None
-        for name,flags in (("F_reference",baseline),("F_optimized",optimized)):
+        profiles = [("F_reference",baseline),("F_optimized",optimized)]
+        if args.corr01:
+            profiles += [("F_retained_reference",{**baseline,P+"PRESERVE_RETAINED":"1"}),
+                         ("F_retained_optimized",{**optimized,P+"PRESERVE_RETAINED":"1"})]
+        for name,flags in profiles:
             try:
                 r,s,m=run(name,args.populated_fixture.resolve(),args.populated_object,flags,args.threads,"populated")
                 f.update({name+"/"+k:v for k,v in r["checks"].items()})
@@ -569,11 +575,12 @@ def native(args, out, report, seed, records):
                     surface_oracle = s
                 else:
                     require(layer_oracle is not None and surface_oracle is not None, "reference layer payload unavailable")
-                    f["cross_profile_surface"] = guarded(lambda: check(delta(surface_oracle,s)["max"] <= args.co_tol, metrics=delta(surface_oracle,s)))
-                    f["cross_profile_normals"] = guarded(lambda: check(normal_delta(surface_oracle,s)["max"] <= args.normal_tol, metrics=normal_delta(surface_oracle,s)))
-                    f["cross_profile_layer_identity"] = check(set(layer_oracle) == set(payloads))
+                    prefix = "cross_profile" if name == "F_optimized" else name+"/cross_profile"
+                    f[prefix+"_surface"] = guarded(lambda: check(delta(surface_oracle,s)["max"] <= args.co_tol, metrics=delta(surface_oracle,s)))
+                    f[prefix+"_normals"] = guarded(lambda: check(normal_delta(surface_oracle,s)["max"] <= args.normal_tol, metrics=normal_delta(surface_oracle,s)))
+                    f[prefix+"_layer_identity"] = check(set(layer_oracle) == set(payloads))
                     for key in layer_oracle.keys() & payloads.keys():
-                        f["cross_profile/"+key] = guarded(lambda key=key: check(delta(layer_oracle[key],payloads[key])["max"] <= args.co_tol, metrics=delta(layer_oracle[key],payloads[key])))
+                        f[prefix+"/"+key] = guarded(lambda key=key: check(delta(layer_oracle[key],payloads[key])["max"] <= args.co_tol, metrics=delta(layer_oracle[key],payloads[key])))
             except Exception as exc:
                 f[name]=check(False,error=repr(exc))
         f["populated_data"]=check(all(f.get(name+"/nonempty_evaluated_contributions",{}).get("status")=="PASS" for name in ("F_reference","F_optimized")))
@@ -619,6 +626,7 @@ def main():
     ap.add_argument("--populated-object")
     ap.add_argument("--lion-fixture",type=Path)
     ap.add_argument("--lion-object")
+    ap.add_argument("--corr01",action="store_true",help="Compare requested retained-sample preservation on populated fixtures")
     ap.add_argument("--h4",action="store_true",help="Run cumulative V08 shadow and V06 thread comparison")
     ap.add_argument("--h3",action="store_true",help="Run nine targeted native profiles with explicit V06 dependencies")
     ap.add_argument("--threads",type=int,default=8)
