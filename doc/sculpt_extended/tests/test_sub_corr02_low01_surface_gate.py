@@ -13,8 +13,13 @@ def write_grid(path, positions, mask=0.0, hidden=0):
     with path.open("wb") as stream:
         stream.write(b"MRGEO03\0")
         stream.write(struct.pack("<4Q", 1, 1, 4, 4))
+        # MRGEO03 stores each grid as SoA: all XYZ, then masks, then hidden.
         for xyz in positions:
-            stream.write(struct.pack("<4fB", *xyz, mask, hidden))
+            stream.write(struct.pack("<3f", *xyz))
+        for _ in positions:
+            stream.write(struct.pack("<f", mask))
+        for _ in positions:
+            stream.write(struct.pack("<B", hidden))
 
 
 class LowGateTests(unittest.TestCase):
