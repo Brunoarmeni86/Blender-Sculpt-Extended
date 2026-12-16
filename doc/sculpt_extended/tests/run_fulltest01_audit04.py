@@ -184,6 +184,9 @@ def delta(a, b):
         squares += q
     return {"max": math.sqrt(maximum), "rms": math.sqrt(squares/n)}
 
+def bitwise_equal(a, b):
+    return a[1] == b[1] and a[0].tobytes() == b[0].tobytes() and a[2].tobytes() == b[2].tobytes()
+
 def normal_delta(a, b):
     return delta((a[2], a[1]), (b[2], b[1]))
 
@@ -372,15 +375,15 @@ def native(args, out, report, seed, records):
                 if oracle is None and label=="serial":
                     oracle=s
                 require(oracle is not None,"serial oracle unavailable")
-                c[name+"/exact"]=guarded(lambda: check(delta(oracle,s)["max"]==0,metrics=delta(oracle,s)))
+                c[name+"/exact"]=guarded(lambda: check(bitwise_equal(oracle,s),metrics=delta(oracle,s)))
                 c[name+"/numeric_topology"]=guarded(lambda: check(delta(oracle,s)["max"]<=args.co_tol,metrics=delta(oracle,s)))
                 c[name+"/normals"]=guarded(lambda: check(normal_delta(oracle,s)["max"]<=args.normal_tol,metrics=normal_delta(oracle,s)))
                 d.update({name+"/"+k:v for k,v in m.items()})
-                e.update({name+"/"+k:v for k,v in r["checks"].items() if "mask" in k or "reopen" in k})
+                e.update({name+"/"+k:v for k,v in r["checks"].items() if "mask" in k or "reopen" in k or k == "metadata"})
             except Exception as exc:
                 c[name]=check(False,error=repr(exc))
     c["isolated_serial_parallel"]=check(all(c.get(f"C_{label}_{i}/numeric_topology",{}).get("status")=="PASS" for i in range(args.repeats) for label in ("serial","parallel")),scope="thread-count isolation; not proof of actual scheduling")
-    c["isolated_serial_parallel_exact"]=check(all(c.get(f"C_{label}_{i}/exact",{}).get("status")=="PASS" for i in range(args.repeats) for label in ("serial","parallel")),scope="exact coordinate values and indexed topology; not raw storage or normals")
+    c["isolated_serial_parallel_exact"]=check(all(c.get(f"C_{label}_{i}/exact",{}).get("status")=="PASS" for i in range(args.repeats) for label in ("serial","parallel")),scope="bitwise evaluated coordinates and normals, indexed topology; not raw storage")
     report.update(C=section(c), D=section(d), E=section(e))
     f=report["F"]["checks"]
     if args.populated_fixture:
@@ -418,7 +421,9 @@ def native(args, out, report, seed, records):
                 name=f"G_{label}_{i}"
                 try:
                     r,s,m=run(name,args.lion_fixture.resolve(),args.lion_object,flags,args.threads,"benchmark")
-                    g[name]=check(all(r["checks"][k]["status"]=="PASS" for k in ("metadata","reopen_surface","reopen_metadata")), seconds=r["seconds"], vertices=r["vertices"], peak_working_set_bytes=r["peak_working_set_bytes"], warmup=i==0)
+                    g[name]=check(all(r["checks"][k]["status"]=="PASS" for k in ("metadata","reopen_surface","reopen_normals","reopen_metadata")), seconds=r["seconds"], vertices=r["vertices"], peak_working_set_bytes=r["peak_working_set_bytes"], warmup=i==0)
+                    for key in ("base_mask", "reopen_base_mask"):
+                        g[name+"/"+key] = r["checks"][key]
                     if g_oracle is None:  # first run is the reference warm-up
                         g_oracle=s
                     g[name+"/numeric_topology"]=guarded(lambda: check(delta(g_oracle,s)["max"]<=args.co_tol,metrics=delta(g_oracle,s)))
