@@ -92,6 +92,30 @@ def v07_counters(fields):
     return check(all(r["status"] == "PASS" for r in rows), invocations=rows,
                  scope="completed traversal counters; not transaction publication")
 
+def v08_shadow_checks(log):
+    rows = {}
+    for tag, count, mismatch, state in (
+        ("DETAIL_VERIFY_V08", "grids", "mismatches", None),
+        ("ORIGINAL_PROBE_V08", "vertices", "mismatch_vertices", "COMPARE"),
+    ):
+        records = [dict(re.findall(r"(\w+)=([^\s]+)", line))
+                   for line in log.splitlines()
+                   if line.startswith("[SUBDIVIDE_" + tag + "]")]
+        checks = []
+        for d in records:
+            if state is not None and d.get("state") != state:
+                continue
+            try:
+                n, bad = int(d[count]), int(d[mismatch])
+                checks.append(check(False, counters=d) if n < 0 or bad != 0
+                              else check(True, counters=d) if n > 0
+                              else unknown("empty comparison", counters=d))
+            except (KeyError, ValueError, TypeError) as exc:
+                checks.append(check(False, error=repr(exc), counters=d))
+        rows[tag] = (section(dict(enumerate(checks))) if checks
+                     else unknown("no native shadow comparison"))
+    return rows
+
 def marker_checks(log, flags):
     rows = {}
     for flag, (tag, active) in MARKERS.items():
@@ -121,6 +145,11 @@ def marker_checks(log, flags):
                       "records": fields, "fallback_records": fallback}
         if flag == "LAST_WRITER_V07" and (enabled or fields):
             rows[flag+"_counter_integrity"] = v07_counters(fields)
+    shadow = v08_shadow_checks(log)
+    for tag, flag in (("DETAIL_VERIFY_V08", "DETAIL_CACHE_V08"),
+                      ("ORIGINAL_PROBE_V08", "ORIGINAL_XYZ_V08")):
+        if flags.get(P + flag) == "1" or shadow[tag]["status"] != "NOT_OBSERVABLE":
+            rows[tag] = shadow[tag]
     return rows
 
 def compare_audit03(row, co_tol, no_tol):
