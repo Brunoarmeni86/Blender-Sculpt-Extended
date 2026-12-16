@@ -63,7 +63,7 @@ def marker(log, tag):
 
 
 def evaluate(log, transfer, reader_probe=False, high_stage=False, residual_probe=False,
-             full_probe=False, solve_probe=False):
+             full_probe=False, solve_probe=False, stack_probe=False):
     source = marker(log, "SUBCORR02_LOW03_SOURCE")
     target = marker(log, "SUBCORR02_LOW03_TRANSFER")
     require(source.get("valid") == 1 and source.get("snapshots_valid") == 1 and
@@ -184,6 +184,23 @@ def evaluate(log, transfer, reader_probe=False, high_stage=False, residual_probe
         require(seen == expected_uids, "incomplete full residual census")
         report["full_residual"] = full
         report["isolated_low_replay"] = bool(solve_probe)
+    if stack_probe:
+        require(solve_probe and full_probe and residual_probe and high_stage and transfer,
+                "stack probe requires complete isolated Low replay")
+        summary = marker(log, "SUBCORR04_B43_STACK")
+        count = len(report["high_stage"])
+        source_side = (1 << (source["level"] - 1)) + 1
+        target_side = (1 << (target["target_level"] - 1)) + 1
+        corners, remainder = divmod(source["samples"], source_side ** 2)
+        expected_states = 4 + 7 * count
+        expected_samples = expected_states * corners * target_side ** 2
+        require(1 <= count <= 4 and corners > 0 and remainder == 0 and
+                summary.get("valid") == 1 and summary.get("layers") == count and
+                summary.get("states") == expected_states and
+                summary.get("samples") == expected_samples and
+                summary.get("stitched") == 1 and summary.get("published") == 0,
+                "incomplete independent native stack witness")
+        report["stack_probe"] = summary
     return report
 
 
@@ -203,6 +220,8 @@ def main():
                         help="include all inserted target samples via native geometry carriers")
     parser.add_argument("--b43-solve-probe", action="store_true",
                         help="attempt bounded isolated native Low solving and replay")
+    parser.add_argument("--b43-stack-probe", action="store_true",
+                        help="require isolated solves and independent stitched strength/visibility witnesses")
     args = parser.parse_args()
     blender = args.blender.resolve(strict=True)
     blend = args.blend.resolve(strict=True)
@@ -221,7 +240,8 @@ def main():
             if transfer:
                 env["BLENDER_SUBCORR_LOW03_TRANSFER_PROBE"] = "1"
             reader_probe = args.b43_reader_probe and transfer
-            solve_probe = args.b43_solve_probe and transfer
+            stack_probe = args.b43_stack_probe and transfer
+            solve_probe = (args.b43_solve_probe or stack_probe) and transfer
             full_probe = (args.b43_full_residual_probe or solve_probe) and transfer
             residual_probe = (args.b43_residual_probe or full_probe) and transfer
             high_stage = (args.b43_high_stage or args.b43_reader_probe or residual_probe) and transfer
@@ -236,6 +256,8 @@ def main():
                 env["BLENDER_SUBCORR_B43_FULL_RESIDUAL_PROBE"] = "1"
             if solve_probe:
                 env["BLENDER_SUBCORR_B43_SOLVE_PROBE"] = "1"
+            if stack_probe:
+                env["BLENDER_SUBCORR_B43_STACK_PROBE"] = "1"
             command = [str(blender), "-b", str(blend), "--python-exit-code", "17",
                        "--python", str(Path(__file__).resolve()), "--", "--worker"]
             result = subprocess.run(command, env=env, stdout=subprocess.PIPE,
@@ -244,7 +266,7 @@ def main():
             (output / (name + ".log")).write_text(result.stdout, encoding="utf-8")
             require(result.returncode == 0, f"{name}: Blender exit {result.returncode}")
             report["cases"][name] = evaluate(result.stdout, transfer, reader_probe, high_stage,
-                                               residual_probe, full_probe, solve_probe)
+                                               residual_probe, full_probe, solve_probe, stack_probe)
             require(hashlib.sha256(blend.read_bytes()).hexdigest() == initial,
                     "input blend modified")
         report["status"] = "DIAGNOSTIC_PASS"
