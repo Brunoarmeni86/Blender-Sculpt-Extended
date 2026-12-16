@@ -2500,6 +2500,57 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: insufficient memory for High snapshot");
       return;
     }
+    /* SUB-CORR01-D2c1: snapshot the persistent corner identity directory.
+     * This is an independently owned, read-only transaction witness, not a
+     * substitute for a detached modifier with its own owned grid pages. */
+    std::vector<int> corner_identity_snapshot;
+    try {
+      if (!mmd->sculpt_corner_ids || mmd->sculpt_corner_ids_num != mesh->corners_num) {
+        BKE_modifier_set_error(object, &mmd->modifier,
+                               "Cannot subdivide: invalid persistent corner identity directory");
+        return;
+      }
+      corner_identity_snapshot.assign(mmd->sculpt_corner_ids,
+                                      mmd->sculpt_corner_ids + mmd->sculpt_corner_ids_num);
+    }
+    catch (const std::bad_alloc &) {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: insufficient memory for corner identity snapshot");
+      return;
+    }
+    /* Every writable snapshot allocation must be disjoint from its source.
+     * Do not compare only descriptor addresses: the backing payload matters. */
+    bool detached_payloads_valid = corner_identity_snapshot.data() != mmd->sculpt_corner_ids;
+    const MDisps *source_high = static_cast<const MDisps *>(
+        CustomData_get_layer(&mesh->corner_data, CD_MDISPS));
+    for (int corner = 0; detached_payloads_valid && corner < mesh->corners_num; ++corner) {
+      const HighSnapshot &snapshot = high_snapshots[corner];
+      const MDisps &source = source_high[corner];
+      detached_payloads_valid = snapshot.count == source.totdisp &&
+                                snapshot.level == source.level &&
+                                (snapshot.samples.empty() ||
+                                 static_cast<const void *>(snapshot.samples.data()) !=
+                                     static_cast<const void *>(source.disps));
+    }
+    int layer_index = 0;
+    for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
+      const CorrectionSnapshot &snapshot = correction_snapshots[layer_index++];
+      detached_payloads_valid &= snapshot.axis.empty() ||
+                                 static_cast<const void *>(snapshot.axis.data()) !=
+                                     static_cast<const void *>(layer.axis_stage);
+      detached_payloads_valid &= snapshot.low.empty() ||
+                                 static_cast<const void *>(snapshot.low.data()) !=
+                                     static_cast<const void *>(layer.residual_stage);
+    }
+    if (!detached_payloads_valid ||
+        !std::equal(corner_identity_snapshot.begin(),
+                    corner_identity_snapshot.end(),
+                    mmd->sculpt_corner_ids))
+    {
+      BKE_modifier_set_error(object, &mmd->modifier,
+                             "Cannot subdivide: correction snapshot ownership or identity mismatch");
+      return;
+    }
     /* A read-only second census ensures that staging did not silently
      * relax the source identity/ownership contract. */
     const auto post_inventory = bke::multires_layers::inspect_storage(*mmd, *mesh, true);
