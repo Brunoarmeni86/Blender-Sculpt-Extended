@@ -2400,6 +2400,13 @@ void multiresModifier_subdivide_to_level(Object *object,
    * on its existing path and compensated input remains fail-closed. */
   if (bke::multires_layers::correction_stage_present(*mmd)) {
     const auto inventory = bke::multires_layers::inspect_storage(*mmd, *mesh, true);
+    if (verify02_trace) {
+      std::printf("[SUBCORR_VERIFY02_STORAGE] inventory_rejected=%d binding_matched=%d "
+                  "source_ownership_valid=%d\\n",
+                  int(inventory.rejected),
+                  int(inventory.binding == bke::multires_owner::Binding::Matched),
+                  int(bke::multires_layers::separate_source_ownership_valid(*mesh, *mmd)));
+    }
     if (inventory.rejected ||
         inventory.binding != bke::multires_owner::Binding::Matched)
     {
@@ -2412,9 +2419,16 @@ void multiresModifier_subdivide_to_level(Object *object,
                              "Cannot subdivide: compensated storage ownership or alias violation");
       return;
     }
+    int verify02_layer_index = 0;
     for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
-      if (!bke::multires_layers::axis_stage_valid(layer) ||
-          !bke::multires_layers::residual_stage_valid(layer))
+      const bool axis_valid = bke::multires_layers::axis_stage_valid(layer);
+      const bool low_valid = bke::multires_layers::residual_stage_valid(layer);
+      if (verify02_trace) {
+        std::printf("[SUBCORR_VERIFY02_LAYER] index=%d axis_valid=%d low_valid=%d\\n",
+                    verify02_layer_index, int(axis_valid), int(low_valid));
+      }
+      ++verify02_layer_index;
+      if (!axis_valid || !low_valid)
       {
         BKE_modifier_set_error(object, &mmd->modifier,
                                "Cannot subdivide: invalid Axis or Low correction storage");
