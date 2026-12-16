@@ -289,10 +289,17 @@ def worker(args):
             checks["contribution/"+k] = guarded(lambda k=k: check(k in eff2 and delta(contribution(surface,effects[k]),contribution(surf2,eff2[k]))["max"] <= args.co_tol, metrics=delta(contribution(surface,effects[k]),contribution(surf2,eff2[k]))))
         mod.levels = level+1
         _, high_surface, high_effects = layers(obj, mod)
+        manifest = {}
         for k, muted in high_effects.items():
             values, topology = contribution(high_surface, muted)
-            with (args.receipt.parent/("layer_"+hashlib.sha256(k.encode()).hexdigest()+".f64")).open("wb") as stream:
+            filename = "layer_"+hashlib.sha256(k.encode()).hexdigest()+".f64"
+            path = args.receipt.parent/filename
+            with path.open("wb") as stream:
                 values.tofile(stream)
+            manifest[k] = {"file":filename,"sha256":digest(path),"topology":topology,"components":len(values)}
+            del values
+        write(args.receipt.parent/"layer_manifest.json",manifest)
+        del surface, surf2, eff2
         checks["high_layer_identity"] = check(set(high_effects) == set(effects))
         checks["high_nonempty_contributions"] = check(all(delta(high_surface,v)["max"] > args.co_tol for v in high_effects.values()))
         checks["high_restore"] = check(bitwise_equal(after,high_surface))
@@ -398,13 +405,19 @@ def native(args, out, report, seed, records):
                 r,s,m=run(name,args.populated_fixture.resolve(),args.populated_object,flags,args.threads,"populated")
                 f.update({name+"/"+k:v for k,v in r["checks"].items()})
                 payloads = {}
-                for p in (out/name).glob("layer_*.f64"):
+                manifest = json.loads((out/name/"layer_manifest.json").read_text())
+                require(len(manifest) >= 2, "missing layer identities")
+                for uid, entry in manifest.items():
+                    expected = "layer_"+hashlib.sha256(uid.encode()).hexdigest()+".f64"
+                    require(entry["file"] == expected and entry["topology"] == r["topology"] and entry["components"] == 3*r["vertices"], "invalid layer manifest")
+                    p = out/name/expected
+                    require(digest(p) == entry["sha256"], "layer payload hash mismatch")
                     values = array("d")
                     with p.open("rb") as stream:
                         values.fromfile(stream, 3*r["vertices"])
                         require(not stream.read(1), "unexpected layer payload size")
                     require(all(math.isfinite(x) for x in values), "nonfinite layer contribution")
-                    payloads[p.name] = (values, r["topology"])
+                    payloads[uid] = (values, r["topology"])
                 require(len(payloads) >= 2, "missing layer contribution payloads")
                 if name == "F_reference":
                     layer_oracle = payloads
@@ -444,7 +457,7 @@ def native(args, out, report, seed, records):
             timings={k:statistics.median(r["seconds"] for r in v) for k,v in samples.items()}
             g["timing"]=check(all(math.isfinite(v) and v>0 for v in timings.values()), medians=timings,speedup=timings["reference"]/timings["optimized"])
             memory={k:[r["peak_working_set_bytes"] for r in v] for k,v in samples.items()}
-            g["peak_working_set"]=check(True,samples=memory) if all(x for v in memory.values() for x in v) else unknown("peak working set unavailable",samples=memory)
+            g["peak_working_set"]=check(True,samples=memory,scope="whole worker process including Python snapshots and file IO; not subdivision-only peak") if all(x for v in memory.values() for x in v) else unknown("peak working set unavailable",samples=memory)
         else:
             g["timing"]=unknown("missing repetitions")
         g["VRAM"]=unknown("no native GPU telemetry")
