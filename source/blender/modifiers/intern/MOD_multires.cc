@@ -153,18 +153,22 @@ static void trace_modifier_payload_copy(const MultiresModifierData &dst,
 
 static void copy_data(const ModifierData *md_src, ModifierData *md_dst, const int flag)
 {
-  const auto fixture_read = bke::subdiv::displacement_lock_multires_fixture_read();
   blender::bke::sculpt_cold_v01::Scope cold_trace("multires.copy_modifier_payload", md_src);
+  const auto fixture_read = bke::subdiv::displacement_lock_multires_fixture_read();
+  cold_trace.mark("fixture_lock");
   const bool trace_copy=bke::multires_journal::native_lifetime_probe_enabled();
   const double copy_start=trace_copy?BLI_time_now_seconds():0.0;
   const MultiresModifierData *src = reinterpret_cast<const MultiresModifierData *>(md_src);
   MultiresModifierData *dst = reinterpret_cast<MultiresModifierData *>(md_dst);
   bke::multires_layers::clear(*dst);
+  cold_trace.mark("clear");
   BKE_modifier_copydata_generic(md_src, md_dst, flag);
+  cold_trace.mark("generic_copy");
   /* Generic copying is a shallow struct copy, so discard the copied list links before
    * deep-copying the actual layer storage. */
   dst->sculpt_layers.clear_no_delete();
   bke::multires_layers::copy(*dst, *src);
+  cold_trace.mark("deep_copy");
   if (trace_copy) {
     trace_modifier_payload_copy(*dst,flag,(BLI_time_now_seconds()-copy_start)*1000.0);
   }
@@ -1994,7 +1998,9 @@ static Mesh *multires_as_ccg(MultiresModifierData *mmd,
        * failure to allocate a cache entry cannot fail the completed build. */
       bke::subdiv::Subdiv *replacement = nullptr;
       try {
-        replacement = bke::subdiv::retain_cpu_topology_s02(*ccg.subdiv);
+        const char *retain_reason = nullptr;
+        replacement = bke::subdiv::retain_cpu_topology_s02(*ccg.subdiv, &retain_reason);
+        bke::sculpt_cold_v01::event("CCG_TOPOLOGY_RETAIN_REASON", "reason=%s", retain_reason ? retain_reason : "unknown");
       }
       catch (const std::bad_alloc &) {
         replacement = nullptr;
