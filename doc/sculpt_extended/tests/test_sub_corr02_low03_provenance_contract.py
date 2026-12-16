@@ -191,5 +191,55 @@ class Low03ProvenanceContract(unittest.TestCase):
         self.assertNotIn("publish(", probe)
 
 
+    def test_b43_full_residual_and_low_replay_receipt(self):
+        log = (
+            "[SUBCORR02_LOW03_SOURCE] valid=1 level=3 samples=800 expected_low=2 "
+            "bound_low=2 snapshots_valid=1 published=0\n"
+            "[SUBCORR02_LOW03_TRANSFER] requested=1 valid=1 target_level=4 "
+            "geometry_only=1 rebase=0 published=0\n"
+            "[LOW03_NATIVE_WORKER] original_unchanged=1\n"
+            "[SUBCORR02_NATIVE_LAYERS] valid=1 evaluated=0 corrected_layers_skipped=1 "
+            "axis_terms=2 low_terms=2 published=0\n"
+            "[SUBCORR04_B43_HIGH] uid=1 valid=1 target_level=4 rebase=0 published=0\n"
+            "[SUBCORR04_B43_HIGH_STAGE] valid=1 layers=1 published=0\n"
+            "[SUBCORR04_B43_RESIDUAL] uid=1 valid=1 axis=7 samples=800 "
+            "coincident_only=1 low_solved=0 published=0\n"
+            "[SUBCORR04_B43_FULL_RESIDUAL] uid=1 valid=1 samples=2592 "
+            "inserted=1792 low_solved=1 low=9 published=0\n"
+        )
+        result = evaluate(log, True, False, True, True, True, True)
+        self.assertEqual(result["full_residual"][0]["inserted"], 1792)
+        self.assertTrue(result["isolated_low_replay"])
+        self.assertFalse(result["publication_allowed"])
+        unsolved = log.replace("low_solved=1 low=9", "low_solved=0 low=0")
+        self.assertFalse(evaluate(unsolved, True, False, True, True, True, False)
+                         ["isolated_low_replay"])
+        for bad in (
+            log.replace("samples=2592", "samples=2591"),
+            log.replace("inserted=1792", "inserted=1791"),
+            log.replace("low_solved=1 low=9", "low_solved=0 low=9"),
+            log.replace("low=9", "low=513"),
+            log.replace("low=9 published=0", "low=9 published=1"),
+            log.replace("FULL_RESIDUAL] uid=1", "FULL_RESIDUAL] uid=2"),
+            log.split("[SUBCORR04_B43_FULL_RESIDUAL]")[0],
+        ):
+            with self.assertRaises(RuntimeError):
+                evaluate(bad, True, False, True, True, True, True)
+
+    def test_b43_solver_reuses_native_reference_and_reader_graph(self):
+        start = self.reshape.index("static bool multires_subcorr04_coincident_residual(")
+        end = self.reshape.index("/* SUBCORR04-B43-B:", start)
+        probe = self.reshape[start:end]
+        for required in ("transfer(old_view)", "transfer(old_muted)",
+                         "multires_reshape_from_ccg_impl(", "displacement_raw_read_slots_rc2(",
+                         "hybrid::propose_native(", "displacement_raw_layer_response_stable01(",
+                         "residual_stage_set_detached(", "response_matches(full_rhs[r], actual)",
+                         "response::exact(reader.expected_final"):
+            self.assertIn(required, probe)
+        self.assertLess(probe.index("after.reset();"), probe.index("auto replay = evaluator("))
+        self.assertNotIn("multires_set_tot_level(", probe)
+        self.assertNotIn("publish(", probe)
+
+
 if __name__ == "__main__":
     unittest.main()
