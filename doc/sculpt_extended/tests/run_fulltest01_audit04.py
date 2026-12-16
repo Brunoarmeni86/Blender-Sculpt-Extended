@@ -465,9 +465,27 @@ def native(args, out, report, seed, records):
         require(all(math.isfinite(x) for x in normals),"nonfinite normal receipt")
         return r,(v,r["topology"],normals),marker_checks((case/"process.log").read_text(errors="replace"),flags)
     c=report["C"]["checks"]; d=report["D"]["checks"]; e=report["E"]["checks"]
+    profiles = (("serial",baseline,1),("parallel",baseline,args.threads),("optimized",optimized,args.threads),("dense",dense,args.threads),("scratch",scratch,args.threads))
+    if args.h3:
+        def flags(*names):
+            return {P+name:"1" for name in names}
+        owner = flags("GRID_OWNER_V06")
+        deps = flags("COARSE_REUSE_V02","REGIONAL_V03","COMBINED_V05","GRID_OWNER_V06")
+        detail = {**deps, **flags("DETAIL_CACHE_V08")}
+        profiles = (
+            ("serial",baseline,1),
+            ("parallel",baseline,args.threads),
+            ("owner",{**baseline,**owner},args.threads),
+            ("last_writer",{**baseline,**owner,**flags("LAST_WRITER_V07")},args.threads),
+            ("detail",{**baseline,**detail},args.threads),
+            ("shadow",{**baseline,**detail,**flags("DETAIL_VERIFY_V08")},args.threads),
+            ("detail_xyz",{**baseline,**detail,**flags("ORIGINAL_XYZ_V08")},args.threads),
+            ("scratch",{**baseline,**deps,**flags("SUPPORT_SCRATCH_V10")},args.threads),
+            ("cumulative",{**optimized,**deps},args.threads))
+        report["h3_profiles"] = [{"name":name,"flags":f,"threads":t} for name,f,t in profiles]
     oracle=None
     for repeat in range(args.repeats):
-        for label, flags, threads in (("serial",baseline,1),("parallel",baseline,args.threads),("optimized",optimized,args.threads),("dense",dense,args.threads),("scratch",scratch,args.threads)):
+        for label, flags, threads in profiles:
             name=f"C_{label}_{repeat}"
             try:
                 r,s,m=run(name,seed,"FULLTEST01",flags,threads,"geometry")
@@ -562,6 +580,7 @@ def main():
     ap.add_argument("--populated-object")
     ap.add_argument("--lion-fixture",type=Path)
     ap.add_argument("--lion-object")
+    ap.add_argument("--h3",action="store_true",help="Run nine targeted native profiles with explicit V06 dependencies")
     ap.add_argument("--threads",type=int,default=8)
     ap.add_argument("--repeats",type=int,default=3)
     ap.add_argument("--timeout",type=int,default=1200)
