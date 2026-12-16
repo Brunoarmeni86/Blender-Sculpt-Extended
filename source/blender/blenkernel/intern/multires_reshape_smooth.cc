@@ -7,6 +7,7 @@
  */
 
 #include "multires_reshape.hh"
+#include "multires_subdivide_flag_policy.hh"
 #include "multires_stable_detail_transport.hh"
 #include <cstring>
 #include <memory>
@@ -247,8 +248,7 @@ struct MultiresSubdivideSmoothCacheV03 {
 
 static bool subdivide_flag_v03(const char *name)
 {
-  const char *value = std::getenv(name);
-  return value && value[0] == '1' && value[1] == '\0';
+  return bke::multires_subdivide_policy::environment_flag_enabled(name);
 }
 
 static int64_t subdivide_base_budget_v03()
@@ -365,14 +365,14 @@ struct MultiresSubdivideLeaseV03 {
       std::swap(work.base_surface_grids, cache->saved->base_surface_grids);
       base_hit = !work.base_surface_grids.is_empty();
     }
-    if (detail_requested && std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+    if (detail_requested && subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
       std::printf("[SUBDIVIDE_DETAIL_CACHE_V08] state=%s retained_mib=%.3f\n",
                   detail_capture_v08 ? "BUILD" : (detail_hit_v08 ? "HIT" :
                   (detail_shadow_v08 ? "SHADOW" : "BYPASS")),
                   detail_capture_v08 || detail_hit_v08 || detail_shadow_v08 ?
                       double(bytes) / (1024.0 * 1024.0) : 0.0);
     }
-    if (std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+    if (subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
       std::printf("[SUBDIVIDE_SHARED_V03] topology=%s base=%s retained_mib=%.3f\n",
                   topology_hit ? "HIT" : "BUILD",
                   keep_base ? (base_hit ? "HIT" : "BUILD") : "BYPASS",
@@ -706,7 +706,7 @@ static void foreach_toplevel_grid_coord(
       {
         throw MultiresReshapeEvaluatorFailure{};
       }
-      if (std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+      if (subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
         std::printf("[SUBDIVIDE_GRID_OWNER_V06] state=BUILD grids=%d faces=%zu bytes=%zu\n",
                     reshape_context->num_grids,
                     order.faces.size(),
@@ -726,7 +726,7 @@ static void foreach_toplevel_grid_coord(
                              (reshape_context->preserve_paint_mask ||
                               !reshape_context->grid_paint_masks);
     const bool profile = last_writer_requested &&
-                         std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE");
+                         subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_PROFILE");
     std::atomic<uint64_t> unique_grids{0}, fallback_grids{0}, source_visits{0},
         emitted_visits{0};
     threading::parallel_for(IndexRange(reshape_context->num_grids),
@@ -1326,7 +1326,7 @@ static void reshape_subdiv_create(MultiresReshapeSmoothContext *reshape_smooth_c
   OpenSubdiv_Converter converter;
   converter_init(reshape_smooth_context, &converter);
   if (reshape_context->detached_subdivision_v01 &&
-      std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+      subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
     std::printf("[SUBDIVIDE_RESHAPE_TOPOLOGY] level=%d verts=%lld edges=%zu corners=%lld faces=%lld\n",
                 reshape_context->reshape.level,
                 static_cast<long long>(reshape_smooth_context->geometry.vertices.size()),
@@ -1476,7 +1476,7 @@ static void reshape_subdiv_refine(const MultiresReshapeSmoothContext *reshape_sm
     probe->original_reshape_v08 = reshape_subdiv;
     probe->original_xyz_valid_v08 = true;
   }
-  if (reuse_requested && std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+  if (reuse_requested && subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
     std::printf("[SUBDIVIDE_ORIGINAL_XYZ_V08] state=%s vertices=%d bytes=%llu\n",
                 reuse ? "HIT" : (capture ? "BUILD" : "BYPASS"),
                 num_vertices, static_cast<unsigned long long>(capture || reuse ? bytes : 0));
@@ -1897,7 +1897,7 @@ static bool subdivide_regional_prepare_v03(MultiresReshapeSmoothContext *work)
   const size_t before = scratch ? scratch->retained_bytes() : 0;
   const bool detected = multires_subdivide_support_v03::detect(
       refiner, *patches, changed, faces, scratch);
-  if (scratch && std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+  if (scratch && subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
     std::printf("[SUBDIVIDE_SUPPORT_SCRATCH_V10] before_bytes=%zu after_bytes=%zu ok=%d\n",
                 before, scratch->retained_bytes(), int(detected));
   }
@@ -1926,8 +1926,10 @@ static bool subdivide_regional_prepare_v03(MultiresReshapeSmoothContext *work)
     r.regional_output_grids_v03[g] = grids[g];
   }
   r.regional_active_v03 = true;
-  std::printf("[SUBDIVIDE_REGIONAL_V03] state=ACTIVE grids=%d/%d faces=%d/%d\n",
-               active, r.num_grids, affected_faces, int(faces.size()));
+  if (subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+    std::printf("[SUBDIVIDE_REGIONAL_V03] state=ACTIVE grids=%d/%d faces=%d/%d\n",
+                active, r.num_grids, affected_faces, int(faces.size()));
+  }
   return true;
 }
 
@@ -1958,14 +1960,17 @@ static void subdivide_regional_smooth_v03(MultiresReshapeSmoothContext *work)
     reshape_subdiv_create(work);
   }
   phase("evaluator_create");
-  if (subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_COMBINED_V05")) {
+  if (subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_COMBINED_V05") &&
+      subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
     std::printf("[SUBDIVIDE_COMBINED_TOPOLOGY_V05] hit=%d base_cache=%d\n",
                 int(shared.topology_hit), int(shared.detail_hit_v08));
   }
   const bool regional_active = subdivide_regional_prepare_v03(work);
   phase("regional_prepare");
   if (!regional_active) {
-    std::printf("[SUBDIVIDE_REGIONAL_V03] state=FALLBACK\n");
+    if (subdivide_flag_v03("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+      std::printf("[SUBDIVIDE_REGIONAL_V03] state=FALLBACK\n");
+    }
     evaluate_linear_delta_grids(work);
   }
   phase("mask_interpolation");

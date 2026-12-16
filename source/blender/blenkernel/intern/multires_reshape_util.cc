@@ -7,6 +7,7 @@
  */
 
 #include "multires_reshape.hh"
+#include "multires_subdivide_flag_policy.hh"
 #include "BKE_multires_mask_address.hh"
 #include "BKE_multires_reconstruction_audit.hh"
 
@@ -918,9 +919,9 @@ void multires_reshape_object_grids_to_tangent_displacement(
    * validated detached full-grid subdivision. No mask writes, no new
    * evaluator scheduling, and no alteration of tangent arithmetic. */
   const auto &r = *reshape_context;
-  const char *direct = std::getenv("BLENDER_SCULPT_SUBDIVIDE_DIRECT_TANGENT_V09");
   if (r.detached_subdivision_v01 && !r.regional_active_v03 &&
-      direct && direct[0] == '1' && direct[1] == '\0' &&
+      bke::multires_subdivide_policy::environment_flag_enabled(
+          "BLENDER_SCULPT_SUBDIVIDE_DIRECT_TANGENT_V09") &&
       r.top.level == r.reshape.level + 1 &&
       r.top.level >= 1 && r.top.level <= 13 &&
       r.top.grid_size == bke::subdiv::grid_size_from_level(r.top.level) &&
@@ -938,7 +939,7 @@ void multires_reshape_object_grids_to_tangent_displacement(
     }
     if (valid) {
       multires_reshape_disposable_tangent(reshape_context);
-      if (std::getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+      if (bke::multires_subdivide_policy::environment_flag_enabled("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
         std::printf("[SUBDIVIDE_DIRECT_TANGENT_V09] state=ACTIVE grids=%d\n", r.num_grids);
       }
       return;

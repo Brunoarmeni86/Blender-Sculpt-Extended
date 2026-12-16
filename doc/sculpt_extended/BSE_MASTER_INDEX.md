@@ -1,6 +1,7 @@
 # BSE knowledge entry point
 Start with BSE_RESUME.md, then BSE_EVIDENCE_REGISTER.md.
 Existing authoritative records:
+- BSE_BC1_SUBDIVIDE_FLAG_POLICY.md: default-on subdivision flags and qualification boundaries.
 - PRODUCTION01_PORT54_HANDOFF.md: production gates and build recovery.
 - PORT54_ENGINEERING_REGISTER.md: invariants, dependencies, known issues and migration policy.
 - PORT54_AUDIT01_DONOR_DELTA.md: 275-file donor delta, 695 commits.

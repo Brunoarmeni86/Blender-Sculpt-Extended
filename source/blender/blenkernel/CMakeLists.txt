@@ -558,6 +558,7 @@ set(SRC
   intern/multires_inline.hh
   intern/multires_native_layer_exchange.hh
   intern/multires_reshape.hh
+  intern/multires_subdivide_flag_policy.hh
   intern/multires_unsubdivide.hh
   intern/ocean_intern.h
   intern/pbvh_intern.hh

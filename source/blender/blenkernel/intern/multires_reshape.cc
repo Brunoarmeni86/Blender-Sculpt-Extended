@@ -53,6 +53,10 @@
 #include "DEG_depsgraph_query.hh"
 
 #include "multires_reshape.hh"
+#include "multires_subdivide_flag_policy.hh"
+#ifdef _WIN32
+#  include "BLI_winstuff.h"
+#endif
 #include "multires_conform_rebase.hh"
 #include "BLI_memory_utils.hh"
 #include "BLI_task.hh"
@@ -68,6 +72,41 @@
 #include "DNA_object_types.h"
 
 namespace blender {
+
+namespace bke::multires_subdivide_policy {
+
+bool environment_flag_enabled(const char *name)
+{
+#ifdef _WIN32
+  /* All policy names are ASCII. Read the OS environment directly: BLI_getenv
+   * collapses empty and absent values and uses shared storage on Windows. */
+  wchar_t wide_name[128];
+  size_t i = 0;
+  for (; name[i] != '\0' && i < 127; ++i) {
+    wide_name[i] = static_cast<unsigned char>(name[i]);
+  }
+  if (name[i] != '\0') {
+    return false;
+  }
+  wide_name[i] = L'\0';
+  wchar_t value[2];
+  SetLastError(ERROR_SUCCESS);
+  const DWORD length = GetEnvironmentVariableW(wide_name, value, 2);
+  if (length == 0) {
+    return GetLastError() == ERROR_ENVVAR_NOT_FOUND && flag_enabled(name, nullptr);
+  }
+  return length == 1 && value[0] == L'1';
+#else
+  return flag_enabled(name, std::getenv(name));
+#endif
+}
+
+}  // namespace bke::multires_subdivide_policy
+
+static bool multires_subdivide_flag_v01(const char *name)
+{
+  return bke::multires_subdivide_policy::environment_flag_enabled(name);
+}
 
 /* SUBDIVIDE_COMPACT_PHASES_V1: diagnostic only, no geometry changes. */
 struct MultiresSubdivisionPhaseTimer {
@@ -88,7 +127,7 @@ struct MultiresSubdivisionPhaseTimer {
   MultiresSubdivisionPhaseTimer(const char *phase, const char *role, int level, int corners)
       : phase(phase), role(role), level(level), corners(corners),
         path(log_path()),
-        enabled(!path.empty() || BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")),
+        enabled(!path.empty() || multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PROFILE")),
         start(enabled ? BLI_time_now_seconds() : 0.0)
   {
   }
@@ -113,11 +152,6 @@ struct MultiresSubdivisionPhaseTimer {
 
 /* SUBDIVIDE_WORK_V01: independent grid work only. Never run complete native
  * subdivision/evaluator/mesh copies for multiple layers concurrently. */
-static bool multires_subdivide_flag_v01(const char *name)
-{
-  const char *value = BLI_getenv(name);
-  return value && value[0] == '1' && value[1] == '\0';
-}
 
 static int multires_subdivide_lanes_v01(const int grids, const int area)
 {
@@ -973,7 +1007,7 @@ static bool multires_subdivide_move_original_v02(MultiresReshapeContext &context
   }
   context.orig.mdisps = original;
   context.orig.grid_paint_masks = masks;
-  if (BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+  if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
     std::printf("[SUBDIVIDE_MOVE_V02] grids=%d avoided_copy_mib=%.3f\n",
                 context.num_grids, double(samples) * sizeof(float[3]) / (1024.0 * 1024.0));
   }
@@ -1066,7 +1100,7 @@ try
     MultiresSubdivisionPhaseTimer timer("drop_layer_mask_scratch_v04", profile_role,
                                         top_level, source.corners_num);
     const bool removed = CustomData_free_layers(&work->corner_data, CD_GRID_PAINT_MASK);
-    if (BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+    if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
       std::printf("[SUBDIVIDE_MASK_SCRATCH_V04] layer_mask_removed=%d grids=%d\n",
                   int(removed), source.corners_num);
     }
@@ -1091,7 +1125,7 @@ try
     if (!valid.load(std::memory_order_relaxed)) {
       return nullptr;
     }
-    if (BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+    if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
       std::printf("[SUBDIVIDE_PREPARE_V04] grids=%d lanes=%d valid=1\n",
                   work->corners_num, multires_subdivide_lanes_v01(work->corners_num, area));
     }
@@ -1133,7 +1167,7 @@ try
     if (created) {
       coarse->uses++;
     }
-    if (BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+    if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
       std::printf("[SUBDIVIDE_COARSE_V02] uses=%d ok=%d\n", coarse->uses, int(created));
     }
   }
@@ -1467,7 +1501,7 @@ static bool multires_stage_subdivided_layer(const MultiresSculptLayer &layer,
       }
     }
   });
-  if (BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+  if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
     std::printf("[SUBDIVIDE_WORK_V01] grids=%d area=%d lanes=%d valid=%d\n",
                 grids_num, new_side * new_side,
                 multires_subdivide_lanes_v01(grids_num, new_side * new_side),
@@ -2245,7 +2279,7 @@ static void multires_subdivide_prune_zero_v01(MDisps *grids,
       released.fetch_add(1, std::memory_order_relaxed);
     }
   });
-  if (BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+  if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
     if (fused) {
       std::printf("[SUBDIVIDE_ZERO_SCAN_V10] grids=%d released=%lld receipt_bytes=%zu\n",
                   count, static_cast<long long>(released.load()), size_t(count));
@@ -2493,7 +2527,7 @@ static bool multires_subdivide_compact_layers(Object *object,
         combined_v05 ? regional_grids.as_span() : Span<int8_t>(),
         zero_candidates.as_mutable_span());
     if (combined_v05 && !regional_grids.is_empty() &&
-        BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+        multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
       const int inactive = int(std::count(regional_grids.begin(), regional_grids.end(), int8_t(0)));
       std::printf("[SUBDIVIDE_COMBINED_STAGING_V05] inactive=%d/%d valid=%d\n",
                   inactive, mesh->corners_num, int(valid));
@@ -2543,7 +2577,7 @@ static bool multires_subdivide_compact_layers(Object *object,
     multires_set_tot_level(object, mmd, top_level);
     mmd->sculpt_layer_recording = 0;
   }
-  if (BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+  if (multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
     std::printf("[SUBDIVIDE_COMPACT] success=%d layers=%d empty=%d active=%d live_layer_meshes_max=1 total=%.3fms\n",
                 int(valid), int(mmd->sculpt_layers.count()), int(empty.size()),
                 int(staged.layers.size()), (BLI_time_now_seconds() - started) * 1000.0);
@@ -3063,7 +3097,7 @@ static const char *multires_subdivide_admission_v01(const Mesh &mesh,
   }
   const bool refuse_commit = commit_known && minimum_bytes > available_commit;
   const bool refuse_budget = budget_known && minimum_bytes > budget;
-  if (refuse_commit || refuse_budget || BLI_getenv("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
+  if (refuse_commit || refuse_budget || multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_PROFILE")) {
     std::fprintf(stderr,
                  "[SUBDIVIDE_ADMISSION_V01] old=%d target=%d corners=%d samples=%llu "
                  "reshape_loops=%llu reshape_vertices=%llu reshape_edges=%llu "
