@@ -171,7 +171,7 @@ def cli():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--domain", choices=tuple(WORKLOADS), required=True)
     p.add_argument("--output", type=Path, required=True)
-    p.add_argument("--cycles", type=int, choices=range(1, MAX_CYCLES+1), default=1)
+    p.add_argument("--bc2-cycles", dest="cycles", type=int, choices=range(1, MAX_CYCLES+1), default=1)
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     a = p.parse_args(args)
     # Blender invokes this as a script. Executing a BASE pilot still requires
