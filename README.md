@@ -172,3 +172,15 @@ Blender and this source distribution are governed by the applicable GNU GPL term
 
 ### E01 final checkpoint — 2026-12-17
 B/C completed 24/24, cumulative with earlier L4 36/36. L6 final median DEFAULT 27.900 s vs OFF 155.476 s (5.57x internal); V06 isolated 144/144 exact across L5/L6. Source fixtures unchanged per report. Supersedes provisional 34/36 and L6 two-run medians above. Non-V06 residual review, persistence, HR Mask/Hidden, interactive Undo/Redo and RNA startup/clean build remain open. See [final report](BC2_E01_BC_FINAL_VALIDATION_20261217.md). Freeze unchanged.
+
+### REG07 recovery and brush audit checkpoint — 2026-12-17
+
+The [cumulative brush convergence audit](BC2_BRUSH_CONVERGENCE_AUDIT_20261217.md) now records P001–P739, including native mechanisms, experimental optimizations, contracts, correctness findings and proposals. These are inventory entries, not 739 runtime-validated optimizations. Source audit pin: `28ef5e143fea`; documentation checkpoint: `d677b32ebb31d188a9fa3cb054a8daec1512f294`.
+
+- BC2-R01: static MemFile failure-propagation gap, recursive checkpoint and active cursor handling; safe refusal must be distinguished from failure after ownership transfer.
+- BC2-R02: pending CCG dirty-state loss remains a hypothesis requiring fault injection.
+- Position, Mask, Polypaint, Face Sets and Hidden rejection coverage requires channel-specific verification; 18 proposed acceptance checks are not yet executed.
+- Preserve native partial Undo, cache reuse, ID identity and linking optimizations. Full reader transaction redesign is deferred to PORT54 unless required by demonstrated BC2 correctness defects.
+- REG08 next: audit existing regional Sculpt Layers commit, support closure, local solver eligibility, untouched-layer preservation, cache reuse and PBVH/Draw integration. The ordinary active-layer route currently passes an explicit false for local routing; do not enable it without evidence.
+
+BC2 freeze remains in force. No new binary, C++ change or runtime certification accompanies this documentation update.
