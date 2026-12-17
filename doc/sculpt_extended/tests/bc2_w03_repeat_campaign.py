@@ -2,6 +2,8 @@
 import argparse, json, subprocess, sys, time
 from pathlib import Path
 from bc2_w03_telemetry import summarize
+from bc2_w03_statistics import describe, compare
+from bc2_w03_review_gate import review
 ROOT=Path(__file__).resolve().parent
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -37,5 +39,27 @@ def main():
             except (OSError,ValueError,KeyError,TypeError) as exc:
                 row["telemetry"][str(path.relative_to(folder))]={"error":str(exc)}
         save()
+    completed=[r for r in report["runs"] if r["status"]=="REVIEW_REQUIRED"]
+    report["suite_elapsed_statistics"]=describe([r["elapsed_s"] for r in completed])
+    # Explicit baseline mapping only; no inferred comparison across unrelated domains.
+    comparisons={}
+    for suite,base in (("R07","BASE"),("R08","BASE"),("R09","R09_000")):
+        prefix=suite+"/"
+        paths=sorted({k for r in completed for k in r["telemetry"] if k.startswith(prefix) and k.endswith("/telemetry.jsonl")})
+        baseline=prefix+base+"/telemetry.jsonl"
+        for path in paths:
+            if path==baseline: continue
+            metrics={}
+            for metric in ("rss_peak_bytes","sample_span_s"):
+                a_values={r["repeat"]:r["telemetry"].get(baseline,{}).get(metric) for r in completed}
+                b_values={r["repeat"]:r["telemetry"].get(path,{}).get(metric) for r in completed}
+                if len(completed)==a.repeats and all(v is not None for v in list(a_values.values())+list(b_values.values())):
+                    metrics[metric]=compare(a_values,b_values)
+                else: metrics[metric]={"status":"INCOMPLETE"}
+            # Sample span is not elapsed execution time; never use it for promotion.
+            comparisons[path]={"baseline":baseline,"metrics":metrics,
+                "review":review({},{"status":"INCOMPLETE"},metrics["rss_peak_bytes"])}
+    report["comparisons"]=comparisons
+    save()
     return 2 if any(r["exit_code"] for r in report["runs"]) else 0
 if __name__=="__main__": raise SystemExit(main())
