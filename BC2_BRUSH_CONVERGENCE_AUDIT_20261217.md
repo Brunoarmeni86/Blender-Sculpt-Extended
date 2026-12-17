@@ -186,3 +186,14 @@ Pinned 28ef5e143fea; static audit only.
 - BKE_multires_seam_solver_stable01.hh 298–483: constrained projection of rows and step, bounded scaling. SparseFactor stores CSR-like projected nonzero rows and bounded dense Cholesky of scaled normal equations, diagonal damping 1e-8 times max diagonal. Reuse requires exact numeric equality of dimensions, offsets, indices and coefficients; RHS/limits can change. Temporary vectors rebuilt even on cache hit. Group-local cache, no global sparse factor. Forward/back solve, project and rescale, finite nonzero step required. Predicted error only ranks proposals.
 - BKE_multires_seam_quantized_stable01.hh 1–124: <=12 columns, nextafter +/-8 ULP table, radius2 pairs, coherent triples for >6 columns, same-axis four-writer signs for 12, radius4/8 singles and pairs; finite candidate budget, no exhaustive search or acceptance authority.
 Remaining: gaps in coupled solver body, constraint projection internals, D3/D4 definitions, evaluator allocation profiling. No C++ changes, tests or activation; BC2 freeze unchanged.
+
+### REG08-G3.7 — bounded constraint kernel and component census
+Source 28ef5e143fea, BKE_multires_seam_solver_stable01.hh 1–297, directly inspected.
+- System fixed arrays: 384 rows, 12 columns, 4 writers (legacy 2); Jacobian 36864 bytes, residual 3072 bytes, limits 96 bytes, excluding metadata. No heap allocation in dense solve or constraint basis.
+- Constraints: normalize each finite row by max absolute coefficient; two projection passes against existing orthonormal basis; zero rows accepted, squared projected norm <=1e-20 treated dependent; otherwise normalize and append, reject rank overflow. Approximate nullspace, not exact protection proof.
+- Dense solve: finite positive limits, finite residual and Jacobian, max-abs scaling, damped normal equations, Cholesky (max diagonal *1e-8), forward/back substitution, global trust-bound scaling rather than independent clipping. Output assigned only on success. Rank-deficient nonzero systems regularized, zero response refused. Conditioning of normal equations remains a numerical review item, not demonstrated defect.
+- writable requires private ownership, selected, not hidden, finite mask in [0,1).
+- Component census union-find <=128 targets, path compression, deterministic smaller-root union, bounded unique slots and visits; incomplete footprint returns empty result, partition swapped only on complete census. Caller coverage remains prerequisite; no parallel write authority.
+- append_connected_writers requires sorted unique existing writers, sorted eligible list and caller overlap, bounded <=4, inserts deterministic missing slots.
+- Legacy quantized neighborhood exhaustive +/-1 ULP for <=6 columns (up to 729 including center), wider groups singles/pairs, then +/-2 ULP singles. Caller validates finite candidates.
+Resume G3.8 evaluator allocation and D3/D4 definition search. No native validation, no C++ changes, no activation.
