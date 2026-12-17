@@ -23,7 +23,7 @@ class StressTests(unittest.TestCase):
                           object_pointer=10, mesh_pointer=20, object_uid=1, mesh_uid=2,
                           multires=[], mode="SCULPT")
         self.calls = []
-    def run_mock(self, fail_at=None, discontinuity_at=None):
+    def run_mock(self, fail_at=None, discontinuity_at=None, environment_drift=False):
         def observe(bpy):
             state = copy.deepcopy(self.state)
             if discontinuity_at is not None and observer.call_count == discontinuity_at:
@@ -41,7 +41,9 @@ class StressTests(unittest.TestCase):
             return types.SimpleNamespace(execute_case=execute_case)
         bpy = types.SimpleNamespace(app=types.SimpleNamespace(build_hash=REGISTRY["source_pin"][:12].encode()))
         with patch.dict(sys.modules, {"bpy":bpy}), \
-             patch("bc2_w03_interaction_session.validate_environment"), \
+             patch("bc2_w03_interaction_session.validate_environment",
+                   side_effect=[{}, {"BLENDER_SCULPT_EXTENDED_NATIVE":"0"}] if environment_drift else None,
+                   return_value={}), \
              patch("bc2_w03_interaction_session.module_for", side_effect=factory), \
              patch("bc2_w03_interaction_boundary.observe", side_effect=observe) as observer, \
              contextlib.redirect_stdout(io.StringIO()):
@@ -65,6 +67,13 @@ class StressTests(unittest.TestCase):
         self.assertEqual(len(self.calls),5)
         self.assertEqual(payload["status"],"FAIL")
         self.assertFalse(payload["steps"][-1]["inter_step_continuity"])
+    def test_environment_drift_stops_session(self):
+        payload = self.run_mock(environment_drift=True)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(payload["status"], "FAIL")
+        self.assertIn("environment changed", payload["steps"][-1]["error"])
+        self.assertEqual(payload["completed_cycles"], 0)
+
     def test_wrong_cycle_rejected(self):
         payload = self.run_mock()
         payload["steps"][5]["cycle"]=1
