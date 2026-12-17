@@ -3,8 +3,8 @@ import bpy, os, json, hashlib, traceback, struct
 from pathlib import Path
 from mathutils import Quaternion
 from bpy_extras import view3d_utils
-out = Path(os.environ["BC2_DRAW_OUT"])
-report = {"qualification": False, "states": {}, "build": bpy.app.build_hash.decode(), "domain": "MESH"}
+out = None
+report = None
 def check(r):
     if r != {"FINISHED"}: raise RuntimeError(str(r))
 def snapshot(label):
@@ -66,14 +66,24 @@ def run():
         snapshot("REDO")
         if report["states"]["UNDO"]!=report["states"]["BEFORE"] or report["states"]["REDO"]!=report["states"]["AFTER"]: raise RuntimeError("undo parity")
         check(bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP",iterations=3))
-def execute():
+def execute_case(output):
+    global out, report
+    out = Path(output)
+    out.mkdir(parents=True, exist_ok=True)
+    report = {"qualification": False, "states": {}, "build": bpy.app.build_hash.decode(), "domain": "MESH"}
     try:
         run()
         report["status"]="REVIEW_REQUIRED"
     except Exception:
         report.update(status="FAIL",error=traceback.format_exc())
     (out/"draw_report.json").write_text(json.dumps(report,indent=2))
-    if report["status"]=="FAIL": os._exit(1)
+    return report
+
+def execute():
+    result = execute_case(os.environ["BC2_DRAW_OUT"])
+    if result["status"] == "FAIL": os._exit(1)
     bpy.ops.wm.quit_blender()
     return None
-bpy.app.timers.register(execute,first_interval=5.)
+
+if __name__ == "__main__":
+    bpy.app.timers.register(execute, first_interval=5.0)
