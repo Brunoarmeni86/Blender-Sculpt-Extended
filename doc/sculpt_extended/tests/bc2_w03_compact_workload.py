@@ -1,10 +1,13 @@
 """R07 viewport workload; disposable process, no save."""
-import bpy, os, json, hashlib, traceback, struct
+import bpy, os, sys, json, hashlib, traceback, struct
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bc2_w03_fix08_oracle import vector_delta
 from mathutils import Quaternion
 from bpy_extras import view3d_utils
 out = None
 report = None
+normal_samples = {}
 def check(r):
     if r != {"FINISHED"}: raise RuntimeError(str(r))
 def snapshot(label):
@@ -16,6 +19,39 @@ def snapshot(label):
         h.update(struct.pack("<3f", *v.co))
         normals.update(struct.pack("<3f", *v.normal))
     report["states"][label] = {"positions":h.hexdigest(),"vertex_normals":normals.hexdigest(),"vertices":len(mesh.vertices)}
+    # Preserve the original raw RNA observation before evaluating new reads.
+    try:
+        coords = [tuple(v.co) for v in mesh.vertices]
+        faces = [tuple(p.vertices) for p in mesh.polygons]
+        raw = [tuple(v.normal) for v in mesh.vertices]
+        temporary = bpy.data.meshes.new("BC2_FIX08_detached_normal_oracle")
+        try:
+            temporary.from_pydata(coords, [], faces)
+            temporary.update()
+            reference = [tuple(v.normal) for v in temporary.vertices]
+        finally:
+            bpy.data.meshes.remove(temporary)
+        bpy.context.view_layer.update()
+        current = bpy.context.active_object
+        fresh = [tuple(v.normal) for v in current.data.vertices]
+        evaluated = current.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        evaluated_coords = [tuple(v.co) for v in evaluated.vertices]
+        evaluated_normals = [tuple(v.normal) for v in evaluated.vertices]
+        evidence = {"raw_vs_detached": vector_delta(raw, reference),
+                    "updated_vs_detached": vector_delta(fresh, reference),
+                    "raw_vs_updated": vector_delta(raw, fresh),
+                    "evaluated_coordinates_match": evaluated_coords == coords}
+        if evaluated_coords == coords:
+            evidence["evaluated_vs_detached"] = vector_delta(evaluated_normals, reference)
+        report.setdefault("normal_diagnostics", {})[label] = evidence
+        normal_samples[label] = {"raw":raw,"updated":fresh,"detached":reference}
+        pair = {"UNDO":"BEFORE","REDO":"AFTER"}.get(label)
+        if pair in normal_samples:
+            evidence["paired_checkpoint"] = {
+                k: vector_delta(normal_samples[pair][k], normal_samples[label][k])
+                for k in normal_samples[label]}
+    except Exception:
+        report.setdefault("normal_diagnostics", {})[label] = {"error":traceback.format_exc()}
 def run():
     window = bpy.context.window
     area = next(a for a in window.screen.areas if a.type=="VIEW_3D")
@@ -90,17 +126,22 @@ def run():
         check(bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT",True,stroke=stroke,mode="NORMAL",ignore_background_click=False))
         bpy.context.view_layer.update()
         snapshot("AFTER")
-        if report["states"]["BEFORE"]==report["states"]["AFTER"]: raise RuntimeError("no geometry change")
+        if report["states"]["BEFORE"]["positions"]==report["states"]["AFTER"]["positions"]: raise RuntimeError("no geometry change")
         check(bpy.ops.ed.undo("EXEC_DEFAULT",True))
         snapshot("UNDO")
         check(bpy.ops.ed.redo("EXEC_DEFAULT",True))
         snapshot("REDO")
+        report["coordinate_parity"] = all(report["states"][a]["positions"] == report["states"][b]["positions"]
+                                          for a,b in (("UNDO","BEFORE"),("REDO","AFTER")))
+        report["raw_normal_parity"] = all(report["states"][a]["vertex_normals"] == report["states"][b]["vertex_normals"]
+                                          for a,b in (("UNDO","BEFORE"),("REDO","AFTER")))
         if report["states"]["UNDO"]!=report["states"]["BEFORE"] or report["states"]["REDO"]!=report["states"]["AFTER"]: raise RuntimeError("undo parity")
         poll_context("before_final_redraw")
         check(bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP",iterations=3))
         poll_context("after_final_redraw")
 def execute_case(output):
-    global out, report
+    global out, report, normal_samples
+    normal_samples = {}
     out = Path(output)
     out.mkdir(parents=True, exist_ok=True)
     report = {"qualification": False, "states": {}, "build": bpy.app.build_hash.decode(), "domain": "MESH"}
@@ -120,3 +161,4 @@ def execute():
 
 if __name__ == "__main__":
     bpy.app.timers.register(execute, first_interval=5.0)
+
