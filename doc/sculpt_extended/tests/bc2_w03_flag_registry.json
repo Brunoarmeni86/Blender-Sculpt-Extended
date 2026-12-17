@@ -8,28 +8,32 @@
         "BLENDER_SCULPT_WEIGHT_MULTI_CACHE"
       ],
       "execution": "blocked_pending_route_witness",
-      "scope": "candidate-specific"
+      "scope": "candidate-specific",
+      "native_reference": "source/blender/blenkernel/intern/multires.cc:2379"
     },
     "R02": {
       "flags": [
         "BLENDER_MULTIRES_STARTUP_REUSE"
       ],
       "execution": "blocked_pending_route_witness",
-      "scope": "candidate-specific"
+      "scope": "candidate-specific",
+      "native_reference": "source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc:4506"
     },
     "R03": {
       "flags": [
         "BLENDER_MULTIRES_MASK_DIRECT_V01"
       ],
       "execution": "blocked_pending_route_witness",
-      "scope": "candidate-specific"
+      "scope": "candidate-specific",
+      "native_reference": "source/blender/editors/sculpt_paint/mesh/brushes/mask.cc:149"
     },
     "R04": {
       "flags": [
         "BLENDER_MULTIRES_MASK_PARALLEL_INIT_V01"
       ],
       "execution": "blocked_pending_route_witness",
-      "scope": "candidate-specific"
+      "scope": "candidate-specific",
+      "native_reference": "source/blender/blenkernel/intern/paint.cc:2846"
     },
     "R05": {
       "flags": [
@@ -81,14 +85,32 @@
         "BLENDER_SCULPT_COMMIT_WORK_PARALLEL"
       ],
       "execution": "blocked_pending_route_witness",
-      "scope": "candidate-specific"
+      "scope": "candidate-specific",
+      "native_reference": "source/blender/blenkernel/intern/multires.cc:3586"
     },
     "R09": {
       "flags": [
         "BLENDER_SHAPEKEY_REUSE_DISPLACEMENT"
       ],
       "execution": "blocked_pending_route_witness",
-      "scope": "candidate-specific"
+      "scope": "candidate-specific",
+      "native_reference": "source/blender/blenkernel/intern/multires_sculpt_layers.cc:7214"
+    },
+    "R09A": {
+      "flags": [
+        "BLENDER_SHAPEKEY_REUSE_PREPARED"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "prepared evaluator; preserve production default outside isolated pair",
+      "native_reference": "source/blender/blenkernel/intern/multires_sculpt_layers.cc:7170"
+    },
+    "R09B": {
+      "flags": [
+        "BLENDER_SHAPEKEY_REUSE_ADJACENCY"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "adjacency reuse isolated pair",
+      "native_reference": "source/blender/blenkernel/intern/subdiv_ccg.cc:4218"
     }
   },
   "R10": "blocked_pending_individual_qualification"
