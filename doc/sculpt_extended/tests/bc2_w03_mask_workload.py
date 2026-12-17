@@ -3,7 +3,7 @@ import bpy, json, os, time, traceback
 from pathlib import Path
 from mathutils import Quaternion
 from bpy_extras import view3d_utils
-out = Path(os.environ["BC2_MASK_OUT"])
+out = None
 timings, state = {}, {}
 invariants = ("positions_hash", "colors_hash", "base_color_hash", "layer_hash",
               "sample_count", "level", "master_level", "face_sets_hash")
@@ -113,7 +113,11 @@ def main():
         timed("invert_restore", lambda: bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="INVERT"))
         equal(second, snapshot("INVERT_RESTORED"), invariants + ("mask_hash", "protection_hash", "hidden"))
         return [region.width, region.height]
-def execute():
+def execute_case(output):
+    global out, timings, state
+    out = Path(output)
+    out.mkdir(parents=True, exist_ok=True)
+    timings, state = {}, {}
     report = {"qualification": False, "build": bpy.app.build_hash.decode(), "state": state, "timings_ms": timings}
     try:
         report["resolution"] = main()
@@ -121,6 +125,14 @@ def execute():
     except Exception:
         report.update(status="FAIL", error=traceback.format_exc())
     (out / "mask_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    bpy.ops.wm.quit_blender()
+    return report
+
+def execute():
+    try:
+        execute_case(os.environ["BC2_MASK_OUT"])
+    finally:
+        bpy.ops.wm.quit_blender()
     return None
-bpy.app.timers.register(execute, first_interval=5.0)
+
+if __name__ == "__main__":
+    bpy.app.timers.register(execute, first_interval=5.0)
