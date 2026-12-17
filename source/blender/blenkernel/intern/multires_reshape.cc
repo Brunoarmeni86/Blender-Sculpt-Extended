@@ -622,7 +622,14 @@ try
   const bool direct_tangent = disposable_assignment && skip_originals && displacements_ready &&
                               reshape_context.preserve_paint_mask && request_tangent;
   if (direct_tangent) {
-    multires_reshape_disposable_tangent(&reshape_context);
+    const char *shadow = BLI_getenv("BLENDER_SCULPT_COMMIT_GLOBAL_FRAME_SHADOW_V01");
+    if (shadow && shadow[0] == '1' && shadow[1] == '\0') {
+      multires_reshape_global_frame_shadow_v01(&reshape_context);
+    }
+    else {
+      reshape_context.subdiv->global_frame_shadow.reset();
+      multires_reshape_disposable_tangent(&reshape_context);
+    }
   }
   else {
     multires_reshape_object_grids_to_tangent_displacement(&reshape_context);

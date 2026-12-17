@@ -398,6 +398,7 @@ void multires_reshape_store_original_grids(MultiresReshapeContext *reshape_conte
 
 /* Equal-level, validated, exclusively owned disposable CCG scratch only. */
 void multires_reshape_disposable_tangent(const MultiresReshapeContext *reshape_context);
+void multires_reshape_global_frame_shadow_v01(const MultiresReshapeContext *reshape_context);
 
 void multires_reshape_object_grids_to_tangent_displacement(
     const MultiresReshapeContext *reshape_context);

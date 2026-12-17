@@ -364,6 +364,7 @@ bool uses_retained_cpu_assets_perf06(const Subdiv &candidate, const Subdiv &reta
 
 void release_topology(Subdiv &subdiv)
 {
+  subdiv.invalidate_global_frame_v01();
 #ifdef WITH_OPENSUBDIV
   if (subdiv.shared_cpu_topology_s02) {
     BLI_assert(subdiv.shared_cpu_topology_s02->refiner.get() == subdiv.topology_refiner);
@@ -380,6 +381,7 @@ void release_topology(Subdiv &subdiv)
 
 void free(Subdiv *subdiv)
 {
+  subdiv->invalidate_global_frame_v01();
 #ifdef WITH_OPENSUBDIV
   /* The spare is CPU-only and must be released while its topology is alive,
    * including when the published GPU evaluator is deferred to the draw code. */

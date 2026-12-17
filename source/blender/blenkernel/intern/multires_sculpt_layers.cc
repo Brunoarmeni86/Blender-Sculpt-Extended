@@ -7202,6 +7202,7 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
         }
       }
       else {
+        subdiv->invalidate_global_frame_v01();
         delete subdiv->evaluator;
         subdiv->evaluator = previous_evaluator;
       }
@@ -7251,6 +7252,7 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
   {
     return false;
   }
+  subdiv->invalidate_global_frame_v01();
   subdiv->evaluator = candidate.evaluator;
   candidate.evaluator = nullptr;
   evaluator_replaced = true;
@@ -7275,6 +7277,7 @@ bool shape_key_fast_update(Object &object, Key &key, KeyBlock &key_block)
     return false;
   }
   published = true;
+  subdiv->global_frame_revision.refined();
   const double ccg_ms = (BLI_time_now_seconds() - ccg_start) * 1000.0;
   if (bke::multires_journal::native_lifetime_probe_enabled()) {
     std::printf("[AUDIT12_LOCAL_COARSE] owner=%u verts=%lld hash=%llu authority=0\n",

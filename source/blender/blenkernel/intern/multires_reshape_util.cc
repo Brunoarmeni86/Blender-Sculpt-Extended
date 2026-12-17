@@ -11,8 +11,11 @@
 #include "BKE_multires_mask_address.hh"
 #include "BKE_multires_reconstruction_audit.hh"
 
+#include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 
@@ -872,11 +875,23 @@ static void object_grid_element_to_tangent_displacement(
 /* Same face scheduling and scalar evaluator as the legacy traversal.
  * Resolve PTex/grid metadata once per grid and use the exact integer lattice.
  * Only the disposable equal-level caller may request this route. */
+namespace global_frame = bke::multires_global_frame_v01;
+
+struct DisposableTangentTask {
+  const MultiresReshapeContext &context;
+  global_frame::Cache *build = nullptr;
+  const global_frame::Cache *compare = nullptr;
+  std::atomic<size_t> mismatches{0};
+  std::atomic<size_t> nonfinite{0};
+};
+
+template<bool Shadow>
 static void reshape_disposable_tangent_face(void *__restrict userdata,
                                             const int face,
                                             const TaskParallelTLS *__restrict /*tls*/)
 {
-  const auto &r = *static_cast<const MultiresReshapeContext *>(userdata);
+  auto &task = *static_cast<DisposableTangentTask *>(userdata);
+  const auto &r = task.context;
   const int side = r.top.grid_size;
   const float inv = 1.0f / (float(side) - 1.0f);
   const int corners = r.base_faces[face].size();
@@ -893,6 +908,30 @@ static void reshape_disposable_tangent_face(void *__restrict userdata,
         float3x3 tangent_matrix;
         reshape_evaluate_grid_frame(&r, ptex, quad, corner, u, v, P, tangent_matrix);
         const float3x3 inv_tangent_matrix = math::invert(tangent_matrix);
+        if constexpr (Shadow) {
+          const size_t g = size_t(first + corner);
+          const global_frame::Cache *shadow = task.build ? task.build : task.compare;
+          if (shadow && g < shadow->covered) {
+            global_frame::Frame frame;
+            for (int i = 0; i < 3; ++i) {
+              frame[i] = P[i];
+              for (int j = 0; j < 3; ++j) {
+                frame[3 + i * 3 + j] = inv_tangent_matrix[i][j];
+              }
+            }
+            const size_t sample = size_t(y) * side + x;
+            if (!std::all_of(frame.begin(), frame.end(), [](float v) { return std::isfinite(v); })) {
+              task.nonfinite.fetch_add(1, std::memory_order_relaxed);
+            }
+            if (task.build) {
+              task.build->frame(g, sample) = frame;
+            }
+            else if (std::memcmp(frame.data(), task.compare->frame(g, sample).data(),
+                                 frame.size() * sizeof(float)) != 0) {
+              task.mismatches.fetch_add(1, std::memory_order_relaxed);
+            }
+          }
+        }
         float3 &position = *reinterpret_cast<float3 *>(grid.disps[y * side + x]);
         const float3 D = position - P;
         const float3 tangent_D = math::transform_direction(inv_tangent_matrix, D);
@@ -902,14 +941,104 @@ static void reshape_disposable_tangent_face(void *__restrict userdata,
   }
 }
 
-void multires_reshape_disposable_tangent(const MultiresReshapeContext *reshape_context)
+static void run_disposable_tangent(DisposableTangentTask &task)
 {
   TaskParallelSettings settings;
   BLI_parallel_range_settings_defaults(&settings);
   settings.min_iter_per_thread = 1;
-  BLI_task_parallel_range(0, reshape_context->base_mesh->faces_num,
-                          const_cast<MultiresReshapeContext *>(reshape_context),
-                          reshape_disposable_tangent_face, &settings);
+  BLI_task_parallel_range(0, task.context.base_mesh->faces_num, &task,
+                          task.build || task.compare ? reshape_disposable_tangent_face<true> :
+                                                       reshape_disposable_tangent_face<false>,
+                          &settings);
+}
+
+void multires_reshape_disposable_tangent(const MultiresReshapeContext *reshape_context)
+{
+  DisposableTangentTask task{*reshape_context};
+  run_disposable_tangent(task);
+}
+
+/* Exact ordered mapping for every retained grid. No hash-only identity.
+ * The live numeric descriptor and its revision cover the evaluator inputs. */
+static global_frame::GridIdentity global_frame_grid_identity(const MultiresReshapeContext &r,
+                                                             const int grid)
+{
+  const int face = r.grid_to_face_index[grid];
+  const int corner = grid - r.face_start_grid_index[face];
+  const bool quad = multires_reshape_is_quad_face(&r, face);
+  return {r.face_ptex_offset[face] + (quad ? 0 : corner), corner,
+          r.base_corner_verts[grid], quad};
+}
+
+void multires_reshape_global_frame_shadow_v01(const MultiresReshapeContext *reshape_context)
+{
+  const auto &r = *reshape_context;
+  auto &owner = *r.subdiv;
+  DisposableTangentTask task{r};
+  const global_frame::Key key{&owner, owner.evaluator, owner.global_frame_revision.epoch,
+                              r.top.level, r.top.grid_size, r.num_grids};
+  std::shared_ptr<global_frame::Cache> candidate;
+  auto previous = owner.global_frame_shadow;
+  if (!owner.global_frame_revision.ready || !owner.evaluator || r.need_free_subdiv ||
+      r.detached_subdivision_v01 || r.top.level != r.reshape.level ||
+      r.base_corner_verts.size() != r.num_grids || r.grid_to_face_index.size() != r.num_grids)
+  {
+    previous.reset();
+    owner.global_frame_shadow.reset();
+  }
+  else {
+    bool match = previous && previous->key == key;
+    if (match) {
+      for (size_t g = 0; g < previous->covered; ++g) {
+        if (!(previous->identity(g) == global_frame_grid_identity(r, int(g)))) {
+          match = false;
+          break;
+        }
+      }
+    }
+    if (match) {
+      task.compare = previous.get();
+    }
+    else {
+      owner.global_frame_shadow.reset();
+      previous.reset();
+      try {
+        candidate = global_frame::Cache::create(key);
+        if (candidate) {
+          for (size_t g = 0; g < candidate->covered; ++g) {
+            candidate->identity(g) = global_frame_grid_identity(r, int(g));
+          }
+          task.build = candidate.get();
+        }
+      }
+      catch (const std::bad_alloc &) {
+        candidate.reset();
+      }
+    }
+  }
+
+  /* Same parallel task and same native arithmetic on every path. Shadow
+   * storage is never read for the published displacement. */
+  run_disposable_tangent(task);
+  const size_t mismatches = task.mismatches.load(std::memory_order_relaxed);
+  const size_t nonfinite = task.nonfinite.load(std::memory_order_relaxed);
+  const bool valid = !mismatches && !nonfinite && owner.global_frame_revision.ready &&
+                     owner.global_frame_revision.epoch == key.epoch &&
+                     owner.evaluator == key.evaluator;
+  const auto *examined = task.build ? task.build : task.compare;
+  if (!valid) {
+    owner.global_frame_shadow.reset();
+  }
+  else if (candidate) {
+    owner.global_frame_shadow = candidate;
+  }
+  std::printf("[R08_GLOBAL_FRAME_V01] state=%s epoch=%llu grids=%zu samples=%zu "
+              "bytes=%zu mismatches=%zu nonfinite=%zu authority=0\n",
+              !examined ? "BYPASS" : (!valid ? "REJECT" : (task.build ? "BUILD" : "HIT")),
+              static_cast<unsigned long long>(key.epoch),
+              examined ? examined->covered : 0,
+              examined ? examined->covered * examined->area() : 0,
+              examined ? examined->bytes() : 0, mismatches, nonfinite);
 }
 
 void multires_reshape_object_grids_to_tangent_displacement(

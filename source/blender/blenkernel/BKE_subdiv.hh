@@ -13,6 +13,8 @@
 #include <mutex>
 #include <vector>
 
+#include "BKE_multires_global_frame_cache_v01.hh"
+
 #include "BLI_array.hh"
 #include "BLI_compiler_compat.h"
 #include "BLI_math_vector_types.hh"
@@ -261,6 +263,15 @@ struct Subdiv {
   opensubdiv::TopologyRefinerImpl *topology_refiner;
   /** CPU side evaluator. */
   OpenSubdiv_Evaluator *evaluator;
+  /* R08 shadow frames belong to this exact numeric descriptor, not to
+   * shared topology or displacement storage. */
+  multires_global_frame_v01::Revision global_frame_revision;
+  std::shared_ptr<const multires_global_frame_v01::Cache> global_frame_shadow;
+  void invalidate_global_frame_v01()
+  {
+    global_frame_shadow.reset();
+    global_frame_revision.invalidate();
+  }
   /** Optional displacement evaluator. */
   Displacement *displacement_evaluator;
   /** Statistics for debugging. */

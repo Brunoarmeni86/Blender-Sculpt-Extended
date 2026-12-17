@@ -79,6 +79,7 @@ bool eval_begin(Subdiv *subdiv,
      * or when OpenSubdiv is disabled */
     return false;
   }
+  subdiv->invalidate_global_frame_v01();
   if (subdiv->evaluator == nullptr) {
     eOpenSubdivEvaluator opensubdiv_evaluator_type =
         opensubdiv_evaluator_from_subdiv_evaluator_type(evaluator_type);
@@ -260,6 +261,7 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
     return false;
   }
   sculpt_cold_v01::Scope profile("subdiv.evaluator_refine", subdiv);
+  subdiv->invalidate_global_frame_v01();
   /* Set coordinates of base mesh vertices. */
   set_coarse_positions(subdiv,
                        coarse_vert_positions.is_empty() ? mesh->vert_positions() :
@@ -283,6 +285,7 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
   subdiv->evaluator->eval_output->refine();
   stats_end(&subdiv->stats, SUBDIV_STATS_EVALUATOR_REFINE);
   profile.mark("numeric_refine");
+  subdiv->global_frame_revision.refined();
   return true;
 #else
   UNUSED_VARS(subdiv, mesh, coarse_vert_positions);

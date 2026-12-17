@@ -1374,6 +1374,7 @@ static void reshape_subdiv_refine(const MultiresReshapeSmoothContext *reshape_sm
   /* SUBDIV_REFINE_SERIAL_BATCH_V1: bounded buffer, serial callbacks and upload. */
   bke::subdiv::Subdiv *reshape_subdiv = reshape_smooth_context->reshape_subdiv;
   const int num_vertices = reshape_smooth_context->geometry.vertices.size();
+  reshape_subdiv->invalidate_global_frame_v01();
   constexpr int batch_size = 4096;
   Array<float> positions(std::min(num_vertices, batch_size) * 3);
 
@@ -1471,6 +1472,7 @@ static void reshape_subdiv_refine(const MultiresReshapeSmoothContext *reshape_sm
   }
   const double refine_start = observe ? BLI_time_now_seconds() : 0.0;
   reshape_subdiv->evaluator->eval_output->refine();
+  reshape_subdiv->global_frame_revision.refined();
   if (capture) {
     probe->original_base_v08 = r.subdiv;
     probe->original_reshape_v08 = reshape_subdiv;
