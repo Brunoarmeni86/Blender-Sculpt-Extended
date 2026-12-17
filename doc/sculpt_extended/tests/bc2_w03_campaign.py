@@ -20,7 +20,10 @@ def main():
       ("R07","bc2_w03_compact_matrix.py",a.mesh,["--domain","MESH","--workload",str(ROOT/"bc2_w03_compact_workload.py")]),
       ("R08","bc2_w03_commit_matrix.py",a.multires,["--workload",str(ROOT/"bc2_w03_commit_workload.py")]),
       ("R09","bc2_w03_shapekey_matrix.py",a.shapekey,["--workload",str(ROOT/"bc2_w03_shapekey_workload.py")])]
-    scripts=sorted(ROOT.glob("bc2_w03_*.py"))
+    dependencies=("multires_mask_transition_probe.py","pp07b_undo_probe.py","bc2_w03_shapekey_reopen.py","bc2_w03_flag_registry.json")
+    for name in dependencies:
+        if not (ROOT/name).is_file(): p.error("missing "+name)
+    scripts=sorted(set(ROOT.glob("bc2_w03_*.py")) | {ROOT/n for n in dependencies if n.endswith(".py")})
     for _,script,_,_ in suites:
         if not (ROOT/script).is_file(): p.error("missing "+script)
     for script in scripts:
@@ -41,7 +44,19 @@ def main():
         row["exit_code"]=result.returncode
         row["status"]="REVIEW_REQUIRED" if a.execute and result.returncode==0 else ("PLANNED" if result.returncode==0 else "FAIL_OR_INCOMPLETE")
         manifest=folder/"manifest.json"
-        if manifest.is_file(): row["manifest"]=str(manifest)
+        if manifest.is_file():
+            row["manifest"]=str(manifest)
+            try:
+                payload=json.loads(manifest.read_text(encoding="utf-8"))
+                records=payload.get("rows",payload.get("results",[]))
+                allowed={"REVIEW_REQUIRED","PREFLIGHT_ONLY"} if a.execute else {"PLANNED","PREFLIGHT_ONLY"}
+                row["child_statuses"]=[r.get("status") for r in records]
+                if not records or any(x not in allowed for x in row["child_statuses"]):
+                    row["status"]="INCOMPLETE"
+                if a.execute and name in ("R08","R09") and payload.get("parity") is not True:
+                    row["status"]="INCOMPLETE"
+            except (OSError,ValueError,TypeError,AttributeError):
+                row["status"]="INCOMPLETE"
         else: row["status"]="INCOMPLETE"
         save()
     return 2 if any(r["status"] in ("FAIL_OR_INCOMPLETE","INCOMPLETE") for r in report["suites"]) else 0
