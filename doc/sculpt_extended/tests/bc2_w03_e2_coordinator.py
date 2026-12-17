@@ -228,6 +228,63 @@ def compare_cache_pair(case, off, on):
     result["route_witness_verified"] = False
     return result
 
+def mask_matrix(args, out, executable, fixture):
+    """Four fresh processes, one immutable fixture; diagnostic only."""
+    if fixture is None:
+        return {"case": "MASK_MATRIX", "status": "UNSUPPORTED", "qualification": False}
+    runner = Path(__file__).with_name("bc2_w03_mask_workload.py").resolve()
+    if not runner.is_file():
+        return {"case": "MASK_MATRIX", "status": "UNSUPPORTED", "qualification": False}
+    rows = []
+    for name, direct, parallel in (("CONTROL", "0", "0"), ("R03", "1", "0"),
+                                   ("R04", "0", "1"), ("R05", "1", "1")):
+        folder = out / ("MASK_" + name)
+        env, suppressed = clean_env()
+        env.update(BC2_MASK_OUT=str(folder), BLENDER_MULTIRES_MASK_DIRECT_V01=direct,
+                   BLENDER_MULTIRES_MASK_PARALLEL_INIT_V01=parallel)
+        cmd = [str(executable), "--factory-startup", "--disable-autoexec", str(fixture),
+               "--python-exit-code", "1", "--python", str(runner)]
+        row = {"case": name, "status": "PLANNED", "command": cmd,
+               "direct": direct, "parallel": parallel, "qualification": False,
+               "runner_sha256": digest(runner), "fixture_sha256": digest(fixture),
+               "executable_sha256": digest(executable)}
+        rows.append(row)
+        if not args.execute:
+            continue
+        folder.mkdir()
+        with (folder / "stdout.log").open("wb") as stdout, (folder / "stderr.log").open("wb") as stderr:
+            kwargs = {"start_new_session": True} if os.name != "nt" else {
+                "creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+            proc = subprocess.Popen(cmd, cwd=str(folder), env=env, stdout=stdout, stderr=stderr, **kwargs)
+            try:
+                row["exit_code"] = proc.wait(timeout=args.timeout)
+            except subprocess.TimeoutExpired:
+                terminate_tree(proc)
+                row["status"] = "TIMEOUT"
+                continue
+        try:
+            row["report"] = json.loads((folder / "mask_report.json").read_text(encoding="utf-8"))
+            row["status"] = "REVIEW_REQUIRED" if row["exit_code"] == 0 and row["report"].get("status") == "COMPLETE_REVIEW_REQUIRED" else "FAIL"
+        except (ValueError, OSError):
+            row["status"] = "INCOMPLETE"
+    status = "PLANNED"
+    if args.execute:
+        status = "INCOMPLETE"
+        if all(r["status"] == "REVIEW_REQUIRED" for r in rows):
+            base = rows[0]["report"]
+            phases = ("FIRST_TOUCH", "BEFORE", "FIRST", "SECOND", "UNDONE", "REDONE", "INVERTED", "INVERT_RESTORED")
+            valid = all(base.get("build") and r["report"].get("build") == base["build"]
+                        and r["report"].get("resolution") == base.get("resolution")
+                        and set(phases) == set(r["report"].get("state", {}))
+                        and all(r[k] == rows[0][k] for k in ("runner_sha256", "fixture_sha256", "executable_sha256"))
+                        for r in rows)
+            if valid:
+                status = "REVIEW_REQUIRED" if all(r["report"]["state"] == base["state"] for r in rows) else "FAIL"
+        elif any(r["status"] == "FAIL" for r in rows):
+            status = "FAIL"
+    return {"case": "MASK_MATRIX", "status": status, "rows": rows,
+            "route_witness_verified": False, "qualification": False}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blender", type=Path, required=True)
@@ -236,6 +293,7 @@ def main():
     parser.add_argument("--case", action="append", choices=ALL_CASES)
     parser.add_argument("--all", action="store_true", help="include all registered cases; unsupported routes remain blocked")
     parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--mask-matrix", action="store_true", help="explicit four-way Mask diagnostic")
     parser.add_argument("--pair-cache", action="store_true", help="explicit R01/R02 diagnostic pairs")
     parser.add_argument("--pair-undo", action="store_true", help="explicit R06 OFF/ON diagnostic pair")
     parser.add_argument("--execute", action="store_true", help="explicitly run native processes")
@@ -283,6 +341,9 @@ def main():
         else:
             row = run_one(case, args, out / case, executable, fixture)
         report["results"].append(row)
+        write_json(out / "manifest.json", report)
+    if args.mask_matrix:
+        report["results"].append(mask_matrix(args, out, executable, fixture))
         write_json(out / "manifest.json", report)
     print(json.dumps(report, indent=2))
     if args.execute and any(x["status"] in ("FAIL", "INCOMPLETE", "TIMEOUT", "UNSUPPORTED") for x in report["results"]):
