@@ -1,0 +1,7 @@
+# Retroactive mathematical audit R01 — 2026-12-17
+Re-read fold.glsl 61f782e19b52, field.glsl 31e8914d28ac, wear.comp c9cfde06d033, surface.vert b8b5afc04691 at https://github.com/Leonxlnx/watershed/tree/main/src/glsl.
+W12 F(p)=p+d*f(p), d constant, grad(f) dot d=0; inverse subtracts displacement, det J=1, J^-T=I-grad(f)*d^T. Absolute-value cusps limit differentiability. Continuous volume does not imply discrete mesh volume. Test inverse residual, finite-difference Jacobian, normal error, layer/undo invariants, boundary masks (arbitrary masks may break invertibility). C provisional.
+W13 exact blended gradient includes (he-hi)*grad(w); tn blends normalized normals instead. outness uses max(abs()) and threshold branches, so corner and threshold derivative continuity needs testing. Prefer differentiate actual blended height. C/D.
+W08 split artistic operator W08-A (C) and conservative physics W08-B (D). wear uses eight neighbors, empirical runoff caps, slope flux, smoothing, abrasion and masks. No conservative paired flux proof or timestep stability proof. Compare physical brush architecture, test mass, boundary flux, resolution dependence and convergence. 
+W10 packed tile.z level and edge mask/stride; edge snapping can collapse vertices. Test degeneracy, seams, picking, temporal stability, outer-grid alignment and master identity. Display-only candidate, not native Multires topology replacement. C conditional.
+No runtime or BSE interface audit yet. Continue retroactive W01–W24 and new source audits. No code changes.
