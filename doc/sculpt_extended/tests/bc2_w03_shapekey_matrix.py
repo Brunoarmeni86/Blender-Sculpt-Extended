@@ -1,6 +1,7 @@
 """R09 isolated eight-way Shape Key diagnostic matrix; no release promotion."""
 import argparse, itertools, json, os, re, subprocess
 from pathlib import Path
+from bc2_w03_telemetry import wait_sampled
 from bc2_w03_geometry_oracle import compare as compare_geometry, snapshots
 from bc2_w03_e2_coordinator import clean_env, digest, terminate_tree
 FLAGS=("BLENDER_SHAPEKEY_REUSE_DISPLACEMENT","BLENDER_SHAPEKEY_REUSE_PREPARED","BLENDER_SHAPEKEY_REUSE_ADJACENCY")
@@ -46,7 +47,7 @@ def main():
                 with (folder/"native.log").open("wb") as log:
                     kw={"start_new_session":True} if os.name!="nt" else {"creationflags":subprocess.CREATE_NEW_PROCESS_GROUP}
                     proc=subprocess.Popen(cmd,cwd=folder,env=env,stdout=log,stderr=subprocess.STDOUT,**kw)
-                    try: code=proc.wait(timeout=a.timeout)
+                    try: code=wait_sampled(proc,a.timeout,folder/"telemetry.jsonl")
                     except subprocess.TimeoutExpired:
                         terminate_tree(proc)
                         raise
@@ -60,7 +61,7 @@ def main():
                     reopen_cmd=[str(a.blender),"--factory-startup","--disable-autoexec",str(saved),"--python-exit-code","1","--python",str(reopen)]
                     with (folder/"reopen.log").open("wb") as log:
                         proc=subprocess.Popen(reopen_cmd,cwd=folder,env=env,stdout=log,stderr=subprocess.STDOUT,**kw)
-                        try: reopen_code=proc.wait(timeout=a.timeout)
+                        try: reopen_code=wait_sampled(proc,a.timeout,folder/"reopen_telemetry.jsonl")
                         except subprocess.TimeoutExpired:
                             terminate_tree(proc)
                             raise
