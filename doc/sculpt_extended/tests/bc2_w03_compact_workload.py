@@ -36,6 +36,18 @@ def run():
         check(bpy.ops.wm.tool_set_by_id(name="builtin.brush",space_type="VIEW_3D"))
         check(bpy.ops.brush.asset_activate(asset_library_type="ESSENTIALS",relative_asset_identifier="brushes/essentials_brushes-mesh_sculpt.blend/Brush/Draw"))
         brush=bpy.context.tool_settings.sculpt.brush
+        if not brush or brush.sculpt_brush_type != "DRAW":
+            raise RuntimeError("Native Draw brush not active")
+        ups = getattr(bpy.context.tool_settings.sculpt, "unified_paint_settings", None)
+        if ups is None:
+            ups = getattr(bpy.context.tool_settings, "unified_paint_settings", None)
+        if ups is not None:
+            for prop in ("use_unified_size", "use_unified_strength"):
+                if hasattr(ups, prop): setattr(ups, prop, False)
+        for axis in ("x", "y", "z"):
+            setattr(ob.data, "use_mirror_" + axis, False)
+        for prop in ("jitter", "jitter_absolute", "use_pressure_size", "use_pressure_strength"):
+            if hasattr(brush, prop): setattr(brush, prop, 0)
         brush.size=60
         brush.strength=0.25
         rv=area.spaces.active.region_3d
@@ -59,21 +71,24 @@ def run():
                 "brush": brush.name if brush else None,
                 "brush_type": brush.sculpt_brush_type if brush else None,
             }
-        poll_context("before_redraw")
-        check(bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP",iterations=3))
-        poll_context("after_redraw")
+        poll_context("after_setup")
+        # A forced redraw can change operator context inside the override.
+        # Execute first, as in the working Commit workload; record poll separately.
+        dg = bpy.context.evaluated_depsgraph_get()
         stroke=[]
         inv=ob.matrix_world.inverted()
         for i in range(16):
             mouse=(region.width/2-20+40*i/15,region.height/2)
             origin=inv@view3d_utils.region_2d_to_origin_3d(region,rv,mouse)
             direction=(inv.to_3x3()@view3d_utils.region_2d_to_vector_3d(region,rv,mouse)).normalized()
-            hit,co,_,_=ob.ray_cast(origin,direction)
+            hit,co,_,_=ob.ray_cast(origin,direction,depsgraph=dg)
             if not hit: raise RuntimeError("ray miss")
             stroke.append(dict(name="",location=tuple(co),mouse=mouse,mouse_event=mouse,pressure=1.,size=60.,time=i*.01,is_start=i==0,x_tilt=0.,y_tilt=0.))
         poll_context("before_stroke")
+        if not bpy.ops.sculpt.brush_stroke.poll():
+            raise RuntimeError("Draw stroke poll failed before execution")
         check(bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT",True,stroke=stroke,mode="NORMAL",ignore_background_click=False))
-        check(bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP",iterations=3))
+        bpy.context.view_layer.update()
         snapshot("AFTER")
         if report["states"]["BEFORE"]==report["states"]["AFTER"]: raise RuntimeError("no geometry change")
         check(bpy.ops.ed.undo("EXEC_DEFAULT",True))
@@ -81,7 +96,9 @@ def run():
         check(bpy.ops.ed.redo("EXEC_DEFAULT",True))
         snapshot("REDO")
         if report["states"]["UNDO"]!=report["states"]["BEFORE"] or report["states"]["REDO"]!=report["states"]["AFTER"]: raise RuntimeError("undo parity")
+        poll_context("before_final_redraw")
         check(bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP",iterations=3))
+        poll_context("after_final_redraw")
 def execute_case(output):
     global out, report
     out = Path(output)
