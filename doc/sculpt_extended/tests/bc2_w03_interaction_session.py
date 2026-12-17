@@ -1,0 +1,153 @@
+"""R10.4 J5.3-D4: fail-closed, single-Blender-session interaction pilot.
+
+This is a diagnostic runner, NOT an authorization of the 225-run matrix.
+The pilot runs one *entire* domain configuration in a single Blender process.
+Candidate flags are process-scoped and must be applied BEFORE launching Blender.
+Different configurations require different processes; never pretend to toggle
+native getenv-derived switches inside an already-running Blender process.
+
+The current pilot deliberately supports only BASE (all candidate flags zero).
+Enabling combined experimental flags requires individual qualification and
+native route witnesses. No production code is modified.
+"""
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import traceback
+
+ROOT = Path(__file__).resolve().parent
+REGISTRY = json.loads((ROOT / "bc2_w03_flag_registry.json").read_text(encoding="utf-8"))
+WORKLOADS = {
+    "MULTIRES": ("bc2_w03_cache_startup_workload.py", "bc2_w03_mask_workload.py",
+                 "pp07b_undo_probe.py", "bc2_w03_commit_workload.py"),
+    "MESH": ("bc2_w03_compact_workload.py",),
+    "SHAPEKEY": ("bc2_w03_cache_startup_workload.py", "bc2_w03_commit_workload.py",
+                 "bc2_w03_shapekey_workload.py"),
+}
+# The same process and loaded .blend are shared; each workload returns a receipt.
+# Some workloads deliberately mutate their fixture, so this is a destructive
+# disposable-fixture pilot, not yet a parity/qualification test.
+CASES = {
+    "bc2_w03_cache_startup_workload.py": ("R01", "R02"),
+    "bc2_w03_mask_workload.py": (None,),
+    "pp07b_undo_probe.py": ("UNDO",),
+    "bc2_w03_commit_workload.py": (None,),
+    "bc2_w03_compact_workload.py": (None,),
+    "bc2_w03_shapekey_workload.py": (None,),
+}
+OUTPUT = {
+    "bc2_w03_cache_startup_workload.py": "workload.json",
+    "bc2_w03_mask_workload.py": "mask_report.json",
+    "pp07b_undo_probe.py": "UNDO_undo_report.json",
+    "bc2_w03_commit_workload.py": "commit_report.json",
+    "bc2_w03_compact_workload.py": "draw_report.json",
+    "bc2_w03_shapekey_workload.py": "shape_report.json",
+}
+
+def expected_flags(domain):
+    from bc2_w03_interaction_plan import GROUPS
+    return sorted({flag for case in GROUPS[domain] for flag in REGISTRY["cases"][case]["flags"]})
+
+def validate_environment(domain):
+    from bc2_w03_e2_coordinator import CANDIDATE_PREFIXES, CONTROLLED_KEYS
+    candidate_keys = {k for k in os.environ if k.startswith(CANDIDATE_PREFIXES) or k in CONTROLLED_KEYS}
+    # Unlisted experimental flags are forbidden, including a nonzero inherited flag.
+    if candidate_keys - set(expected_flags(domain)):
+        raise ValueError("unexpected candidate flag keys: " + repr(sorted(candidate_keys - set(expected_flags(domain)))))
+    for flag in expected_flags(domain):
+        if os.environ.get(flag) != "0":
+            raise ValueError("BASE requires explicit zero flag: " + flag)
+
+def module_for(path, nonce):
+    spec = importlib.util.spec_from_file_location("bc2_interaction_" + str(nonce), ROOT / path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("unloadable workload " + path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+def run_domain(domain, output):
+    import bpy
+    if domain not in WORKLOADS:
+        raise ValueError("unknown domain")
+    validate_environment(domain)
+    output = Path(output).resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    report = {
+        "schema": "BC2-J5.3-D4-pilot-v1", "domain": domain,
+        "mode": "BASE_SHARED_SESSION_DIAGNOSTIC", "source_pin": REGISTRY["source_pin"],
+        "build": bpy.app.build_hash.decode(), "qualification": False,
+        "same_process": os.getpid(), "status": "RUNNING", "steps": [],
+        "native_route_witness": False, "geometry_parity": False,
+        "release_allowed": False,
+    }
+    target = output / "session_receipt.json"
+    def save():
+        temp = target.with_suffix(".json.tmp")
+        temp.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+        temp.replace(target)
+    save()
+    for idx, path in enumerate(WORKLOADS[domain]):
+        cases = CASES[path]
+        for case in cases:
+            name = path.removesuffix(".py") + (("_" + case) if case else "")
+            folder = output / ("%02d_" % len(report["steps"]) + name)
+            start = time.perf_counter()
+            step = {"name": name, "status": "RUNNING", "pid": os.getpid(),
+                    "output": str(folder), "qualification": False}
+            report["steps"].append(step)
+            save()
+            try:
+                module = module_for(path, idx * 10 + len(report["steps"]))
+                if path == "bc2_w03_cache_startup_workload.py":
+                    result = module.execute_case(case, folder)
+                elif path == "pp07b_undo_probe.py":
+                    result = module.execute_case(folder, case)
+                else:
+                    result = module.execute_case(folder)
+                step["workload_status"] = result.get("status")
+                step["receipt_exists"] = (folder / OUTPUT[path]).is_file()
+                if not step["receipt_exists"] or result.get("status") not in ("COMPLETE_REVIEW_REQUIRED", "REVIEW_REQUIRED", "COMPLETE"):
+                    raise RuntimeError("workload incomplete/failed: " + str(result.get("status")))
+                step["status"] = "COMPLETE_REVIEW_REQUIRED"
+            except Exception:
+                step["status"] = "FAIL"
+                step["error"] = traceback.format_exc()
+                report["status"] = "FAIL"
+                step["elapsed_s"] = time.perf_counter() - start
+                save()
+                return report
+            step["elapsed_s"] = time.perf_counter() - start
+            save()
+    report["status"] = "COMPLETE_REVIEW_REQUIRED"
+    save()
+    return report
+
+def cli():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--domain", choices=tuple(WORKLOADS), required=True)
+    p.add_argument("--output", type=Path, required=True)
+    a = p.parse_args()
+    # Blender invokes this as a script. Executing a BASE pilot still requires
+    # an explicit standalone launcher; without bpy, do not claim a native pass.
+    import bpy
+    def execute():
+        try:
+            result = run_domain(a.domain, a.output)
+            if result["status"] != "COMPLETE_REVIEW_REQUIRED":
+                print("[BC2_J53_D4] FAIL", flush=True)
+                os._exit(1)
+            print("[BC2_J53_D4] REVIEW_REQUIRED", flush=True)
+        except Exception:
+            traceback.print_exc()
+            os._exit(1)
+        bpy.ops.wm.quit_blender()
+        return None
+    bpy.app.timers.register(execute, first_interval=5.0)
+
+if __name__ == "__main__":
+    cli()
