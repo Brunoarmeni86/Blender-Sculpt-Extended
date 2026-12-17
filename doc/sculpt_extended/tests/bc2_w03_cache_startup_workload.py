@@ -6,8 +6,8 @@ import time
 import traceback
 from pathlib import Path
 
-OUT = Path(os.environ["BC2_WORKLOAD_OUT"])
-CASE = os.environ["BC2_WORKLOAD_CASE"]
+OUT = None
+CASE = None
 def require(ok, message):
     if not ok:
         raise RuntimeError(message)
@@ -32,7 +32,10 @@ def mode(target):
     bpy.context.view_layer.update()
     return (time.perf_counter() - start) * 1000
 
-def run():
+def execute_case(case, output):
+    global OUT, CASE
+    OUT, CASE = Path(output), case
+    OUT.mkdir(parents=True, exist_ok=True)
     report = {"case": CASE, "status": "INCOMPLETE", "steps": [], "qualification": False}
     try:
         ob = bpy.context.active_object
@@ -79,7 +82,14 @@ def run():
     except Exception:
         report.update(status="FAIL", error=traceback.format_exc())
     (OUT / "workload.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
-    bpy.ops.wm.quit_blender()
+    return report
+
+def run():
+    try:
+        execute_case(os.environ["BC2_WORKLOAD_CASE"], os.environ["BC2_WORKLOAD_OUT"])
+    finally:
+        bpy.ops.wm.quit_blender()
     return None
 
-bpy.app.timers.register(run, first_interval=2.0)
+if __name__ == "__main__":
+    bpy.app.timers.register(run, first_interval=2.0)
