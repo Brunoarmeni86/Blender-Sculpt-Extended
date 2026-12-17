@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-SCHEMA = "BC2-W03-E2-v1"
+SCHEMA = "BC2-W03-E3-v1"
 DEFAULT_CASES = ("R00", "R03", "R06")
 RUNNERS = {
     "R03": "multires_mask_transition_probe.py",
@@ -68,7 +68,9 @@ def terminate_tree(proc):
         proc.kill()
         proc.wait()
 
-def run_one(case, args, folder, executable, fixture):
+def run_one(case, args, folder, executable, fixture, variant="BASE"):
+    if variant not in ("BASE", "OFF", "ON") or (variant != "BASE" and case != "R06"):
+        raise ValueError("unapproved variant")
     runner = Path(__file__).with_name(RUNNERS[case]).resolve()
     if not runner.is_file():
         return {"case": case, "status": "UNSUPPORTED", "reason": "historical runner missing locally"}
@@ -81,14 +83,14 @@ def run_one(case, args, folder, executable, fixture):
         env["SCULPT_MASK_TRANSITION_PROBE"] = str(folder)
     elif case == "R06":
         env["PP_OUT"] = str(folder)
-        env["PP_RUN"] = "BASE"
-        env["BLENDER_PP07B_SPARSE_UNDO_V01"] = "0"
+        env["PP_RUN"] = variant
+        env["BLENDER_PP07B_SPARSE_UNDO_V01"] = "1" if variant == "ON" else "0"
     cmd = [str(executable), "--factory-startup"]
     if fixture is not None and case == "R06":
         cmd.append(str(fixture))
     cmd += ["--python-exit-code", "1", "--python", str(runner)]
     record = {
-        "case": case, "status": "PLANNED" if not args.execute else "RUNNING",
+        "case": case, "variant": variant, "status": "PLANNED" if not args.execute else "RUNNING",
         "qualification": False, "command": cmd, "candidate_override": "NO_PROMOTION",
         "runner_sha256": digest(runner), "executable_sha256": digest(executable),
         "fixture_sha256": digest(fixture) if case == "R06" and fixture else None,
@@ -99,7 +101,7 @@ def run_one(case, args, folder, executable, fixture):
     }
     if not args.execute:
         return record
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=False)
     with (folder / "stdout.log").open("wb") as stdout, (folder / "stderr.log").open("wb") as stderr:
         kwargs = {"start_new_session": True} if os.name != "nt" else {
             "creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
@@ -137,17 +139,50 @@ def run_one(case, args, folder, executable, fixture):
         record["status"] = ("REVIEW_REQUIRED" if (folder / "PASS.txt").is_file()
                             else "INCOMPLETE")
     elif case == "R06":
-        report = folder / "BASE_undo_report.json"
+        report = folder / (variant + "_undo_report.json")
         if report.is_file():
             try:
                 payload = json.loads(report.read_text(encoding="utf-8"))
                 record["status"] = ("REVIEW_REQUIRED" if payload.get("status") == "COMPLETE"
                                     else "INCOMPLETE")
+                record["probe_report"] = payload
             except (ValueError, OSError):
                 record["status"] = "INCOMPLETE"
         else:
             record["status"] = "INCOMPLETE"
     return record
+
+FINGERPRINT_KEYS = ("colors_hash", "base_color_hash", "positions_hash", "mask_hash",
+                    "face_sets_hash", "layer_hash", "protection_hash", "present", "sample_count")
+PHASES = ("before", "first", "second", "undone", "redone")
+
+def compare_undo_pair(off, on):
+    """Compare exact native snapshots; never grant production qualification."""
+    if any(row.get("status") != "REVIEW_REQUIRED" for row in (off, on)):
+        return {"status": "INCOMPLETE", "qualification": False}
+    for key in ("runner_sha256", "executable_sha256", "fixture_sha256"):
+        if not off.get(key) or off.get(key) != on.get(key):
+            return {"status": "INCOMPLETE", "reason": key, "qualification": False}
+    a, b = off.get("probe_report", {}), on.get("probe_report", {})
+    if not a.get("build") or a.get("build") != b.get("build"):
+        return {"status": "INCOMPLETE", "reason": "build", "qualification": False}
+    mismatches = []
+    for label, payload in (("OFF", a), ("ON", b)):
+        for phase in PHASES:
+            row = payload.get(phase)
+            if not isinstance(row, dict) or any(k not in row or row[k] is None for k in FINGERPRINT_KEYS):
+                return {"status": "INCOMPLETE", "reason": label + ":" + phase, "qualification": False}
+        if payload["first"] != payload["undone"] or payload["second"] != payload["redone"]:
+            mismatches.append(label + ":undo_redo")
+        if (payload["before"]["colors_hash"] == payload["first"]["colors_hash"] or
+                payload["first"]["colors_hash"] == payload["second"]["colors_hash"]):
+            mismatches.append(label + ":stroke_not_exercised")
+    for phase in PHASES:
+        for key in FINGERPRINT_KEYS:
+            if a[phase][key] != b[phase][key]:
+                mismatches.append(phase + ":" + key)
+    return {"status": "FAIL" if mismatches else "EXACT_REVIEW_REQUIRED",
+            "mismatches": mismatches, "qualification": False}
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -156,9 +191,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--case", action="append", choices=("R00", "R03", "R06", "R07"))
     parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--pair-undo", action="store_true", help="explicit R06 OFF/ON diagnostic pair")
     parser.add_argument("--execute", action="store_true", help="explicitly run native processes")
     args = parser.parse_args()
     cases = args.case or list(DEFAULT_CASES)
+    if len(set(cases)) != len(cases):
+        parser.error("duplicate cases")
     if args.timeout < 10 or args.timeout > 1800:
         parser.error("--timeout must be within 10..1800 seconds")
     executable = args.blender.resolve()
@@ -168,7 +206,7 @@ def main():
     if fixture is not None and not fixture.is_file():
         parser.error("fixture not found")
     out = args.output.resolve()
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=False)
     report = {"schema": SCHEMA, "source_pin": "28ef5e143fea",
               "mode": "native" if args.execute else "dry-run", "platform": platform.platform(),
               "production_flags_changed": False, "qualification": False, "results": []}
@@ -179,6 +217,11 @@ def main():
         elif case == "R07":
             row = {"case": case, "status": "UNSUPPORTED",
                    "reason": "GUI Compact Draw witness not implemented", "qualification": False}
+        elif case == "R06" and args.pair_undo:
+            off = run_one(case, args, out / "R06_OFF", executable, fixture, "OFF")
+            on = run_one(case, args, out / "R06_ON", executable, fixture, "ON")
+            row = {"case": case, "status": "PLANNED" if not args.execute else compare_undo_pair(off, on)["status"],
+                   "pair": [off, on], "comparison": compare_undo_pair(off, on)}
         else:
             row = run_one(case, args, out / case, executable, fixture)
         report["results"].append(row)
