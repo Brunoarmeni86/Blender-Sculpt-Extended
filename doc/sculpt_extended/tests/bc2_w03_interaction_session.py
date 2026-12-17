@@ -131,7 +131,8 @@ def cli():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--domain", choices=tuple(WORKLOADS), required=True)
     p.add_argument("--output", type=Path, required=True)
-    a = p.parse_args()
+    args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+    a = p.parse_args(args)
     # Blender invokes this as a script. Executing a BASE pilot still requires
     # an explicit standalone launcher; without bpy, do not claim a native pass.
     import bpy
