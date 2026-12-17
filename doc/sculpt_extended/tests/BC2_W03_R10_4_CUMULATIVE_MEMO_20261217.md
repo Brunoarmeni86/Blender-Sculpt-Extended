@@ -44,3 +44,11 @@ D7: cumulative aggregation, require complete native evidence, matched source/fix
 J5.4: execute Windows native campaign with pinned executable and disposable fixtures; review BASE first, then qualified ON/OFF and combination runs. Preserve raw receipts, logs, hashes and timing distributions.
 J6: stable build only after correctness and regression gates, with reproducible provenance and explicit approval of promotion.
 No production C++ changes, default flag changes or merge authorized by this memo.
+
+
+### FIX07 native evidence and FIX08 follow-up (2026-12-17)
+
+- FIX07 report: `BC2_NATIVE_FIX07_20261217_230008.zip`; build `28ef5e143fea`; executable SHA256 `581862c1a5e88c651c8ffb87f4840adbce8cfc913fe49a79192c1a47c710200c`. Three processes; six workloads completed review-required, two failed, two blocked; source fixtures unchanged. No promotion.
+- Mask: double arbitrary inversion changed only mask/protection hashes; inversion Undo/Redo and the 0.25/0.75 exact control matched. Pinned `sculpt_polypaint_blur_v01.hh` and `sculpt_polypaint_v04_probe.hh` expose read-only EXPORT (cap 1,048,576); `paint_mask.cc` uses `1.0f - value`. FIX08 checks every exported live mask sample against its native byte hash and the float32 formula, with retained payload/hash correspondence recorded separately. Original strict failure is not waived.
+- Ordinary mesh Draw: context fixed, coordinates bitwise restored on Undo and Redo; raw vertex normals differ after Undo. FIX08 compares raw, updated, evaluated and detached reconstructed normals; no arbitrary tolerance applied. Detached reconstruction is not an independent proof of native PBVH ownership.
+- Separate BASE Polypaint and Commit diagnostics use fresh fixture copies and all 13 candidates set to zero; not shared-session evidence. FIX08 code head `1cfcefd06ebb0b30baa0c9b659175ddcdc3c1d49`; 59 local Python tests passed, including tail dry run. Native FIX08 and latest CI pending. The 225-run candidate matrix remains blocked.
