@@ -26,3 +26,18 @@ Source pin: 28ef5e143fea. Static source inspection, not runtime qualification. F
 Startup scripts/startup/sculpt_extended_integrated/__init__.py sets seven flags via setdefault: LAYER_DELTA_SMOOTH, COARSE_SMOOTH_REFERENCE_V01, MULTIRES_SHARED_INDEX_V01, DELTA_GRID_READ_V01, DRAW_TRANSPORT_V01, SYMMETRY_REFERENCE_V01, MASK_REMESH_V01 (full prefixes in source). Installed registration and external launch overrides not verified.
 
 Next: recover historical benchmark and equivalence evidence; compare November release 09a16d4b8482200101cb30728881ca4524edf019; inspect preset defaults, remaining prewrite gates and incremental evaluation. Prioritize Mask Direct and Undo PERF04 for qualification, not automatic promotion. PP07/08/09 flags need separate dependency audit. No claim that all historical optimizations are present or that any brush speedup is measured. E01 subdivision results do not qualify brush latency. Preserve this inventory for PORT54; no C++ changes.
+
+## Historical evidence and release comparison — AUDIT06/07
+Historical documents at BC2 source pin: BRUSH_SAMPLE_RUNS_20261023.md reports MSVC O2 exact expansion of 1,230,080 IDs, not brush latency; LAYER_PERFORMANCE_OPTIMIZATION_TRACKER_20261102.md records local commit, layer selection/strength and support index, with opt-in weight cache/region/skip stitch. POLYPAINT_PERFORMANCE_CHECKPOINT_20261115.md reports native L0–L4 integrity matrix PASS, regional Undo, 32 MiB retained staging, not released at that checkpoint. PP07_CONSOLIDATION.md reports V10 3301fed5121d L6 6,690,816 samples, 66 exact fingerprints and 28 extended Undo snapshots; Paint radius 90 45.58→34.87 ms, radius 180 98.59→79.27 ms, cumulative 802.032567→658.845733 ms (-17.85%); all brushes ~-0.75%, radius45 p95 worsened. PP01–PP07C fixed ON, topology OFF; no global promotion. AUDIT16_CONSOLIDATE03_UNDO_PERFORMANCE.md has no native timing evidence. Original archives not independently inspected.
+
+Direct Git blob comparison: historical ref 09a16d4b8482200101cb30728881ca4524edf019 versus BC2 28ef5e143fea.
+
+| File | Historical → BC2 | Result |
+|---|---|---|
+| paint_stroke.cc | 0b21cda82eecaf60d337fa8c32224161634e13a0 identical | Adaptive V1/V2 unchanged in this file |
+| sculpt_sample_runs.hh | 679bf2379cb425c809c23d9a14cca4f741b66105 identical | exact builder retained |
+| sculpt_layer_delta_smooth_v01.hh | 079a15c2d25b33947b806794bef6ce42a4eb601f → 61f5707f4d41e39ac5ea9eefa813677fcb3fdf12 | 523→695 lines, compact/reuse markers retained |
+| draw_pbvh.cc | 7591d14bc18bda5583de0a520271142b69a8b964 → b1cf4a7afe5ccdf5caf6506347a93ff44a2e6e6d | 3106→3771 lines, shared index and compact retained, halo/avoid duplicate markers added |
+| brushes/mask.cc | 0882aec9994bafab3fa76ff7f44b5b4920288673 → ce6751716cf62a8d2776fe77fed9b4145c6ad6b1 | 283→306 lines, Mask Direct flag new |
+
+Identical blobs establish file identity, not complete call graph or preset identity. Changed files require semantic diff; line counts are not performance metrics. Five-file comparison only, not complete release ancestry audit. Freeze unchanged.
