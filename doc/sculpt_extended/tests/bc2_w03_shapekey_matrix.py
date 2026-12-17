@@ -1,6 +1,7 @@
 """R09 isolated eight-way Shape Key diagnostic matrix; no release promotion."""
 import argparse, itertools, json, os, re, subprocess
 from pathlib import Path
+from bc2_w03_geometry_oracle import compare as compare_geometry
 from bc2_w03_e2_coordinator import clean_env, digest, terminate_tree
 FLAGS=("BLENDER_SHAPEKEY_REUSE_DISPLACEMENT","BLENDER_SHAPEKEY_REUSE_PREPARED","BLENDER_SHAPEKEY_REUSE_ADJACENCY")
 def inspect(log,bits):
@@ -55,7 +56,13 @@ def main():
         (a.output/"manifest.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     if a.execute and all(r["status"]=="REVIEW_REQUIRED" for r in report["rows"]):
         base=report["rows"][0]["workload"]
-        report["parity"]=bool(base.get("state")) and all(r["workload"].get("state")==base["state"] and r["workload"].get("build")==base.get("build") for r in report["rows"])
+        report["parity"]=bool(base.get("state")) and bool(base.get("build")) and all(r["workload"].get("state")==base["state"] and r["workload"].get("build")==base.get("build") for r in report["rows"])
+        baseline=(a.output/report["rows"][0]["case"]/"native.log").read_text(encoding="utf-8",errors="replace").splitlines()
+        for row in report["rows"]:
+            lines=(a.output/row["case"]/"native.log").read_text(encoding="utf-8",errors="replace").splitlines()
+            row["geometry_oracle"]=compare_geometry(baseline,lines,list(base["state"]))
+        report["native_payload_parity"]=all(r["geometry_oracle"]["status"]=="HASH_PARITY" for r in report["rows"])
+        report["parity"]=report["parity"] and report["native_payload_parity"]
     (a.output/"manifest.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     return 2 if a.execute and not report.get("parity") else 0
 if __name__=="__main__": raise SystemExit(main())
