@@ -39,7 +39,7 @@ def main():
     script=ROOT/"bc2_w03_interaction_session.py"
     cmd=[str(blender),"--factory-startup","--disable-autoexec",str(fixture),
          "--python-exit-code","1","--python",str(script),"--",
-         "--domain",a.domain,"--output",str(output/"native"),"--cycles",str(a.cycles)]
+         "--domain",a.domain,"--output",str(output/"native"),"--bc2-cycles",str(a.cycles)]
     report={"schema":"BC2-J5.3-D4-launch-v1","domain":a.domain,"mode":"BASE",
         "qualification":False,"production_promotion":False,"execution":bool(a.execute),
         "status":"PLANNED","command":cmd,"cycles":a.cycles,
