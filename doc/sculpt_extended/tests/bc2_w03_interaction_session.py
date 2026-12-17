@@ -72,6 +72,8 @@ def module_for(path, nonce):
 
 def run_domain(domain, output):
     import bpy
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
     if domain not in WORKLOADS:
         raise ValueError("unknown domain")
     validate_environment(domain)
