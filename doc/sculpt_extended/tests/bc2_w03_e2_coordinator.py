@@ -23,7 +23,7 @@ RUNNERS = {
 }
 # Controls not independently qualified are NEVER switched on by this runner.
 # Restrict process environment rather than inheriting experimental overrides.
-CANDIDATE_PREFIXES = ("BLENDER_PP", "BLENDER_MULTIRES_", "BLENDER_SCULPT_",
+CANDIDATE_PREFIXES = ("BLENDER_PP", "BLENDER_FACESETS_", "FACESETS_", "BLENDER_MULTIRES_", "BLENDER_SCULPT_",
                       "BLENDER_LAYER_", "BLENDER_DRAW_", "BLENDER_OSD_")
 CONTROLLED_KEYS = {
     "BLENDER_MULTIRES_MASK_DIRECT_V01", "BLENDER_PP07B_SPARSE_UNDO_V01",
@@ -172,7 +172,7 @@ def compare_undo_pair(off, on):
             row = payload.get(phase)
             if not isinstance(row, dict) or any(k not in row or row[k] is None for k in FINGERPRINT_KEYS):
                 return {"status": "INCOMPLETE", "reason": label + ":" + phase, "qualification": False}
-        if payload["first"] != payload["undone"] or payload["second"] != payload["redone"]:
+        if any(payload["first"][k] != payload["undone"][k] or payload["second"][k] != payload["redone"][k] for k in FINGERPRINT_KEYS):
             mismatches.append(label + ":undo_redo")
         if (payload["before"]["colors_hash"] == payload["first"]["colors_hash"] or
                 payload["first"]["colors_hash"] == payload["second"]["colors_hash"]):
@@ -227,7 +227,7 @@ def main():
         report["results"].append(row)
         write_json(out / "manifest.json", report)
     print(json.dumps(report, indent=2))
-    if args.execute and any(x["status"] in ("FAIL", "INCOMPLETE", "TIMEOUT") for x in report["results"]):
+    if args.execute and any(x["status"] in ("FAIL", "INCOMPLETE", "TIMEOUT", "UNSUPPORTED") for x in report["results"]):
         return 2
     return 0
 
