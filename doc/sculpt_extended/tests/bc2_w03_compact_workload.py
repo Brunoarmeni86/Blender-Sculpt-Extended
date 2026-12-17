@@ -46,7 +46,22 @@ def run():
         rv.update()
         bpy.context.view_layer.update()
         snapshot("BEFORE")
+        def poll_context(label):
+            ctx = bpy.context
+            active = ctx.active_object
+            brush = ctx.tool_settings.sculpt.brush
+            report.setdefault("stroke_context", {})[label] = {
+                "poll": bpy.ops.sculpt.brush_stroke.poll(),
+                "mode": ctx.mode,
+                "object_mode": active.mode if active else None,
+                "area": ctx.area.type if ctx.area else None,
+                "region": ctx.region.type if ctx.region else None,
+                "brush": brush.name if brush else None,
+                "brush_type": brush.sculpt_brush_type if brush else None,
+            }
+        poll_context("before_redraw")
         check(bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP",iterations=3))
+        poll_context("after_redraw")
         stroke=[]
         inv=ob.matrix_world.inverted()
         for i in range(16):
@@ -56,6 +71,7 @@ def run():
             hit,co,_,_=ob.ray_cast(origin,direction)
             if not hit: raise RuntimeError("ray miss")
             stroke.append(dict(name="",location=tuple(co),mouse=mouse,mouse_event=mouse,pressure=1.,size=60.,time=i*.01,is_start=i==0,x_tilt=0.,y_tilt=0.))
+        poll_context("before_stroke")
         check(bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT",True,stroke=stroke,mode="NORMAL",ignore_background_click=False))
         check(bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP",iterations=3))
         snapshot("AFTER")
