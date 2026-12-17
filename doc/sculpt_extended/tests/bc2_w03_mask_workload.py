@@ -23,8 +23,9 @@ def snapshot(name):
     state[name] = {k: raw[k] for k in invariants + ("mask_hash", "protection_hash", "hidden", "hidden_samples")}
     return state[name]
 def equal(a,b,keys):
-    if any(a[k] != b[k] for k in keys):
-        raise RuntimeError("Snapshot mismatch")
+    differences = {k: {"before": a[k], "after": b[k]} for k in keys if a[k] != b[k]}
+    if differences:
+        raise RuntimeError("Snapshot mismatch: " + json.dumps(differences, sort_keys=True))
 def main():
     window = bpy.context.window
     area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
