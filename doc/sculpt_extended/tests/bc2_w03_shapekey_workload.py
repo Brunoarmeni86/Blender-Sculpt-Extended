@@ -100,6 +100,13 @@ def main():
         require(snapshot("UNDO_RESTORED")==base,"undo cycle restoration mismatch")
         REPORT["explicit_undo_cycle_exercised"]=True
         REPORT["interactive_undo_verified"]=False
+        # Save a disposable copy; reopening is performed by a separate process.
+        target=OUT/"persistence.blend"
+        require(not target.exists(),"persistence target already exists")
+        require(bpy.ops.wm.save_as_mainfile(filepath=str(target),copy=True)=={"FINISHED"},"save copy failed")
+        require(target.is_file(),"missing saved copy")
+        REPORT["persistence_copy"]=str(target)
+        REPORT["persistence_verified"]=False
 def execute():
     try:
         main()
