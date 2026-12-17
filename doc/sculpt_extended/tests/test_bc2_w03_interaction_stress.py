@@ -100,7 +100,7 @@ class StressTests(unittest.TestCase):
             manifest=json.loads(Path(row["manifest"]).read_text())
             self.assertEqual(manifest["cycles"],5)
             self.assertFalse(manifest["execution"])
-            self.assertIn("--cycles",manifest["command"])
+            self.assertIn("--bc2-cycles",manifest["command"])
 
 if __name__=="__main__":
     unittest.main()
