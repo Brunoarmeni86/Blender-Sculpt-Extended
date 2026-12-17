@@ -15,11 +15,13 @@ import subprocess
 import sys
 import time
 
-SCHEMA = "BC2-W03-E4-v1"
+SCHEMA = "BC2-W03-E5-v1"
+CACHE_FLAGS = {"R01": "BLENDER_SCULPT_WEIGHT_MULTI_CACHE", "R02": "BLENDER_MULTIRES_STARTUP_REUSE"}
 REGISTRY = json.loads(Path(__file__).with_name("bc2_w03_flag_registry.json").read_text(encoding="utf-8"))
 ALL_CASES = ("R00", *REGISTRY["cases"], "R07", "R10")
 DEFAULT_CASES = ("R00", "R03", "R06")
 RUNNERS = {
+    **{k: "bc2_w03_cache_startup_workload.py" for k in CACHE_FLAGS},
     "R03": "multires_mask_transition_probe.py",
     "R06": "pp07b_undo_probe.py",
 }
@@ -71,34 +73,37 @@ def terminate_tree(proc):
         proc.wait()
 
 def run_one(case, args, folder, executable, fixture, variant="BASE"):
-    if variant not in ("BASE", "OFF", "ON") or (variant != "BASE" and case != "R06"):
+    if variant not in ("BASE", "OFF", "ON") or (variant != "BASE" and case not in ("R06", *CACHE_FLAGS)):
         raise ValueError("unapproved variant")
     runner = Path(__file__).with_name(RUNNERS[case]).resolve()
     if not runner.is_file():
         return {"case": case, "status": "UNSUPPORTED", "reason": "historical runner missing locally"}
-    if case == "R06" and fixture is None:
+    if case in ("R06", *CACHE_FLAGS) and fixture is None:
         return {"case": case, "status": "UNSUPPORTED", "reason": "--fixture required"}
     env, suppressed = clean_env()
     # Do NOT turn experimental candidates on here. Qualification needs explicit
     # compatibility review and a separate campaign with paired ON/OFF processes.
-    if case == "R03":
+    if case in CACHE_FLAGS:
+        env.update(BC2_WORKLOAD_OUT=str(folder), BC2_WORKLOAD_CASE=case)
+        env[CACHE_FLAGS[case]] = "1" if variant == "ON" else "0"
+    elif case == "R03":
         env["SCULPT_MASK_TRANSITION_PROBE"] = str(folder)
     elif case == "R06":
         env["PP_OUT"] = str(folder)
         env["PP_RUN"] = variant
         env["BLENDER_PP07B_SPARSE_UNDO_V01"] = "1" if variant == "ON" else "0"
     cmd = [str(executable), "--factory-startup"]
-    if fixture is not None and case == "R06":
+    if fixture is not None and case in ("R06", *CACHE_FLAGS):
         cmd.append(str(fixture))
     cmd += ["--python-exit-code", "1", "--python", str(runner)]
     record = {
         "case": case, "variant": variant, "status": "PLANNED" if not args.execute else "RUNNING",
         "qualification": False, "command": cmd, "candidate_override": "NO_PROMOTION",
         "runner_sha256": digest(runner), "executable_sha256": digest(executable),
-        "fixture_sha256": digest(fixture) if case == "R06" and fixture else None,
+        "fixture_sha256": digest(fixture) if case in ("R06", *CACHE_FLAGS) and fixture else None,
         "controlled_environment": {k: v for k, v in env.items()
                                    if k.startswith(CANDIDATE_PREFIXES) or k in CONTROLLED_KEYS
-                                   or k in ("PP_RUN", "PP_OUT", "SCULPT_MASK_TRANSITION_PROBE")},
+                                   or k.startswith("BC2_WORKLOAD_") or k in ("PP_RUN", "PP_OUT", "SCULPT_MASK_TRANSITION_PROBE")},
         "scrubbed_environment_keys": sorted(suppressed),
     }
     if not args.execute:
@@ -142,6 +147,13 @@ def run_one(case, args, folder, executable, fixture, variant="BASE"):
         # PASS.txt is only an operation marker; hashes are in logs and unparsed.
         record["status"] = ("REVIEW_REQUIRED" if (folder / "PASS.txt").is_file()
                             else "INCOMPLETE")
+    elif case in CACHE_FLAGS:
+        try:
+            payload = json.loads((folder / "workload.json").read_text(encoding="utf-8"))
+            record["probe_report"] = payload
+            record["status"] = "REVIEW_REQUIRED" if payload.get("status") == "COMPLETE_REVIEW_REQUIRED" else "FAIL"
+        except (ValueError, OSError):
+            record["status"] = "INCOMPLETE"
     elif case == "R06":
         report = folder / (variant + "_undo_report.json")
         if report.is_file():
@@ -188,6 +200,25 @@ def compare_undo_pair(off, on):
     return {"status": "FAIL" if mismatches else "EXACT_REVIEW_REQUIRED",
             "mismatches": mismatches, "qualification": False}
 
+def compare_cache_pair(case, off, on):
+    result = {"status": "INCOMPLETE", "qualification": False}
+    if any(r.get("status") != "REVIEW_REQUIRED" for r in (off, on)):
+        return result
+    if any(not off.get(k) or off[k] != on.get(k) for k in
+           ("runner_sha256", "executable_sha256", "fixture_sha256")):
+        return result
+    expected = ([f"W{c}_{i}_{p}" for c in range(3) for i in range(3)
+                 for p in ("change", "restore")] if case == "R01" else
+                [f"ENTRY_{i}" for i in range(5)])
+    a, b = [r["probe_report"].get("steps", []) for r in (off, on)]
+    if any([x.get("label") for x in rows] != expected for rows in (a, b)):
+        return result
+    if any(not isinstance(x.get("state"), dict) or not x["state"] for rows in (a,b) for x in rows):
+        return result
+    result["status"] = "REVIEW_REQUIRED" if all(x["state"] == y["state"] for x,y in zip(a,b)) else "FAIL"
+    result["route_witness_verified"] = False
+    return result
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blender", type=Path, required=True)
@@ -196,6 +227,7 @@ def main():
     parser.add_argument("--case", action="append", choices=ALL_CASES)
     parser.add_argument("--all", action="store_true", help="include all registered cases; unsupported routes remain blocked")
     parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--pair-cache", action="store_true", help="explicit R01/R02 diagnostic pairs")
     parser.add_argument("--pair-undo", action="store_true", help="explicit R06 OFF/ON diagnostic pair")
     parser.add_argument("--execute", action="store_true", help="explicitly run native processes")
     args = parser.parse_args()
@@ -225,6 +257,15 @@ def main():
             row = {"case": case, "status": "UNSUPPORTED",
                    "reason": "candidate route witness not implemented or combination not qualified",
                    "registered_flags": REGISTRY["cases"].get(case, {}).get("flags", []), "qualification": False}
+        elif case in CACHE_FLAGS:
+            if not args.pair_cache:
+                row = {"case": case, "status": "UNSUPPORTED", "reason": "--pair-cache required", "qualification": False}
+            else:
+                off = run_one(case, args, out / (case + "_OFF"), executable, fixture, "OFF")
+                on = run_one(case, args, out / (case + "_ON"), executable, fixture, "ON")
+                comparison = compare_cache_pair(case, off, on)
+                row = {"case": case, "status": "PLANNED" if not args.execute else comparison["status"],
+                       "pair": [off, on], "comparison": comparison}
         elif case == "R06" and args.pair_undo:
             off = run_one(case, args, out / "R06_OFF", executable, fixture, "OFF")
             on = run_one(case, args, out / "R06_ON", executable, fixture, "ON")
