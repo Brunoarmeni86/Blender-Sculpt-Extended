@@ -10,6 +10,7 @@ import time
 
 ROOT=Path(__file__).resolve().parent
 from bc2_w03_interaction_session import expected_flags
+from bc2_w03_interaction_verify import verify_receipt
 from bc2_w03_e2_coordinator import clean_env, digest, terminate_tree
 FIXTURES={"MULTIRES":"multires", "MESH":"mesh", "SHAPEKEY":"shapekey"}
 
@@ -52,10 +53,21 @@ def main():
     if not a.execute:
         print(str(manifest))
         return 0
+    # Work on a private copy; never load the source fixture in Blender.
+    import shutil
+    copied=output/"fixture.blend"
+    shutil.copyfile(fixture,copied)
+    if digest(copied)!=report["fixture_sha256"]:
+        raise RuntimeError("fixture copy hash mismatch")
+    cmd[3]=str(copied)
+    report["execution_fixture"]=str(copied)
+    save()
     start=time.monotonic()
     with (output/"stdout.log").open("xb") as stdout,(output/"stderr.log").open("xb") as stderr:
         kw={"start_new_session":True} if os.name!="nt" else {"creationflags":getattr(subprocess,"CREATE_NEW_PROCESS_GROUP",0)}
         proc=subprocess.Popen(cmd,cwd=output,env=env,stdout=stdout,stderr=stderr,**kw)
+        report["pid"]=proc.pid
+        save()
         try:
             code=proc.wait(timeout=a.timeout)
         except subprocess.TimeoutExpired:
@@ -70,14 +82,14 @@ def main():
         try:
             payload=json.loads(native.read_text(encoding="utf-8"))
             report["native_status"]=payload.get("status")
-            report["native_steps"]=len(payload.get("steps",[]))
-            report["same_process"]=len({s.get("pid") for s in payload.get("steps",[])})==1
-        except (ValueError,OSError,TypeError):
+            report["verification_errors"]=verify_receipt(payload,a.domain,proc.pid,native.parent)
+            report["same_process"]=not any("pid" in e for e in report["verification_errors"])
+        except (ValueError,OSError,TypeError,AttributeError,KeyError):
             report["native_status"]="INVALID_RECEIPT"
     if report["status"]!="TIMEOUT":
         report["status"]=("REVIEW_REQUIRED" if code==0 and report["fixture_unchanged"]
            and report.get("native_status")=="COMPLETE_REVIEW_REQUIRED"
-           and report.get("same_process") else "INCOMPLETE_OR_FAIL")
+           and report.get("verification_errors")==[] else "INCOMPLETE_OR_FAIL")
     save()
     print(str(manifest))
     return 0 if report["status"]=="REVIEW_REQUIRED" else 2

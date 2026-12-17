@@ -50,7 +50,10 @@ OUTPUT = {
 
 def expected_flags(domain):
     from bc2_w03_interaction_plan import GROUPS
-    return sorted({flag for case in GROUPS[domain] for flag in REGISTRY["cases"][case]["flags"]})
+    if domain not in GROUPS:
+        raise ValueError("unknown domain")
+    # Explicitly disable every registered candidate, including other domains.
+    return sorted({flag for entry in REGISTRY["cases"].values() for flag in entry["flags"]})
 
 def validate_environment(domain):
     from bc2_w03_e2_coordinator import CANDIDATE_PREFIXES, CONTROLLED_KEYS
@@ -108,6 +111,14 @@ def run_domain(domain, output):
             save()
             try:
                 step["before"] = observe(bpy)
+                if len(report["steps"]) > 1:
+                    previous = report["steps"][-2]["after"]
+                    step["inter_step_continuity"] = previous == step["before"]
+                    if not step["inter_step_continuity"]:
+                        raise RuntimeError("unexplained resource change between workloads")
+                else:
+                    step["inter_step_continuity"] = None
+                save()
                 module = module_for(path, idx * 10 + len(report["steps"]))
                 if path == "bc2_w03_cache_startup_workload.py":
                     result = module.execute_case(case, folder)
@@ -116,7 +127,11 @@ def run_domain(domain, output):
                 else:
                     result = module.execute_case(folder)
                 step["workload_status"] = result.get("status")
-                step["receipt_exists"] = (folder / OUTPUT[path]).is_file()
+                receipt_path = folder / OUTPUT[path]
+                step["receipt_exists"] = receipt_path.is_file()
+                if step["receipt_exists"]:
+                    from bc2_w03_e2_coordinator import digest
+                    step["receipt_sha256"] = digest(receipt_path)
                 if not step["receipt_exists"] or result.get("status") not in ("COMPLETE_REVIEW_REQUIRED", "REVIEW_REQUIRED", "COMPLETE"):
                     raise RuntimeError("workload incomplete/failed: " + str(result.get("status")))
                 validate_environment(domain)
