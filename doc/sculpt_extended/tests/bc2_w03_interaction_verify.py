@@ -2,15 +2,16 @@
 import json
 import math
 from pathlib import Path
-from bc2_w03_interaction_session import WORKLOADS, CASES, OUTPUT, REGISTRY
+from bc2_w03_interaction_session import WORKLOADS, CASES, OUTPUT, REGISTRY, validate_cycles
 from bc2_w03_e2_coordinator import digest
 from bc2_w03_interaction_boundary import compare
 
-def expected_steps(domain):
+def expected_steps(domain, cycles=1):
+    validate_cycles(cycles)
     return [(path.removesuffix(".py") + ("_" + case if case else ""), OUTPUT[path])
-            for path in WORKLOADS[domain] for case in CASES[path]]
+            for path in WORKLOADS[domain] for case in CASES[path]] * cycles
 
-def verify_receipt(payload, domain, pid, root):
+def verify_receipt(payload, domain, pid, root, cycles=1):
     errors = []
     root = Path(root).resolve()
     if not isinstance(payload, dict):
@@ -28,7 +29,13 @@ def verify_receipt(payload, domain, pid, root):
     if not isinstance(build, str) or not 12 <= len(build) <= 40 or not REGISTRY["source_pin"].startswith(build.lower()):
         errors.append("build does not match source pin")
     rows = payload.get("steps")
-    expected = expected_steps(domain)
+    expected = expected_steps(domain, cycles)
+    per_cycle = len(expected) // cycles
+    # Legacy single-cycle receipts are accepted; stress receipts require explicit counters.
+    cycle_metadata = cycles > 1 or "cycles" in payload or "completed_cycles" in payload
+    if cycle_metadata and any(type(payload.get(k)) is not int or payload[k] != cycles
+                              for k in ("cycles", "completed_cycles")):
+        errors.append("cycle count mismatch")
     if not isinstance(rows, list) or len(rows) != len(expected):
         return errors + ["incorrect workload count"]
     previous = None
@@ -38,6 +45,8 @@ def verify_receipt(payload, domain, pid, root):
             errors.append(prefix + "invalid step")
             previous = None
             continue
+        if cycle_metadata and (type(row.get("cycle")) is not int or row["cycle"] != i // per_cycle + 1):
+            errors.append(prefix + "wrong cycle")
         if row.get("name") != name:
             errors.append(prefix + "wrong workload/order")
         if type(row.get("pid")) is not int or row["pid"] != pid:

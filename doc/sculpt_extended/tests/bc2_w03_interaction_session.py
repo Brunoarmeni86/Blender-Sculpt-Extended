@@ -73,12 +73,20 @@ def module_for(path, nonce):
     spec.loader.exec_module(mod)
     return mod
 
-def run_domain(domain, output):
+MAX_CYCLES = 5  # Initial screening only; endurance requires native qualification.
+
+def validate_cycles(cycles):
+    if type(cycles) is not int or not 1 <= cycles <= MAX_CYCLES:
+        raise ValueError(f"cycles must be 1..{MAX_CYCLES}")
+    return cycles
+
+def run_domain(domain, output, cycles=1):
     import bpy
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     if domain not in WORKLOADS:
         raise ValueError("unknown domain")
+    validate_cycles(cycles)
     from bc2_w03_interaction_boundary import observe, compare
     validate_environment(domain)
     if domain == "MESH":
@@ -90,6 +98,7 @@ def run_domain(domain, output):
         "mode": "BASE_SHARED_SESSION_DIAGNOSTIC", "source_pin": REGISTRY["source_pin"],
         "build": bpy.app.build_hash.decode(), "qualification": False,
         "same_process": os.getpid(), "status": "RUNNING", "steps": [],
+        "cycles": cycles, "completed_cycles": 0,
         "native_route_witness": False, "geometry_parity": False,
         "release_allowed": False,
     }
@@ -99,13 +108,14 @@ def run_domain(domain, output):
         temp.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
         temp.replace(target)
     save()
-    for idx, path in enumerate(WORKLOADS[domain]):
+    for idx, path in enumerate(WORKLOADS[domain] * cycles):
+        cycle = idx // len(WORKLOADS[domain]) + 1
         cases = CASES[path]
         for case in cases:
             name = path.removesuffix(".py") + (("_" + case) if case else "")
             folder = output / ("%02d_" % len(report["steps"]) + name)
             start = time.perf_counter()
-            step = {"name": name, "status": "RUNNING", "pid": os.getpid(),
+            step = {"name": name, "cycle": cycle, "status": "RUNNING", "pid": os.getpid(),
                     "output": str(folder), "qualification": False}
             report["steps"].append(step)
             save()
@@ -119,7 +129,8 @@ def run_domain(domain, output):
                 else:
                     step["inter_step_continuity"] = None
                 save()
-                module = module_for(path, idx * 10 + len(report["steps"]))
+                print(f"[BC2_D6] BEGIN cycle={cycle} step={len(report['steps'])-1} {name}", flush=True)
+                module = module_for(path, len(report["steps"]))
                 if path == "bc2_w03_cache_startup_workload.py":
                     result = module.execute_case(case, folder)
                 elif path == "pp07b_undo_probe.py":
@@ -148,6 +159,9 @@ def run_domain(domain, output):
                 save()
                 return report
             step["elapsed_s"] = time.perf_counter() - start
+            print(f"[BC2_D6] END cycle={cycle} step={len(report['steps'])-1} {name}", flush=True)
+            if idx % len(WORKLOADS[domain]) == len(WORKLOADS[domain])-1 and case == cases[-1]:
+                report["completed_cycles"] = cycle
             save()
     report["status"] = "COMPLETE_REVIEW_REQUIRED"
     save()
@@ -157,6 +171,7 @@ def cli():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--domain", choices=tuple(WORKLOADS), required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--cycles", type=int, choices=range(1, MAX_CYCLES+1), default=1)
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     a = p.parse_args(args)
     # Blender invokes this as a script. Executing a BASE pilot still requires
@@ -164,7 +179,7 @@ def cli():
     import bpy
     def execute():
         try:
-            result = run_domain(a.domain, a.output)
+            result = run_domain(a.domain, a.output, a.cycles)
             if result["status"] != "COMPLETE_REVIEW_REQUIRED":
                 print("[BC2_J53_D4] FAIL", flush=True)
                 os._exit(1)

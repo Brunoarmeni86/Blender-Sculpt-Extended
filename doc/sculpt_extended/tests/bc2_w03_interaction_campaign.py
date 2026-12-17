@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-from bc2_w03_interaction_launch import FIXTURES
+from bc2_w03_interaction_launch import FIXTURES, MAX_CYCLES
+from bc2_w03_interaction_verify import expected_steps
 from bc2_w03_e2_coordinator import digest, write_json
 
 def main():
@@ -14,6 +15,7 @@ def main():
         p.add_argument("--"+name, type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--repeats", type=int, default=5)
+    p.add_argument("--cycles", type=int, choices=range(1, MAX_CYCLES+1), default=1)
     p.add_argument("--timeout", type=int, default=900)
     p.add_argument("--execute", action="store_true")
     a = p.parse_args()
@@ -28,7 +30,9 @@ def main():
     root.mkdir(parents=True, exist_ok=False)
     report = {"schema": "BC2-J5.3-BASE-campaign-v1", "status": "RUNNING",
               "execution": a.execute, "qualification": False, "release_allowed": False,
-              "input_sha256": hashes, "expected_runs": a.repeats * len(FIXTURES), "runs": []}
+              "input_sha256": hashes, "expected_runs": a.repeats * len(FIXTURES),
+              "cycles_per_session": a.cycles,
+              "expected_workloads": a.repeats * sum(len(expected_steps(d, a.cycles)) for d in FIXTURES), "runs": []}
     target = root/"campaign_receipt.json"
     write_json(target, report)
     domains = list(FIXTURES)
@@ -40,7 +44,7 @@ def main():
             row = {"domain": domain, "repeat": repeat, "status": "RUNNING"}
             report["runs"].append(row)
             write_json(target, report)
-            cmd = [sys.executable, str(script), "--domain", domain, "--output", str(folder), "--timeout", str(a.timeout)]
+            cmd = [sys.executable, str(script), "--domain", domain, "--output", str(folder), "--timeout", str(a.timeout), "--cycles", str(a.cycles)]
             for k, path in paths.items():
                 cmd += ["--"+k, str(path)]
             if a.execute:
@@ -50,7 +54,7 @@ def main():
                 entry = json.loads((folder/"launch_manifest.json").read_text(encoding="utf-8"))
                 expected = "REVIEW_REQUIRED" if a.execute else "PLANNED"
                 ok = (code == 0 and entry.get("status") == expected and entry.get("domain") == domain
-                      and entry.get("execution") is a.execute and entry.get("qualification") is False
+                      and entry.get("cycles") == a.cycles and entry.get("execution") is a.execute and entry.get("qualification") is False
                       and entry.get("fixture_sha256") == hashes[FIXTURES[domain]]
                       and entry.get("blender_sha256") == hashes["blender"])
                 row.update(status=expected if ok else "FAIL", exit_code=code,

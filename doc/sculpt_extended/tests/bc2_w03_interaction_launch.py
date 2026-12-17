@@ -9,7 +9,7 @@ import sys
 import time
 
 ROOT=Path(__file__).resolve().parent
-from bc2_w03_interaction_session import expected_flags
+from bc2_w03_interaction_session import expected_flags, MAX_CYCLES
 from bc2_w03_interaction_verify import verify_receipt
 from bc2_w03_e2_coordinator import clean_env, digest, terminate_tree
 FIXTURES={"MULTIRES":"multires", "MESH":"mesh", "SHAPEKEY":"shapekey"}
@@ -22,6 +22,7 @@ def main():
     p.add_argument("--domain",choices=tuple(FIXTURES),required=True)
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--timeout",type=int,default=900)
+    p.add_argument("--cycles",type=int,choices=range(1,MAX_CYCLES+1),default=1)
     p.add_argument("--execute",action="store_true",help="opt in to disposable BASE diagnostic")
     a=p.parse_args()
     if not 10<=a.timeout<=1800: p.error("timeout must be 10..1800")
@@ -38,10 +39,10 @@ def main():
     script=ROOT/"bc2_w03_interaction_session.py"
     cmd=[str(blender),"--factory-startup","--disable-autoexec",str(fixture),
          "--python-exit-code","1","--python",str(script),"--",
-         "--domain",a.domain,"--output",str(output/"native")]
+         "--domain",a.domain,"--output",str(output/"native"),"--cycles",str(a.cycles)]
     report={"schema":"BC2-J5.3-D4-launch-v1","domain":a.domain,"mode":"BASE",
         "qualification":False,"production_promotion":False,"execution":bool(a.execute),
-        "status":"PLANNED","command":cmd,
+        "status":"PLANNED","command":cmd,"cycles":a.cycles,
         "controlled_flags":{k:env[k] for k in expected_flags(a.domain)},
         "suppressed_inherited_keys":sorted(suppressed),
         "blender_sha256":digest(blender),"fixture_sha256":digest(fixture),
@@ -82,8 +83,8 @@ def main():
         try:
             payload=json.loads(native.read_text(encoding="utf-8"))
             report["native_status"]=payload.get("status")
-            report["verification_errors"]=verify_receipt(payload,a.domain,proc.pid,native.parent)
-            report["same_process"]=not any("pid" in e for e in report["verification_errors"])
+            report["verification_errors"]=verify_receipt(payload,a.domain,proc.pid,native.parent,a.cycles)
+            report["same_process"]=not report["verification_errors"]
         except (ValueError,OSError,TypeError,AttributeError,KeyError):
             report["native_status"]="INVALID_RECEIPT"
     if report["status"]!="TIMEOUT":
