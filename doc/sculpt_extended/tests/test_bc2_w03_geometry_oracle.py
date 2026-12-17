@@ -1,9 +1,9 @@
 """Synthetic contract tests for the native fingerprint parser; not native validation."""
 import unittest,json
 from bc2_w03_geometry_oracle import snapshots,compare,CHANNELS
-def fixture(label="BASE",payload="abc"):
-    layer={"index":0,"invalid":0,"payload_read":1,"payload_hash":payload}
-    base={"label":label,"invalid":0,"layers":1,**{k:"123" for k in CHANNELS}}
+def fixture(label="BASE",payload="a"*16):
+    layer={"index":0,"invalid":0,"payload_read":1,"grids_hash":payload,"l0_hash":"b"*16,"strength":1.0}
+    base={"label":label,"invalid":0,"layers":1,"surface_read":1,"native_available":1,**{k:"1"*16 for k in CHANNELS}}
     return ["[MULTIRES_AUDIT_BEGIN] "+json.dumps(label),
             "[MULTIRES_LAYER_AUDIT] "+json.dumps(layer),
             "[MULTIRES_BASE_AUDIT] "+json.dumps(base)]
@@ -11,7 +11,7 @@ class OracleTests(unittest.TestCase):
     def test_equal(self):
         self.assertEqual(compare(fixture(),fixture(),["BASE"])["status"],"HASH_PARITY")
     def test_payload_change(self):
-        self.assertEqual(compare(fixture(),fixture(payload="def"),["BASE"])["status"],"MISMATCH")
+        self.assertEqual(compare(fixture(),fixture(payload="d"*16),["BASE"])["status"],"MISMATCH")
     def test_missing_end(self):
         self.assertEqual(compare(fixture(),fixture()[:-1],["BASE"])["status"],"INCOMPLETE")
     def test_duplicate(self):
