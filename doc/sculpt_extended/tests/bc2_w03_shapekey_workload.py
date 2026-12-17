@@ -74,6 +74,32 @@ def main():
             bpy.context.view_layer.update()
         require(snapshot("ANIM_RESTORED")==base,"animation cleanup mismatch")
         REPORT["animation_exercised"]=True
+        # Explicit undo boundaries isolate RNA edits from earlier animation work.
+        def push(message):
+            require(bpy.ops.ed.undo_push(message=message)=={"FINISHED"},message)
+        def active_key():
+            return bpy.context.active_object.data.shape_keys.key_blocks[1]
+        active_key().value=0.25
+        bpy.context.view_layer.update()
+        require(snapshot("UNDO_BASE")==REPORT["state"]["VALUE_0"],"undo baseline mismatch")
+        push("BC2 Shape Key baseline")
+        active_key().value=0.75
+        bpy.context.view_layer.update()
+        require(snapshot("UNDO_EDIT")==REPORT["state"]["VALUE_1"],"undo edit mismatch")
+        push("BC2 Shape Key edit")
+        require(bpy.ops.ed.undo("EXEC_DEFAULT",True)=={"FINISHED"},"shape undo")
+        bpy.context.view_layer.update()
+        require(abs(active_key().value-0.25)<1e-6,"undo RNA mismatch")
+        require(snapshot("UNDONE")==REPORT["state"]["UNDO_BASE"],"undo payload mismatch")
+        require(bpy.ops.ed.redo("EXEC_DEFAULT",True)=={"FINISHED"},"shape redo")
+        bpy.context.view_layer.update()
+        require(abs(active_key().value-0.75)<1e-6,"redo RNA mismatch")
+        require(snapshot("REDONE")==REPORT["state"]["UNDO_EDIT"],"redo payload mismatch")
+        active_key().value=original
+        bpy.context.view_layer.update()
+        require(snapshot("UNDO_RESTORED")==base,"undo cycle restoration mismatch")
+        REPORT["explicit_undo_cycle_exercised"]=True
+        REPORT["interactive_undo_verified"]=False
 def execute():
     try:
         main()
