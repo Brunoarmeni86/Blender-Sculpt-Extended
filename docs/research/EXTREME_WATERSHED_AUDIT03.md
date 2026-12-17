@@ -1,0 +1,6 @@
+# Watershed Extreme audit 03 — 2026-12-17
+Static source evidence: https://github.com/Leonxlnx/watershed/tree/main/src/glsl ; field.glsl 31e8914d28ac0f4f47e5b0e002b197236843058c; fold.glsl 61f782e19b52c72c398d266529da1001369d045c; rills.glsl 123681b077a77efbd862996bec9623b2cfd734cc.
+W12 C: shear F(u,v,z)=(u,v+f(u,z),z), inverse subtracts f, determinant 1 where differentiable; analytic inverse-transpose normal transport. Absolute-value cusps and discrete mesh volume require separate validation. Audit Multires, layers, tangent frames, undo, precision and composition. Not general physical solver.
+W13 C regular fields/D arbitrary geometry: nested heightfield blend, mip-aware finite differences; blended normals omit explicit gradient of blend weight times height difference. Test derivative consistency, seams, sampling and native ownership.
+W14 C curve/profile-conditioned surface shaping/D general constraint solver: authored runoff path, grade, width, smooth min/max and masks. Not emergent hydrology or universal anatomy. Test curve distance, overlaps, continuity, topology and layer preservation.
+No code reuse, benchmark, license clearance or native interface verification. Research only. LCE semantic counterpart separate.
