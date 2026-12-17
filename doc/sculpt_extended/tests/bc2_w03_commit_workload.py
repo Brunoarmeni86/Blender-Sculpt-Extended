@@ -3,9 +3,9 @@ import bpy, os, json, time, traceback
 from pathlib import Path
 from mathutils import Quaternion
 from bpy_extras import view3d_utils
-OUT=Path(os.environ["BC2_COMMIT_OUT"])
+OUT = None
 SIZE=90
-REPORT={"qualification":False,"state":{},"timings_ms":{},"build":bpy.app.build_hash.decode()}
+REPORT = None
 def require(value,message):
     if not value: raise RuntimeError(message)
 def finished(result,label):
@@ -136,14 +136,24 @@ def main():
             bpy.context.view_layer.update()
             require(snapshot("RESTORED_LEVEL")==previous,"level restoration changed committed state")
             REPORT["level_transition_exercised"]=True
-def execute():
+def execute_case(output):
+    global OUT, REPORT
+    OUT = Path(output)
+    OUT.mkdir(parents=True, exist_ok=True)
+    REPORT={"qualification":False,"state":{},"timings_ms":{},"build":bpy.app.build_hash.decode()}
     try:
         main()
         REPORT["status"]="COMPLETE_REVIEW_REQUIRED"
     except Exception:
         REPORT.update(status="FAIL",error=traceback.format_exc())
     (OUT/"commit_report.json").write_text(json.dumps(REPORT,indent=2),encoding="utf-8")
-    if REPORT["status"]=="FAIL": os._exit(1)
+    return REPORT
+
+def execute():
+    result = execute_case(os.environ["BC2_COMMIT_OUT"])
+    if result["status"] == "FAIL": os._exit(1)
     bpy.ops.wm.quit_blender()
     return None
-bpy.app.timers.register(execute,first_interval=5.0)
+
+if __name__ == "__main__":
+    bpy.app.timers.register(execute, first_interval=5.0)
