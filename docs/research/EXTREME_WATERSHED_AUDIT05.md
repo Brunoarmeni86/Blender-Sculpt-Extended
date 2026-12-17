@@ -1,0 +1,8 @@
+# Extreme Watershed audit 05 — 2026-12-17
+Evidence: https://github.com/Leonxlnx/watershed/blob/main/src/world.py lines 221–420 blob 79260421200bba1d7ba69a3c7e568e1f6ede8955; https://github.com/Leonxlnx/watershed/blob/main/src/grove.py lines 1–180 blob a2461971a60369ed83857ab6699547ab50506893.
+W20 C: jittered lattice candidates, terrain sample and slope, empirical probability masks and seeded multiscale noise; surface scatter, not ecological simulation. Test density, exclusion, determinism, native surface sampling.
+W21 C: packed eight-float instance records, conditional scale/rotation/spread/color. Seed alone not persistent identity; audit instancing and regeneration stability.
+W22 C reusable volumetric fields/D sparse generalization: stone() 256^3 R32F and RGBA8 textures, 128 MiB combined base storage excluding overhead, gradient pass, release intermediate, cache. Audit joints shaders, native sparse storage, precision and VRAM.
+W23 C: veil() 8^3 block maxima plus 3-cell maximum filter; coarse occupancy/majorant candidate, consumer shader not inspected. Test conservative bounds and traversal, compare existing XPERF/WAT work.
+W24 C conditional: camera-space range R32F and shared depth attachment, deferred shading after visibility, half-resolution reflection. Rendering-only optimization; not master geometry. Audit existing display pipeline before adoption.
+No benchmarks, license clearance, native interface audit or implementation. Partial source ranges only.
