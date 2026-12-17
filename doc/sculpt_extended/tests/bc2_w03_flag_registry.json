@@ -1,0 +1,95 @@
+{
+  "source_pin": "28ef5e143feaba111a67edddfe31a4f4127f59a8",
+  "qualification": false,
+  "source": "BC2_FLAG_RECOVERY.zip/02_NATIVE_FLAGS.txt",
+  "cases": {
+    "R01": {
+      "flags": [
+        "BLENDER_SCULPT_WEIGHT_MULTI_CACHE"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "candidate-specific"
+    },
+    "R02": {
+      "flags": [
+        "BLENDER_MULTIRES_STARTUP_REUSE"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "candidate-specific"
+    },
+    "R03": {
+      "flags": [
+        "BLENDER_MULTIRES_MASK_DIRECT_V01"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "candidate-specific"
+    },
+    "R04": {
+      "flags": [
+        "BLENDER_MULTIRES_MASK_PARALLEL_INIT_V01"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "candidate-specific"
+    },
+    "R05": {
+      "flags": [
+        "BLENDER_MULTIRES_MASK_DIRECT_V01",
+        "BLENDER_MULTIRES_MASK_PARALLEL_INIT_V01"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "candidate-specific"
+    },
+    "R06": {
+      "flags": [
+        "BLENDER_PP07B_SPARSE_UNDO_V01"
+      ],
+      "execution": "diagnostic_pair",
+      "scope": "candidate-specific"
+    },
+    "R07A": {
+      "flags": [
+        "BLENDER_SCULPT_V4_COMPACT"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "ordinary PBVH Mesh only; no sharp faces; Position+Normal"
+    },
+    "R07B": {
+      "flags": [
+        "BLENDER_SCULPT_V4_COMPACT",
+        "BLENDER_SCULPT_V4_COMPACT_HALO"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "ordinary PBVH Mesh only; no sharp faces; Position+Normal"
+    },
+    "R07C": {
+      "flags": [
+        "BLENDER_SCULPT_V4_COMPACT",
+        "BLENDER_SCULPT_V4_COMPACT_AVOID_DUPLICATE"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "ordinary PBVH Mesh only; no sharp faces; Position+Normal"
+    },
+    "R08A": {
+      "flags": [
+        "BLENDER_SCULPT_COMMIT_FRAME_CACHE"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "candidate-specific"
+    },
+    "R08B": {
+      "flags": [
+        "BLENDER_SCULPT_COMMIT_WORK_PARALLEL"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "candidate-specific"
+    },
+    "R09": {
+      "flags": [
+        "BLENDER_SHAPEKEY_REUSE_DISPLACEMENT"
+      ],
+      "execution": "blocked_pending_route_witness",
+      "scope": "candidate-specific"
+    }
+  },
+  "R10": "blocked_pending_individual_qualification"
+}
