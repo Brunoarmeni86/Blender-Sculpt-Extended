@@ -1,11 +1,14 @@
 """Isolated Mask stroke diagnostic, adapted from pinned V17 dense probe."""
-import bpy, json, os, time, traceback
+import bpy, json, os, sys, time, traceback
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bc2_w03_fix08_oracle import validated_mask, inversion_report
 from mathutils import Quaternion
 from bpy_extras import view3d_utils
 out = None
 timings, state = {}, {}
 diagnostic = {}
+exports = {}
 invariants = ("positions_hash", "colors_hash", "base_color_hash", "layer_hash",
               "sample_count", "level", "master_level", "face_sets_hash")
 def finished(result, name):
@@ -22,6 +25,23 @@ def snapshot(name):
     if raw["sample_count"] <= 0 or raw["level"] <= 0:
         raise RuntimeError("Not a fine Multires surface")
     state[name] = {k: raw[k] for k in invariants + ("mask_hash", "protection_hash", "hidden", "hidden_samples")}
+    if name in ("SECOND", "INVERTED", "INVERT_RESTORED"):
+        try:
+            export_path = out / (name + "_EXPORT.json")
+            finished(bpy.ops.sculpt.polypaint_blur_probe_v01(action="EXPORT", filepath=str(export_path)), name + " EXPORT")
+            payload = json.loads(export_path.read_text(encoding="utf-8"))
+            exports[name] = validated_mask(payload, raw)
+            diagnostic.setdefault("exports", {})[name] = {
+                "count": len(exports[name]), "native_hash": payload["mask_hash"],
+                "retained_hash_matches_live": (
+                    payload["multires_hidden_logical_bytes"] == 0
+                    and payload["multires_mask_payload_bytes"] == 4 * len(exports[name])
+                    and payload["protection_hash"] == payload["mask_hash"]),
+                "retained_payload_bytes": payload["multires_mask_payload_bytes"],
+                "hidden_logical_bytes": payload["multires_hidden_logical_bytes"],
+            }
+        except Exception:
+            diagnostic.setdefault("export_errors", {})[name] = traceback.format_exc()
     return state[name]
 def equal(a,b,keys):
     differences = {k: {"before": a[k], "after": b[k]} for k in keys if a[k] != b[k]}
@@ -114,6 +134,11 @@ def main():
             raise RuntimeError("Inversion had no effect")
         timed("invert_restore", lambda: bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="INVERT"))
         restored = snapshot("INVERT_RESTORED")
+        if all(k in exports for k in ("SECOND", "INVERTED", "INVERT_RESTORED")):
+            diagnostic["numeric_inversion"] = inversion_report(
+                exports["SECOND"], exports["INVERTED"], exports["INVERT_RESTORED"])
+        else:
+            diagnostic["numeric_inversion"] = {"status": "UNAVAILABLE"}
         strict_keys = invariants + ("mask_hash", "protection_hash", "hidden", "hidden_samples")
         try:
             equal(second, restored, strict_keys)
@@ -148,10 +173,10 @@ def main():
             raise original
         return [region.width, region.height]
 def execute_case(output):
-    global out, timings, state, diagnostic
+    global out, timings, state, diagnostic, exports
     out = Path(output)
     out.mkdir(parents=True, exist_ok=True)
-    timings, state, diagnostic = {}, {}, {}
+    timings, state, diagnostic, exports = {}, {}, {}, {}
     report = {"qualification": False, "build": bpy.app.build_hash.decode(), "state": state, "timings_ms": timings, "inversion_diagnostic": diagnostic}
     try:
         report["resolution"] = main()
@@ -170,3 +195,4 @@ def execute():
 
 if __name__ == "__main__":
     bpy.app.timers.register(execute, first_interval=5.0)
+
