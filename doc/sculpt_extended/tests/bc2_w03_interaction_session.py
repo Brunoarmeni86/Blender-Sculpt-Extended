@@ -217,7 +217,9 @@ def run_domain(domain, output, cycles=1):
                     step["receipt_sha256"] = digest(receipt_path)
                 if not step["receipt_exists"] or result.get("status") not in ("COMPLETE_REVIEW_REQUIRED", "REVIEW_REQUIRED", "COMPLETE"):
                     raise RuntimeError("workload incomplete/failed: " + str(result.get("status")))
-                validate_environment(domain)
+                step["environment_after"] = validate_environment(domain)
+                if step["environment_after"] != startup_environment:
+                    raise RuntimeError("controlled startup environment changed during workload")
                 step["after"] = observe(bpy)
                 step["boundary"] = compare(step["before"], step["after"])
                 if step["boundary"]["errors"]:
