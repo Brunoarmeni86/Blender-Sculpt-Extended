@@ -5,6 +5,7 @@ from mathutils import Quaternion
 from bpy_extras import view3d_utils
 out = None
 timings, state = {}, {}
+diagnostic = {}
 invariants = ("positions_hash", "colors_hash", "base_color_hash", "layer_hash",
               "sample_count", "level", "master_level", "face_sets_hash")
 def finished(result, name):
@@ -112,14 +113,46 @@ def main():
         if inverted["mask_hash"] == second["mask_hash"]:
             raise RuntimeError("Inversion had no effect")
         timed("invert_restore", lambda: bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="INVERT"))
-        equal(second, snapshot("INVERT_RESTORED"), invariants + ("mask_hash", "protection_hash", "hidden"))
+        restored = snapshot("INVERT_RESTORED")
+        strict_keys = invariants + ("mask_hash", "protection_hash", "hidden", "hidden_samples")
+        try:
+            equal(second, restored, strict_keys)
+        except RuntimeError as original:
+            # Collect a separate control without weakening the original failed oracle.
+            diagnostic["original_failure"] = str(original)
+            diagnostic["summary_keys"] = sorted(json.loads(
+                (out / "INVERT_RESTORED.json").read_text(encoding="utf-8")))
+            diagnostic["scope"] = "exact dyadic control; not numerical parity of arbitrary stroke"
+            try:
+                timed("inverse_undo_control", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                equal(inverted, snapshot("INVERSE_UNDO_CONTROL"), strict_keys)
+                timed("inverse_redo_control", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
+                equal(restored, snapshot("INVERSE_REDO_CONTROL"), strict_keys)
+                timed("dyadic_fill", lambda: bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="VALUE", value=0.25))
+                quarter = snapshot("DYADIC_QUARTER")
+                equal(restored, quarter, invariants + ("hidden", "hidden_samples"))
+                timed("dyadic_invert", lambda: bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="INVERT"))
+                three_quarters = snapshot("DYADIC_INVERTED")
+                equal(quarter, three_quarters, invariants + ("hidden", "hidden_samples"))
+                if quarter["mask_hash"] == three_quarters["mask_hash"]:
+                    raise RuntimeError("dyadic inversion had no effect")
+                timed("dyadic_restore", lambda: bpy.ops.paint.mask_flood_fill("EXEC_DEFAULT", True, mode="INVERT"))
+                equal(quarter, snapshot("DYADIC_RESTORED"), strict_keys)
+                timed("dyadic_undo", lambda: bpy.ops.ed.undo("EXEC_DEFAULT", True))
+                equal(three_quarters, snapshot("DYADIC_UNDO"), strict_keys)
+                timed("dyadic_redo", lambda: bpy.ops.ed.redo("EXEC_DEFAULT", True))
+                equal(quarter, snapshot("DYADIC_REDO"), strict_keys)
+                diagnostic["status"] = "EXACT_CONTROL_MATCH"
+            except Exception:
+                diagnostic.update(status="CONTROL_FAIL", error=traceback.format_exc())
+            raise original
         return [region.width, region.height]
 def execute_case(output):
-    global out, timings, state
+    global out, timings, state, diagnostic
     out = Path(output)
     out.mkdir(parents=True, exist_ok=True)
-    timings, state = {}, {}
-    report = {"qualification": False, "build": bpy.app.build_hash.decode(), "state": state, "timings_ms": timings}
+    timings, state, diagnostic = {}, {}, {}
+    report = {"qualification": False, "build": bpy.app.build_hash.decode(), "state": state, "timings_ms": timings, "inversion_diagnostic": diagnostic}
     try:
         report["resolution"] = main()
         report["status"] = "COMPLETE_REVIEW_REQUIRED"
