@@ -1,15 +1,17 @@
 """R08 four-way commit diagnostic. Requires a native commit workload."""
 import argparse, json, os, re, subprocess
 from pathlib import Path
+from bc2_w03_geometry_oracle import compare as compare_geometry
 from bc2_w03_e2_coordinator import clean_env, digest, terminate_tree
 
 FLAGS = ("BLENDER_SCULPT_COMMIT_FRAME_CACHE", "BLENDER_SCULPT_COMMIT_WORK_PARALLEL")
 MATRIX = {"BASE":(0,0), "R08A":(1,0), "R08B":(0,1), "R08AB":(1,1)}
 
 def inspect(lines, cache, parallel):
-    frames, work = [], []
+    frames, work, resets = [], [], []
     for line in lines:
         fields = dict(re.findall(r"(\w+)=([^\s]+)", line))
+        if "[LAYER_COMMIT_FRAME_CACHE_RESET]" in line: resets.append({"raw":line,"fields":fields})
         if "[LAYER_COMMIT_FRAME_CACHE]" in line: frames.append(fields)
         if "[LAYER_COMMIT_WORK_PARALLEL]" in line: work.append(fields)
     errors = []
@@ -21,7 +23,7 @@ def inspect(lines, cache, parallel):
         except (KeyError,ValueError): errors.append("invalid cache counters")
     if not parallel and work: errors.append("unexpected parallel marker")
     witnessed = bool(frames) and (not cache or any(int(f.get("hit","0"))>0 for f in frames)) and (not parallel or any(w.get("parallel")=="1" for w in work))
-    return {"frames":frames,"work":work,"errors":errors,"witnessed":witnessed}
+    return {"frames":frames,"work":work,"resets":resets,"errors":errors,"witnessed":witnessed,"ownership_verified":False,"invalidation_verified":False}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -64,7 +66,13 @@ def main():
     if a.execute and all(r["status"]=="REVIEW_REQUIRED" for r in report["rows"]):
         base=report["rows"][0]["workload"]
         states=base.get("state")
-        report["parity"]=bool(states) and all(r["workload"].get("state")==states and r["workload"].get("build")==base.get("build") for r in report["rows"])
+        report["parity"]=bool(states) and bool(base.get("build")) and all(r["workload"].get("state")==states and r["workload"].get("build")==base.get("build") for r in report["rows"])
+        baseline=(a.output/"BASE"/"native.log").read_text(encoding="utf-8",errors="replace").splitlines()
+        for row in report["rows"]:
+            lines=(a.output/row["case"]/"native.log").read_text(encoding="utf-8",errors="replace").splitlines()
+            row["geometry_oracle"]=compare_geometry(baseline,lines,list(states or {}))
+        report["native_payload_parity"]=all(r["geometry_oracle"]["status"]=="HASH_PARITY" for r in report["rows"])
+        report["parity"]=report["parity"] and report["native_payload_parity"]
     (a.output/"manifest.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     return 2 if a.execute and not report.get("parity") else 0
 if __name__=="__main__": raise SystemExit(main())
