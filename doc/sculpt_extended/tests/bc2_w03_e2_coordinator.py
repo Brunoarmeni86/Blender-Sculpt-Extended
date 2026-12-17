@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from bc2_w03_telemetry import wait_sampled
 import platform
 import signal
 import subprocess
@@ -257,7 +258,7 @@ def mask_matrix(args, out, executable, fixture):
                 "creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
             proc = subprocess.Popen(cmd, cwd=str(folder), env=env, stdout=stdout, stderr=stderr, **kwargs)
             try:
-                row["exit_code"] = proc.wait(timeout=args.timeout)
+                row["exit_code"] = wait_sampled(proc,args.timeout,folder/"telemetry.jsonl")
             except subprocess.TimeoutExpired:
                 terminate_tree(proc)
                 row["status"] = "TIMEOUT"
