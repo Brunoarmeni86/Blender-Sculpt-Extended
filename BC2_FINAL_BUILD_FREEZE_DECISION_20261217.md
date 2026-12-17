@@ -36,3 +36,6 @@ Previous checkpoint b9c9fdf9cfd18532a342ccea85a7424117d8eaee. L4/L5 median integ
 6. Clean native build and final verification.
 
 Non-V06 numerical residual acceptance remains open. No source changes authorized by this decision. No additional speculative optimization before final build. Await current test completion.
+
+### E01 final checkpoint — 2026-12-17
+B/C completed 24/24, cumulative with earlier L4 36/36. L6 final median DEFAULT 27.900 s vs OFF 155.476 s (5.57x internal); V06 isolated 144/144 exact across L5/L6. Source fixtures unchanged per report. Supersedes provisional 34/36 and L6 two-run medians above. Non-V06 residual review, persistence, HR Mask/Hidden, interactive Undo/Redo and RNA startup/clean build remain open. See [final report](BC2_E01_BC_FINAL_VALIDATION_20261217.md). Freeze unchanged.
