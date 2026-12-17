@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import time
+from bc2_w03_e5_log_probe import compare as compare_logs
 
 SCHEMA = "BC2-W03-E5-v1"
 CACHE_FLAGS = {"R01": "BLENDER_SCULPT_WEIGHT_MULTI_CACHE", "R02": "BLENDER_MULTIRES_STARTUP_REUSE"}
@@ -151,6 +152,9 @@ def run_one(case, args, folder, executable, fixture, variant="BASE"):
         try:
             payload = json.loads((folder / "workload.json").read_text(encoding="utf-8"))
             record["probe_report"] = payload
+            record["native_log_lines"] = [line for name in ("stdout.log", "stderr.log")
+                                          for line in (folder / name).read_text(encoding="utf-8", errors="replace").splitlines()
+                                          if "[LAYER_WEIGHT_MULTI_V01]" in line or "[MULTIRES_STARTUP_REUSE_V02]" in line]
             record["status"] = "REVIEW_REQUIRED" if payload.get("status") == "COMPLETE_REVIEW_REQUIRED" else "FAIL"
         except (ValueError, OSError):
             record["status"] = "INCOMPLETE"
@@ -216,6 +220,11 @@ def compare_cache_pair(case, off, on):
     if any(not isinstance(x.get("state"), dict) or not x["state"] for rows in (a,b) for x in rows):
         return result
     result["status"] = "REVIEW_REQUIRED" if all(x["state"] == y["state"] for x,y in zip(a,b)) else "FAIL"
+    result["diagnostics"] = compare_logs(case, off.get("native_log_lines", []), on.get("native_log_lines", []))
+    if result["diagnostics"]["status"] == "FAIL":
+        result["status"] = "FAIL"
+    elif result["status"] != "FAIL" and result["diagnostics"]["status"] != "REVIEW_REQUIRED":
+        result["status"] = "INCOMPLETE"
     result["route_witness_verified"] = False
     return result
 
