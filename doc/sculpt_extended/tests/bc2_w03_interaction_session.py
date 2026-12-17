@@ -76,6 +76,7 @@ def run_domain(domain, output):
         sys.path.insert(0, str(ROOT))
     if domain not in WORKLOADS:
         raise ValueError("unknown domain")
+    from bc2_w03_interaction_boundary import observe, compare
     validate_environment(domain)
     if domain == "MESH":
         os.environ["BC2_DRAW_DOMAIN"] = "MESH"
@@ -106,6 +107,7 @@ def run_domain(domain, output):
             report["steps"].append(step)
             save()
             try:
+                step["before"] = observe(bpy)
                 module = module_for(path, idx * 10 + len(report["steps"]))
                 if path == "bc2_w03_cache_startup_workload.py":
                     result = module.execute_case(case, folder)
@@ -117,6 +119,11 @@ def run_domain(domain, output):
                 step["receipt_exists"] = (folder / OUTPUT[path]).is_file()
                 if not step["receipt_exists"] or result.get("status") not in ("COMPLETE_REVIEW_REQUIRED", "REVIEW_REQUIRED", "COMPLETE"):
                     raise RuntimeError("workload incomplete/failed: " + str(result.get("status")))
+                validate_environment(domain)
+                step["after"] = observe(bpy)
+                step["boundary"] = compare(step["before"], step["after"])
+                if step["boundary"]["errors"]:
+                    raise RuntimeError("logical resource boundary mismatch")
                 step["status"] = "COMPLETE_REVIEW_REQUIRED"
             except Exception:
                 step["status"] = "FAIL"
