@@ -1,0 +1,86 @@
+"""Host-side opt-in launcher for the fail-closed J5.3-D4 BASE session pilot."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+ROOT=Path(__file__).resolve().parent
+from bc2_w03_interaction_session import expected_flags
+from bc2_w03_e2_coordinator import clean_env, digest, terminate_tree
+FIXTURES={"MULTIRES":"multires", "MESH":"mesh", "SHAPEKEY":"shapekey"}
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--blender",type=Path,required=True)
+    for name in FIXTURES.values():
+        p.add_argument("--"+name,type=Path,required=True)
+    p.add_argument("--domain",choices=tuple(FIXTURES),required=True)
+    p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--timeout",type=int,default=900)
+    p.add_argument("--execute",action="store_true",help="opt in to disposable BASE diagnostic")
+    a=p.parse_args()
+    if not 10<=a.timeout<=1800: p.error("timeout must be 10..1800")
+    blender=a.blender.resolve()
+    fixture=getattr(a,FIXTURES[a.domain]).resolve()
+    for path in (blender,fixture):
+        if not path.is_file(): p.error("missing: "+str(path))
+    if fixture.suffix.lower()!=".blend": p.error("expected .blend fixture")
+    output=a.output.resolve()
+    output.mkdir(parents=True,exist_ok=False)
+    env,suppressed=clean_env()
+    # Flags must be fixed before native initialization; never change in-session.
+    env.update({flag:"0" for flag in expected_flags(a.domain)})
+    script=ROOT/"bc2_w03_interaction_session.py"
+    cmd=[str(blender),"--factory-startup","--disable-autoexec",str(fixture),
+         "--python-exit-code","1","--python",str(script),"--",
+         "--domain",a.domain,"--output",str(output/"native")]
+    report={"schema":"BC2-J5.3-D4-launch-v1","domain":a.domain,"mode":"BASE",
+        "qualification":False,"production_promotion":False,"execution":bool(a.execute),
+        "status":"PLANNED","command":cmd,
+        "controlled_flags":{k:env[k] for k in expected_flags(a.domain)},
+        "suppressed_inherited_keys":sorted(suppressed),
+        "blender_sha256":digest(blender),"fixture_sha256":digest(fixture),
+        "script_sha256":digest(script)}
+    manifest=output/"launch_manifest.json"
+    def save():
+        manifest.write_text(json.dumps(report,indent=2),encoding="utf-8")
+    save()
+    if not a.execute:
+        print(str(manifest))
+        return 0
+    start=time.monotonic()
+    with (output/"stdout.log").open("xb") as stdout,(output/"stderr.log").open("xb") as stderr:
+        kw={"start_new_session":True} if os.name!="nt" else {"creationflags":getattr(subprocess,"CREATE_NEW_PROCESS_GROUP",0)}
+        proc=subprocess.Popen(cmd,cwd=output,env=env,stdout=stdout,stderr=stderr,**kw)
+        try:
+            code=proc.wait(timeout=a.timeout)
+        except subprocess.TimeoutExpired:
+            terminate_tree(proc)
+            code=proc.wait()
+            report["status"]="TIMEOUT"
+    report["exit_code"]=code
+    report["elapsed_s"]=time.monotonic()-start
+    report["fixture_unchanged"]=digest(fixture)==report["fixture_sha256"]
+    native=output/"native"/"session_receipt.json"
+    if native.is_file():
+        try:
+            payload=json.loads(native.read_text(encoding="utf-8"))
+            report["native_status"]=payload.get("status")
+            report["native_steps"]=len(payload.get("steps",[]))
+            report["same_process"]=len({s.get("pid") for s in payload.get("steps",[])})==1
+        except (ValueError,OSError,TypeError):
+            report["native_status"]="INVALID_RECEIPT"
+    if report["status"]!="TIMEOUT":
+        report["status"]=("REVIEW_REQUIRED" if code==0 and report["fixture_unchanged"]
+           and report.get("native_status")=="COMPLETE_REVIEW_REQUIRED"
+           and report.get("same_process") else "INCOMPLETE_OR_FAIL")
+    save()
+    print(str(manifest))
+    return 0 if report["status"]=="REVIEW_REQUIRED" else 2
+
+if __name__=="__main__":
+    raise SystemExit(main())
