@@ -112,6 +112,30 @@ def main():
             for k in ("colors_hash","base_color_hash","mask_hash","face_sets_hash","protection_hash","hidden_samples","sample_count","level","master_level"):
                 require(current[k]==previous[k],"protected channel changed: "+k)
             previous=current
+        # Reacquire RNA after Undo/Redo and mode transitions.
+        finished(bpy.ops.ed.undo("EXEC_DEFAULT",True),"undo commit")
+        bpy.context.view_layer.update()
+        undone=snapshot("UNDO")
+        finished(bpy.ops.ed.redo("EXEC_DEFAULT",True),"redo commit")
+        bpy.context.view_layer.update()
+        require(snapshot("REDO")==previous,"redo did not restore committed state")
+        REPORT["undo_changed_state"]=undone!=previous
+        finished(bpy.ops.object.mode_set(mode="OBJECT"),"exit sculpt")
+        bpy.context.view_layer.update()
+        finished(bpy.ops.object.mode_set(mode="SCULPT"),"reenter sculpt")
+        bpy.context.view_layer.update()
+        require(snapshot("REENTER")==previous,"mode transition changed committed state")
+        mod=next(m for m in obj().modifiers if m.type=="MULTIRES")
+        level=mod.sculpt_levels
+        REPORT["level_transition_exercised"]=False
+        if level>1:
+            mod.sculpt_levels=level-1
+            bpy.context.view_layer.update()
+            snapshot("LOWER_LEVEL")
+            mod.sculpt_levels=level
+            bpy.context.view_layer.update()
+            require(snapshot("RESTORED_LEVEL")==previous,"level restoration changed committed state")
+            REPORT["level_transition_exercised"]=True
 def execute():
     try:
         main()
