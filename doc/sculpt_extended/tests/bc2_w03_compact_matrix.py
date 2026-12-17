@@ -1,6 +1,7 @@
 """R07 diagnostic launcher: explicit five-way matrix, no release promotion."""
 import argparse, os, json, subprocess, re
 from pathlib import Path
+from bc2_w03_telemetry import wait_sampled
 from bc2_w03_e2_coordinator import clean_env, digest, terminate_tree
 
 FLAGS = ("BLENDER_SCULPT_V4_COMPACT", "BLENDER_SCULPT_V4_COMPACT_HALO",
@@ -46,7 +47,7 @@ def main():
             with (folder/"native.log").open("wb") as log:
                 kw = {"start_new_session":True} if os.name!="nt" else {"creationflags":subprocess.CREATE_NEW_PROCESS_GROUP}
                 proc = subprocess.Popen(cmd,env=env,cwd=folder,stdout=log,stderr=subprocess.STDOUT,**kw)
-                try: row["exit_code"] = proc.wait(timeout=a.timeout)
+                try: row["exit_code"] = wait_sampled(proc,a.timeout,folder/"telemetry.jsonl")
                 except subprocess.TimeoutExpired:
                     terminate_tree(proc)
                     row["status"]="TIMEOUT"
