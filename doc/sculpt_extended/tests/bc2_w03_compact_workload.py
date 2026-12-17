@@ -1,19 +1,21 @@
 """R07 viewport workload; disposable process, no save."""
-import bpy, os, json, hashlib, traceback
+import bpy, os, json, hashlib, traceback, struct
 from pathlib import Path
 from mathutils import Quaternion
 from bpy_extras import view3d_utils
 out = Path(os.environ["BC2_DRAW_OUT"])
-report = {"qualification": False, "states": {}}
+report = {"qualification": False, "states": {}, "build": bpy.app.build_hash.decode(), "domain": "MESH"}
 def check(r):
     if r != {"FINISHED"}: raise RuntimeError(str(r))
 def snapshot(label):
     ob = bpy.context.active_object
     mesh = ob.data
     h = hashlib.sha256()
+    normals = hashlib.sha256()
     for v in mesh.vertices:
-        h.update(bytes(str(tuple(v.co)), "ascii"))
-    report["states"][label] = h.hexdigest()
+        h.update(struct.pack("<3f", *v.co))
+        normals.update(struct.pack("<3f", *v.normal))
+    report["states"][label] = {"positions":h.hexdigest(),"vertex_normals":normals.hexdigest(),"vertices":len(mesh.vertices)}
 def run():
     window = bpy.context.window
     area = next(a for a in window.screen.areas if a.type=="VIEW_3D")
@@ -24,6 +26,9 @@ def run():
         if os.environ["BC2_DRAW_DOMAIN"]!="MESH" or any(m.type=="MULTIRES" for m in ob.modifiers):
             raise RuntimeError("only ordinary mesh workload implemented")
         if ob.mode!="SCULPT": check(bpy.ops.object.mode_set(mode="SCULPT"))
+        if any(not p.use_smooth for p in ob.data.polygons): raise RuntimeError("flat faces outside compact admission")
+        sharp=ob.data.attributes.get("sharp_face")
+        if sharp and any(v.value for v in sharp.data): raise RuntimeError("sharp faces outside compact admission")
         if ob.use_dynamic_topology_sculpting: raise RuntimeError("BMesh unsupported")
         area.spaces.active.shading.type="SOLID"
         area.spaces.active.shading.color_type="SINGLE"
