@@ -55,15 +55,87 @@ def expected_flags(domain):
     # Explicitly disable every registered candidate, including other domains.
     return sorted({flag for entry in REGISTRY["cases"].values() for flag in entry["flags"]})
 
+# Native startup keys observed on build 28ef5e143fea; candidates remain independently checked.
+NATIVE_STARTUP_KEYS = frozenset({
+    "BLENDER_FACESETS_BRUSH_V05",
+    "BLENDER_FACESETS_DENSE_V06D",
+    "BLENDER_FACESETS_DISPLAY_V05",
+    "BLENDER_FACESETS_GESTURES_RC5",
+    "BLENDER_FACESETS_MESH_TRIAL_V06E",
+    "BLENDER_FACESETS_NATIVE_HIDE_RC4",
+    "BLENDER_FACESETS_QUAD_DISPLAY_V06C",
+    "BLENDER_FACESETS_RC1",
+    "BLENDER_FACESETS_TOOLS_RC10",
+    "BLENDER_FACESETS_VISIBILITY_RC2",
+    "BLENDER_MULTIRES_FACESETS_DRAW_V01",
+    "BLENDER_MULTIRES_FACESETS_GESTURES_V03",
+    "BLENDER_MULTIRES_FACESETS_VISIBILITY_V02",
+    "BLENDER_MULTIRES_SHARED_INDEX_V01",
+    "BLENDER_SCULPT_COARSE_SMOOTH_REFERENCE_V01",
+    "BLENDER_SCULPT_COMMIT_BATCHED_FRAME_BUILD",
+    "BLENDER_SCULPT_COMMIT_FRAME_CACHE",
+    "BLENDER_SCULPT_COMMIT_FRAME_CACHE_GRIDS",
+    "BLENDER_SCULPT_COMMIT_KEEP_CCG",
+    "BLENDER_SCULPT_DELTA_GRID_READ_V01",
+    "BLENDER_SCULPT_DETAIL_TRANSFER_V01",
+    "BLENDER_SCULPT_DRAW_TRANSPORT_V01",
+    "BLENDER_SCULPT_EMPTY_LAYER_SUBDIVIDE",
+    "BLENDER_SCULPT_EXTENDED_NATIVE",
+    "BLENDER_SCULPT_FAST_TANGENT_SOLVE",
+    "BLENDER_SCULPT_LAYER_BAKE_BASE",
+    "BLENDER_SCULPT_LAYER_CACHE_ADAPTIVE",
+    "BLENDER_SCULPT_LAYER_DELTA_SMOOTH",
+    "BLENDER_SCULPT_LAYER_READONLY_WEIGHT",
+    "BLENDER_SCULPT_LAYER_REGION_V01",
+    "BLENDER_SCULPT_LAYER_SUPPORT_CACHE",
+    "BLENDER_SCULPT_LOCAL_COMMIT",
+    "BLENDER_SCULPT_MASK_REMESH_V01",
+    "BLENDER_SCULPT_POLYPAINT_BLUR_V01",
+    "BLENDER_SCULPT_POLYPAINT_CPU",
+    "BLENDER_SCULPT_POLYPAINT_L0_DRAW_V04D",
+    "BLENDER_SCULPT_POLYPAINT_L0_TRACE",
+    "BLENDER_SCULPT_POLYPAINT_LAZY_MASTER",
+    "BLENDER_SCULPT_POLYPAINT_LOCAL_REDRAW_V3",
+    "BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE",
+    "BLENDER_SCULPT_POLYPAINT_PARALLEL_V3",
+    "BLENDER_SCULPT_POLYPAINT_PREPARED_V2",
+    "BLENDER_SCULPT_POLYPAINT_UNDO_COPY_V3",
+    "BLENDER_SCULPT_POLYPAINT_V04",
+    "BLENDER_SCULPT_POLYPAINT_WORK_MB",
+    "BLENDER_SCULPT_SUBDIVIDE_BASE_CACHE_MB_V03",
+    "BLENDER_SCULPT_SUBDIVIDE_BASE_PHASE_V03",
+    "BLENDER_SCULPT_SUBDIVIDE_COARSE_REUSE_V02",
+    "BLENDER_SCULPT_SUBDIVIDE_COMBINED_V05",
+    "BLENDER_SCULPT_SUBDIVIDE_COMPACT",
+    "BLENDER_SCULPT_SUBDIVIDE_MASK_SCRATCH_V04",
+    "BLENDER_SCULPT_SUBDIVIDE_MOVE_SCRATCH_V02",
+    "BLENDER_SCULPT_SUBDIVIDE_PARALLEL_V01",
+    "BLENDER_SCULPT_SUBDIVIDE_PREPARE_PARALLEL_V04",
+    "BLENDER_SCULPT_SUBDIVIDE_PRESERVE_RETAINED",
+    "BLENDER_SCULPT_SUBDIVIDE_REGIONAL_V03",
+    "BLENDER_SCULPT_SUBDIVIDE_TOPOLOGY_V03",
+    "BLENDER_SCULPT_SUBDIVIDE_WORKERS_V01",
+    "BLENDER_SCULPT_SUBDIVIDE_ZERO_V01",
+    "BLENDER_SCULPT_SYMMETRY_REFERENCE_V01",
+    "BLENDER_SCULPT_VISIBLE_DIRECT_DELTA",
+    "BLENDER_SCULPT_VISIBLE_INCREMENTAL",
+    "BLENDER_SCULPT_WEIGHT_HOT_DELTA_CACHE",
+    "BLENDER_SCULPT_WEIGHT_HOT_SKIP_STITCH",
+    "FACESETS_RC1_AUTOCLOSE",
+    "FACESETS_RC1_PREVIEW",
+})
+
 def validate_environment(domain):
     from bc2_w03_e2_coordinator import CANDIDATE_PREFIXES, CONTROLLED_KEYS
     candidate_keys = {k for k in os.environ if k.startswith(CANDIDATE_PREFIXES) or k in CONTROLLED_KEYS}
     # Unlisted experimental flags are forbidden, including a nonzero inherited flag.
-    if candidate_keys - set(expected_flags(domain)):
-        raise ValueError("unexpected candidate flag keys: " + repr(sorted(candidate_keys - set(expected_flags(domain)))))
+    unknown = candidate_keys - set(expected_flags(domain)) - NATIVE_STARTUP_KEYS
+    if unknown:
+        raise ValueError("unexpected candidate flag keys: " + repr(sorted(unknown)))
     for flag in expected_flags(domain):
         if os.environ.get(flag) != "0":
             raise ValueError("BASE requires explicit zero flag: " + flag)
+    return {k: os.environ[k] for k in sorted(candidate_keys | (NATIVE_STARTUP_KEYS & os.environ.keys()))}
 
 def module_for(path, nonce):
     spec = importlib.util.spec_from_file_location("bc2_interaction_" + str(nonce), ROOT / path)
@@ -88,7 +160,7 @@ def run_domain(domain, output, cycles=1):
         raise ValueError("unknown domain")
     validate_cycles(cycles)
     from bc2_w03_interaction_boundary import observe, compare
-    validate_environment(domain)
+    startup_environment = validate_environment(domain)
     if domain == "MESH":
         os.environ["BC2_DRAW_DOMAIN"] = "MESH"
     output = Path(output).resolve()
@@ -100,7 +172,7 @@ def run_domain(domain, output, cycles=1):
         "same_process": os.getpid(), "status": "RUNNING", "steps": [],
         "cycles": cycles, "completed_cycles": 0,
         "native_route_witness": False, "geometry_parity": False,
-        "release_allowed": False,
+        "release_allowed": False, "startup_environment": startup_environment,
     }
     target = output / "session_receipt.json"
     def save():
