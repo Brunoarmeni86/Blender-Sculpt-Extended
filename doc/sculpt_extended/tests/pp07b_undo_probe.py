@@ -9,9 +9,8 @@ from pathlib import Path
 from mathutils import Quaternion
 from bpy_extras import view3d_utils
 
-out = Path(os.environ["PP_OUT"])
-run = os.environ.get("PP_RUN", "UNDO")
-out.mkdir(parents=True, exist_ok=True)
+out = None
+run = None
 keys = ("colors_hash", "base_color_hash", "positions_hash", "mask_hash",
         "face_sets_hash", "layer_hash", "protection_hash", "present", "sample_count")
 
@@ -124,10 +123,17 @@ def main():
                   "redone": fingerprint(redone)}
         (out / (run + "_undo_report.json")).write_text(json.dumps(report), encoding="utf-8")
         print("[PP07B_UNDO_PROBE] PASS", flush=True)
+        return report
+
+def execute_case(output, case="UNDO"):
+    global out, run
+    out, run = Path(output), case
+    out.mkdir(parents=True, exist_ok=True)
+    return main()
 
 def execute():
     try:
-        main()
+        execute_case(os.environ["PP_OUT"], os.environ.get("PP_RUN", "UNDO"))
     except Exception:
         traceback.print_exc()
         import sys
@@ -136,4 +142,5 @@ def execute():
     bpy.ops.wm.quit_blender()
     return None
 
-bpy.app.timers.register(execute, first_interval=5.0)
+if __name__ == "__main__":
+    bpy.app.timers.register(execute, first_interval=5.0)
