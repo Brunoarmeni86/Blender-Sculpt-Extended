@@ -1,8 +1,8 @@
 """R09 native Shape Key value-cycle diagnostic on an existing multilayer fixture."""
 import bpy, os, json, time, traceback
 from pathlib import Path
-OUT=Path(os.environ["BC2_SHAPEKEY_OUT"])
-REPORT={"qualification":False,"state":{},"timings_ms":{},"build":bpy.app.build_hash.decode()}
+OUT = None
+REPORT = None
 def require(ok,msg):
     if not ok: raise RuntimeError(msg)
 def snapshot(label):
@@ -107,14 +107,24 @@ def main():
         require(target.is_file(),"missing saved copy")
         REPORT["persistence_copy"]=str(target)
         REPORT["persistence_verified"]=False
-def execute():
+def execute_case(output):
+    global OUT, REPORT
+    OUT = Path(output)
+    OUT.mkdir(parents=True, exist_ok=True)
+    REPORT={"qualification":False,"state":{},"timings_ms":{},"build":bpy.app.build_hash.decode()}
     try:
         main()
         REPORT["status"]="COMPLETE_REVIEW_REQUIRED"
     except Exception:
         REPORT.update(status="FAIL",error=traceback.format_exc())
     (OUT/"shape_report.json").write_text(json.dumps(REPORT,indent=2),encoding="utf-8")
-    if REPORT["status"]=="FAIL": os._exit(1)
+    return REPORT
+
+def execute():
+    result = execute_case(os.environ["BC2_SHAPEKEY_OUT"])
+    if result["status"] == "FAIL": os._exit(1)
     bpy.ops.wm.quit_blender()
     return None
-bpy.app.timers.register(execute,first_interval=5.0)
+
+if __name__ == "__main__":
+    bpy.app.timers.register(execute, first_interval=5.0)
