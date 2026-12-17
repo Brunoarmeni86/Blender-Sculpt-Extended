@@ -1,0 +1,8 @@
+# Extreme Watershed audit 04 — 2026-12-17
+Static evidence: https://github.com/Leonxlnx/watershed/tree/main/src/glsl ; math.glsl 66b1457e5f37bd34f05eb2defd85dae32a310535; height.comp 465baaae26d2dc8c9c83b5565467a5442da0b273; light.comp b1b7c706bf643da23d4b7688e68bc7e5dd7dd7fa; terrain.glsl fd5109675f23d2214083a3a5772f333eeb787db1 (first 160 lines only).
+W15 C analytic value-noise gradients nd(): validate finite differences, texture periodicity, precision and existing native equivalents.
+W16 C smooth scalar min/max, k>0 required; not exact SDF preservation. Audit existing implicit operators and redistancing requirements.
+W17 C graph/segment influence fields: aridge projects onto clamped planar segment, interpolates elevation and applies radial profile; massif combines authored segments with smooth maxima. Not general skeleton extraction or volumetric anatomy. Test degenerate segments, junctions, anisotropy, topology and layer compatibility.
+W18 C intrinsic curve coordinates: toRiver approximates nearest point using three damped bounded iterations; no global guarantee. Investigate robust 3D closest-point queries and frame transport.
+W19 C heightfield environmental descriptors/D arbitrary volume: light.comp directional horizon sampling, ten azimuths, geometric distance progression, RGBA8 quantization; approximate occlusion, cavity and environment-specific extra channel. Test against reference geometry, precision, memory and invalidation. height.comp delegates to terrain elevation.
+No benchmark, license clearance, native interface audit or implementation. Avoid duplicating existing BSE primitives.
