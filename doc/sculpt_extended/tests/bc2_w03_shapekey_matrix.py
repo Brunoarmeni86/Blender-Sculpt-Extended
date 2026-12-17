@@ -1,6 +1,7 @@
 """R09 isolated eight-way Shape Key diagnostic matrix; no release promotion."""
 import argparse, itertools, json, os, re, subprocess
 from pathlib import Path
+from bc2_w03_e2_coordinator import clean_env, digest, terminate_tree
 FLAGS=("BLENDER_SHAPEKEY_REUSE_DISPLACEMENT","BLENDER_SHAPEKEY_REUSE_PREPARED","BLENDER_SHAPEKEY_REUSE_ADJACENCY")
 def inspect(log,bits):
     rows=[]
@@ -26,12 +27,12 @@ def main():
         setattr(a,k,v)
     a.output=a.output.resolve()
     a.output.mkdir(parents=True,exist_ok=False)
-    report={"qualification":False,"rows":[]}
+    report={"qualification":False,"rows":[],"hashes":{k:digest(getattr(a,k)) for k in ("blender","fixture","workload")}}
     for bits in itertools.product((0,1),repeat=3):
         name="R09_"+"".join(map(str,bits))
         folder=a.output/name
         folder.mkdir()
-        env={k:v for k,v in os.environ.items() if not k.startswith(("BLENDER_SHAPEKEY_","BLENDER_T1539_","BLENDER_SCULPT_","BLENDER_MULTIRES_","BLENDER_LAYER_","BLENDER_PP","BLENDER_FACESETS_","BLENDER_DRAW_","BLENDER_OSD_"))}
+        env,_=clean_env()
         env.update(dict(zip(FLAGS,map(str,bits))))
         env.update(BLENDER_SHAPEKEY_LOCAL_TRACE="1",BC2_SHAPEKEY_OUT=str(folder))
         cmd=[str(a.blender),"--factory-startup","--disable-autoexec",str(a.fixture),"--python-exit-code","1","--python",str(a.workload)]
@@ -40,10 +41,15 @@ def main():
         if a.execute:
             try:
                 with (folder/"native.log").open("wb") as log:
-                    result=subprocess.run(cmd,cwd=folder,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=a.timeout)
+                    kw={"start_new_session":True} if os.name!="nt" else {"creationflags":subprocess.CREATE_NEW_PROCESS_GROUP}
+                    proc=subprocess.Popen(cmd,cwd=folder,env=env,stdout=log,stderr=subprocess.STDOUT,**kw)
+                    try: code=proc.wait(timeout=a.timeout)
+                    except subprocess.TimeoutExpired:
+                        terminate_tree(proc)
+                        raise
                 row["trace"]=inspect((folder/"native.log").read_text(encoding="utf-8",errors="replace"),bits)
                 row["workload"]=json.loads((folder/"shape_report.json").read_text(encoding="utf-8"))
-                row["status"]="FAIL" if result.returncode or row["workload"].get("status")!="COMPLETE_REVIEW_REQUIRED" else ("REVIEW_REQUIRED" if row["trace"]["witnessed"] else "INCOMPLETE")
+                row["status"]="FAIL" if code or row["workload"].get("status")!="COMPLETE_REVIEW_REQUIRED" else ("REVIEW_REQUIRED" if row["trace"]["witnessed"] else "INCOMPLETE")
             except subprocess.TimeoutExpired: row["status"]="TIMEOUT"
             except (OSError,ValueError): row["status"]="INCOMPLETE"
         (a.output/"manifest.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
