@@ -1,8 +1,11 @@
 """Strict comparison of native PERF01 audit snapshots; diagnostic only."""
-import json
+import json, re, math
 
 CHANNELS = ("native_hash", "cage_hash", "mask_base_hash", "mask_master_hash",
-            "visibility_base_hash", "visibility_master_hash")
+            "visibility_base_hash", "visibility_master_hash", "metadata_hash", "mask_live_hash", "surface_hash")
+
+def valid_hash(value):
+    return isinstance(value,str) and re.fullmatch(r"[0-9a-f]{16}",value) is not None
 def snapshots(lines):
     result = {}
     pending = None
@@ -27,6 +30,15 @@ def snapshots(lines):
                 raise ValueError("invalid layer order")
             if any(x["invalid"] != 0 or x["payload_read"] != 1 for x in layers):
                 raise ValueError("invalid layer payload")
+            if row["surface_read"] != 1 or row["native_available"] != 1:
+                raise ValueError("native surface unavailable")
+            if not all(valid_hash(row[k]) for k in CHANNELS):
+                raise ValueError("invalid base hash")
+            for layer in layers:
+                if not all(valid_hash(layer[k]) for k in ("grids_hash","l0_hash")):
+                    raise ValueError("invalid layer hash")
+                if not isinstance(layer["strength"],(int,float)) or not math.isfinite(layer["strength"]):
+                    raise ValueError("invalid layer strength")
             result[label] = {"base": {k: row[k] for k in CHANNELS}, "layers": layers}
             pending = None
     if pending is not None or not result:
