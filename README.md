@@ -29,6 +29,34 @@ Source checkpoint for this release: `09a16d4b8482200101cb30728881ca4524edf019` (
 
 These changes address tested paths; they do **not** imply that every Multires/Pose/layer combination is free of artifacts. See [4 November release notes](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/releases/tag/v5.2.3-sculpt-extended-20261104).
 
+## Development checkpoint — 17 December 2026 (unreleased BC2 candidate)
+
+The November release above remains the published download. The current development candidate (tested binary source checkpoint `28ef5e143fea`) is undergoing final consolidation, not yet certified for release.
+
+### Multires subdivision and legacy Sculpt Layers
+
+Tests on LionSculpt with ten Sculpt Layers compare the default integrated optimization policy against the same BSE binary with subdivision optimization flags disabled (OFF), not against official Blender.
+
+| Target | Evaluated vertices | DEFAULT operator seconds | OFF operator seconds | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| L4 | 1,798,018 | 2.630 | 11.704 | 4.45x |
+| L5 | 7,192,066 | 7.742 | 33.812 | 4.37x |
+| L6 | 28,768,258 | 28.305 | 138.228 | 4.88x |
+
+L4/L5 are three-run medians; L6 uses the first two runs only and is provisional. Operator timing excludes other evaluation/reporting costs. At L6 all three OFF_V06 runs match the DEFAULT reference bitwise for coordinates and normals (72/72 comparisons, 6,213,943,728 scalar components). L5/L6 completed runs match reference topology. System memory availability suggests lower pressure with DEFAULT, but is not a process peak measurement. Timing outliers remain recorded; their cause is unverified.
+
+**Final-build policy:** preserve all 17 default-enabled subdivision optimizations V01–V10, especially GRID_OWNER_V06, together with diagnostics, fallback and transaction safeguards. Freeze architecture and change code only for demonstrated functional defects, regressions or integrity failures. Preserve the evidence and implementation for the future Blender 5.4 port. Individual benefits of all 17 flags have not been isolated.
+
+**Validation status:** E01 L4/L5 complete, L6 10/12, total 34/36. Remaining: final E01 report/source integrity, save/reopen persistence, HR Mask/Hidden, interactive Undo/Redo, startup RNA diagnostics, clean native build. Non-V06 residual acceptance remains open. These tests do not certify every sculpt workflow or internal grid payload.
+
+Technical records:
+- [Native reduction, synchronization and Join audit](FIX05_NATIVE_REDUCTION_SYNC_JOIN_AUDIT.md)
+- [BC2 reduction validation C06/D01](BC2_FINAL_VALIDATION_C06_D01_20261217.md)
+- [L4 subdivision validation](BC2_E01_A_FIX02_VALIDATION_20261217.md)
+- [L4 numerical validation](BC2_E01_A2_NUMERICAL_VALIDATION_20261217.md)
+- [L5 completed / L6 initial checkpoint](BC2_E01_B_COMPLETE_C_R1_20261217.md)
+- [Approved final-build freeze and remaining gates](BC2_FINAL_BUILD_FREEZE_DECISION_20261217.md)
+
 ## Feature overview
 
 | Area | Included behavior | Status / caveat |
