@@ -1,7 +1,7 @@
 """R09 isolated eight-way Shape Key diagnostic matrix; no release promotion."""
 import argparse, itertools, json, os, re, subprocess
 from pathlib import Path
-from bc2_w03_geometry_oracle import compare as compare_geometry
+from bc2_w03_geometry_oracle import compare as compare_geometry, snapshots
 from bc2_w03_e2_coordinator import clean_env, digest, terminate_tree
 FLAGS=("BLENDER_SHAPEKEY_REUSE_DISPLACEMENT","BLENDER_SHAPEKEY_REUSE_PREPARED","BLENDER_SHAPEKEY_REUSE_ADJACENCY")
 def inspect(log,bits):
@@ -26,6 +26,8 @@ def main():
         v=getattr(a,k).resolve()
         if not v.is_file(): p.error(str(v))
         setattr(a,k,v)
+    reopen=Path(__file__).with_name("bc2_w03_shapekey_reopen.py")
+    if not reopen.is_file(): p.error("missing reopen probe")
     a.output=a.output.resolve()
     a.output.mkdir(parents=True,exist_ok=False)
     report={"qualification":False,"rows":[],"hashes":{k:digest(getattr(a,k)) for k in ("blender","fixture","workload")}}
@@ -51,8 +53,24 @@ def main():
                 row["trace"]=inspect((folder/"native.log").read_text(encoding="utf-8",errors="replace"),bits)
                 row["workload"]=json.loads((folder/"shape_report.json").read_text(encoding="utf-8"))
                 row["status"]="FAIL" if code or row["workload"].get("status")!="COMPLETE_REVIEW_REQUIRED" else ("REVIEW_REQUIRED" if row["trace"]["witnessed"] else "INCOMPLETE")
+                if row["status"]=="REVIEW_REQUIRED":
+                    saved=folder/"persistence.blend"
+                    if not saved.is_file(): raise OSError("missing persistence copy")
+                    row["persistence_sha256"]=digest(saved)
+                    reopen_cmd=[str(a.blender),"--factory-startup","--disable-autoexec",str(saved),"--python-exit-code","1","--python",str(reopen)]
+                    with (folder/"reopen.log").open("wb") as log:
+                        proc=subprocess.Popen(reopen_cmd,cwd=folder,env=env,stdout=log,stderr=subprocess.STDOUT,**kw)
+                        try: reopen_code=proc.wait(timeout=a.timeout)
+                        except subprocess.TimeoutExpired:
+                            terminate_tree(proc)
+                            raise
+                    receipt=json.loads((folder/"reopen_report.json").read_text(encoding="utf-8"))
+                    before=snapshots((folder/"native.log").read_text(encoding="utf-8",errors="replace").splitlines())
+                    after=snapshots((folder/"reopen.log").read_text(encoding="utf-8",errors="replace").splitlines())
+                    row["persistence_verified"]=not reopen_code and receipt.get("status")=="REVIEW_REQUIRED" and before["UNDO_RESTORED"]==after["REOPEN"] and digest(saved)==row["persistence_sha256"]
+                    if not row["persistence_verified"]: row["status"]="FAIL"
             except subprocess.TimeoutExpired: row["status"]="TIMEOUT"
-            except (OSError,ValueError): row["status"]="INCOMPLETE"
+            except (OSError,ValueError,KeyError,TypeError): row["status"]="INCOMPLETE"
         (a.output/"manifest.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     if a.execute and all(r["status"]=="REVIEW_REQUIRED" for r in report["rows"]):
         base=report["rows"][0]["workload"]
