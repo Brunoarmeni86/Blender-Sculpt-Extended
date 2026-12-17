@@ -52,6 +52,28 @@ def main():
         finally:
             key.value=original
             bpy.context.view_layer.update()
+        # Disposable fixture: create a temporary animation only after static parity.
+        scene=bpy.context.scene
+        original_frame=scene.frame_current
+        try:
+            for frame,value in ((1,0.25),(11,0.75),(21,0.25)):
+                key.value=value
+                require(key.keyframe_insert(data_path="value",frame=frame),"keyframe insertion failed")
+            for i,(frame,value,reference) in enumerate(((1,0.25,"VALUE_0"),(11,0.75,"VALUE_1"),(21,0.25,"VALUE_0"),(11,0.75,"VALUE_1"),(1,0.25,"VALUE_0"))):
+                t=time.perf_counter()
+                scene.frame_set(frame)
+                bpy.context.view_layer.update()
+                label="ANIM_"+str(i)
+                REPORT["timings_ms"][label]=(time.perf_counter()-t)*1000
+                require(abs(key.value-value)<1e-6,"animated RNA value mismatch")
+                require(snapshot(label)==REPORT["state"][reference],"animated geometry or protected channel mismatch")
+        finally:
+            keys.animation_data_clear()
+            scene.frame_set(original_frame)
+            key.value=original
+            bpy.context.view_layer.update()
+        require(snapshot("ANIM_RESTORED")==base,"animation cleanup mismatch")
+        REPORT["animation_exercised"]=True
 def execute():
     try:
         main()
