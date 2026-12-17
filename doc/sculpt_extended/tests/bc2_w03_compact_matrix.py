@@ -57,7 +57,22 @@ def main():
                 row["status"]="FAIL" if row.get("exit_code")!=0 or (active and (name=="BASE" or a.domain!="MESH")) else "REVIEW_REQUIRED"
                 if a.domain=="MESH" and name in ("R07A","R07B") and not active and row["status"]!="FAIL":
                     row["status"]="INCOMPLETE"
+        if a.execute and row["status"]=="REVIEW_REQUIRED":
+            try:
+                payload=json.loads((folder/"draw_report.json").read_text(encoding="utf-8"))
+                row["workload"]=payload
+                states=payload.get("states",{})
+                if payload.get("status")!="REVIEW_REQUIRED" or set(states)!={"BEFORE","AFTER","UNDO","REDO"} or states["BEFORE"]!=states["UNDO"] or states["AFTER"]!=states["REDO"] or states["BEFORE"]==states["AFTER"]:
+                    row["status"]="FAIL"
+            except (OSError,ValueError,KeyError):
+                row["status"]="INCOMPLETE"
         (a.output/"manifest.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+    if a.execute and all(r["status"]=="REVIEW_REQUIRED" for r in report["rows"]):
+        base=report["rows"][0]["workload"]["states"]
+        report["coordinate_parity"]=all(r["workload"]["states"]==base for r in report["rows"])
+        if not report["coordinate_parity"]:
+            report["rows"][0]["status"]="FAIL"
+    (a.output/"manifest.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     return 2 if a.execute and any(r["status"] in ("FAIL","TIMEOUT","INCOMPLETE") for r in report["rows"]) else 0
 
 if __name__=="__main__":
