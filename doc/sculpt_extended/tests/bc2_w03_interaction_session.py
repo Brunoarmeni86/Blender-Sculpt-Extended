@@ -77,6 +77,8 @@ def run_domain(domain, output):
     if domain not in WORKLOADS:
         raise ValueError("unknown domain")
     validate_environment(domain)
+    if domain == "MESH":
+        os.environ["BC2_DRAW_DOMAIN"] = "MESH"
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
     report = {
