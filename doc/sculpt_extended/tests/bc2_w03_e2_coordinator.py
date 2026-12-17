@@ -15,7 +15,9 @@ import subprocess
 import sys
 import time
 
-SCHEMA = "BC2-W03-E3-v1"
+SCHEMA = "BC2-W03-E4-v1"
+REGISTRY = json.loads(Path(__file__).with_name("bc2_w03_flag_registry.json").read_text(encoding="utf-8"))
+ALL_CASES = ("R00", *REGISTRY["cases"], "R07", "R10")
 DEFAULT_CASES = ("R00", "R03", "R06")
 RUNNERS = {
     "R03": "multires_mask_transition_probe.py",
@@ -24,7 +26,7 @@ RUNNERS = {
 # Controls not independently qualified are NEVER switched on by this runner.
 # Restrict process environment rather than inheriting experimental overrides.
 CANDIDATE_PREFIXES = ("BLENDER_PP", "BLENDER_FACESETS_", "FACESETS_", "BLENDER_MULTIRES_", "BLENDER_SCULPT_",
-                      "BLENDER_LAYER_", "BLENDER_DRAW_", "BLENDER_OSD_")
+                      "BLENDER_LAYER_", "BLENDER_DRAW_", "BLENDER_OSD_", "BLENDER_SHAPEKEY_", "BLENDER_T1539_")
 CONTROLLED_KEYS = {
     "BLENDER_MULTIRES_MASK_DIRECT_V01", "BLENDER_PP07B_SPARSE_UNDO_V01",
     "BLENDER_SCULPT_V4_COMPACT", "BLENDER_SCULPT_V4_COMPACT_HALO",
@@ -106,7 +108,8 @@ def run_one(case, args, folder, executable, fixture, variant="BASE"):
         kwargs = {"start_new_session": True} if os.name != "nt" else {
             "creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
         proc = subprocess.Popen(cmd, cwd=str(folder), env=env, stdout=stdout, stderr=stderr, **kwargs)
-        deadline = time.monotonic() + args.timeout
+        started = time.monotonic()
+        deadline = started + args.timeout
         peak_rss = None
         try:
             import psutil
@@ -127,6 +130,7 @@ def run_one(case, args, folder, executable, fixture, variant="BASE"):
                     pass
             time.sleep(0.25)
         record["exit_code"] = proc.wait()
+        record["elapsed_seconds"] = time.monotonic() - started
         record["timed_out"] = timed_out
         record["peak_rss_sampled_bytes"] = peak_rss
         record["memory_monitor"] = "psutil_optional" if psutil is not None else "UNAVAILABLE"
@@ -189,12 +193,13 @@ def main():
     parser.add_argument("--blender", type=Path, required=True)
     parser.add_argument("--fixture", type=Path, help="existing HR Multires .blend for R06")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--case", action="append", choices=("R00", "R03", "R06", "R07"))
+    parser.add_argument("--case", action="append", choices=ALL_CASES)
+    parser.add_argument("--all", action="store_true", help="include all registered cases; unsupported routes remain blocked")
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--pair-undo", action="store_true", help="explicit R06 OFF/ON diagnostic pair")
     parser.add_argument("--execute", action="store_true", help="explicitly run native processes")
     args = parser.parse_args()
-    cases = args.case or list(DEFAULT_CASES)
+    cases = list(dict.fromkeys(c for c in ALL_CASES if c != "R07")) if args.all else (args.case or list(DEFAULT_CASES))
     if len(set(cases)) != len(cases):
         parser.error("duplicate cases")
     if args.timeout < 10 or args.timeout > 1800:
@@ -207,16 +212,19 @@ def main():
         parser.error("fixture not found")
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    report = {"schema": SCHEMA, "source_pin": "28ef5e143fea",
+    report = {"schema": SCHEMA, "source_pin": REGISTRY["source_pin"],
+              "source_pin_verified_at_runtime": False,
+              "registry_sha256": digest(Path(__file__).with_name("bc2_w03_flag_registry.json")),
               "mode": "native" if args.execute else "dry-run", "platform": platform.platform(),
               "production_flags_changed": False, "qualification": False, "results": []}
     for case in cases:
         if case == "R00":
             row = {"case": case, "status": "PREFLIGHT_ONLY", "qualification": False,
                    "executable_sha256": digest(executable)}
-        elif case == "R07":
+        elif case not in RUNNERS:
             row = {"case": case, "status": "UNSUPPORTED",
-                   "reason": "GUI Compact Draw witness not implemented", "qualification": False}
+                   "reason": "candidate route witness not implemented or combination not qualified",
+                   "registered_flags": REGISTRY["cases"].get(case, {}).get("flags", []), "qualification": False}
         elif case == "R06" and args.pair_undo:
             off = run_one(case, args, out / "R06_OFF", executable, fixture, "OFF")
             on = run_one(case, args, out / "R06_ON", executable, fixture, "ON")
