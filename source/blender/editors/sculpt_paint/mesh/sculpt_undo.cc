@@ -1101,6 +1101,29 @@ struct SculptUndoStep {
   SculptAttrRef active_color_end;
 };
 
+/* Count owned allocations, including sparse directory and correction lanes. */
+static size_t detached_layer_memory_size(const MultiresSculptLayer &layer)
+{
+  size_t size = MEM_allocN_len(&layer);
+  const auto add = [&](const void *ptr) {
+    if (ptr) {
+      size = undo_memory_add(size, MEM_allocN_len(ptr));
+    }
+  };
+  add(layer.base_deltas);
+  add(layer.axis_stage);
+  add(layer.residual_stage);
+  add(layer.disps);
+  if (layer.disps && layer.grids_num > 0 &&
+      size_t(layer.grids_num) <= MEM_allocN_len(layer.disps) / sizeof(MDisps)) {
+    for (int i = 0; i < layer.grids_num; i++) {
+      add(layer.disps[i].disps);
+      add(layer.disps[i].hidden);
+    }
+  }
+  return size;
+}
+
 static size_t sculpt_metadata_memory_size(const StepData &data)
 {
   size_t size = data.base_layer_deltas.size() * sizeof(float3);
@@ -1124,13 +1147,7 @@ static size_t sculpt_metadata_memory_size(const StepData &data)
     if (!item.layer) {
       continue;
     }
-    size = undo_memory_add(size, sizeof(MultiresSculptLayer));
-    size = undo_memory_add(size, item.layer->base_verts_num * sizeof(float[3]));
-    for (int grid = 0; grid < item.layer->grids_num; grid++) {
-      if (item.layer->disps && item.layer->disps[grid].disps) {
-        size = undo_memory_add(size, item.layer->disps[grid].totdisp * sizeof(float[3]));
-      }
-    }
+    size = undo_memory_add(size, detached_layer_memory_size(*item.layer));
   }
   if (data.color_master_v04) { size=undo_memory_add(size,data.color_master_v04->memory_bytes()); }
   if (data.facesets_l0_master) { size=undo_memory_add(size,data.facesets_l0_master->memory_bytes()); }
@@ -1161,13 +1178,7 @@ size_t step_memory_size_get(UndoStep *step)
   for (const SculptLayerUndoDeletedItem &item : data.layer_merged_group) {
     size = undo_memory_add(size, item.name.size());
     if (item.layer) {
-      size = undo_memory_add(size, sizeof(MultiresSculptLayer));
-      size = undo_memory_add(size, item.layer->base_verts_num * sizeof(float[3]));
-      for (int grid = 0; grid < item.layer->grids_num; grid++) {
-        if (item.layer->disps && item.layer->disps[grid].disps) {
-          size = undo_memory_add(size, item.layer->disps[grid].totdisp * sizeof(float[3]));
-        }
-      }
+      size = undo_memory_add(size, detached_layer_memory_size(*item.layer));
     }
   }
   size = undo_memory_add(size, data.layer_merge_live_uids.size() * sizeof(int));
@@ -2479,7 +2490,7 @@ static LayerGroupRestoreResult sculpt_layer_undo_deleted_group_restore(bContext 
     }
   }
 
-  step_data.layer_deleted_active_name = current_active_name;
+  step_data.layer_deleted_active_name = std::move(current_active_name);
   step_data.layer_deleted_active_uid = current_active_uid;
   mmd->sculpt_layer_active = 0;
   if (!wanted_active_name.empty()) {
@@ -2615,7 +2626,7 @@ static LayerGroupRestoreResult sculpt_layer_undo_merged_group_restore(bContext *
   step_data.layer_merged_group = std::move(current_state);
   step_data.layer_merge_live_names = std::move(inserted_names);
   step_data.layer_merge_live_uids = std::move(inserted_uids);
-  step_data.layer_merge_active_name = current_active_name;
+  step_data.layer_merge_active_name = std::move(current_active_name);
   step_data.layer_merge_active_uid = current_active_uid;
 
   mmd->sculpt_layer_active = 0;
