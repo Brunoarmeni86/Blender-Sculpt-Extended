@@ -1,0 +1,97 @@
+name: Undo META01 native candidate
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/undo-meta01-a08-candidate
+    paths:
+      - ".github/workflows/undo-meta01-native.yml"
+      - "source/blender/blenkernel/BKE_undo_system.hh"
+      - "source/blender/blenkernel/intern/undo_system.cc"
+      - "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc"
+      - "source/blender/windowmanager/intern/wm_event_system.cc"
+      - "doc/sculpt_extended/tests/undo_meta01_checkpoints*.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: undo-meta01-native-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compile-and-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      CC: gcc-14
+      CXX: g++-14
+      OUT: ${{ runner.temp }}/undo-meta01-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 1
+      - name: Materialize exact source and dependencies
+        run: |
+          set -o pipefail
+          mkdir -p "$OUT"
+          git rev-parse HEAD | tee "$OUT/commit.txt"
+          make update 2>&1 | tee "$OUT/update.log"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet --ignore-submodules
+          git diff --cached --quiet --ignore-submodules
+          if grep -RIl --fixed-strings "version https://git-lfs.github.com/spec/v1" release scripts; then
+            exit 1
+          fi
+      - name: Install build and virtual-display dependencies
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y gcc-14 g++-14 xvfb xauth libgl1-mesa-dri
+          sudo ./build_files/build_environment/install_linux_packages.py 2>&1 | tee "$OUT/packages.log"
+      - name: Compile native Blender
+        run: |
+          set -o pipefail
+          make release NPROCS=2 BUILD_CMAKE_ARGS="-DWITH_CYCLES_CUDA_BINARIES=OFF" 2>&1 | tee "$OUT/build.log"
+      - name: Verify executable
+        run: |
+          set -o pipefail
+          blender="$(realpath ../build_linux_release/bin/blender)"
+          test -x "$blender"
+          sha256sum "$blender" | tee "$OUT/blender.sha256"
+          "$blender" --background --factory-startup --disable-autoexec --python-exit-code 1 --python-expr "import bpy; print(bpy.app.build_hash); assert bpy.app.build_options.opensubdiv" 2>&1 | tee "$OUT/startup.log"
+          echo "BLENDER_EXE=$blender" >> "$GITHUB_ENV"
+      - name: Python default Undo suppression and explicit Undo regressions
+        env:
+          BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -o pipefail
+          failed=0
+          for variant in default explicit; do
+            script=doc/sculpt_extended/tests/undo_meta01_checkpoints.py
+            if [ "$variant" = explicit ]; then
+              script=doc/sculpt_extended/tests/undo_meta01_checkpoints_explicit_undo.py
+            fi
+            export SCULPT_MASK_TRANSITION_PROBE="$OUT/$variant"
+            mkdir -p "$SCULPT_MASK_TRANSITION_PROBE"
+            timeout 600 xvfb-run -a "$BLENDER_EXE" --factory-startup --disable-autoexec --python-exit-code 1 --python "$script" 2>&1 | tee "$OUT/$variant.log" || failed=1
+            test -f "$SCULPT_MASK_TRANSITION_PROBE/PASS.txt" || failed=1
+            test ! -f "$SCULPT_MASK_TRANSITION_PROBE/FAIL.txt" || failed=1
+            if [ "$variant" = default ]; then
+              grep -q 'phase=PY_NO_UNDO_EXIT.*op=PAINT_OT_mask_flood_fill.*sculpt=0.*finished=1' "$OUT/$variant.log" || failed=1
+              if grep -q 'phase=PY_NO_UNDO_EXIT.*sculpt=1.*finished=1' "$OUT/$variant.log"; then
+                failed=1
+              fi
+            fi
+          done
+          exit "$failed"
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: undo-meta01-native-${{ github.run_id }}
+          path: ${{ runner.temp }}/undo-meta01-evidence
+          if-no-files-found: warn
+          retention-days: 14
