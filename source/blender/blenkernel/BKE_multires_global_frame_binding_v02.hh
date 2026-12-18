@@ -54,6 +54,12 @@ class FrameBinding {
     }
     return true;
   }
+  bool matches_inputs(const GeometryIdentity &geometry, const CageSnapshot &cage,
+                      const multires_global_frame_v01::Cache &cache) const
+  {
+    return payload_.get() == &cache && geometry_->exact_match(geometry) &&
+           cage_->exact_match(cage);
+  }
   /* Diagnostic comparison only: never supplies frames to native arithmetic. */
   bool compare_frame(size_t grid, size_t sample, const Frame &native) const
   {

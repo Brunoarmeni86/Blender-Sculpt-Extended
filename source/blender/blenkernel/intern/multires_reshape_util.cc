@@ -980,7 +980,8 @@ void multires_reshape_global_frame_shadow_v01(const MultiresReshapeContext *resh
   std::shared_ptr<global_frame::Cache> candidate;
   auto previous = owner.global_frame_shadow;
   /* V02 shares the exact V01 allocation; release its lease before replacement. */
-  owner.global_frame_binding_v02.reset();
+  auto previous_binding = std::move(owner.global_frame_binding_v02);
+  bool binding_match = false;
   if (!owner.global_frame_revision.ready || !owner.evaluator || r.need_free_subdiv ||
       r.detached_subdivision_v01 || r.top.level != r.reshape.level ||
       r.base_corner_verts.size() != r.num_grids || r.grid_to_face_index.size() != r.num_grids)
@@ -1000,8 +1001,13 @@ void multires_reshape_global_frame_shadow_v01(const MultiresReshapeContext *resh
     }
     if (match) {
       task.compare = previous.get();
+      binding_match = previous_binding && owner.global_geometry_identity_v02 &&
+                      owner.global_cage_snapshot_v02 &&
+                      previous_binding->matches_inputs(*owner.global_geometry_identity_v02,
+                                                       *owner.global_cage_snapshot_v02, *previous);
     }
     else {
+      previous_binding.reset();
       owner.global_frame_shadow.reset();
       previous.reset();
       try {
@@ -1034,14 +1040,20 @@ void multires_reshape_global_frame_shadow_v01(const MultiresReshapeContext *resh
   else if (candidate) {
     owner.global_frame_shadow = candidate;
   }
-  if (valid && examined && owner.global_frame_shadow &&
+  if (valid && binding_match && task.compare) {
+    owner.global_frame_binding_v02 = std::move(previous_binding);
+  }
+  else if (valid && examined && owner.global_frame_shadow &&
       owner.global_geometry_identity_v02 && owner.global_cage_snapshot_v02) {
     owner.global_frame_binding_v02 = bke::multires_global_frame_v02::FrameBinding::create(
         owner.global_geometry_identity_v02, owner.global_cage_snapshot_v02,
         owner.global_frame_shadow, key.level, size_t(key.side), size_t(key.grids));
   }
-  std::printf("[R08_GLOBAL_FRAME_V02] state=%s authority=0\\n",
-              owner.global_frame_binding_v02 ? "BOUND" : "UNBOUND");
+  previous_binding.reset();
+  std::printf("[R08_GLOBAL_FRAME_V02] state=%s compared=%d mismatches=%zu reserved=%zu authority=0\n",
+              owner.global_frame_binding_v02 ? "BOUND" : "UNBOUND",
+              int(binding_match && task.compare), binding_match ? mismatches : size_t(0),
+              global_frame::reserved_bytes.load(std::memory_order_relaxed));
   std::printf("[R08_GLOBAL_FRAME_V01] state=%s epoch=%llu grids=%zu samples=%zu "
               "bytes=%zu mismatches=%zu nonfinite=%zu authority=0\n",
               !examined ? "BYPASS" : (!valid ? "REJECT" : (task.build ? "BUILD" : "HIT")),
