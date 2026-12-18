@@ -4,6 +4,7 @@ param(
  [string]$Exe='C:\BlenderDev\R08_GLOBAL_FRAME_V01\install_UNDO_META01_BUILD08_20261218_183818\blender.exe',
  [string]$InputBlend='C:\BlenderDev\test2.blend',
  [string]$Python='python',
+ [ValidateSet('G01','G02')][string]$Scenario='G01',
  [string]$OutputRoot='C:\BlenderDev\PERF_AB02_NATIVE',
  [int]$TimeoutSeconds=900
 )
@@ -32,7 +33,8 @@ $psi.EnvironmentVariables['BLENDER_MULTIRES_SURFACE_AUDIT03']='1'
 $psi.EnvironmentVariables['BLENDER_LAYER_RESP_TRACE']='1'
 $psi.EnvironmentVariables['BLENDER_SCULPT_LOCAL_COMMIT']= '0'
 $psi.EnvironmentVariables['BSE_TEST_REPORT']=$out
-@{route=$Route;exe_sha256=$expected;input_sha256=$InputSHA256;profile='G01 natural history GLOBAL; route not certified';source='f2aecc1a7e2fafed6c26c957d97b8e5ff504eeb7'} | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $out 'manifest.json')
+$psi.EnvironmentVariables['BSE_NATIVE_SCENARIO']=$Scenario
+@{route=$Route;exe_sha256=$expected;input_sha256=$InputSHA256;profile=$Scenario;route_certified=$false;source='f2aecc1a7e2fafed6c26c957d97b8e5ff504eeb7'} | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $out 'manifest.json')
 $p=New-Object System.Diagnostics.Process
 $p.StartInfo=$psi
 $failure=$null
