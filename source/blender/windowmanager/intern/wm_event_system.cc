@@ -10,6 +10,7 @@
  * Also some operator reports utility functions.
  */
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fmt/format.h>
@@ -1312,6 +1313,11 @@ static void wm_operator_finished(bContext *C,
   } hud_status = NOP;
   const bool do_register = (repeat == false) && wm_operator_register_check(wm, op->type);
 
+  const char *meta_audit = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
+  if (meta_audit && std::strcmp(meta_audit, "1") == 0) {
+    std::printf("[METADATA_UNDO_OWNER] phase=WM_FINISHED op=%s depth=%d undo=%d grouped=%d\n", op->type->idname, int(wm->op_undo_depth), int(bool(op->type->flag & OPTYPE_UNDO)), int(bool(op->type->flag & OPTYPE_UNDO_GROUPED)));
+    std::fflush(stdout);
+  }
   op->customdata = nullptr;
 
   if (store) {

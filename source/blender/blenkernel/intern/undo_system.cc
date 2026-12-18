@@ -509,6 +509,11 @@ UndoStep *BKE_undosys_step_push_init_with_type(UndoStack *ustack,
     undosys_stack_validate(ustack, false);
 
     if (UndoStep *us = ustack->step_init) {
+    const char *meta_audit = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
+  if (meta_audit && std::strcmp(meta_audit, "1") == 0) {
+        std::printf("[METADATA_UNDO_OWNER] phase=REPLACE step=%p name=%s type=%s\n", static_cast<void *>(us), us->name, us->type->name);
+        std::fflush(stdout);
+      }
       undosys_step_free_and_unlink(ustack, us);
       ustack->step_init = nullptr;
     }
@@ -522,6 +527,11 @@ UndoStep *BKE_undosys_step_push_init_with_type(UndoStack *ustack,
     }
     us->type = ut;
     ustack->step_init = us;
+    const char *meta_audit = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
+  if (meta_audit && std::strcmp(meta_audit, "1") == 0) {
+      std::printf("[METADATA_UNDO_OWNER] phase=INIT stack=%p step=%p name=%s type=%s\n", static_cast<void *>(ustack), static_cast<void *>(us), us->name, ut->name);
+      std::fflush(stdout);
+    }
     CLOG_INFO(&LOG, "Initialize type='%s'", ut->name);
     CLOG_DEBUG(&LOG, "addr=%p, name='%s', type='%s'", us, us->name, us->type->name);
     ut->step_encode_init(C, us);
@@ -616,6 +626,11 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
     UndoStep *us = ustack->step_init ?
                        ustack->step_init :
                        static_cast<UndoStep *>(MEM_new_zeroed(ut->step_size, __func__));
+    const char *meta_audit = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
+  if (meta_audit && std::strcmp(meta_audit, "1") == 0) {
+      std::printf("[METADATA_UNDO_OWNER] phase=CONSUME stack=%p step=%p initialized=%d name=%s type=%s\n", static_cast<void *>(ustack), static_cast<void *>(us), int(ustack->step_init != nullptr), us->name, ut->name);
+      std::fflush(stdout);
+    }
     ustack->step_init = nullptr;
     if (us->name[0] == '\0') {
       STRNCPY(us->name, name);

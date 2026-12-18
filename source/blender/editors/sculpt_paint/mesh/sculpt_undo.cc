@@ -6065,6 +6065,13 @@ void push_end_ex(Object &ob, const bool use_nested_undo)
 
   /* We could remove this and enforce all callers run in an operator using 'OPTYPE_UNDO'. */
   wmWindowManager *wm = static_cast<wmWindowManager *>(G_MAIN->wm.first);
+  const char *meta_audit = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
+  if (meta_audit && std::strcmp(meta_audit, "1") == 0) {
+    const UndoStack *stack = ED_undo_stack_get();
+    const UndoStep *step = stack ? stack->step_init : nullptr;
+    std::printf("[METADATA_UNDO_OWNER] phase=SCULPT_END step=%p name=%s depth=%d nested=%d publish=%d\n", static_cast<const void *>(step), step ? step->name : "", int(wm->op_undo_depth), int(use_nested_undo), int(wm->op_undo_depth == 0 || use_nested_undo));
+    std::fflush(stdout);
+  }
   if (wm->op_undo_depth == 0 || use_nested_undo) {
     UndoStack *ustack = ED_undo_stack_get();
     BKE_undosys_step_push(ustack, nullptr, nullptr);
