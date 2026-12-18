@@ -253,3 +253,8 @@ Resume here in a new conversation. Branch fix/undo-meta01-a08-candidate. Frozen 
 - 5cda04ed946d61f2f438e496aeb14670b1a8778e: offline report integration.
 - 09d8d53aebb8c2e8bffa9f82efe87d7692afdb80: route validator, explicit expected LOCAL/GLOBAL, one completion within S0 BASE–S1 BEGIN, native timing and conservative admission observations. Frozen multires.cc 1900 trace gate BLENDER_LAYER_RESP_TRACE=1; 3156–3278 progressive limit 2048; 9282–9375 local receipts; 18360–18510 route; 19250–19340 global publish and completion. FAST_GRAM and parallel flags indicate selected paths, not per-sample execution or actual worker concurrency. Progressive assigned/bypass are observations, not speedup. Staged local alternate route may lack ordinary LOCAL receipt and remains unsupported pending audit.
 - 7dbf2351b8bc93771f6f897322825994f8d76aed: integrated route validator with offline report, explicit --expected-route. All unexecuted. Next N08 runner, N09 synthetic tests, verify local sample census and staged route, actual pilot. BUILD08/STABLE02 frozen.
+
+### N08 / N09-A checkpoint (2026-12-18)
+- 3a9472329911d5828771aa2300b03ac78d4e0031: Windows interactive runner, pinned executable and explicit fixture SHA256, isolated environment, LOCAL/GLOBAL controls, stdout/stderr and timeout. Crash/timeout packaging remains incomplete.
+- c711bfa40487bb6b6a56502dec126bd678650362 and 2ea0dcc66ba830b513939fcba93690e24a98e877: 11 synthetic test methods covering layer receipts, UID binding, Undo/Redo, LOCAL/GLOBAL routes and invalid timing. Not executed yet.
+- Next: run synthetic CI, repair failures, harden runner failure packaging, then Windows interactive pilot. No native results or speedup claims. BUILD08/STABLE02 frozen.
