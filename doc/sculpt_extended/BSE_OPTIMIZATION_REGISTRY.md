@@ -182,3 +182,27 @@ Frozen multires.cc 15235–15295 retained CPU donor with fresh fallback; regiona
 
 ### K6-F — Configuration lookup and adaptive cache budget
 Frozen lexical getenv call-site lines: multires.cc 141, multires_sculpt_layers.cc 19, subdiv_eval.cc 1; counts are not runtime frequencies. multires.cc 1680 journal replay and 1887 local commit static policy; 2379 multi-cache flag and 2388 multi-cache budget static first-use. Fast tangent 1919 called at 2847, frame cache 2201 called at 3057, trace 1900 called at 2846/17980/18283/18527: no per-sample lookup established. Hot delta 2438 called at 2525/2545. Budget 2210–2267 explicit MB 0–32768, invalid returns -1; default physical/50 clamped 128–1024 MiB or 256 MiB unknown. Adaptive available-memory tiers <2GiB zero, <4GiB 64MiB, <8GiB 128MiB, <16GiB 256MiB, else base; mutex-protected hysteresis, immediate downward adjustment and growth headroom. Do not freeze dynamic memory pressure into static config. Calls at 2522/3090/3095 and static multi-cache initial budget 2389; candidate snapshot per operation and avoid duplicate telemetry query, qualify lifetime semantics first. multires_sculpt_layers.cc 7070 documents BLI_getenv static buffer reuse on MSVC; consume/copy immediately. Historical F11 patch not identified. No measured getenv bottleneck, no C++ change.
+
+## K7 — Consolidated recovery matrix (BUILD08 frozen)
+Classification is source evidence, not native certification.
+| Family | Default / admission | Disposition |
+|---|---|---|
+| Local commit, exact journals, compact staging, parallel publish | default conditional | baseline preserve |
+| Sparse High, implicit zero, exact-page retention | default conditional | baseline preserve |
+| Undo compression, raw fallback, bounded lanes | default | baseline preserve; raw/serial factorial |
+| Subdivision V01–V10 (17 flags) | default requested | isolate exclusions V03/V05, V09/regional, V10/V08 |
+| PBVH S300 bounds, sparse journals | default conditional | preserve; profile journal consumption |
+| Shape Key prepared evaluator, adjacency | default conditional | preserve |
+| Shape Key inverse index | producer opt-in, consumer default | REC01 priority; verify partition lifetime |
+| Fast tangent, frame/progressive/batched cache, parallel commit | opt-in | isolated CORE PERF qualification |
+| CCG full/auto/tiled batch | opt-in, mutually prioritized | independent lanes |
+| OpenSubdiv S02, topology/limit cache | descriptor/opt-in dependencies | measure hits and memory |
+| Regional derivatives/tiled, journal replay, normal-only refresh | opt-in | isolated native parity |
+| Weight multi-cache | opt-in, static initial budget | memory-pressure qualification |
+| Draw Transport | feature opt-in; internal optimizations default | feature-specific tests |
+| Face Sets/Polypaint | feature-specific admission | separate native tests |
+| RC2 shared High/lean/regional witness, solver prefilter | conditional diagnostic/rehearsal | separate qualification, not production profile |
+| Legacy zero compaction | opt-in, signed zero caveat | separate correctness |
+| ANG02/ANG03 | experimental divergent branches | defer selective 5.4 port |
+Priority recovery candidates: inverse-index producer/consumer mismatch; subdivision gate exclusions; cache hit-rate and adaptive budget; repeated PBVH journal consumption. None yet proven native regressions. Historical F10/F11/TABLE01 exact patches remain unresolved. Do not remove independent full verification or promote experimental flags on source evidence alone.
+AB02 design: clean default control; CORE PERF isolated then combined; CCG scalar/face/tiled/auto and topology/limit cache dependency lanes; index unset/1 with verification retained; subdivision individual exclusions; Undo raw/serial factorial. Each uses fresh process, identical input hash, fixed binary, route admission evidence, numerical/metadata parity and wall time/peak RAM. Feature-specific and RC2 diagnostic campaigns separate. No all-flags-on profile certified. No C++ changes.
