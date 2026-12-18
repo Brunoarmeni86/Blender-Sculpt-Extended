@@ -28,12 +28,20 @@ def timed(name, fn, n=reps):
 def require(result):
     if result != {"FINISHED"}: raise RuntimeError(str(result))
 try:
-    obj = bpy.context.object
-    if obj is None or obj.type != "MESH": raise RuntimeError("active mesh required")
-    if obj.mode != "OBJECT": require(bpy.ops.object.mode_set(mode="OBJECT"))
+    report["objects"] = [{"name": o.name, "type": o.type, "modifiers": [{"name": m.name, "type": m.type} for m in o.modifiers]} for o in bpy.context.view_layer.objects]
+    obj = bpy.context.view_layer.objects.get("Cube")
+    if obj is None or obj.type != "MESH": raise RuntimeError("Cube mesh not in active view layer")
+    current = bpy.context.object
+    if current and current.mode != "OBJECT": require(bpy.ops.object.mode_set(mode="OBJECT"))
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    report["selected_object"] = obj.name
     mods = [m for m in obj.modifiers if m.type=="MULTIRES"]
     if len(mods)!=1: raise RuntimeError("one Multires required")
     m=mods[0]
+    report["modifier_rna"] = [p.identifier for p in m.bl_rna.properties]
+    if len(m.sculpt_layers):
+        report["layer_rna"] = [p.identifier for p in m.sculpt_layers[0].bl_rna.properties]
     report["base_faces"]=len(obj.data.polygons)
     report["initial_level"]=m.total_levels
     report["layers"]=len(m.sculpt_layers)
