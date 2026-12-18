@@ -8,6 +8,7 @@ import json
 import time
 import traceback
 import hashlib
+import random
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from perf_ab02_native_capture import capture
@@ -57,9 +58,23 @@ try:
         raise RuntimeError("pilot requires visible ordinary layer at unit strength")
     baseline = capture(out, "S00000")
     report["baseline"] = baseline
+    sequence = os.environ.get("BSE_RESTORE_SEQUENCE", "SYMMETRIC")
+    if sequence not in ("SYMMETRIC", "RANDOM_POSITIVE", "SIGNED_ZERO"):
+        raise ValueError("unsupported sequence")
+    rng = random.Random(20261219)
+    report["sequence"] = sequence
+    report["seed"] = 20261219
     start = time.perf_counter()
     for i in range(1, limit + 1):
-        value = 0.5 if i % 2 else 1.0
+        if sequence == "SYMMETRIC":
+            value = 0.5 if i % 2 else 1.0
+        elif i in (100, 1000, 10000):
+            value = 1.0
+        else:
+            choices = (0.125, 0.375, 0.625, 0.875, 1.25) if sequence == "RANDOM_POSITIVE" else (-0.75, -0.25, 0.0, 0.25, 0.75)
+            value = rng.choice([v for v in choices if v != layer.strength])
+        if value == layer.strength:
+            raise RuntimeError("no-op edit at "+str(i))
         layer.strength = value
         bpy.context.view_layer.update()
         if layer.strength != value or obj.mode != "SCULPT":
