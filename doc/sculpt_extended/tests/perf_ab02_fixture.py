@@ -49,6 +49,28 @@ def run():
                             for l in mod.sculpt_layers]
         baseline = snapshot(obj, mod)
         report["baseline"] = baseline
+        scenario = os.environ.get("BSE_AB02_SCENARIO", "WEIGHT_COMPOSITION")
+        report["scenario"] = scenario
+        if scenario == "SUBDIVISION":
+            bpy.context.view_layer.objects.active = obj
+            obj.select_set(True)
+            old_total = mod.total_levels
+            t = time.perf_counter()
+            result = bpy.ops.object.multires_subdivide(modifier=mod.name, mode="CATMULL_CLARK")
+            report["seconds"] = time.perf_counter() - t
+            if "FINISHED" not in result or mod.total_levels != old_total + 1:
+                raise RuntimeError("subdivision did not advance")
+            report["old_total"] = old_total
+            report["new_total"] = mod.total_levels
+            mod.levels = mod.total_levels
+            report["subdivided"] = snapshot(obj, mod)
+            mod.levels = report["level"]
+            report["previous_level"] = snapshot(obj, mod)
+            report["previous_level_exact"] = report["previous_level"] == baseline
+            report["status"] = "REVIEW_REQUIRED"
+            return None
+        if scenario not in ("WEIGHT_COMPOSITION", "VISIBILITY"):
+            raise ValueError("unsupported scenario: " + scenario)
         signals = 0
         for i, layer in enumerate(mod.sculpt_layers):
             original = layer.strength
@@ -57,7 +79,10 @@ def run():
             try:
                 for rep in range(3):
                     t = time.perf_counter()
-                    layer.strength = 0.0
+                    if scenario == "VISIBILITY":
+                        layer.visible = False
+                    else:
+                        layer.strength = 0.0
                     obj.update_tag()
                     bpy.context.view_layer.update()
                     elapsed = time.perf_counter() - t
@@ -65,6 +90,7 @@ def run():
                     signals += int(zero != baseline)
                     t = time.perf_counter()
                     layer.strength = original
+                    layer.visible = True
                     obj.update_tag()
                     bpy.context.view_layer.update()
                     restore_elapsed = time.perf_counter() - t
@@ -76,6 +102,7 @@ def run():
                         raise RuntimeError("restoration mismatch")
             finally:
                 layer.strength = original
+                layer.visible = True
                 obj.update_tag()
                 bpy.context.view_layer.update()
         report["status"] = "PASS" if signals else "NOT_CERTIFIED"
