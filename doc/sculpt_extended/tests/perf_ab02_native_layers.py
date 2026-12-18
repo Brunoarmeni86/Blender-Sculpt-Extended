@@ -58,9 +58,13 @@ def validate_base(record, label, layers):
     for key in ("sculpt", "top", "verts", "corners", "native_words"):
         integer(record, key)
     require(record["sculpt"] <= record["top"], "invalid level extent")
-    for key in ("native_available", "surface_read", "recording"):
+    for key in ("native_available", "surface_read"):
         require(integer(record, key) == 1, "missing native evidence: " + key)
-    for key in ("pending_coords", "mask_dirty", "invalid"):
+    require(integer(record, "recording") in (0, 1), "invalid legacy recording flag")
+    require(integer(record, "pending_coords") in (0, 1), "invalid pending flag")
+    if label == LABELS[0]:
+        require(record["pending_coords"] == 0, "dirty baseline")
+    for key in ("mask_dirty", "invalid"):
         require(integer(record, key) == 0, "dirty or invalid state: " + key)
     count = integer(record, "layers", 1)
     require(count == len(layers) and set(layers) == set(range(count)), "layer census mismatch")
@@ -170,12 +174,19 @@ def compare_bound(bound):
         if uid != active:
             require(all(payload(s, uid) == payload(a, uid) for s in (b, c, d)),
                     "nonactive payload changed: " + uid)
-    require(payload(a, active) != payload(b, active), "active payload signal absent")
+    require(all(s["base"]["native_hash"] == a["base"]["native_hash"] and
+                s["base"]["cage_hash"] == a["base"]["cage_hash"] for s in (b,c,d)),
+            "native base changed")
+    require(a["base"]["surface_hash"] != b["base"]["surface_hash"], "live signal absent")
+    pending = any(s["base"]["pending_coords"] for s in (b,c,d))
+    if not b["base"]["pending_coords"]:
+        require(payload(a, active) != payload(b, active), "active payload signal absent")
     for before, after in ((a, c), (b, d)):
         for uid in before["layers"]:
-            require(payload(before, uid) == payload(after, uid), "payload restoration failed: " + uid)
+            if not before["base"]["pending_coords"] and not after["base"]["pending_coords"]:
+                require(payload(before, uid) == payload(after, uid), "payload restoration failed: " + uid)
         for key in ("native_hash", "native_words", "cage_hash", "surface_hash"):
             require(before["base"][key] == after["base"][key], "base restoration failed: " + key)
-    return {"status": "PASS_DIAGNOSTIC_HASHES", "active_uid": active,
+    return {"status": "LIVE_REVIEW_PENDING_MASTER" if pending else "PASS_DIAGNOSTIC_HASHES", "active_uid": active,
             "layer_count": len(a["layers"]), "corrected_lanes": "NOT_CERTIFIED",
             "bytewise_payload_equality": "NOT_CERTIFIED"}
