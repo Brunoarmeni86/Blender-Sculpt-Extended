@@ -74,9 +74,32 @@ def compare(root, left, right):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
+    parser.add_argument("--undo-log", type=Path, help="Native stdout containing REDO_GRID_INDEX records")
     args = parser.parse_args()
     pairs = [("COMMIT_3", "REDO"), ("COMMIT_2", "UNDO"), ("COMMIT_3", "UNDO")]
     result = [compare(args.root, a, b) for a, b in pairs]
+    if args.undo_log:
+        import re
+        log = args.undo_log.read_text(encoding="utf-8", errors="replace")
+        groups = []
+        current = set()
+        for line in log.splitlines():
+            match = re.search(r"\[REDO_GRID_INDEX\] grid=(\d+)", line)
+            if match:
+                current.add(int(match.group(1)))
+            if "[REDO_GRID_AUDIT] phase=BEFORE_SWAP selected=0" in line:
+                groups.append(current)
+                current = set()
+        if len(groups) != 2 or not all(groups) or current:
+            raise ValueError("expected exactly two complete paired restore regions")
+        for row in result:
+            selected = groups[1] if row["right"] == "REDO" else groups[0]
+            if any(g >= row["grids"] for g in selected):
+                raise ValueError("undo grid index outside dump layout")
+            changed = set(row["changed_grids"])
+            row["undo_region"] = sorted(selected)
+            row["changed_inside"] = sorted(changed & selected)
+            row["changed_outside"] = sorted(changed - selected)
     (args.root / "redo_numeric_comparison.json").write_text(
         json.dumps(result, indent=2, allow_nan=False), encoding="utf-8")
     for row in result:
