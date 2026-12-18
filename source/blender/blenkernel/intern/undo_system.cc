@@ -605,10 +605,22 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
       const char *name_internal = "MemFile Internal (pre)";
       /* Don't let 'step_init' cause issues when adding memfile undo step. */
       void *step_init = ustack->step_init;
+      const char *meta_flag = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
+      const bool meta_trace = meta_flag && std::strcmp(meta_flag, "1") == 0;
+      if (meta_trace) {
+        std::printf("[METADATA_UNDO_OWNER] phase=MEMFILE_SUSPEND stack=%p step=%p\n",
+                    static_cast<void *>(ustack), step_init);
+        std::fflush(stdout);
+      }
       ustack->step_init = nullptr;
       const bool ok = undosys_stack_push_main(ustack, name_internal, G_MAIN);
       /* Restore 'step_init'. */
       ustack->step_init = static_cast<UndoStep *>(step_init);
+      if (meta_trace) {
+        std::printf("[METADATA_UNDO_OWNER] phase=MEMFILE_RESUME stack=%p step=%p ok=%d\n",
+                    static_cast<void *>(ustack), static_cast<void *>(ustack->step_init), int(ok));
+        std::fflush(stdout);
+      }
       if (ok) {
         UndoStep *us = static_cast<UndoStep *>(ustack->steps.last);
         BLI_assert(STREQ(us->name, name_internal));
