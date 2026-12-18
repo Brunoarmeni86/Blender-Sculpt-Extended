@@ -36,14 +36,30 @@ def run():
         elif obj.mode != "SCULPT":
             raise RuntimeError("unexpected mode")
     yield 1.0
+    mods = [m for m in bpy.context.object.modifiers if m.type == "MULTIRES"]
+    if len(mods) != 1:
+        raise RuntimeError("one Multires modifier required")
+    mod = mods[0]
+    if mod.sculpt_levels != mod.total_levels or not mod.sculpt_layers:
+        raise RuntimeError("ordinary top-level layer fixture required")
+    if any(l.residual_stage_count != 0 for l in mod.sculpt_layers):
+        raise RuntimeError("corrected layers unsupported")
+    idx = mod.active_sculpt_layer_index
+    if not 0 <= idx < len(mod.sculpt_layers) or not mod.sculpt_layers[idx].visible:
+        raise RuntimeError("visible active layer required")
+    with view():
+        mod.sculpt_layer_recording = True
+    yield 1.0
+    if not mod.sculpt_layer_recording:
+        raise RuntimeError("recording activation refused")
     a = capture(OUT, "S0_baseline")
     (OUT / "INSTRUCTIONS.txt").write_text(
         "Draw exactly one geometry stroke on the active layer. Release mouse. "
-        "Create empty STROKE_DONE file in this directory from PowerShell. "
+        "Press F3 and search AB02 Confirm Stroke, or create empty STROKE_DONE file. "
         "Do not change tools, layers, mode or history afterwards.\n", encoding="utf-8")
     print("AB02_STROKE_READY", str(OUT), flush=True)
-    deadline = time.monotonic()+180
-    while not ack.exists():
+    deadline = time.monotonic()+600
+    while not ack.exists() and not acknowledged:
         if time.monotonic() > deadline:
             raise TimeoutError("stroke acknowledgement missing")
         yield 0.5
@@ -72,6 +88,19 @@ def run():
                   admission="NOT_CERTIFIED",
                   reason="native log must confirm exactly one stroke publication and commit route")
 
+acknowledged = False
+
+class AB02_OT_confirm(bpy.types.Operator):
+    bl_idname = "wm.ab02_confirm_stroke"
+    bl_label = "AB02 Confirm Stroke"
+    def execute(self, context):
+        global acknowledged
+        if not (OUT / "INSTRUCTIONS.txt").exists():
+            return {"CANCELLED"}
+        acknowledged = True
+        return {"FINISHED"}
+
+bpy.utils.register_class(AB02_OT_confirm)
 steps = run()
 def tick():
     try:
