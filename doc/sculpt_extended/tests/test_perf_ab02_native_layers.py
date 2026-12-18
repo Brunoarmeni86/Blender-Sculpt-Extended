@@ -1,0 +1,95 @@
+import copy
+import json
+import unittest
+from perf_ab02_native_layers import LABELS, BASE_HASHES, parse, bind, compare_bound
+from perf_ab02_native_route import validate_route
+
+def fixture():
+    lines, snapshots = [], {}
+    for i, label in enumerate(LABELS):
+        h = "1" * 16 if i in (0, 2) else "2" * 16
+        layers = [dict(index=j, name=str(j), level=2, visible=1, strength=1.0,
+                       payload_read=1, invalid=0, grids_hash=h if j == 0 else "3"*16,
+                       l0_hash="0"*16) for j in range(2)]
+        base = dict(label=label, object="Object", modifier="Multires", sculpt=2, top=2,
+                    verts=4, corners=4, native_words=12, native_available=1,
+                    surface_read=1, recording=1, pending_coords=0, mask_dirty=0,
+                    invalid=0, layers=2, active=0, visible=2, milliseconds=1.0)
+        base.update({k: "0"*16 for k in BASE_HASHES})
+        base["surface_hash"] = h
+        lines.append("[MULTIRES_AUDIT_BEGIN] "+json.dumps(label))
+        lines.extend("[MULTIRES_LAYER_AUDIT] "+json.dumps(x) for x in layers)
+        lines.append("[MULTIRES_BASE_AUDIT] "+json.dumps(base))
+        snapshots[label] = dict(object="Object", mesh="Mesh", modifier="Multires",
+                                topology="fixture", identities={"fixture": 1}, corners=4,
+                                total_levels=2, sculpt_levels=2, active_layer=0,
+                                layers=[dict(uid=str(j+1), name=str(j), visible=True,
+                                             strength=1.0, residual_stage_count=0)
+                                        for j in range(2)])
+    return lines, snapshots
+
+class NativeTests(unittest.TestCase):
+    def setUp(self):
+        self.lines, self.snapshots = fixture()
+
+    def compare(self):
+        return compare_bound(bind(parse(self.lines), self.snapshots))
+
+    def test_valid(self):
+        self.assertEqual(self.compare()["status"], "PASS_DIAGNOSTIC_HASHES")
+
+    def test_truncated(self):
+        with self.assertRaises(ValueError):
+            parse(self.lines[:-1])
+
+    def test_duplicate(self):
+        with self.assertRaises(ValueError):
+            parse(self.lines[:2]+self.lines[1:])
+
+    def test_nonfinite(self):
+        self.lines[1] = self.lines[1].replace('"strength": 1.0', '"strength": NaN')
+        with self.assertRaises(ValueError):
+            self.compare()
+
+    def test_identity(self):
+        self.snapshots[LABELS[2]]["identities"] = {}
+        with self.assertRaises(ValueError):
+            self.compare()
+
+    def test_corrected(self):
+        for state in self.snapshots.values():
+            state["layers"][0]["residual_stage_count"] = 1
+        with self.assertRaises(ValueError):
+            self.compare()
+
+    def test_signed_zero(self):
+        for state in self.snapshots.values():
+            state["layers"][0]["strength"] = -0.0
+        self.lines[1] = self.lines[1].replace('"strength": 1.0', '"strength": 0.0')
+        with self.assertRaises(ValueError):
+            self.compare()
+
+    def test_nonactive(self):
+        self.lines[6] = self.lines[6].replace("3"*16, "4"*16)
+        with self.assertRaises(ValueError):
+            self.compare()
+
+    def test_undo(self):
+        self.lines[9] = self.lines[9].replace("1"*16, "5"*16)
+        with self.assertRaises(ValueError):
+            self.compare()
+
+    def test_global(self):
+        base = parse(self.lines)[LABELS[0]]["base"]
+        events = ["[LAYER_COMMIT_ROUTE] route=GLOBAL reason=disabled local_result=NOT_APPLICABLE level=2 top=2 dirty_grids=1/4 full=0 mask_dirty=0 hidden_dirty=0 ccg_cpu_mib=1",
+                  "[LAYER_COMMIT_PHASE] phase=publish level=2 top=2 dirty_grids=1 full=0 ms=1",
+                  "[LAYER_COMMIT_GLOBAL_TOTAL] reason=disabled level=2 top=2 total_ms=2"]
+        lines = self.lines[:4]+events+self.lines[4:]
+        self.assertEqual(validate_route(lines, "GLOBAL", base)["native_ms"], 2)
+        with self.assertRaises(ValueError):
+            validate_route(lines, "LOCAL", base)
+        with self.assertRaises(ValueError):
+            validate_route(self.lines[:4]+events+events+self.lines[4:], "GLOBAL", base)
+
+if __name__ == "__main__":
+    unittest.main()
