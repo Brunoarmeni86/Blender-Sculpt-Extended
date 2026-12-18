@@ -25,3 +25,28 @@ This is synthetic diagnostic qualification, not Blender native qualification.
 
 No native correctness or performance claim is made from the synthetic tests.
 R08 retention and subsequent optimization remain gated on Redo correctness.
+
+## B4 diagnostic implementation and BUILD02 recovery (2026-12-18)
+This update supersedes the pending-build wording above for the current B4 work.
+Published source checkpoints:
+- H1 e523b82ab4d196647b98af71b9527d13fc193353: targeted restore entry/commit/sculpt update/PBVH checkpoints.
+- H2/H3 594bc576bb487c99a78cb9d393f53a003f376a54: regional/global normal averaging checkpoints.
+- H4 8b972981efc90657ae350968cf50a08b7ca7e37b: per-call L6 coordinate bit comparison, bounded detailed output (64 changes per checkpoint).
+- H5 db5a8a1cfb692ccfcc83b8e33a7eb75926c58b59: coarse face/corner/vertex/edge mapping; not full shared-sample identity.
+
+Diagnostic flag: BLENDER_SCULPT_REDO_ENTRY_AUDIT_V01=1.
+Target grids 9038 and 22977 are fixture-specific. H4 uses a fixed-size stack snapshot.
+No intended geometry or tolerance changes. Native compilation and causal validation remain pending.
+
+BUILD02 initially stopped at dirty-source preflight. FIX02 report
+REDO_CORR01_BUILD02_FIX02_20261218_111742_REPORT.zip was inspected:
+RESULT.txt = CHECKOUT_COMPLETE; HEAD_AFTER.txt = db5a8a1cfb692ccfcc83b8e33a7eb75926c58b59.
+LFS_VERIFIED.txt contains 360 verification records. TARGET_CHANGES.txt lists only
+this status document, subdiv_ccg.cc and sculpt_undo.cc.
+The runner checks full SHA256 against LFS OIDs before and after checkout.
+No reset or clean requested. BUILD02-FIX03 incremental build with protected LFS
+preflight and separate installation has been provided; result not yet received.
+
+Next gates: native compile/install/smoke, VERIFY02 causal trace on LionSculpt L6,
+shared-sample identity if needed, then B5 correction and regression testing.
+R08 optimization remains gated. Do not treat publication or checkout as native PASS.
