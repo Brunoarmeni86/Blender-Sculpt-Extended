@@ -3227,11 +3227,40 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
     std::fprintf(stderr, "[LAYER_UNDO_TRANSACTION] rejected=%s\n", reason);
     return SculptLayerPersistentRestoreResult::Refreshed; /* handled, no fallback */
   };
+  const char *entry_audit_env = std::getenv("BLENDER_SCULPT_REDO_ENTRY_AUDIT_V01");
+  const auto audit_entry = [&](const char *phase) {
+    if (!entry_audit_env || std::strcmp(entry_audit_env, "1") != 0) {
+      return;
+    }
+    const SculptSession *session = object.runtime->sculpt_session;
+    const SubdivCCG *view = session ? session->subdiv_ccg : nullptr;
+    if (!view || view->grid_area <= 0 ||
+        view->positions.size() != int64_t(view->grids_num) * view->grid_area) {
+      std::printf("[REDO_ENTRY_AUDIT] phase=%s invalid=1\n", phase);
+      return;
+    }
+    for (const int g : {9038, 22977}) {
+      if (g >= view->grids_num) {
+        continue;
+      }
+      bke::multires_grid_audit::Fingerprint p;
+      for (int j = 0; j < view->grid_area; ++j) {
+        const auto &v = view->positions[int64_t(g) * view->grid_area + j];
+        p.add(v.x, v.y, v.z);
+      }
+      std::printf("[REDO_ENTRY_AUDIT] phase=%s grid=%d view=%p level=%d area=%d dirty=%d/%d/%d positions=%llu nonfinite=%llu\n",
+                  phase, g, static_cast<const void *>(view), view->level, view->grid_area,
+                  int(view->dirty.coords), int(view->dirty.hidden), int(view->dirty.masks),
+                  (unsigned long long)p.hash, (unsigned long long)p.nonfinite);
+    }
+  };
+  audit_entry("BEFORE_COMMIT");
   /* The live CCG is the authoritative post-stroke surface until it is flushed. Convert that
    * surface to the active persistent layer exactly once before exchanging persistent undo data. */
   if (!bke::multires_layers::commit(object)) {
     return reject("COMMIT_FAILED");
   }
+  audit_entry("AFTER_COMMIT");
   /* A Commit can change runtime bindings. Reacquire the recorded layer. */
   recorded_layer = undo_layer_stack_identity_valid(*mmd) ?
       undo_find_layer(*mmd, recorded_layer_uid, recorded_layer_name) : nullptr;
@@ -3245,7 +3274,9 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
     /* Prepare the exact native position exchange before the persistent layer
      * publishes. No second allocating native Position restore is needed. */
     BKE_sculpt_update_object_for_edit(depsgraph, &object, false);
+    audit_entry("AFTER_SCULPT_UPDATE");
     bke::pbvh::Tree &pbvh = bke::object::pbvh_ensure(*depsgraph, object);
+    audit_entry("AFTER_PBVH_ENSURE");
     SculptSession *ss = object.runtime->sculpt_session;
     if (!ss || !ss->subdiv_ccg || pbvh.type() != bke::pbvh::Type::Grids ||
         !topology_matches(step_data, object) ||
@@ -3301,6 +3332,7 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
         }
       }
     }
+    audit_entry("BEFORE_SWAP");
     audit_grids("BEFORE_SWAP");
     IndexMaskMemory memory;
     const IndexMask all_nodes = bke::pbvh::all_leaf_nodes(pbvh, memory);
