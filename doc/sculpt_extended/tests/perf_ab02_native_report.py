@@ -6,6 +6,7 @@ import traceback
 from perf_ab02_native_layers import LABELS, decode, parse, bind, compare_bound, require
 
 from perf_ab02_native_route import validate_route
+from perf_ab02_native_layers import G02_LABELS, compare_publication
 from perf_ab02_native_surface import compare
 
 def validate(directory, log, expected_route):
@@ -14,24 +15,27 @@ def validate(directory, log, expected_route):
               "admission": "NOT_CERTIFIED", "release": "FROZEN"}
     try:
         summary = decode((directory / "summary.json").read_text(encoding="utf-8"))
-        require(summary["scenario"] == "NATIVE_STROKE", "unexpected scenario")
+        require(summary["scenario"] in ("NATIVE_STROKE", "EXPLICIT_PUBLICATION"), "unexpected scenario")
+        explicit = summary["scenario"] == "EXPLICIT_PUBLICATION"
+        labels = G02_LABELS if explicit else LABELS
         require(summary["status"] == "REVIEW_REQUIRED" and summary["geometry"] == "PASS",
                 "geometry prerequisite failed")
         snapshots = {label: decode((directory / (label + ".json")).read_text(encoding="utf-8"))
-                     for label in LABELS}
+                     for label in labels}
         with Path(log).open(encoding="utf-8", errors="strict") as stream:
-            receipts = parse(stream)
-        report["layers"] = compare_bound(bind(receipts, snapshots))
-        pairs = ((0,1),(0,2),(1,3))
+            receipts = parse(stream, labels)
+        bound = bind(receipts, snapshots, labels)
+        report["layers"] = compare_publication(bound) if explicit else compare_bound(bound)
+        pairs = ((0,1),(1,2)) if explicit else ((0,1),(0,2),(1,3))
         for i,j in pairs:
-            delta = compare(directory / (LABELS[i]+".mrgeo"), directory / (LABELS[j]+".mrgeo"))
+            delta = compare(directory / (labels[i]+".mrgeo"), directory / (labels[j]+".mrgeo"))
             require(delta["mask_bitwise"] and delta["visibility_bitwise"], "protected surface changed")
             require(delta["max_euclidean_delta"] > 1e-5 if j == 1 else delta["xyz_bitwise"], "offline geometry mismatch")
         with Path(log).open(encoding="utf-8", errors="strict") as stream:
             lines = list(stream)
         report["publication_trace"] = [line.strip() for line in lines if line.startswith(("[LAYER_COMMIT_ROUTE]", "[LAYER_COMMIT_GLOBAL_TOTAL]", "[LAYER_COMMIT_LOCAL]"))]
         # Natural Undo may publish outside the stroke window. Do not certify route here.
-        report["admission"] = "NOT_CERTIFIED_NATURAL_HISTORY"
+        report["admission"] = "NOT_CERTIFIED_EXPLICIT_PUBLICATION" if explicit else "NOT_CERTIFIED_NATURAL_HISTORY"
         report["geometry"] = "PASS_OFFLINE_SURFACE"
         report["status"] = "REVIEW_REQUIRED"
         report["reason"] = "live history checked; persistent publication and route require separate G02 review"
