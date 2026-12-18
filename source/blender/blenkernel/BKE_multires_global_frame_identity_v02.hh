@@ -7,22 +7,21 @@ namespace blender::bke::multires_global_frame_v02 {
 /* Explicit settings, never compare struct padding. The topology stream must
  * encode the complete effective converter input, including crease data.
  * Until that producer is audited this class has no operational authority. */
-struct GeometrySettings {
+struct TopologySettings {
   bool simple, adaptive, creases;
-  int isolation, boundary, fvar, level, side;
-  bool operator==(const GeometrySettings &b) const
+  int isolation, boundary, fvar;
+  bool operator==(const TopologySettings &b) const
   {
     return simple == b.simple && adaptive == b.adaptive && creases == b.creases &&
-           isolation == b.isolation && boundary == b.boundary && fvar == b.fvar &&
-           level == b.level && side == b.side;
+           isolation == b.isolation && boundary == b.boundary && fvar == b.fvar;
   }
 };
 
 class GeometryIdentity {
-  GeometrySettings settings_;
+  TopologySettings settings_;
   size_t charge_, count_;
   std::unique_ptr<uint32_t[]> words_;
-  GeometryIdentity(GeometrySettings settings, size_t charge, size_t count)
+  GeometryIdentity(TopologySettings settings, size_t charge, size_t count)
       : settings_(settings), charge_(charge), count_(count) {}
  public:
   GeometryIdentity(const GeometryIdentity &) = delete;
@@ -38,11 +37,10 @@ class GeometryIdentity {
            std::memcmp(words_.get(), b.words_.get(), count_ * sizeof(uint32_t)) == 0;
   }
   static std::unique_ptr<const GeometryIdentity> capture(
-      GeometrySettings settings, const uint32_t *words, size_t count)
+      TopologySettings settings, const uint32_t *words, size_t count)
   {
     using namespace multires_global_frame_v01;
-    if (!words || !count || settings.level < 1 || settings.level > 13 ||
-        settings.side < 2 || count > (shadow_budget - sizeof(GeometryIdentity)) / sizeof(uint32_t)) {
+    if (!words || !count || count > (shadow_budget - sizeof(GeometryIdentity)) / sizeof(uint32_t)) {
       return {};
     }
     const size_t charge = sizeof(GeometryIdentity) + count * sizeof(uint32_t);

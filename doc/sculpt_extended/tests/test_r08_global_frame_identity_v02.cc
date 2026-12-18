@@ -6,7 +6,7 @@ int main()
 {
   using namespace blender::bke::multires_global_frame_v01;
   const auto initial = reserved_bytes.load();
-  GeometrySettings s{false, true, true, 3, 1, 2, 4, 9};
+  TopologySettings s{false, true, true, 3, 1, 2};
   uint32_t words[]{1, 2, 3, 0x80000000u};
   {
     auto a = GeometryIdentity::capture(s, words, 4);
