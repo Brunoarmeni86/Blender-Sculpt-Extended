@@ -258,3 +258,8 @@ Resume here in a new conversation. Branch fix/undo-meta01-a08-candidate. Frozen 
 - 3a9472329911d5828771aa2300b03ac78d4e0031: Windows interactive runner, pinned executable and explicit fixture SHA256, isolated environment, LOCAL/GLOBAL controls, stdout/stderr and timeout. Crash/timeout packaging remains incomplete.
 - c711bfa40487bb6b6a56502dec126bd678650362 and 2ea0dcc66ba830b513939fcba93690e24a98e877: 11 synthetic test methods covering layer receipts, UID binding, Undo/Redo, LOCAL/GLOBAL routes and invalid timing. Not executed yet.
 - Next: run synthetic CI, repair failures, harden runner failure packaging, then Windows interactive pilot. No native results or speedup claims. BUILD08/STABLE02 frozen.
+
+### N09-A verified / N08 hardening (2026-12-18)
+- CI workflow 38176fce5275991365274948c1c6b6f5fc48c916, run 50401488732, job 155504836463: completed SUCCESS, actual logs confirm 11/11 unittest methods OK in 0.007s. Synthetic layer and route receipts only; no native Blender validation.
+- 9a0d8de1500099b88dc5aa66e6648b95f3c2ad18: runner attempts packaging on process/validation failure, excludes copied fixture from ZIP. Windows execution unverified; preflight failures still precede packaging.
+- Next N09-B manual LOCAL pilot on pinned BUILD08, explicit fixture SHA256, ordinary layer recording at top level; N09-C GLOBAL after review. BUILD08/STABLE02 remain frozen.
