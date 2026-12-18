@@ -115,3 +115,17 @@ Fetched four original implementation diffs and corresponding frozen BUILD08 file
 - extract_mesh_vbo_paint_overlay_flag.cc line 126: scalar zero int; ANG02 fills bounded ranges.
 - extract_mesh_vbo_edge_fac.cc line 207: per-edge pair; ANG02 fills bounded float ranges with 1.0.
 Classification: ANG02 specific batch paths absent in BUILD08 inspected extractors, experimental separate migration branch, not a proven regression or lost production optimization. Keep deferred to 5.4 selective port; native GPU parity and timing pending. No C++ change. ANG01A/ANG03 exact comparisons remain pending.
+
+## G — Undo compression and bounded staging
+Frozen sculpt_undo.cc blob 3ab2e31c51231a4c9dc1c9557bef601758e17e5a; undo_system.cc blob 7e8ecef0c0dc8a1321986cfd6610c5333f72d6c0.
+| ID | Mechanism | Evidence | Status |
+|---|---|---|---|
+| G01 | Transpose/delta + ZSTD level 3 | 565–611 | default |
+| G02 | Raw exact fallback on error or no retained-byte gain | 596–609 | default |
+| G03 | Empty payload bypass | 575–580, 1044–1049 | default |
+| G04 | Compression up to 8 lanes | 942–964, 1028–1031 | bounded by node count and estimated scratch |
+| G05 | Bounded parallel Undo staging | 1285–1310, 1543–1570 | serial below 512 KiB or explicit override |
+| G06 | Native fallback ownership | 1053–1089, 1568 onward | complete node released only after all payloads owned; partial encoded duplicates discarded; raw incoming span reused |
+| G07 | Deferred redo retirement | undo_system.cc 519–549, 627–636, 706–720 | preserved until successful candidate publication |
+
+Controls: BLENDER_SCULPT_UNDO_FORCE_RAW_V01=1 bypasses compression; BLENDER_SCULPT_UNDO_STAGE_SERIAL=1 forces serial staging, not serial compression. Both default off. Scratch estimate 128 MiB is not a hard process-memory cap: at least one lane even if largest node exceeds budget; retained payloads, allocator capacity and ZSTD workspace excluded from staging estimate. Raw selection after compression saves retained bytes, not attempted compression time. Compare default/raw and default/serial separately with real stroke and layer payloads, exact Undo/Redo, memory and timings; trace UNDO_COMPRESSION_ADMISSION and UNDO_COMPRESSION_RECOVERY. No missing mechanism identified in inspected subset. Historical patch equivalence and native performance remain pending. No C++ changes.
