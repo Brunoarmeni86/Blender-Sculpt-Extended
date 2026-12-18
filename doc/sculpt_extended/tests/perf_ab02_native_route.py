@@ -124,3 +124,21 @@ def publication_windows(lines, labels):
         elif PATTERN.fullmatch(line) or line.startswith(("[LAYER_COMMIT_REFRESH]", "[STABLE01_B5_REFRESH]")):
             windows[phase].append(line)
     return windows
+
+def validate_explicit_window(windows, baseline, pending, expected):
+    """Certify only the explicit pending commit window, not CCG ownership."""
+    rows = windows.get("S1_stroke_to_P2_committed", [])
+    refresh = [fields(x.split("] ",1)[1]) for x in rows if x.startswith("[LAYER_COMMIT_REFRESH] ")]
+    require(len(refresh) == 1, "explicit refresh census")
+    require(count(refresh[0],"pending") == pending, "refresh pending mismatch")
+    commits = [x for x in rows if x.startswith(("[LAYER_COMMIT_ROUTE]", "[LAYER_COMMIT_LOCAL]", "[LAYER_COMMIT_GLOBAL_TOTAL]"))]
+    if not pending:
+        require(not commits and refresh[0]["request"] == "NO_PENDING", "unexpected clean publication")
+        return {"status":"NO_PENDING_AT_EXPLICIT_COMMIT", "rebuild":"NOT_CERTIFIED"}
+    require(refresh[0]["request"] in ("GEOMETRY","SYNC_ONLY","DEFERRED"), "unknown refresh request")
+    # Reuse the strict single-publication validator with a synthetic window envelope.
+    envelope = [BASE + ' {"label":"S0_baseline"}'] + rows + [BEGIN + ' "S1_stroke"']
+    result = validate_route(envelope, expected, baseline)
+    result["refresh_request"] = refresh[0]["request"]
+    result["rebuild"] = "NOT_CERTIFIED"
+    return result
