@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "BKE_multires_global_frame_cache_v01.hh"
+#include "BKE_multires_global_frame_snapshot_v02.hh"
 
 #include "BLI_array.hh"
 #include "BLI_compiler_compat.h"
@@ -267,8 +268,10 @@ struct Subdiv {
    * shared topology or displacement storage. */
   multires_global_frame_v01::Revision global_frame_revision;
   std::shared_ptr<const multires_global_frame_v01::Cache> global_frame_shadow;
+  std::unique_ptr<const multires_global_frame_v02::CageSnapshot> global_cage_snapshot_v02;
   void invalidate_global_frame_v01()
   {
+    global_cage_snapshot_v02.reset();
     global_frame_shadow.reset();
     global_frame_revision.invalidate();
   }

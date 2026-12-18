@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
 
 #include "BKE_attribute.hh"
 #include "BKE_subdiv_eval.hh"
@@ -110,22 +111,33 @@ bool eval_begin(Subdiv *subdiv,
 
 #ifdef WITH_OPENSUBDIV
 
-static void set_coarse_positions(Subdiv *subdiv,
+static std::unique_ptr<const multires_global_frame_v02::CageSnapshot> set_coarse_positions(Subdiv *subdiv,
                                  const Span<float3> positions,
                                  const IndexMask &verts_no_face)
 {
   OpenSubdiv_Evaluator *evaluator = subdiv->evaluator;
+  const char *flag = std::getenv("BLENDER_SCULPT_COMMIT_GLOBAL_CAGE_SHADOW_V02");
+  const bool capture = flag && std::strcmp(flag, "1") == 0 &&
+                       evaluator->type == OPENSUBDIV_EVALUATOR_CPU;
+  const auto snapshot = [&](Span<float3> packed) {
+    return capture ? multires_global_frame_v02::CageSnapshot::capture(
+                         reinterpret_cast<const float *>(packed.data()), packed.size()) :
+                     nullptr;
+  };
   if (verts_no_face.is_empty()) {
+    auto staged = snapshot(positions);
     evaluator->eval_output->setCoarsePositions(
         reinterpret_cast<const float *>(positions.data()), 0, positions.size());
-    return;
+    return staged;
   }
   Array<float3> used_vert_positions(positions.size() - verts_no_face.size());
   IndexMaskMemory memory;
   const IndexMask verts = verts_no_face.complement(positions.index_range(), memory);
   array_utils::gather(positions, verts, used_vert_positions.as_mutable_span());
+  auto staged = snapshot(used_vert_positions.as_span());
   evaluator->eval_output->setCoarsePositions(
       reinterpret_cast<const float *>(used_vert_positions.data()), 0, used_vert_positions.size());
+  return staged;
 }
 
 /* Context which is used to fill face varying data in parallel. */
@@ -263,7 +275,7 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
   sculpt_cold_v01::Scope profile("subdiv.evaluator_refine", subdiv);
   subdiv->invalidate_global_frame_v01();
   /* Set coordinates of base mesh vertices. */
-  set_coarse_positions(subdiv,
+  auto staged_cage = set_coarse_positions(subdiv,
                        coarse_vert_positions.is_empty() ? mesh->vert_positions() :
                                                           coarse_vert_positions,
                        mesh->verts_no_face());
@@ -286,6 +298,9 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
   stats_end(&subdiv->stats, SUBDIV_STATS_EVALUATOR_REFINE);
   profile.mark("numeric_refine");
   subdiv->global_frame_revision.refined();
+  if (subdiv->global_frame_revision.ready) {
+    subdiv->global_cage_snapshot_v02 = std::move(staged_cage);
+  }
   return true;
 #else
   UNUSED_VARS(subdiv, mesh, coarse_vert_positions);
