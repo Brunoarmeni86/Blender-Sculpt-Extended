@@ -107,3 +107,11 @@ All three experimental heads diverge from frozen BUILD08; merge base 1c2b000a9bc
 
 ANG01A parent-count boolean reference; ANG02 bounded loose geometry GPU uploads (positions a6cf5227a744c2730cd36a73759474002c8cf060, normals 4343311b03029c89b27890bab82bcad298b0260f, paint flags 3961fe92c8f973a7e0865761cc0874eb5c1cc214, edge factors ca7a950e56d0ecca8abfb4bed0615ff0ae878c57); ANG03 voxel memory estimation and native telemetry (50ae462d9ad27412ad2c054ed68f3688dceba8b2, a0022c6ffdf359bcd9c1a4703b3d4e3d288a331c, fa69e3c81df75cd54f10e8aa9d42b020234e2091, 942ef4c8510512e3002d4f08546829bb89c9dec6).
 Historical evidence: ANG02 branch head audit reports 1000 synthetic fixtures, modeled calls 2130941 vs 1372, scratch <=65532 bytes; not measured GPU speedup. ANG03 head audit reports detached sanitizer tests, not native Blender qualification. Branch divergence does not prove individual patches absent. Compare exact implementation commits and current symbols before selective port. These branches derive from 5.4 preparation; no wholesale merge into frozen STABLE02. Preserve provenance and SPDX. No native run or C++ change.
+
+### F2 — ANG02 exact patch comparison
+Fetched four original implementation diffs and corresponding frozen BUILD08 files. All four inspected loose geometry paths retain scalar GPU_vertbuf_update_sub calls, without extract_mesh_vbo_update batch call:
+- extract_mesh_vbo_pos.cc lines 114/122: original per-segment/vertex uploads; ANG02 adds bounded contiguous float3 batches preserving duplicated endpoints.
+- extract_mesh_vbo_lnor.cc line 306: scalar zero float3 normal; ANG02 fills bounded ranges.
+- extract_mesh_vbo_paint_overlay_flag.cc line 126: scalar zero int; ANG02 fills bounded ranges.
+- extract_mesh_vbo_edge_fac.cc line 207: per-edge pair; ANG02 fills bounded float ranges with 1.0.
+Classification: ANG02 specific batch paths absent in BUILD08 inspected extractors, experimental separate migration branch, not a proven regression or lost production optimization. Keep deferred to 5.4 selective port; native GPU parity and timing pending. No C++ change. ANG01A/ANG03 exact comparisons remain pending.
