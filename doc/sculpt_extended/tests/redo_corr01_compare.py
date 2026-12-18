@@ -71,6 +71,27 @@ def compare(root, left, right):
                 bitwise_equal=components == 0, comparable=nonfinite == 0)
 
 
+def checkpoint_positions(root, label, selected):
+    """Reproduce native regional T15 hashes from the post-update XYZ dump."""
+    p = root / (label + ".json")
+    meta = json.loads(p.read_text(encoding="utf-8"))
+    grids = int(meta["redo_coord_dump_grids"])
+    area = int(meta["redo_coord_dump_area"])
+    raw = Path(str(p) + ".xyz.f32")
+    if not meta.get("redo_coord_dump_valid") or grids <= 0 or area <= 0 or raw.stat().st_size != grids * area * 12:
+        raise ValueError("invalid checkpoint dump")
+    data = np.memmap(raw, dtype=np.uint8, mode="r", shape=(grids, area * 12))
+    hashes = [14695981039346656037, 14695981039346656037]
+    mask = (1 << 64) - 1
+    for g in range(grids):
+        k = int(g in selected)
+        h = hashes[k]
+        for byte in data[g].tobytes():
+            h = ((h ^ byte) * 1099511628211) & mask
+        hashes[k] = h
+    return hashes
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -92,6 +113,33 @@ def main():
                 current = set()
         if len(groups) != 2 or not all(groups) or current:
             raise ValueError("expected exactly two complete paired restore regions")
+        checkpoints = []
+        active = None
+        for line in log.splitlines():
+            match = re.search(r"\[REDO_GRID_AUDIT\] phase=(\w+) selected=([01]) grids=(\d+) positions=(\d+) normals=(\d+) nonfinite_positions=(\d+) nonfinite_normals=(\d+)", line)
+            if not match:
+                continue
+            phase, k, count, pos, norm, badp, badn = match.groups()
+            if phase == "BEFORE_SWAP" and k == "0":
+                active = {}
+                checkpoints.append(active)
+            if active is None or (phase, k) in active:
+                raise ValueError("invalid checkpoint sequence")
+            active[phase, k] = dict(grids=int(count), positions=int(pos), normals=int(norm),
+                                    nonfinite_positions=int(badp), nonfinite_normals=int(badn))
+        expected = {(phase, k) for phase in ("BEFORE_SWAP", "AFTER_SWAP", "AFTER_TAG") for k in ("0", "1")}
+        if len(checkpoints) != 2 or any(set(c) != expected for c in checkpoints):
+            raise ValueError("incomplete native checkpoint sequence")
+        report = []
+        for label, region, native in zip(("UNDO", "REDO"), groups, checkpoints):
+            post = checkpoint_positions(args.root, label, region)
+            report.append(dict(label=label, native={phase: [native[phase, k] for k in ("0", "1")]
+                                                   for phase in ("BEFORE_SWAP", "AFTER_SWAP", "AFTER_TAG")},
+                               post_update_positions=post,
+                               post_update_matches_after_tag=[post[i] == native["AFTER_TAG", str(i)]["positions"]
+                                                              for i in range(2)]))
+        (args.root / "redo_checkpoint_comparison.json").write_text(
+            json.dumps(report, indent=2), encoding="utf-8")
         for row in result:
             selected = groups[1] if row["right"] == "REDO" else groups[0]
             if any(g >= row["grids"] for g in selected):
