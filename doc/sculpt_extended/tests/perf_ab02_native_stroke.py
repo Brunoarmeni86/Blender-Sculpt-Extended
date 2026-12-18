@@ -72,6 +72,20 @@ def run():
     report["comparisons"]["stroke"] = d
     if d["max_euclidean_delta"] <= 1e-5 or not d["mask_bitwise"] or not d["visibility_bitwise"]:
         raise RuntimeError("stroke signal absent or unrelated channel changed")
+    if os.environ.get("BSE_NATIVE_SCENARIO") == "G02":
+        report["scenario"] = "EXPLICIT_PUBLICATION"
+        with view():
+            if bpy.ops.sculpt.multires_layer_commit() != {"FINISHED"}:
+                raise RuntimeError("explicit publication refused")
+        yield 1.0
+        p = capture(OUT, "P2_committed")
+        delta = compare_states(b, p)
+        report["comparisons"]["publication"] = delta
+        if not exact(delta):
+            raise RuntimeError("publication changed live surface")
+        report.update(status="REVIEW_REQUIRED", geometry="PASS", admission="NOT_CERTIFIED",
+                      reason="G02 explicit commit candidate; inspect persistent receipts")
+        return
     with view():
         assert bpy.ops.ed.undo() == {"FINISHED"}
     yield 1.0
