@@ -91,5 +91,25 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_route(self.lines[:4]+events+events+self.lines[4:], "GLOBAL", base)
 
+    def test_local(self):
+        base = parse(self.lines)[LABELS[0]]["base"]
+        events = [
+            "[LAYER_COMMIT_PROGRESSIVE_CACHE] build_limit=2048 cached=1/4 misses=1 assigned=1 bypass=0",
+            "[LAYER_COMMIT_LOCAL] grids=1/4 samples=9/9 area=9 sample_mode=EXACT parallel=0 publish_parallel=0 context=1ms alloc=1ms solve=1ms publish=1ms total=4ms",
+            "[LAYER_COMMIT_FRAME_CACHE] mode=ON hit=0 build=1",
+            "[LAYER_COMMIT_TANGENT] mode=FAST_GRAM",
+            "[LAYER_COMMIT_FRAME_BUILD] mode=GRID_BATCH_FAST",
+            "[LAYER_COMMIT_ROUTE] route=LOCAL reason=local_success level=2 top=2 dirty_grids=1/4 ccg_cpu_mib=1 total_ms=5"]
+        lines = self.lines[:4]+events+self.lines[4:]
+        result = validate_route(lines, "LOCAL", base)
+        self.assertEqual(result["admission"]["batch_frame"], "PATH_SELECTED")
+        self.assertEqual(result["native_ms"], 5)
+        for bad in (events[1].replace("9/9", "10/9"),
+                    events[1].replace("solve=1ms", "solve=nanms")):
+            with self.assertRaises(ValueError):
+                validate_route(self.lines[:4]+[events[0], bad]+events[2:]+self.lines[4:], "LOCAL", base)
+        with self.assertRaises(ValueError):
+            validate_route(self.lines+events, "LOCAL", base)
+
 if __name__ == "__main__":
     unittest.main()
