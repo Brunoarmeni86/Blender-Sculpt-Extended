@@ -2514,13 +2514,14 @@ class SculptLayerMetadataUndoScope {
  private:
   Object &ob_;
   bContext *context_;
+  wmOperator *op_;
   UndoStack *stack_ = nullptr;
   UndoStep *candidate_ = nullptr;
   bool captured_ = false;
   bool allowed_ = false;
 
  public:
-  SculptLayerMetadataUndoScope(bContext *C, Object &ob, MultiresModifierData &mmd, wmOperator *op) : ob_(ob), context_(C)
+  SculptLayerMetadataUndoScope(bContext *C, Object &ob, MultiresModifierData &mmd, wmOperator *op) : ob_(ob), context_(C), op_(op)
   {
     /* ED_undo_stack_get may return null in a background process until an
      * explicit ed.undo_push. Do not pass a null stack by reference to the
@@ -2575,7 +2576,11 @@ class SculptLayerMetadataUndoScope {
     if (!captured_) return allowed_ && !candidate_;
     if (ED_undo_stack_get() != stack_ || stack_->step_init != candidate_) return false;
     sculpt_layer_metadata_undo_audit(context_, ob_, "BEFORE_END", stack_);
-    const bool ok = undo::push_end_ex(ob_, true);
+    bool published = false;
+    const bool ok = undo::push_end_ex(ob_, true, &published);
+    if (ok && published) {
+      op_->flag |= OP_BSE_SCULPT_METADATA_COMMITTED;
+    }
     if (!ok) {
       cancel();
     }

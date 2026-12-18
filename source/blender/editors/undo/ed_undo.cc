@@ -760,6 +760,15 @@ void ED_undo_push_op(bContext *C, wmOperator *op)
   };
   audit("ED_PUSH_ENTRY");
   /* in future, get undo string info? */
+  if (op->flag & OP_BSE_SCULPT_METADATA_COMMITTED) {
+    op->flag &= ~OP_BSE_SCULPT_METADATA_COMMITTED;
+    audit("ED_PUSH_SKIP_SCULPT_METADATA");
+    if (UndoStack *stack = ED_undo_stack_get()) {
+      BKE_undosys_stack_limit_steps_and_memory_defaults(stack);
+    }
+    WM_file_tag_modified();
+    return;
+  }
   if (op->flag & OP_BSE_SYMMETRY_COMMITTED) {
     audit("ED_PUSH_SKIP_SYMMETRY");
     op->flag &= ~OP_BSE_SYMMETRY_COMMITTED;

@@ -6160,8 +6160,11 @@ static size_t node_size_in_bytes(const Node &node)
   return size;
 }
 
-bool push_end_ex(Object &ob, const bool use_nested_undo)
+bool push_end_ex(Object &ob, const bool use_nested_undo, bool *r_published)
 {
+  if (r_published) {
+    *r_published = false;
+  }
   StepData *step_data = get_pending_step_data();
   if (!step_data) {
     return false;
@@ -6249,6 +6252,9 @@ bool push_end_ex(Object &ob, const bool use_nested_undo)
     const eUndoPushReturn result = BKE_undosys_step_push(ustack, nullptr, nullptr);
     if (!(result & UNDO_PUSH_RET_SUCCESS)) {
       return false;
+    }
+    if (r_published) {
+      *r_published = true;
     }
     if (wm->op_undo_depth == 0) {
       BKE_undosys_stack_limit_steps_and_memory_defaults(ustack);

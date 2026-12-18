@@ -76,6 +76,8 @@ enum eOperator_Flag : short {
   OP_BSE_SEPARATE_COMMITTED = (1 << 6),
   /** Runtime-only: corrected Symmetry fixture already encoded its post-state. */
   OP_BSE_SYMMETRY_COMMITTED = (1 << 7),
+  /** Runtime-only: Sculpt metadata transaction has already published its Undo step. */
+  OP_BSE_SCULPT_METADATA_COMMITTED = (1 << 8),
 };
 ENUM_OPERATORS(eOperator_Flag)
 
