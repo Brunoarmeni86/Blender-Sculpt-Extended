@@ -101,3 +101,46 @@ def parse(lines):
             label = None
     require(label is None and tuple(receipts) == LABELS, "incomplete audit sequence")
     return receipts
+
+
+def f32(value):
+    require(type(value) in (int, float) and math.isfinite(value), "invalid scalar")
+    return struct.pack("<f", value)
+
+def bind(receipts, snapshots):
+    """Bind native index receipts to persistent RNA UIDs; ordinary layers only."""
+    require(set(receipts) == set(snapshots) == set(LABELS), "snapshot census mismatch")
+    bound = {}
+    reference = snapshots[LABELS[0]]
+    stable = ("object", "mesh", "modifier", "topology", "identities", "corners",
+              "total_levels", "sculpt_levels", "active_layer")
+    for label in LABELS:
+        state = snapshots[label]
+        receipt = receipts[label]
+        base = receipt["base"]
+        for key in stable:
+            require(state[key] == reference[key], "snapshot mismatch: " + key)
+        require(state["layers"] == reference["layers"], "RNA layer metadata mismatch")
+        for native, rna in (("object", "object"), ("modifier", "modifier"),
+                            ("corners", "corners"), ("sculpt", "sculpt_levels"),
+                            ("top", "total_levels"), ("active", "active_layer")):
+            require(base[native] == state[rna], "native/RNA mismatch: " + native)
+        require(len(state["layers"]) == base["layers"], "RNA layer census mismatch")
+        by_uid = {}
+        for index, layer in enumerate(state["layers"]):
+            uid = layer["uid"]
+            require(isinstance(uid, str) and uid.isdecimal() and int(uid) > 0,
+                    "invalid persistent UID")
+            require(uid not in by_uid, "duplicate persistent UID")
+            require(type(layer["residual_stage_count"]) is int and
+                    layer["residual_stage_count"] == 0, "corrected layer unsupported")
+            native = receipt["layers"][index]
+            require(native["name"] == layer["name"], "layer name mismatch")
+            require(type(layer["visible"]) is bool and
+                    native["visible"] == int(layer["visible"]), "layer visibility mismatch")
+            require(f32(native["strength"]) == f32(layer["strength"]), "layer strength mismatch")
+            by_uid[uid] = native
+        active_uid = state["layers"][base["active"]]["uid"]
+        require(by_uid[active_uid]["visible"] == 1, "active layer hidden")
+        bound[label] = {"active_uid": active_uid, "layers": by_uid, "base": base}
+    return bound
