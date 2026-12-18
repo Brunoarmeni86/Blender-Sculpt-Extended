@@ -243,3 +243,8 @@ Resume here in a new conversation. Branch fix/undo-meta01-a08-candidate. Frozen 
 
 ### N06-C1 progress (2026-12-18)
 - a7e6ddd787f067afd70e7e13c540793a4f393383: added strict native receipt parser `tests/perf_ab02_native_layers.py`. Verified frozen emitter at `source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc` lines 850–949. Checks ordered four snapshots, unique JSON keys and layer indices, census, finite values, hash syntax, recording, native/surface availability, clean coordinates/masks and invalid counts. Not executed; strict marker and recording assumptions require pilot verification. Next: bind receipts to snapshot UIDs/metadata, reject corrected lanes, compare active/nonactive hashes and Undo/Redo, synthetic tests. BUILD08 unchanged.
+
+### N06-C2–C4 progress (2026-12-18)
+- a1fc7b9e011b898e507de7ef2637ad40f03395a8: bind native receipts to RNA persistent UIDs, match native/RNA census and metadata, compare float32 strength, reject corrected lanes and duplicate UIDs.
+- 86aff658c38b1f86f4b7c17fb514ab17def78aab: require active payload signal, nonactive isolation, stable mask/visibility and metadata, restore all ordinary layer hashes and native/cage/surface fingerprints for Undo/Redo. Diagnostic hashes only; no bytewise payload or corrected-lane certification. Unexecuted; UID format and strict native state assumptions need validation.
+- Next N06-C5 offline report integration, N07 trace audit, N08 runner, N09 synthetic and native pilot. BUILD08 frozen.
