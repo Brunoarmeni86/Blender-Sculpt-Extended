@@ -2,7 +2,7 @@ import copy
 import json
 import unittest
 from perf_ab02_native_layers import LABELS, BASE_HASHES, parse, bind, compare_bound
-from perf_ab02_native_route import validate_route
+from perf_ab02_native_route import validate_route, publication_windows, validate_explicit_window
 from perf_ab02_native_layers import G02_LABELS, compare_publication
 
 def fixture():
@@ -80,6 +80,28 @@ class NativeTests(unittest.TestCase):
     def test_explicit_nonactive_rejected(self):
         with self.assertRaises(ValueError):
             self.publication(mutate_other=True)
+
+    def test_explicit_window(self):
+        base = parse(self.lines)[LABELS[0]]["base"]
+        events = ["[LAYER_COMMIT_ROUTE] route=GLOBAL reason=disabled local_result=NOT_APPLICABLE level=2 top=2 dirty_grids=1/4 full=0 mask_dirty=0 hidden_dirty=0 ccg_cpu_mib=1",
+                  "[LAYER_COMMIT_PHASE] phase=publish level=2 top=2 dirty_grids=1 full=0 ms=1",
+                  "[LAYER_COMMIT_GLOBAL_TOTAL] reason=disabled level=2 top=2 total_ms=2",
+                  "[LAYER_COMMIT_REFRESH] request=GEOMETRY pending=1"]
+        lines = self.lines[:8]+events+[line.replace(LABELS[3],G02_LABELS[2]) for line in self.lines[12:16]]
+        windows = publication_windows(lines,G02_LABELS)
+        self.assertEqual(validate_explicit_window(windows,base,1,"GLOBAL")["native_ms"],2)
+        with self.assertRaises(ValueError):
+            validate_explicit_window(windows,base,0,"GLOBAL")
+        windows["S1_stroke_to_P2_committed"].append(events[0])
+        with self.assertRaises(ValueError):
+            validate_explicit_window(windows,base,1,"GLOBAL")
+
+    def test_clean_explicit_window(self):
+        base = parse(self.lines)[LABELS[0]]["base"]
+        windows = {"S1_stroke_to_P2_committed":["[LAYER_COMMIT_REFRESH] request=NO_PENDING pending=0"]}
+        self.assertEqual(validate_explicit_window(windows,base,0,"GLOBAL")["status"],"NO_PENDING_AT_EXPLICIT_COMMIT")
+        with self.assertRaises(ValueError):
+            validate_explicit_window(windows,base,1,"GLOBAL")
 
     def test_truncated(self):
         with self.assertRaises(ValueError):
