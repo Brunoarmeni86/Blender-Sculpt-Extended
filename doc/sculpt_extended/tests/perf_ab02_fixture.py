@@ -51,6 +51,24 @@ def run():
         report["baseline"] = baseline
         scenario = os.environ.get("BSE_AB02_SCENARIO", "WEIGHT_COMPOSITION")
         report["scenario"] = scenario
+        if scenario == "SAVE":
+            destination = OUT / "roundtrip.blend"
+            t = time.perf_counter()
+            result = bpy.ops.wm.save_as_mainfile(filepath=str(destination), copy=True)
+            report["seconds"] = time.perf_counter() - t
+            if "FINISHED" not in result or not destination.is_file():
+                raise RuntimeError("save copy failed")
+            report["file_bytes"] = destination.stat().st_size
+            report["status"] = "REVIEW_REQUIRED"
+            return None
+        if scenario == "REOPEN":
+            expected = json.loads(Path(os.environ["BSE_AB02_SAVE_SUMMARY"]).read_text(encoding="utf-8"))
+            if expected["scenario"] != "SAVE" or expected["build"] != build:
+                raise RuntimeError("invalid save receipt")
+            if expected["baseline"] != baseline or expected["layers"] != report["layers"]:
+                raise RuntimeError("roundtrip geometry or layer identity mismatch")
+            report["status"] = "PASS"
+            return None
         if scenario == "UNDO_METADATA":
             bpy.context.view_layer.objects.active = obj
             obj.select_set(True)
