@@ -84,7 +84,7 @@ def stroke(offset):
             assert xy is not None
             points.append(dict(name="", location=co, mouse=xy, mouse_event=xy,
                                pressure=1.0, size=45.0, time=i*0.02,
-                               is_start=i == 0, pen_flip=False, x_tilt=0.0, y_tilt=0.0))
+                               is_start=i == 0, x_tilt=0.0, y_tilt=0.0))
         assert bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=points) == {"FINISHED"}
 
 
