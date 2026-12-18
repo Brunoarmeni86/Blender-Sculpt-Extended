@@ -26,7 +26,6 @@ jobs:
     env:
       CC: gcc-14
       CXX: g++-14
-      OUT: ${{ runner.temp }}/undo-meta01-evidence
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,7 +34,9 @@ jobs:
       - name: Materialize exact source and dependencies
         run: |
           set -o pipefail
+          OUT="$RUNNER_TEMP/undo-meta01-evidence"
           mkdir -p "$OUT"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
           git rev-parse HEAD | tee "$OUT/commit.txt"
           make update 2>&1 | tee "$OUT/update.log"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
