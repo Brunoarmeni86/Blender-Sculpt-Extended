@@ -2514,6 +2514,8 @@ class SculptLayerMetadataUndoScope {
  private:
   Object &ob_;
   bContext *context_;
+  UndoStack *stack_ = nullptr;
+  UndoStep *candidate_ = nullptr;
   bool captured_ = false;
   bool allowed_ = false;
 
@@ -2525,7 +2527,7 @@ class SculptLayerMetadataUndoScope {
      * first-stroke anchor, and never close an Undo step that was not opened.
      * Metadata-only script operations follow Blender's background no-stack
      * convention. Operations requiring an owned snapshot check captured(). */
-    const UndoStack *stack = ED_undo_stack_get();
+    UndoStack *stack = ED_undo_stack_get();
     sculpt_layer_metadata_undo_audit(C, ob_, "ENTRY", stack);
     if (!stack && G.background) {
       allowed_ = true;
@@ -2541,16 +2543,33 @@ class SculptLayerMetadataUndoScope {
     }
     undo::push_begin(*scene, ob_, op);
     sculpt_layer_metadata_undo_audit(C, ob_, "AFTER_BEGIN", ED_undo_stack_get());
-    captured_ = true;
-    allowed_ = true;
+    stack_ = stack;
+    candidate_ = stack->step_init;
+    captured_ = candidate_ && candidate_->type == BKE_UNDOSYS_TYPE_SCULPT;
+    allowed_ = captured_;
   }
 
   bool allowed() const { return allowed_; }
   bool captured() const { return captured_; }
 
+  SculptLayerMetadataUndoScope(const SculptLayerMetadataUndoScope &) = delete;
+  SculptLayerMetadataUndoScope &operator=(const SculptLayerMetadataUndoScope &) = delete;
+
+  bool cancel()
+  {
+    if (!captured_ || ED_undo_stack_get() != stack_) {
+      return false;
+    }
+    if (!BKE_undosys_step_cancel_pending(stack_, candidate_, BKE_UNDOSYS_TYPE_SCULPT)) {
+      return false;
+    }
+    captured_ = false;
+    return true;
+  }
+
   ~SculptLayerMetadataUndoScope()
   {
-    if (captured_) {
+    if (captured_ && ED_undo_stack_get() == stack_ && stack_->step_init == candidate_) {
       sculpt_layer_metadata_undo_audit(context_, ob_, "BEFORE_END", ED_undo_stack_get());
       undo::push_end_ex(ob_, true);
       sculpt_layer_metadata_undo_audit(context_, ob_, "AFTER_END", ED_undo_stack_get());
@@ -3963,6 +3982,7 @@ static wmOperatorStatus sculpt_multires_layer_group_delete_exec(bContext *C, wmO
     return OPERATOR_CANCELLED;
   }
   if (!undo::capture_deleted_layer_group(*mmd, group_id)) {
+    undo_scope.cancel();
     return OPERATOR_CANCELLED;
   }
   bool visible_contribution = false;
@@ -4029,11 +4049,12 @@ static wmOperatorStatus sculpt_multires_layer_group_merge_exec(bContext *C, wmOp
     return OPERATOR_CANCELLED;
   }
   if (!undo::capture_layer_group_merge(*mmd, group_id)) {
+    undo_scope.cancel();
     BKE_report(op->reports, RPT_ERROR, "Merge Group requires at least two layers");
     return OPERATOR_CANCELLED;
   }
   if (!bke::multires_layers::group_merge(*mmd, group_id)) {
-    undo::cancel_layer_group_merge_capture();
+    undo_scope.cancel();
     BKE_report(op->reports,
                RPT_ERROR,
                "Merge Group requires contiguous visible compatible layers with finite results; original layers retained");
