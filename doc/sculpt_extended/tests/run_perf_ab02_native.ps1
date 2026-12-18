@@ -35,6 +35,7 @@ $psi.EnvironmentVariables['BSE_TEST_REPORT']=$out
 @{route=$Route;exe_sha256=$expected;input_sha256=$InputSHA256;profile='ordinary route control';source='f2aecc1a7e2fafed6c26c957d97b8e5ff504eeb7'} | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $out 'manifest.json')
 $p=New-Object System.Diagnostics.Process
 $p.StartInfo=$psi
+$failure=$null
 $so=[IO.File]::Create($stdout)
 $se=[IO.File]::Create($stderr)
 try {
@@ -48,14 +49,28 @@ try {
  $ot.GetAwaiter().GetResult()
  $et.GetAwaiter().GetResult()
  if ($p.ExitCode -ne 0) { throw "Blender exit code $($p.ExitCode)" }
+} catch {
+ $failure=$_.Exception.Message
+ try { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() } } catch {}
 } finally {
  $so.Dispose()
  $se.Dispose()
  $p.Dispose()
 }
-& $Python (Join-Path $PSScriptRoot 'perf_ab02_native_report.py') $out $stdout --expected-route $Route
+if ($failure) {
+ $failure | Set-Content -Encoding UTF8 (Join-Path $out "runner_failure.txt")
+ $validationExit=1
+} else {
+ try {
+ & $Python (Join-Path $PSScriptRoot 'perf_ab02_native_report.py') $out $stdout --expected-route $Route
 $validationExit=$LASTEXITCODE
+ } catch {
+ $_.Exception.Message | Set-Content -Encoding UTF8 (Join-Path $out "runner_failure.txt")
+ $validationExit=1
+ }
+}
 $zip=$out+'_REPORT.zip'
-Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip
+$reportFiles=Get-ChildItem -LiteralPath $out -File | Where-Object { $_.Name -ne 'fixture.blend' }
+Compress-Archive -LiteralPath $reportFiles.FullName -DestinationPath $zip
 Write-Host "Report: $zip"
 if ($validationExit -ne 0) { throw 'Native validation failed; inspect report' }
