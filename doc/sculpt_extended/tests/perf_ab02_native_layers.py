@@ -144,3 +144,38 @@ def bind(receipts, snapshots):
         require(by_uid[active_uid]["visible"] == 1, "active layer hidden")
         bound[label] = {"active_uid": active_uid, "layers": by_uid, "base": base}
     return bound
+
+
+def compare_bound(bound):
+    """Require isolation and restoration of ordinary native diagnostic hashes."""
+    a, b, c, d = (bound[label] for label in LABELS)
+    active = a["active_uid"]
+    stable_base = ("metadata_hash", "mask_base_hash", "mask_master_hash",
+                   "mask_live_hash", "visibility_base_hash", "visibility_master_hash",
+                   "verts", "corners", "sculpt", "top", "recording")
+    for state in (b, c, d):
+        require(state["active_uid"] == active, "active UID changed")
+        require(set(state["layers"]) == set(a["layers"]), "UID census changed")
+        for key in stable_base:
+            require(state["base"][key] == a["base"][key], "base mismatch: " + key)
+        for uid, layer in state["layers"].items():
+            old = a["layers"][uid]
+            for key in ("index", "name", "level", "visible"):
+                require(layer[key] == old[key], "native layer metadata changed: " + key)
+            require(f32(layer["strength"]) == f32(old["strength"]), "native strength changed")
+    def payload(state, uid):
+        layer = state["layers"][uid]
+        return layer["grids_hash"], layer["l0_hash"]
+    for uid in a["layers"]:
+        if uid != active:
+            require(all(payload(s, uid) == payload(a, uid) for s in (b, c, d)),
+                    "nonactive payload changed: " + uid)
+    require(payload(a, active) != payload(b, active), "active payload signal absent")
+    for before, after in ((a, c), (b, d)):
+        for uid in before["layers"]:
+            require(payload(before, uid) == payload(after, uid), "payload restoration failed: " + uid)
+        for key in ("native_hash", "native_words", "cage_hash", "surface_hash"):
+            require(before["base"][key] == after["base"][key], "base restoration failed: " + key)
+    return {"status": "PASS_DIAGNOSTIC_HASHES", "active_uid": active,
+            "layer_count": len(a["layers"]), "corrected_lanes": "NOT_CERTIFIED",
+            "bytewise_payload_equality": "NOT_CERTIFIED"}
