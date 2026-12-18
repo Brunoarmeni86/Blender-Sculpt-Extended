@@ -82,3 +82,17 @@ Frozen multires.cc blob dc71219ca9821f975de612f690862189d2edcc0c.
 | D07 | Shared raw preview PERF06 | 11132: BLENDER_MULTIRES_LAYER_SHARED_RAW_PERF06 exact 1 | opt-in, authority unverified |
 
 D03/D04 ordinary_sparse excludes diagnostic/repair routes, lower levels, dirty masks/hidden, live displacement, correction stages and external MDISPS. D04 further requires original single-user local mesh, main thread, no active stroke/filter/expand cache, no shape key, single modifier, no sculpt base mesh or shrinkwrap. Exact page retention avoids pointer replacement but still performs full candidate extraction and exact comparison; master generations, evaluator invalidation and full sync deliberately unchanged. It is not proof of sparse computation. D02 staged publication checks allocation extents and disjointness; do not remove safety checks for speed. Native counters: PERF06_KEEP_IMPLICIT_ZERO and STABLE01_RETAIN_EXACT_PAGES (route, retained grids, bytes). Compare local commit vs global candidate, correction stage vs ordinary layer, top vs lower level, and full sync cost. No missing implementation established in this subset; historical PERF03 L5–L7 storage coverage remains open. No native test executed.
+
+## E — PBVH / CCG / journal audit (partial)
+Frozen blobs: pbvh.cc 2c7105c2d1e8543bb927c08eba6096d532378031; subdiv_ccg.cc da834222a008d6b60e0883e1961183d36a014b05.
+| ID | Mechanism | Evidence | Status |
+|---|---|---|---|
+| E01 | XPERF word clear | multires.cc 1817–1845, BLENDER_MULTIRES_XPERF_WORD_CLEAR | default ON, clean coords and exact extent required |
+| E02 | Journal replay | multires.cc 1680, BLENDER_MULTIRES_XPERF_JOURNAL_REPLAY | exact 1, opt-in, route authority pending |
+| E03 | Normal-only refresh | pbvh.cc 1790–1845, BLENDER_SCULPT_REDO_NORMALS_ONLY_B5 | exact 1, opt-in |
+| E04 | Regional native derivatives | subdiv_ccg.cc 1945–1956, BLENDER_MULTIRES_CCG_REGIONAL_NATIVE_DERIVATIVES_PERF06 | exact 1, opt-in |
+| E05 | Regional tiled evaluation | subdiv_ccg.cc 1947–1956, BLENDER_MULTIRES_CCG_REGIONAL_TILED_PERF06 | exact 1, opt-in, requires can_batch_displaced |
+| E06 | Reused stitch adjacency | subdiv_ccg.cc 2105–2117, 4370–4425, BLENDER_SHAPEKEY_REUSE_ADJACENCY | default ON, regional path |
+| E07 | Adaptive normals | multires.cc 10823, BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS | exact 1, opt-in, authority pending |
+
+E03 is restricted to clean published top-level layer views with single modifier, valid CCG/PBVH, no active brush/filter/expand, no deformation or shape key, no pending channel edits or mutation transaction. Legacy route remains otherwise. PBVH normal update avoids averaging clean Mask while idle and records seam writes without clearing geometry/Mask journals. E06 computes and sorts affected adjacency once for position stitching and normal averaging, not persistent across calls. E05 fallback is face batching with auto tuning. E08: multires.cc 19772–19790 force rebuild validates witness, flushes, then retires derived view; this is a correctness boundary, not evidence of redundant rebuild by itself. Trace REDO_B5_CHANNELS, XPERF_WORD_CLEAR, PERF06_REGIONAL_EVAL and native rebuild counts; compare coordinates, normals, mask and bounds before timing. No native run; historical PERF06 G–K PBVH allocation/copy audit still pending. No C++ changes.
