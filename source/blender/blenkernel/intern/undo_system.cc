@@ -554,6 +554,22 @@ UndoStep *BKE_undosys_step_push_init_with_type(UndoStack *ustack,
   return nullptr;
 }
 
+bool BKE_undosys_step_cancel_pending(UndoStack *ustack,
+                                    const UndoStep *expected,
+                                    const UndoType *type)
+{
+  UNDO_NESTED_ASSERT(false);
+  if (!ustack || !expected || !type || ustack->step_init != expected ||
+      expected->type != type || ustack->step_active == expected ||
+      BLI_findindex(&ustack->steps, expected) != -1)
+  {
+    return false;
+  }
+  undosys_step_free_pending(ustack);
+  undosys_stack_validate(ustack, false);
+  return true;
+}
+
 UndoStep *BKE_undosys_step_push_init(UndoStack *ustack, bContext *C, const char *name)
 {
   UNDO_NESTED_ASSERT(false);
