@@ -2502,15 +2502,22 @@ static void sculpt_layer_undo_deleted_group_restore(bContext *C,
               int(step_data.layer_deleted_group.size()));
 }
 
-static bool sculpt_layer_undo_merged_group_restore(bContext *C,
+enum class LayerGroupRestoreResult { NotApplicable, Restored, Rejected };
+
+static LayerGroupRestoreResult sculpt_layer_undo_merged_group_restore(bContext *C,
                                                    Object &object,
                                                    StepData &step_data)
 {
+  if (step_data.layer_merged_group.is_empty() &&
+      step_data.layer_merge_live_names.is_empty() &&
+      step_data.layer_merge_live_uids.is_empty()) {
+    return LayerGroupRestoreResult::NotApplicable;
+  }
   if (step_data.layer_merged_group.is_empty() ||
       step_data.layer_merge_live_names.is_empty() ||
       step_data.layer_merge_live_names.size() != step_data.layer_merge_live_uids.size())
   {
-    return false;
+    return LayerGroupRestoreResult::Rejected;
   }
   MultiresModifierData *mmd = nullptr;
   for (ModifierData &md : object.modifiers) {
@@ -2520,36 +2527,36 @@ static bool sculpt_layer_undo_merged_group_restore(bContext *C,
     }
   }
   if (!mmd) {
-    return false;
+    return LayerGroupRestoreResult::Rejected;
   }
 
   if (!bke::multires_layers::commit(object)) {
     std::printf("[LAYER_UNDO_MERGE_GROUP] mode=SKIP reason=COMMIT_FAILED\n");
-    return false;
+    return LayerGroupRestoreResult::Rejected;
   }
-  if (!undo_layer_stack_identity_valid(*mmd)) return false;
+  if (!undo_layer_stack_identity_valid(*mmd)) return LayerGroupRestoreResult::Rejected;
   Vector<MultiresSculptLayer *> live_layers;
   for (const int i : step_data.layer_merge_live_names.index_range()) {
     MultiresSculptLayer *found = undo_find_layer(
         *mmd, step_data.layer_merge_live_uids[i], step_data.layer_merge_live_names[i]);
     if (!found || live_layers.contains(found)) {
       std::printf("[LAYER_UNDO_MERGE_GROUP] mode=SKIP reason=LIVE_SET_MISMATCH\n");
-      return false;
+      return LayerGroupRestoreResult::Rejected;
     }
     live_layers.append(found);
   }
   for (const SculptLayerUndoDeletedItem &item : step_data.layer_merged_group) {
     if (!item.layer || !undo_layer_matches(*item.layer, item.uid, item.name)) {
       std::printf("[LAYER_UNDO_MERGE_GROUP] mode=SKIP reason=SNAPSHOT_NOT_OWNED\n");
-      return false;
+      return LayerGroupRestoreResult::Rejected;
     }
     for (auto &live : mmd->sculpt_layers) {
       if (undo_layer_matches(live, item.uid, item.name) && !live_layers.contains(&live))
-        return false;
+        return LayerGroupRestoreResult::Rejected;
     }
     for (const auto &other : step_data.layer_merged_group) {
       if (&item != &other && bke::multires_layer_residual::identity_matches(
-                                item.uid, item.name, other.uid, other.name)) return false;
+                                item.uid, item.name, other.uid, other.name)) return LayerGroupRestoreResult::Rejected;
     }
   }
   std::string current_active_name;
@@ -2566,7 +2573,7 @@ static bool sculpt_layer_undo_merged_group_restore(bContext *C,
   original_indices.reserve(live_layers.size());
   for (auto *layer : live_layers) {
     const int index = BLI_findindex(&mmd->sculpt_layers, layer);
-    if (index < 0) return false;
+    if (index < 0) return LayerGroupRestoreResult::Rejected;
     original_indices.append(index);
   }
   /* Allocate all snapshot names and arrays before the first ownership
@@ -2631,7 +2638,7 @@ static bool sculpt_layer_undo_merged_group_restore(bContext *C,
   std::printf("[LAYER_UNDO_MERGE_GROUP] mode=EXCHANGE inserted=%d removed=%d\n",
               int(step_data.layer_merge_live_names.size()),
               int(step_data.layer_merged_group.size()));
-  return true;
+  return LayerGroupRestoreResult::Restored;
 }
 
 static void sculpt_layer_undo_metadata_restore(bContext *C,
@@ -4011,7 +4018,13 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
   /* V3 owns Position undo whenever persistent layer deltas were exchanged. Do not restore
    * Strength/Visibility metadata from the stroke step: those are independent user properties. */
   if (!layer_position_swap) {
-    if (sculpt_layer_undo_merged_group_restore(C, object, step_data)) {
+    const LayerGroupRestoreResult merge_result = sculpt_layer_undo_merged_group_restore(
+        C, object, step_data);
+    if (merge_result == LayerGroupRestoreResult::Rejected) {
+      step_data.position_restore_rejected = true;
+      return;
+    }
+    if (merge_result == LayerGroupRestoreResult::Restored) {
       return;
     }
     if (sculpt_layer_undo_frame_restore(C, depsgraph, object, step_data)) {
