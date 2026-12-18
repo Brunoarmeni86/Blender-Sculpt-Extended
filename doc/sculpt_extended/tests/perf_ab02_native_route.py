@@ -104,3 +104,23 @@ def validate_route(lines, expected, baseline):
         result["native_ms"] = timing(global_total, "total_ms")
         result["phases_ms"] = [{"phase": r["phase"], "ms": timing(r, "ms")} for r in phases]
     return result
+
+def publication_windows(lines, labels):
+    """Separate observed publication traces by completed snapshot boundary."""
+    windows = {"setup": [], "teardown": []}
+    phase = "setup"
+    for line in lines:
+        line = line.strip()
+        if line.startswith(BASE + " "):
+            label = decode(line[len(BASE):])["label"]
+            if label in labels:
+                phase = "teardown" if label == labels[-1] else label + "_to_" + labels[labels.index(label)+1]
+                windows.setdefault(phase, [])
+        elif line.startswith(BEGIN + " "):
+            label = decode(line[len(BEGIN):])
+            if label in labels:
+                phase = "capture_" + label
+                windows.setdefault(phase, [])
+        elif PATTERN.fullmatch(line) or line.startswith(("[LAYER_COMMIT_REFRESH]", "[STABLE01_B5_REFRESH]")):
+            windows[phase].append(line)
+    return windows
