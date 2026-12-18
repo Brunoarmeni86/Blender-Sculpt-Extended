@@ -28,6 +28,13 @@ def timed(name, fn, n=reps):
 def require(result):
     if result != {"FINISHED"}: raise RuntimeError(str(result))
 try:
+    fixture = Path(os.environ["BSE_INPUT_BLEND"]).resolve(strict=True)
+    t = time.perf_counter()
+    require(bpy.ops.wm.open_mainfile(filepath=str(fixture), load_ui=False))
+    if Path(bpy.data.filepath).resolve() != fixture:
+        raise RuntimeError("fixture identity mismatch")
+    report["input"] = str(fixture)
+    results.append(dict(operation="open_fixture",ms=(time.perf_counter()-t)*1000))
     report["objects"] = [{"name": o.name, "type": o.type, "modifiers": [{"name": m.name, "type": m.type} for m in o.modifiers]} for o in bpy.context.view_layer.objects]
     obj = bpy.context.view_layer.objects.get("Cube")
     if obj is None or obj.type != "MESH": raise RuntimeError("Cube mesh not in active view layer")
