@@ -50,3 +50,46 @@ native hit/reject evidence, geometry equivalence and timing remain pending.
 6. Audit any evaluator mutations outside the provided source snapshot. Confirm
    descriptor serialization and integrate shared production budget before using
    stored frames as authority. Only after native qualification benchmark speedup.
+
+
+## Status update — 2026-12-18
+
+V01 native Windows build reported PASS, source 7cc7daae0436, SHA256
+029DCB83D8AFE5090D1D1C9BEE35AA93B952EBE22A8DC536FCB6C4B3249F9FC3.
+VERIFY01 report review remains open: reported BUILD-only shadow sequence does not
+qualify reuse; process exit classification and cross-process parity need resolution.
+No authoritative reuse or production merge.
+
+### V02 source audit
+
+- subdiv.cc:205–223: topology_matches_mesh checks settings and delegates to
+  isEqualToConverter. Crease coverage inside that implementation remains open.
+- subdiv.cc:258–361: S02 retains shared CPU refiner/prepared assets, with
+  conservative admission limits; no evaluator or displacement ownership.
+- MOD_multires.cc:1307–1328 and 1993–2011: S02 retention is published after CCG
+  construction, not after global commit. Simply extending the S08 transfer
+  does not establish persistence for later R08 frames.
+- subdiv_eval.cc:113–129 and 264–285: capture the effective packed positions
+  supplied to OpenSubdiv, including removal of isolated vertices, and stage
+  before refine; publish only after successful refine.
+
+### V02 implementation status
+
+| Stage | Status |
+| --- | --- |
+| F1-A bounded CageSnapshot primitive | Published 0647b442e15404ba086569984930cb90691e921c |
+| F1-B effective evaluator input capture | Pending |
+| F1-C publication after refine | Pending |
+| F1-D invalidation and rollback | Pending |
+| F1-E standalone tests | Source added; execution pending |
+| F2 topology/crease/PTEX identity | Pending |
+| F3 persistent owner and Undo/Redo lifetime | Pending |
+| F4 cross-evaluator shadow comparison | Pending |
+| G native build and qualification | Pending |
+
+F1-A adds BKE_multires_global_frame_snapshot_v02.hh and
+test_r08_global_frame_snapshot_v02.cc. Packed XYZ storage is owned, finite-only,
+bitwise compared, and shares the V01 8 MiB nominal reservation ledger.
+No evaluator integration yet. No native arithmetic or publication changes.
+S02 is a candidate identity witness, not a mandatory dependency. Original
+MeshRuntime ownership is provisional pending lifetime audit.
