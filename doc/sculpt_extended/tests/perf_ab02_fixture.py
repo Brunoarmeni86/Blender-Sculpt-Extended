@@ -51,6 +51,44 @@ def run():
         report["baseline"] = baseline
         scenario = os.environ.get("BSE_AB02_SCENARIO", "WEIGHT_COMPOSITION")
         report["scenario"] = scenario
+        if scenario == "UNDO_METADATA":
+            bpy.context.view_layer.objects.active = obj
+            obj.select_set(True)
+            layer_index = next(i for i, l in enumerate(mod.sculpt_layers)
+                               if l.visible and l.strength != 0)
+            def resolve():
+                o = bpy.data.objects[report["object"]]
+                return o, next(m for m in o.modifiers if m.type == "MULTIRES")
+            if "FINISHED" not in bpy.ops.ed.undo_push(message="AB02 baseline"):
+                raise RuntimeError("baseline checkpoint failed")
+            mod.sculpt_layers[layer_index].strength = 0.0
+            changed = snapshot(obj, mod)
+            if changed == baseline:
+                raise RuntimeError("no geometric signal")
+            if "FINISHED" not in bpy.ops.ed.undo_push(message="AB02 weight"):
+                raise RuntimeError("weight checkpoint failed")
+            for rep in range(3):
+                t = time.perf_counter()
+                result = bpy.ops.ed.undo()
+                undo_seconds = time.perf_counter() - t
+                if "FINISHED" not in result:
+                    raise RuntimeError("undo failed")
+                o, m = resolve()
+                undone = snapshot(o, m)
+                t = time.perf_counter()
+                result = bpy.ops.ed.redo()
+                redo_seconds = time.perf_counter() - t
+                if "FINISHED" not in result:
+                    raise RuntimeError("redo failed")
+                o, m = resolve()
+                redone = snapshot(o, m)
+                report["samples"].append({"rep": rep, "undo_seconds": undo_seconds,
+                    "redo_seconds": redo_seconds, "undone": undone, "redone": redone})
+                if undone != baseline or redone != changed:
+                    raise RuntimeError("undo/redo geometry mismatch")
+            report["status"] = "PASS"
+            report["scope"] = "Explicit Object Mode MemFile checkpoints only; not native Sculpt Undo."
+            return None
         if scenario in ("SHAPE_KEY", "CCG_REBUILD"):
             bpy.context.view_layer.objects.active = obj
             obj.select_set(True)
