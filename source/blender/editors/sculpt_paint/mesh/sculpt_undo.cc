@@ -2642,13 +2642,13 @@ static LayerGroupRestoreResult sculpt_layer_undo_merged_group_restore(bContext *
   return LayerGroupRestoreResult::Restored;
 }
 
-static void sculpt_layer_undo_metadata_restore(bContext *C,
+static LayerGroupRestoreResult sculpt_layer_undo_metadata_restore(bContext *C,
                                                Depsgraph *depsgraph,
                                                Object &object,
                                                StepData &step_data)
 {
   if (!sculpt_layer_undo_metadata_enabled() || step_data.layer_metadata.is_empty()) {
-    return;
+    return LayerGroupRestoreResult::NotApplicable;
   }
   MultiresModifierData *mmd = nullptr;
   for (ModifierData &md : object.modifiers) {
@@ -2660,7 +2660,7 @@ static void sculpt_layer_undo_metadata_restore(bContext *C,
   if (!mmd || !undo_layer_stack_identity_valid(*mmd) ||
       mmd->sculpt_layers.count() != step_data.layer_metadata.size()) {
     std::printf("[LAYER_UNDO_METADATA] mode=SKIP reason=STACK_MISMATCH\n");
-    return;
+    return LayerGroupRestoreResult::Rejected;
   }
   const Vector<SculptLayerUndoMetadata> saved_metadata = step_data.layer_metadata;
   const std::string saved_active_name = step_data.layer_metadata_active_name;
@@ -2668,6 +2668,7 @@ static void sculpt_layer_undo_metadata_restore(bContext *C,
   Vector<MultiresSculptLayer *> ordered_layers;
   ordered_layers.reserve(saved_metadata.size());
   bool changed = false;
+  bool composition_changed = false;
   int current_index = 0;
   for (const SculptLayerUndoMetadata &saved : saved_metadata) {
     MultiresSculptLayer *layer = nullptr;
@@ -2685,36 +2686,46 @@ static void sculpt_layer_undo_metadata_restore(bContext *C,
     }
     if (!layer || duplicate) {
       std::printf("[LAYER_UNDO_METADATA] mode=SKIP reason=LAYER_SET_MISMATCH\n");
-      return;
+      return LayerGroupRestoreResult::Rejected;
     }
     ordered_layers.append(layer);
-    changed |= found_index != current_index++ || layer->strength != saved.strength ||
-               ((layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0) != saved.visible ||
+    composition_changed |= found_index != current_index++ || layer->strength != saved.strength ||
+                           ((layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0) != saved.visible;
+    changed |= saved.name != layer->name ||
                layer->group_id != saved.group_id || layer->group_flag != saved.group_flag ||
                saved.group_name != layer->group_name;
   }
+  const MultiresSculptLayer *current_active = bke::multires_layers::active(*mmd);
+  MultiresSculptLayer *wanted_active = saved_active_name.empty() ? nullptr :
+      undo_find_layer(*mmd, saved_active_uid, saved_active_name);
+  if (!saved_active_name.empty() && !wanted_active) {
+    return LayerGroupRestoreResult::Rejected;
+  }
+  changed |= composition_changed || current_active != wanted_active;
   if (!changed) {
-    return;
+    return LayerGroupRestoreResult::Restored;
   }
   /* Flush current composition before changing its weights; never keep stale grid references. */
   if (!bke::multires_layers::commit(object)) {
     std::printf("[LAYER_UNDO_METADATA] mode=SKIP reason=COMMIT_FAILED\n");
-    return;
+    return LayerGroupRestoreResult::Rejected;
   }
   if (!undo_layer_stack_identity_valid(*mmd) ||
-      mmd->sculpt_layers.count() != saved_metadata.size()) return;
+      mmd->sculpt_layers.count() != saved_metadata.size()) return LayerGroupRestoreResult::Rejected;
   for (const int i : ordered_layers.index_range()) {
     if (undo_find_layer(*mmd, saved_metadata[i].uid, saved_metadata[i].name) !=
-        ordered_layers[i]) return;
+        ordered_layers[i]) return LayerGroupRestoreResult::Rejected;
   }
-  step_data.layer_metadata.clear();
-  step_data.layer_metadata.reserve(mmd->sculpt_layers.count());
+  Vector<SculptLayerUndoMetadata> outgoing_metadata;
+  outgoing_metadata.reserve(mmd->sculpt_layers.count());
+  std::string outgoing_active_name;
+  int outgoing_active_uid = 0;
   if (const MultiresSculptLayer *active = bke::multires_layers::active(*mmd)) {
-    step_data.layer_metadata_active_name = active->name;
-    step_data.layer_metadata_active_uid = active->sculpt_uid;
+    outgoing_active_name = active->name;
+    outgoing_active_uid = active->sculpt_uid;
   }
   for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
-    step_data.layer_metadata.append({layer.name,
+    outgoing_metadata.append({layer.name,
                                      layer.strength,
                                      (layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0,
                                      layer.group_id,
@@ -2726,6 +2737,7 @@ static void sculpt_layer_undo_metadata_restore(bContext *C,
     const SculptLayerUndoMetadata &saved = saved_metadata[index];
     BLI_remlink(&mmd->sculpt_layers, &layer);
     BLI_addtail(&mmd->sculpt_layers, &layer);
+    STRNCPY_UTF8(layer.name, saved.name.c_str());
     layer.strength = saved.strength;
     if (saved.visible) {
       layer.flag |= MULTIRES_SCULPT_LAYER_VISIBLE;
@@ -2737,6 +2749,9 @@ static void sculpt_layer_undo_metadata_restore(bContext *C,
     layer.group_flag = saved.group_flag;
     STRNCPY_UTF8(layer.group_name, saved.group_name.c_str());
   }
+  step_data.layer_metadata = std::move(outgoing_metadata);
+  step_data.layer_metadata_active_name = std::move(outgoing_active_name);
+  step_data.layer_metadata_active_uid = outgoing_active_uid;
   mmd->sculpt_layer_active = 0;
   if (!saved_active_name.empty()) {
     int index = 0;
@@ -2755,6 +2770,7 @@ static void sculpt_layer_undo_metadata_restore(bContext *C,
   WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, &object);
   std::printf("[LAYER_UNDO_METADATA] mode=RESTORE layers=%d\n",
               int(step_data.layer_metadata.size()));
+  return LayerGroupRestoreResult::Restored;
 }
 
 
@@ -4037,7 +4053,16 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
       step_data.position_restore_rejected = true;
       return;
     }
-    sculpt_layer_undo_metadata_restore(C, depsgraph, object, step_data);
+    /* Delete exchanges the layer set itself. Its pre-operation metadata has a
+     * different cardinality on redo, so do not decode it as an independent step. */
+    if (delete_result == LayerGroupRestoreResult::Restored) {
+      return;
+    }
+    if (sculpt_layer_undo_metadata_restore(C, depsgraph, object, step_data) ==
+        LayerGroupRestoreResult::Rejected) {
+      step_data.position_restore_rejected = true;
+      return;
+    }
   }
   if (step_data.type == Type::Mask &&
       (step_data.grids.grids_num || std::any_of(step_data.nodes.begin(), step_data.nodes.end(),
