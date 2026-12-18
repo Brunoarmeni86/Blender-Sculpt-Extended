@@ -2060,6 +2060,23 @@ wmOperatorStatus WM_operator_call_py(bContext *C,
 
   if (!is_undo && wm && (wm == CTX_wm_manager(C))) {
     wm->op_undo_depth--;
+    /* Observe the outer Python suppression boundary before changing ownership
+     * semantics. A nested caller may legitimately own a pending step. */
+    if (wm->op_undo_depth == 0) {
+      const char *audit = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
+      if (audit && std::strcmp(audit, "1") == 0) {
+        const UndoStack *stack = wm->runtime->undo_stack;
+        const UndoStep *pending = stack ? stack->step_init : nullptr;
+        std::printf("[METADATA_UNDO_OWNER] phase=PY_NO_UNDO_EXIT op=%s pending=%p "
+                    "pending_name=%s sculpt=%d finished=%d\n",
+                    ot->idname,
+                    static_cast<const void *>(pending),
+                    pending ? pending->name : "",
+                    int(pending && pending->type == BKE_UNDOSYS_TYPE_SCULPT),
+                    int(bool(retval & OPERATOR_FINISHED)));
+        std::fflush(stdout);
+      }
+    }
   }
 
   return retval;
