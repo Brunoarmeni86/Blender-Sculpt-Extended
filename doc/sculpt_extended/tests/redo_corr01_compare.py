@@ -71,7 +71,7 @@ def compare(root, left, right):
                 bitwise_equal=components == 0, comparable=nonfinite == 0)
 
 
-def checkpoint_positions(root, label, selected):
+def checkpoint_positions(root, label, selected, helper=None):
     """Reproduce native regional T15 hashes from the post-update XYZ dump."""
     p = root / (label + ".json")
     meta = json.loads(p.read_text(encoding="utf-8"))
@@ -84,6 +84,15 @@ def checkpoint_positions(root, label, selected):
         raise ValueError("invalid checkpoint region")
     if int(meta["redo_coord_dump_samples"]) != grids * area:
         raise ValueError("checkpoint sample count mismatch")
+    if helper is not None:
+        import subprocess
+        payload = " ".join(map(str, sorted(selected)))
+        proc = subprocess.run([str(helper.resolve()), str(raw.resolve()), str(grids), str(area)],
+                              input=payload, text=True, capture_output=True, check=True)
+        hashes = [int(x) for x in proc.stdout.split()]
+        if len(hashes) != 2 or any(h < 0 or h >= 1 << 64 for h in hashes):
+            raise ValueError("invalid native fingerprint receipt")
+        return hashes
     data = np.memmap(raw, dtype=np.uint8, mode="r", shape=(grids, area * 12))
     hashes = [14695981039346656037, 14695981039346656037]
     mask = (1 << 64) - 1
@@ -100,6 +109,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--undo-log", type=Path, help="Native stdout containing REDO_GRID_INDEX records")
+    parser.add_argument("--hash-helper", type=Path, help="Compiled redo_corr01_hash executable")
     args = parser.parse_args()
     pairs = [("COMMIT_3", "REDO"), ("COMMIT_2", "UNDO"), ("COMMIT_3", "UNDO")]
     result = [compare(args.root, a, b) for a, b in pairs]
@@ -148,7 +158,7 @@ def main():
                     item = native[phase, k]
                     if item["grids"] != count or item["nonfinite_positions"] or item["nonfinite_normals"]:
                         raise ValueError("invalid native checkpoint extent or nonfinite data")
-            post = checkpoint_positions(args.root, label, region)
+            post = checkpoint_positions(args.root, label, region, args.hash_helper)
             report.append(dict(label=label, native={phase: [native[phase, k] for k in ("0", "1")]
                                                    for phase in ("BEFORE_SWAP", "AFTER_SWAP", "AFTER_TAG")},
                                post_update_positions=post,
