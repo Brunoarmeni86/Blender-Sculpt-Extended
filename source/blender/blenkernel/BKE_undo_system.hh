@@ -254,6 +254,11 @@ UndoStep *BKE_undosys_step_push_init_with_type(UndoStack *ustack,
                                                const UndoType *ut);
 UndoStep *BKE_undosys_step_push_init(UndoStack *ustack, bContext *C, const char *name);
 
+/** Discard only the matching unpublished candidate; never retire history. */
+bool BKE_undosys_step_cancel_pending(UndoStack *ustack,
+                                    const UndoStep *expected,
+                                    const UndoType *type);
+
 /**
  * \param C: Can be nullptr from some callers if their encoding function doesn't need it
  */
