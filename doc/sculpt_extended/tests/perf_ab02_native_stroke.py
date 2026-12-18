@@ -1,6 +1,7 @@
 """Interactive BUILD08 stroke fixture. One Draw stroke, then external acknowledgement."""
 import bpy
 import json
+import math
 import os
 import sys
 import time
@@ -47,11 +48,14 @@ def run():
     idx = mod.active_sculpt_layer_index
     if not 0 <= idx < len(mod.sculpt_layers) or not mod.sculpt_layers[idx].visible:
         raise RuntimeError("visible active layer required")
-    with view():
-        mod.sculpt_layer_recording = True
-    yield 1.0
-    if not mod.sculpt_layer_recording:
-        raise RuntimeError("recording activation refused")
+    if mod.sculpt_levels < 1 or mod.use_sculpt_base_mesh:
+        raise RuntimeError("high-resolution non-base sculpt required")
+    if any(not math.isfinite(l.strength) for l in mod.sculpt_layers):
+        raise RuntimeError("nonfinite layer strength")
+    if abs(mod.sculpt_layers[idx].strength) < 1e-6:
+        raise RuntimeError("active layer strength below native threshold")
+    # REC is legacy metadata, not an admission switch. Never write it here.
+    report["legacy_recording_observed"] = bool(mod.sculpt_layer_recording)
     a = capture(OUT, "S0_baseline")
     (OUT / "INSTRUCTIONS.txt").write_text(
         "Draw exactly one geometry stroke on the active layer. Release mouse. "
@@ -86,7 +90,7 @@ def run():
         raise RuntimeError("Redo not bitwise exact")
     report.update(status="REVIEW_REQUIRED", geometry="PASS",
                   admission="NOT_CERTIFIED",
-                  reason="native log must confirm exactly one stroke publication and commit route")
+                  reason="live geometry only; pending/master and publication boundaries require REC02 validation")
 
 acknowledged = False
 
