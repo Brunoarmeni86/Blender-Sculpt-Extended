@@ -1,0 +1,32 @@
+"""PERF-AB02 profile manifest; no native certification implied."""
+import json
+
+P = {}
+def add(name, **flags):
+    P[name] = {k: str(v) for k, v in flags.items()}
+
+add("A_DEFAULT")
+core = "BLENDER_SCULPT_"
+for name, suffixes in {
+    "B_TANGENT": ["FAST_TANGENT_SOLVE"],
+    "B_FRAME": ["FAST_TANGENT_SOLVE", "COMMIT_FRAME_CACHE"],
+    "B_PROGRESSIVE": ["FAST_TANGENT_SOLVE", "COMMIT_FRAME_CACHE", "COMMIT_PROGRESSIVE_CACHE"],
+    "B_BATCHED": ["FAST_TANGENT_SOLVE", "COMMIT_FRAME_CACHE", "COMMIT_BATCHED_FRAME_BUILD"],
+    "B_PARALLEL": ["COMMIT_WORK_PARALLEL"],
+    "B_COMBINED": ["FAST_TANGENT_SOLVE", "COMMIT_FRAME_CACHE", "COMMIT_PROGRESSIVE_CACHE", "COMMIT_BATCHED_FRAME_BUILD", "COMMIT_WORK_PARALLEL"],
+}.items():
+    add(name, **{core+s: 1 for s in suffixes})
+add("D_INDEX_OFF", BLENDER_SHAPEKEY_PBVH_INDEX=0, BLENDER_SHAPEKEY_PBVH_INDEX_VERIFY=1)
+add("D_INDEX_ON", BLENDER_SHAPEKEY_PBVH_INDEX=1, BLENDER_SHAPEKEY_PBVH_INDEX_VERIFY=1)
+for suffix in ("COMBINED_V05", "REGIONAL_V03", "DETAIL_CACHE_V08", "ORIGINAL_XYZ_V08", "DIRECT_TANGENT_V09", "SUPPORT_SCRATCH_V10"):
+    add("E_NO_"+suffix, **{"BLENDER_SCULPT_SUBDIVIDE_"+suffix: 0})
+add("F_NO_HOT", BLENDER_SCULPT_WEIGHT_HOT_DELTA_CACHE=0)
+add("F_NO_SUPPORT", BLENDER_SCULPT_LAYER_SUPPORT_CACHE=0)
+add("F_MULTI", BLENDER_SCULPT_WEIGHT_MULTI_CACHE=1)
+add("F_NO_ADAPTIVE", BLENDER_SCULPT_LAYER_CACHE_ADAPTIVE=0)
+for raw in (0, 1):
+    for serial in (0, 1):
+        add(f"G_RAW{raw}_SERIAL{serial}", BLENDER_SCULPT_UNDO_FORCE_RAW_V01=raw, BLENDER_SCULPT_UNDO_STAGE_SERIAL=serial)
+
+if __name__ == "__main__":
+    print(json.dumps(P, indent=2, sort_keys=True))
