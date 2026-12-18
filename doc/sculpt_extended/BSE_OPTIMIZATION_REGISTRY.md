@@ -209,3 +209,17 @@ AB02 design: clean default control; CORE PERF isolated then combined; CCG scalar
 
 ## M — PERF-AB02 implementation checkpoint
 Frozen binary source f2aecc1a7e2fafed6c26c957d97b8e5ff504eeb7. Matrix 30 profiles at 075db3db82f17e71867b8ea8c6590659ad636f59; fixture at 3d3905dca62179f8884b1dcce23d55f557460cc1. Implemented observation lanes: weight, visibility, subdivision (review), shape key and mode transitions (review), explicit MemFile undo (not Sculpt Undo), save/reopen, sparse-level workload (requires prebuilt L5/L6/L7 fixture; dense reference is theoretical, not measured allocation). Metadata includes UID, group flags and residual stage count. Eight of nine planned scenario families have code, zero native certifications from this campaign. Native brush commit/Sculpt Undo, runner, route admission parser, numerical comparator and report pending. Validate matrix flag spellings against frozen source, syntax and RNA before execution. No C++ changes, no release promotion. Sparse workload must be memory-preflighted before evaluated mesh extraction; do not launch L7 indiscriminately.
+
+## N — AB02 tooling checkpoint (2026-12-18)
+| Module | Commit | Qualification |
+|---|---|---|
+| Windows memory preflight | 91b233382773034c4a41c57cc17cb3c2532eebf6 | Conservative heuristic; not executed or wired into runner |
+| Pilot runner | b71acff279205d1aae68ab5da77adeaeac020339 | Weight composition only; A_DEFAULT/B_TANGENT/B_FRAME; not executed |
+| Comparator | cacdb55c9a0d918924036d71756acaab2c1e2f27 | Bitwise receipts; not executed |
+| Route census | e63282696a82f110e15c63dd809f712cd74cc8f6 | Observations only; no route certification |
+| Statistics | 73e4d5749fe25e082657ea2657158aea2d7761cc | Exploratory paired thresholds; not executed |
+| Consolidated report | 8bbe92de1766de80ce5d69dabef6b27c0e60ec08 | Promotion blocked; not executed |
+
+Native stroke observer investigation: historical fixture doc/sculpt_extended/tests/stable02_b03_manual_strokes.py at e0420b7f6af02e75959314d88132dd5df07569fa uses evaluated_get/to_mesh in Sculpt Mode. Historical B03 manual run observed eight base vertices despite native commit trace. This is insufficient to establish Multires geometry parity. Do not treat native publication trace alone as proof of geometric change or Undo correctness. Next: identify non-mutating native Multires surface observation, validate sample extent and signal, compare before/after/undo/redo and independent layer identities. Avoid mode transitions inside measured stroke history. No observer correction published yet.
+
+Outstanding integration: audit flag spelling and trace gates against frozen source; preflight before sparse extraction; runner/report wiring; pilot syntax and runtime tests; workload-specific admission; native stroke qualification. Weight composition cannot certify Fast Tangent Solve or Frame Cache commit paths. All AB02 native certifications remain pending. BUILD08 frozen; no C++ changes or release promotion.
