@@ -8,8 +8,20 @@ from pathlib import Path
 from perf_ab02_native_surface import compare
 
 def capture(directory, label):
-    if bpy.app.build_hash.decode() != "f2aecc1a7e2fafed6c26c957d97b8e5ff504eeb7":
-        raise RuntimeError("unexpected build")
+    expected = "f2aecc1a7e2fafed6c26c957d97b8e5ff504eeb7"
+    actual = bpy.app.build_hash.decode("ascii").lower()
+    executable = Path(bpy.app.binary_path)
+    digest = hashlib.sha256()
+    with executable.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    sha = digest.hexdigest()
+    print("AB02_BUILD_ID", json.dumps(dict(expected=expected, actual=actual,
+          executable=str(executable), sha256=sha)), flush=True)
+    if sha != "03c6bc185e2032199069f374fd94e81bf0e5cd15d3738455068afe5c9ca7ab4f":
+        raise RuntimeError("unexpected executable SHA256")
+    if len(actual) not in (12, 40) or not expected.startswith(actual):
+        raise RuntimeError("unexpected build: expected "+expected+" actual "+actual)
     if os.environ.get("BLENDER_MULTIRES_SURFACE_AUDIT03") != "1":
         raise RuntimeError("AUDIT03 disabled")
     obj = bpy.context.object
