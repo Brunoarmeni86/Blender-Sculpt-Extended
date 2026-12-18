@@ -218,3 +218,24 @@ does not establish when the defect originated.
 ## UNDO-META01 C4 diagnostic campaign
 
 FIX02 reproduced the Group Create admission failure in all four B5 configurations with a non-null pending step before and after commit. C3 and C4-A–F add opt-in identity, encode, publication, editor skip, MemFile suspension, live ownership and WM begin traces. Enable BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01=1. The new undo_meta01_checkpoints.py is a reduced GUI reproduction ending at Group Create; its markers correlate native traces but do not independently inspect the Undo stack. Run the original FIX02 workload separately for merge/undo/redo coverage. Native build and runtime validation pending. No admission guard removed.
+
+### Development checkpoint — 2026-12-18 (BUILD05 pending)
+
+Source target: `974dcd69153d741a3627fc5e640ccbc527d55c68`.
+Branch: `experiment/r08-global-frame-v01`.
+
+| Block | Commit | Status |
+| --- | --- | --- |
+| C3 native step lifecycle | 5b4859459649 | Published |
+| C4-A pending/active step identity | 4eb697b27167 | Published |
+| C4-B encode failure/publication | 64799c9d54ab | Published |
+| C4-C editor push/early exits | 7e0f385164c4 | Published |
+| C4-D internal MemFile suspend/resume | 4b3a2833e914 | Published |
+| C4-E live ownership finalization | 154b58616f1a | Published |
+| C4-F/G/H operator entry, reduced GUI test, docs | 974dcd69153d | Published |
+
+FIX02 evidence: all four configurations failed at Group Create; pending step remained non-null and unchanged across GROUP_BEFORE_COMMIT, GROUP_AFTER_COMMIT and ENTRY. Scene, runtime, session and PBVH were present. This does not yet identify the originating operator or establish a leaked transaction.
+
+BUILD05/FIX03 PowerShell runner supplied to user; execution not yet reported. Build the exact source target above (this subsequent documentation-only commit is not the binary target). Reuse incremental build, separate install, verify build hash and binary SHA256, syntax-check both Python scripts. Run reduced legacy GUI reproduction from `doc/sculpt_extended/tests/undo_meta01_checkpoints.py`, then original FIX01 workload in A legacy, B normals-only, C mask-only, D combined. Enable metadata audit and preserve complete stdout/stderr and receipts. Expected archive: `UNDO_META01_BUILD05_FIX03_*_REPORT.zip`.
+
+Review native INIT/REPLACE/CONSUME/ENCODE_FAILURE/STEP_PUBLISHED, SCULPT_END, LIVE_FINALIZE, WM_BEGIN/WM_FINISHED, ED_PUSH and MEMFILE events alongside identity and Python checkpoint markers. Reduced test ends at Group Create and does not prove merge/undo/redo correctness; markers do not independently read the Undo stack. WM entry coverage is limited to three Exec/Invoke paths. No native compile or test pass claimed for C3–C4. Do not remove admission guard or force-close an unrelated step. Functional fix pending causal evidence.
