@@ -96,3 +96,14 @@ Frozen blobs: pbvh.cc 2c7105c2d1e8543bb927c08eba6096d532378031; subdiv_ccg.cc da
 | E07 | Adaptive normals | multires.cc 10823, BLENDER_MULTIRES_XPERF_ADAPTIVE_NORMALS | exact 1, opt-in, authority pending |
 
 E03 is restricted to clean published top-level layer views with single modifier, valid CCG/PBVH, no active brush/filter/expand, no deformation or shape key, no pending channel edits or mutation transaction. Legacy route remains otherwise. PBVH normal update avoids averaging clean Mask while idle and records seam writes without clearing geometry/Mask journals. E06 computes and sorts affected adjacency once for position stitching and normal averaging, not persistent across calls. E05 fallback is face batching with auto tuning. E08: multires.cc 19772–19790 force rebuild validates witness, flushes, then retires derived view; this is a correctness boundary, not evidence of redundant rebuild by itself. Trace REDO_B5_CHANNELS, XPERF_WORD_CLEAR, PERF06_REGIONAL_EVAL and native rebuild counts; compare coordinates, normals, mask and bounds before timing. No native run; historical PERF06 G–K PBVH allocation/copy audit still pending. No C++ changes.
+
+## F — Angelo CORE PERF genealogy
+All three experimental heads diverge from frozen BUILD08; merge base 1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d, BUILD08 ahead 2776 in each comparison.
+| Branch | Head | Behind |
+|---|---|---:|
+| experiment/core-perf-ang01a | fe40d8dd0a1d23ec5ee9da1471da0a58e81d1b7c | 266 |
+| experiment/core-perf-ang02 | 36c61f632a76a4eff5e07aaf863a5a33263bd400 | 271 |
+| experiment/core-perf-ang03 | 4059030c80381b690ee74d0d475645e29faace43 | 275 |
+
+ANG01A parent-count boolean reference; ANG02 bounded loose geometry GPU uploads (positions a6cf5227a744c2730cd36a73759474002c8cf060, normals 4343311b03029c89b27890bab82bcad298b0260f, paint flags 3961fe92c8f973a7e0865761cc0874eb5c1cc214, edge factors ca7a950e56d0ecca8abfb4bed0615ff0ae878c57); ANG03 voxel memory estimation and native telemetry (50ae462d9ad27412ad2c054ed68f3688dceba8b2, a0022c6ffdf359bcd9c1a4703b3d4e3d288a331c, fa69e3c81df75cd54f10e8aa9d42b020234e2091, 942ef4c8510512e3002d4f08546829bb89c9dec6).
+Historical evidence: ANG02 branch head audit reports 1000 synthetic fixtures, modeled calls 2130941 vs 1372, scratch <=65532 bytes; not measured GPU speedup. ANG03 head audit reports detached sanitizer tests, not native Blender qualification. Branch divergence does not prove individual patches absent. Compare exact implementation commits and current symbols before selective port. These branches derive from 5.4 preparation; no wholesale merge into frozen STABLE02. Preserve provenance and SPDX. No native run or C++ change.
