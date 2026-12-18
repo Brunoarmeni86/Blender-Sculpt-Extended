@@ -242,6 +242,20 @@ static void undosys_step_decode(bContext *C,
 #endif
 }
 
+/* Initialized steps are not linked into history. Never unlink them. */
+static void undosys_step_free_pending(UndoStack *ustack)
+{
+  UndoStep *us = ustack->step_init;
+  BLI_assert(us != nullptr);
+  BLI_assert(BLI_findindex(&ustack->steps, us) == -1);
+  BLI_assert(ustack->step_active != us);
+  ustack->step_init = nullptr;
+  UNDO_NESTED_CHECK_BEGIN;
+  us->type->step_free(us);
+  UNDO_NESTED_CHECK_END;
+  MEM_delete(us);
+}
+
 static void undosys_step_free_and_unlink(UndoStack *ustack, UndoStep *us)
 {
   CLOG_DEBUG(&LOG, "addr=%p, name='%s', type='%s'", us, us->name, us->type->name);
@@ -300,9 +314,8 @@ void BKE_undosys_stack_clear(UndoStack *ustack)
     us_prev = us->prev;
     undosys_step_free_and_unlink(ustack, us);
   }
-  if (UndoStep *us = ustack->step_init) {
-    undosys_step_free_and_unlink(ustack, us);
-    ustack->step_init = nullptr;
+  if (ustack->step_init) {
+    undosys_step_free_pending(ustack);
   }
   ustack->steps.clear_no_delete();
   ustack->step_active = nullptr;
@@ -514,8 +527,7 @@ UndoStep *BKE_undosys_step_push_init_with_type(UndoStack *ustack,
         std::printf("[METADATA_UNDO_OWNER] phase=REPLACE step=%p name=%s type=%s\n", static_cast<void *>(us), us->name, us->type->name);
         std::fflush(stdout);
       }
-      undosys_step_free_and_unlink(ustack, us);
-      ustack->step_init = nullptr;
+      undosys_step_free_pending(ustack);
     }
     if (ustack->step_active) {
       undosys_stack_clear_all_last(ustack, ustack->step_active->next);
