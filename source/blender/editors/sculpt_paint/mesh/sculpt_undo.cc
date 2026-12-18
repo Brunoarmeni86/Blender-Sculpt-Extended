@@ -2406,12 +2406,14 @@ static void refine_subdiv(Depsgraph *depsgraph,
   bke::subdiv::eval_refine_from_mesh(subdiv, id_cast<const Mesh *>(object.data), deformed_verts);
 }
 
-static void sculpt_layer_undo_deleted_group_restore(bContext *C,
+enum class LayerGroupRestoreResult { NotApplicable, Restored, Rejected };
+
+static LayerGroupRestoreResult sculpt_layer_undo_deleted_group_restore(bContext *C,
                                                     Object &object,
                                                     StepData &step_data)
 {
   if (step_data.layer_deleted_group.is_empty()) {
-    return;
+    return LayerGroupRestoreResult::NotApplicable;
   }
   MultiresModifierData *mmd = nullptr;
   for (ModifierData &md : object.modifiers) {
@@ -2421,28 +2423,28 @@ static void sculpt_layer_undo_deleted_group_restore(bContext *C,
     }
   }
   if (!mmd || !bke::multires_layers::commit(object)) {
-    return;
+    return LayerGroupRestoreResult::Rejected;
   }
 
-  if (!undo_layer_stack_identity_valid(*mmd)) return;
+  if (!undo_layer_stack_identity_valid(*mmd)) return LayerGroupRestoreResult::Rejected;
   const bool snapshot_owns_layers = step_data.layer_deleted_group.first().layer != nullptr;
   Vector<MultiresSculptLayer *> outgoing;
   for (const auto &item : step_data.layer_deleted_group) {
-    if (bool(item.layer) != snapshot_owns_layers || item.uid < 0) return;
+    if (bool(item.layer) != snapshot_owns_layers || item.uid < 0) return LayerGroupRestoreResult::Rejected;
     if (snapshot_owns_layers) {
-      if (!undo_layer_matches(*item.layer, item.uid, item.name)) return;
+      if (!undo_layer_matches(*item.layer, item.uid, item.name)) return LayerGroupRestoreResult::Rejected;
       for (const auto &live : mmd->sculpt_layers) {
-        if (undo_layer_matches(live, item.uid, item.name)) return;
+        if (undo_layer_matches(live, item.uid, item.name)) return LayerGroupRestoreResult::Rejected;
       }
     }
     else {
       auto *found = undo_find_layer(*mmd, item.uid, item.name);
-      if (!found || outgoing.contains(found)) return;
+      if (!found || outgoing.contains(found)) return LayerGroupRestoreResult::Rejected;
       outgoing.append(found);
     }
     for (const auto &other : step_data.layer_deleted_group) {
       if (&item != &other && bke::multires_layer_residual::identity_matches(
-                                item.uid, item.name, other.uid, other.name)) return;
+                                item.uid, item.name, other.uid, other.name)) return LayerGroupRestoreResult::Rejected;
     }
   }
   std::string current_active_name;
@@ -2500,9 +2502,8 @@ static void sculpt_layer_undo_deleted_group_restore(bContext *C,
   std::printf("[LAYER_UNDO_DELETE_GROUP] mode=%s layers=%d\n",
               snapshot_owns_layers ? "RESTORE" : "REMOVE",
               int(step_data.layer_deleted_group.size()));
+  return LayerGroupRestoreResult::Restored;
 }
-
-enum class LayerGroupRestoreResult { NotApplicable, Restored, Rejected };
 
 static LayerGroupRestoreResult sculpt_layer_undo_merged_group_restore(bContext *C,
                                                    Object &object,
@@ -4030,7 +4031,12 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
     if (sculpt_layer_undo_frame_restore(C, depsgraph, object, step_data)) {
       return;
     }
-    sculpt_layer_undo_deleted_group_restore(C, object, step_data);
+    const LayerGroupRestoreResult delete_result = sculpt_layer_undo_deleted_group_restore(
+        C, object, step_data);
+    if (delete_result == LayerGroupRestoreResult::Rejected) {
+      step_data.position_restore_rejected = true;
+      return;
+    }
     sculpt_layer_undo_metadata_restore(C, depsgraph, object, step_data);
   }
   if (step_data.type == Type::Mask &&
