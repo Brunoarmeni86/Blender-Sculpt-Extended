@@ -45,12 +45,28 @@ def run():
         report["object"] = obj.name
         report["level"] = mod.levels
         report["layers"] = [{"name": l.name, "uid": str(l.sculpt_uid),
-                             "strength": l.strength, "visible": l.visible}
+                             "strength": l.strength, "visible": l.visible,
+                             "group_id": l.group_id, "group_name": l.group_name,
+                             "group_hidden": l.group_hidden, "group_collapsed": l.group_collapsed,
+                             "residual_stage_count": l.residual_stage_count}
                             for l in mod.sculpt_layers]
         baseline = snapshot(obj, mod)
         report["baseline"] = baseline
         scenario = os.environ.get("BSE_AB02_SCENARIO", "WEIGHT_COMPOSITION")
         report["scenario"] = scenario
+        if scenario == "SPARSE_LEVEL":
+            level = int(os.environ["BSE_AB02_LEVEL"])
+            if level not in (5, 6, 7):
+                raise ValueError("expected L5-L7")
+            if mod.total_levels != level:
+                report["status"] = "NOT_CERTIFIED"
+                report["reason"] = "Requires prebuilt real fixture at requested total level; no implicit subdivision."
+                return None
+            report["total_levels"] = mod.total_levels
+            report["base_corners"] = len(obj.data.loops)
+            report["dense_reference_bytes_per_layer"] = len(obj.data.loops) * (2**(level-1)+1)**2 * 12
+            report["scope"] = "Evaluated geometry and weight timings; sparse allocation requires native counters."
+            scenario = "WEIGHT_COMPOSITION"
         if scenario == "SAVE":
             destination = OUT / "roundtrip.blend"
             t = time.perf_counter()
