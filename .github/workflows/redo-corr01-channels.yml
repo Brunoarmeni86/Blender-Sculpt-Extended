@@ -1,0 +1,24 @@
+name: REDO-CORR01 channel contract
+on:
+  push:
+    branches:
+      - experiment/r08-global-frame-v01
+    paths:
+      - '.github/workflows/redo-corr01-channels.yml'
+      - 'source/blender/blenkernel/BKE_subdiv_ccg.hh'
+      - 'source/blender/blenkernel/intern/subdiv_ccg.cc'
+      - 'source/blender/blenkernel/intern/pbvh.cc'
+      - 'source/blender/editors/sculpt_paint/mesh/sculpt_*.cc'
+      - 'doc/sculpt_extended/tests/test_redo_corr01_channels.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: git diff --check HEAD^ HEAD
+      - run: python3 doc/sculpt_extended/tests/test_redo_corr01_channels.py -v

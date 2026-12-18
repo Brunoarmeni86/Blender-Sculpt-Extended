@@ -377,7 +377,7 @@ static void apply_new_mask_grids(const Depsgraph &depsgraph,
   pbvh.tag_masks_changed(IndexMask::from_bools(node_changed, memory));
 
   /* New mask values need propagation across grid boundaries. */
-  BKE_subdiv_ccg_average_grids(subdiv_ccg);
+  BKE_subdiv_ccg_average_grids(subdiv_ccg, BKE_subdiv_ccg_mask_edit_channels());
 }
 
 static void smooth_mask_grids(const SubdivCCG &subdiv_ccg,

@@ -106,7 +106,7 @@ static void init_mask_grids(
       },
       exec_mode::grain_size(1));
   pbvh.tag_masks_changed(node_mask);
-  BKE_subdiv_ccg_average_grids(subdiv_ccg);
+  BKE_subdiv_ccg_average_grids(subdiv_ccg, BKE_subdiv_ccg_mask_edit_channels());
 }
 
 static wmOperatorStatus sculpt_mask_init_exec(bContext *C, wmOperator *op)

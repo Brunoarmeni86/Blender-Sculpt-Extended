@@ -497,6 +497,30 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
     SubdivCCGMaskEvaluator *mask_evaluator = nullptr,
     bool update_masks = true);
 
+/**
+ * Explicit destination authority for CCG seam averaging. Positions are authoritative
+ * geometry, while normals are derived. Reading positions to compute normals is
+ * allowed even when position writes are forbidden.
+ */
+struct CCGUpdateChannels {
+  bool positions;
+  bool normals;
+  bool masks;
+
+  static constexpr CCGUpdateChannels legacy(const bool update_masks)
+  {
+    return {true, true, update_masks};
+  }
+  static constexpr CCGUpdateChannels normals_only()
+  {
+    return {false, true, false};
+  }
+  static constexpr CCGUpdateChannels masks_only()
+  {
+    return {false, false, true};
+  }
+};
+
 /** Full normal recalculation. Geometry-only callers may preserve every Mask sample. */
 void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, bool update_masks = true);
 
@@ -514,6 +538,21 @@ void BKE_subdiv_ccg_average_stitch_faces(SubdivCCG &subdiv_ccg,
                                          const IndexMask &face_mask,
                                          bke::multires_journal::SeamWrites *writes = nullptr,
     bool update_masks = true);
+
+/** Experimental opt-in for callers known to write only masks. */
+CCGUpdateChannels BKE_subdiv_ccg_mask_edit_channels();
+
+/** Explicit policies; the bool overloads above retain the legacy stitching contract. */
+void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, CCGUpdateChannels channels);
+void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg,
+                                 const IndexMask &face_mask,
+                                 bke::multires_journal::SeamWrites *writes,
+                                 CCGUpdateChannels channels);
+void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg, CCGUpdateChannels channels);
+void BKE_subdiv_ccg_average_stitch_faces(SubdivCCG &subdiv_ccg,
+                                       const IndexMask &face_mask,
+                                       bke::multires_journal::SeamWrites *writes,
+                                       CCGUpdateChannels channels);
 
 /** Stitch positions and update normals while reusing one coarse adjacency build. */
 void BKE_subdiv_ccg_stitch_update_normals_reuse(SubdivCCG &subdiv_ccg,

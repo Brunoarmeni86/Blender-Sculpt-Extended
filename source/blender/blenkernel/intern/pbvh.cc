@@ -1798,6 +1798,40 @@ void Tree::update_normals(Object &object_orig, Object &object_eval)
        * (the Mask dirty bit may be published at stroke-step end) and when
        * a real Mask edit is pending. */
       const bool update_masks = subdiv_ccg.dirty.masks || ss.cache != nullptr;
+      /* REDO-CORR01 B5: only qualify the published top-level layer view.
+       * Brush/filter/expand, pending channel edits, other modifier frames,
+       * and active mutation transactions retain their legacy stitch route.
+       * This is an opt-in candidate, not an assertion that all clean CCGs
+       * have already stitched geometry. */
+      const char *b5 = std::getenv("BLENDER_SCULPT_REDO_NORMALS_ONLY_B5");
+      const MultiresModifierData *mmd = ss.multires_modifier;
+      const bool published_layer_candidate = b5 && std::strcmp(b5, "1") == 0 &&
+          object_orig.mode == OB_MODE_SCULPT && object_orig.modifiers.is_single() &&
+          !object_orig.id.lib && !object_orig.id.override_library &&
+          mmd && !mmd->sculpt_layers.is_empty() && mmd->totlvl > 0 &&
+          mmd->sculptlvl == mmd->totlvl && subdiv_ccg.level == mmd->totlvl &&
+          !(mmd->flags & eMultiresModifierFlag_UseSculptBaseMesh) &&
+          !mmd->sculpt_displacement_enabled && !mmd->sculpt_shrinkwrap_enabled &&
+          !ss.shapekey_active && !ss.deform_modifiers_active &&
+          !ss.cache && !ss.filter_cache && !ss.expand_cache && !ss.bm &&
+          !ss.multires_mutation_probe.batch_active() &&
+          !ss.multires_mutation_probe.exclusive_active() &&
+          !subdiv_ccg.dirty.coords && !subdiv_ccg.dirty.hidden && !subdiv_ccg.dirty.masks &&
+          ss.multires_ccg_view_valid() && ss.pbvh.get() == this;
+      if (b5 && std::strcmp(b5, "1") == 0 && !faces_to_update.is_empty()) {
+        std::printf("[REDO_B5_CHANNELS] policy=%s faces=%lld level=%d dirty=%d/%d/%d active=%d/%d/%d\n",
+                    published_layer_candidate ? "NORMALS_ONLY" : "LEGACY",
+                    static_cast<long long>(faces_to_update.size()), subdiv_ccg.level,
+                    int(subdiv_ccg.dirty.coords), int(subdiv_ccg.dirty.hidden),
+                    int(subdiv_ccg.dirty.masks), int(ss.cache != nullptr),
+                    int(ss.filter_cache != nullptr), int(ss.expand_cache != nullptr));
+        std::fflush(stdout);
+      }
+      if (published_layer_candidate && !faces_to_update.is_empty()) {
+        BKE_subdiv_ccg_update_normals(
+            subdiv_ccg, faces_to_update, nullptr, CCGUpdateChannels::normals_only());
+        break;
+      }
       if (!faces_to_update.is_empty() && (subdiv_ccg.dirty.coords || ss.cache) &&
           multires_seam_producer_supported(object_orig, *this)) {
         multires_journal::SeamWrites writes;

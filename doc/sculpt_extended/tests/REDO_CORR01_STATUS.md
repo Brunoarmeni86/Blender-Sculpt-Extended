@@ -96,3 +96,62 @@ Windows build root C:\BlenderDev\R08_GLOBAL_FRAME_V01 (source/build).
 Preserve prior installs; verify LFS SHA256 rather than reset/clean.
 Use PowerShell & { ... } wrapper and report ZIP even on failure.
 Do not claim stable release or native correctness from diagnostic success.
+
+## B5 — Experimental explicit CCG destination channels (2026-12-18)
+This supersedes the earlier "B5 not implemented" entry. Source base:
+982e99679e43e16415fcdd3b096afd885363dc7e. No tolerance change, no stable merge.
+
+Original VERIFY02 receipt and STDOUT were re-read: internal FAIL ("redo did not
+restore committed state"); process status EXITED, exit code absent. Before
+paired exchange, clean regional boundary averaging changes four Z words:
+9038/1063 b95f11f8 -> b95f1208 (16 ULP);
+9038/1064 39dade90 -> 39dade94 (4 ULP);
+22977/329 3a89522b -> 3a89522c (1 ULP);
+22977/461 3b6931b1 -> 3b6931b0 (1 ULP).
+The same boundary route changes two further words after workload end.
+Global evaluation also performs legitimate geometry stitching; it is not
+globally disabled.
+
+B5 implementation:
+- CCGUpdateChannels separates positions, normals and masks. Bool entry points
+  retain the legacy channel combination and averaging order, including full
+  evaluation and the Shape Key adjacency reuse path.
+- Pair and accumulator stores, seam journal events and sparse position
+  prewrite acquisition respect independent destination authority. Normal
+  recalculation may read coordinates without writing them.
+- BLENDER_SCULPT_REDO_NORMALS_ONLY_B5=1 opts in to normals-only PBVH refresh
+  for a narrow candidate: idle, clean, top-level Sculpt Layers CCG in Sculpt
+  Mode, single modifier, no Shape Key/deform/base/shrinkwrap/displacement
+  mode, no filter/expand/stroke or active mutation transaction, valid session
+  binding. The route logs [REDO_B5_CHANNELS] policy=NORMALS_ONLY or LEGACY.
+  The candidate predicate is experimental, not proof of geometry authority.
+- BLENDER_SCULPT_MASK_ONLY_STITCH_B5=1 opts in to masks-only averaging in
+  Expand Mask, Mask Filter and Mask Init. It is independent of the Redo flag.
+- With both flags unset or 0, legacy callsites remain unchanged. No change
+  to persistent Undo payload exchange, topology, or numerical tolerance.
+- The standalone test compiles the actual pair/accumulator kernel bodies
+  against minimal substitute arrays, vector math and journal/lease storage.
+  Local Linux C++17 PASS, 192 combinations (8 policies x 4 optional-channel
+  layouts x 3 pair/accumulator/alias routes x 2 sparse-shadow modes), plus
+  dispatch source checks. This is synthetic, not a Blender-native compile.
+
+### Resume: BUILD03 / VERIFY03
+1. Incrementally build this commit on Windows, retain BUILD02 installation.
+   Record exact HEAD, executable SHA256, smoke and compiler results.
+2. Run the same LionSculpt L6 workload with R08 disabled and both B5 flags
+   off as control. Then enable only REDO_NORMALS_ONLY_B5, retain the two
+   diagnostic flags, and compare complete COMMIT_3/REDO raw coordinates
+   and all channel/persistent digests. Require observed NORMALS_ONLY on the
+   offending pass, zero position-bit changes, correct Undo/Redo, no missing
+   snapshots or topology mismatch. If the policy logs LEGACY at that pass,
+   classify as non-activation, not successful qualification.
+3. Repeat with Mask flag independently, then jointly; test Mask Init,
+   Filter and Expand including undo, redo, hidden data and seam masks.
+4. Test geometry-positive stroke, shape key, full evaluation, modifier
+   changes, multi-layer and lower-level operations; force fallback with
+   an active cache, dirty coordinates and disabled flags. Confirm geometry
+   seam stitching and normal correctness. Repeat save/reopen and Undo/Redo.
+5. Native compile, full topology identity, independent numerical/normals
+   validation and regression/performance qualification remain open. No
+   general clean-refresh policy or stable release is approved. R08/R09
+   retention stays gated until native evidence succeeds.

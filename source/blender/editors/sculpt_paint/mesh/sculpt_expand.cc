@@ -2145,7 +2145,7 @@ static void update_for_vert(bContext *C, Object &ob, const std::optional<int> ve
           IndexMaskMemory memory;
           pbvh.tag_masks_changed(IndexMask::from_bools(node_changed, memory));
 
-          BKE_subdiv_ccg_average_grids(*ss.subdiv_ccg);
+          BKE_subdiv_ccg_average_grids(*ss.subdiv_ccg, BKE_subdiv_ccg_mask_edit_channels());
           break;
         }
         case bke::pbvh::Type::BMesh: {

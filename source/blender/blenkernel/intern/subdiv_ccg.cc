@@ -225,14 +225,14 @@ void BKE_subdiv_ccg_invalidate_sculpt_publication(SubdivCCG &subdiv_ccg)
 static void subdiv_ccg_average_inner_face_grids(SubdivCCG &subdiv_ccg,
                                                 const CCGKey &key,
                                                 const IndexRange face,
-                                                SeamWrites *writes = nullptr,
-    bool update_masks = true);
+                                                SeamWrites *writes,
+    CCGUpdateChannels channels);
 
 void subdiv_ccg_average_faces_boundaries_and_corners(SubdivCCG &subdiv_ccg,
                                                      const CCGKey &key,
                                                      const IndexMask &face_mask,
-                                                     SeamWrites *writes = nullptr,
-    bool update_masks = true);
+                                                     SeamWrites *writes,
+    CCGUpdateChannels channels);
 
 static bool shape_key_ccg_reuse_adjacency_enabled();
 static void shape_key_ccg_stitch_update_normals(SubdivCCG &subdiv_ccg,
@@ -2884,8 +2884,8 @@ static void subdiv_ccg_normals_two_rows_s06(SubdivCCG &ccg,
 /* Recalculate normals which corresponds to non-boundaries elements of grids. */
 static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
                                                   const IndexMask &face_mask,
-                                                  SeamWrites *writes = nullptr,
-    const bool update_masks = true)
+                                                  SeamWrites *writes,
+    const CCGUpdateChannels channels)
 {
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
 
@@ -2945,7 +2945,7 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
               subdiv_ccg_average_inner_face_normals(subdiv_ccg, face_normals, grid_index);
             }
           }
-          subdiv_ccg_average_inner_face_grids(subdiv_ccg, key, face, writes, update_masks);
+          subdiv_ccg_average_inner_face_grids(subdiv_ccg, key, face, writes, channels);
         }
       },
       exec_mode::grain_size(grain));
@@ -3042,34 +3042,52 @@ static void redo_normals_audit(const SubdivCCG &ccg, const char *phase)
 
 void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, const bool update_masks)
 {
+  BKE_subdiv_ccg_recalc_normals(subdiv_ccg, CCGUpdateChannels::legacy(update_masks));
+}
+
+void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, const CCGUpdateChannels channels)
+{
 #ifdef WITH_OPENSUBDIV
+  if (!channels.normals) {
+    BKE_subdiv_ccg_average_grids(subdiv_ccg, channels);
+    return;
+  }
   if (subdiv_ccg.normals.is_empty()) {
-    /* Grids don't have normals, can do early output. */
+    /* Preserve legacy behavior for normal-less grids. */
     return;
   }
   RedoNormalDeltaAudit delta_audit;
   delta_audit.observe(subdiv_ccg, "GLOBAL_ENTRY");
   redo_normals_audit(subdiv_ccg, "GLOBAL_ENTRY");
   subdiv_ccg_recalc_inner_grid_normals(
-      subdiv_ccg, subdiv_ccg.faces.index_range(), nullptr, update_masks);
+      subdiv_ccg, subdiv_ccg.faces.index_range(), nullptr, channels);
   delta_audit.observe(subdiv_ccg, "GLOBAL_AFTER_INNER");
   redo_normals_audit(subdiv_ccg, "GLOBAL_AFTER_INNER");
-  BKE_subdiv_ccg_average_grids(subdiv_ccg, update_masks);
+  BKE_subdiv_ccg_average_grids(subdiv_ccg, channels);
   delta_audit.observe(subdiv_ccg, "GLOBAL_AFTER_AVERAGE");
   redo_normals_audit(subdiv_ccg, "GLOBAL_AFTER_AVERAGE");
 #else
-  UNUSED_VARS(subdiv_ccg, update_masks);
+  UNUSED_VARS(subdiv_ccg, channels);
 #endif
+}
+
+void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg, const IndexMask &face_mask, SeamWrites *writes, const bool update_masks)
+{
+  BKE_subdiv_ccg_update_normals(subdiv_ccg, face_mask, writes, CCGUpdateChannels::legacy(update_masks));
 }
 
 void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg,
                                    const IndexMask &face_mask,
                                    SeamWrites *writes,
-    const bool update_masks)
+    const CCGUpdateChannels channels)
 {
 #ifdef WITH_OPENSUBDIV
+  if (!channels.normals) {
+    BKE_subdiv_ccg_average_stitch_faces(subdiv_ccg, face_mask, writes, channels);
+    return;
+  }
   if (subdiv_ccg.normals.is_empty()) {
-    /* Grids don't have normals, can do early output. */
+    /* Preserve legacy behavior for normal-less grids. */
     return;
   }
   if (face_mask.is_empty()) {
@@ -3079,16 +3097,16 @@ void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg,
   RedoNormalDeltaAudit delta_audit;
   delta_audit.observe(subdiv_ccg, "REGIONAL_ENTRY");
   redo_normals_audit(subdiv_ccg, "REGIONAL_ENTRY");
-  subdiv_ccg_recalc_inner_grid_normals(subdiv_ccg, face_mask, writes, update_masks);
+  subdiv_ccg_recalc_inner_grid_normals(subdiv_ccg, face_mask, writes, channels);
   delta_audit.observe(subdiv_ccg, "REGIONAL_AFTER_INNER");
   redo_normals_audit(subdiv_ccg, "REGIONAL_AFTER_INNER");
 
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
-  subdiv_ccg_average_faces_boundaries_and_corners(subdiv_ccg, key, face_mask, writes, update_masks);
+  subdiv_ccg_average_faces_boundaries_and_corners(subdiv_ccg, key, face_mask, writes, channels);
   delta_audit.observe(subdiv_ccg, "REGIONAL_AFTER_BOUNDARY");
   redo_normals_audit(subdiv_ccg, "REGIONAL_AFTER_BOUNDARY");
 #else
-  UNUSED_VARS(subdiv_ccg, face_mask, writes, update_masks);
+  UNUSED_VARS(subdiv_ccg, face_mask, writes, channels);
 #endif
 }
 
@@ -3115,14 +3133,17 @@ static void t153_note_seam_destination(SubdivCCG &ccg,
                                        const int index,
                                        const float3 &before,
                                        const float before_mask,
-                                       SeamWrites *writes)
+                                       SeamWrites *writes,
+                                       const CCGUpdateChannels channels)
 {
-  const float3 &after = ccg.positions[index];
   bool position_changed = false;
-  for (int axis = 0; axis < 3; ++axis) {
-    position_changed |= std::memcmp(&before[axis], &after[axis], sizeof(float)) != 0;
+  if (channels.positions) {
+    const float3 &after = ccg.positions[index];
+    for (int axis = 0; axis < 3; ++axis) {
+      position_changed |= std::memcmp(&before[axis], &after[axis], sizeof(float)) != 0;
+    }
   }
-  const bool mask_changed = !ccg.masks.is_empty() &&
+  const bool mask_changed = channels.masks && !ccg.masks.is_empty() &&
       std::memcmp(&before_mask, &ccg.masks[index], sizeof(float)) != 0;
   if (!position_changed && !mask_changed) {
     return;
@@ -3140,20 +3161,23 @@ static void average_grid_element(SubdivCCG &subdiv_ccg,
                                  const int grid_element_a,
                                  const int grid_element_b,
                                  SeamWrites *writes,
-    const bool update_masks)
+    const CCGUpdateChannels channels)
 {
-  const bool trace = writes || subdiv_ccg.sculpt_journal_baseline.seam_trace_active();
-  float3 before_a, before_b;
+  const bool trace = (channels.positions || channels.masks) &&
+                     (writes || subdiv_ccg.sculpt_journal_baseline.seam_trace_active());
+  float3 before_a{}, before_b{};
   float mask_a = 0.0f, mask_b = 0.0f;
   if (trace) {
-    before_a = subdiv_ccg.positions[grid_element_a];
-    before_b = subdiv_ccg.positions[grid_element_b];
-    if (!subdiv_ccg.masks.is_empty()) {
+    if (channels.positions) {
+      before_a = subdiv_ccg.positions[grid_element_a];
+      before_b = subdiv_ccg.positions[grid_element_b];
+    }
+    if (channels.masks && !subdiv_ccg.masks.is_empty()) {
       mask_a = subdiv_ccg.masks[grid_element_a];
       mask_b = subdiv_ccg.masks[grid_element_b];
     }
   }
-  {
+  if (channels.positions) {
     auto prewrite_lease = subdiv_ccg.sparse_shadow_lease(
         grid_element_a / subdiv_ccg.grid_area, grid_element_b / subdiv_ccg.grid_area);
     if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
@@ -3189,18 +3213,18 @@ static void average_grid_element(SubdivCCG &subdiv_ccg,
                                     subdiv_ccg.positions[grid_element_b]);
     }
   }
-  if (!subdiv_ccg.normals.is_empty()) {
+  if (channels.normals && !subdiv_ccg.normals.is_empty()) {
     average_grid_element_value_v3(subdiv_ccg.normals[grid_element_a],
                                   subdiv_ccg.normals[grid_element_b]);
   }
-  if (update_masks && !subdiv_ccg.masks.is_empty()) {
+  if (channels.masks && !subdiv_ccg.masks.is_empty()) {
     float mask = (subdiv_ccg.masks[grid_element_a] + subdiv_ccg.masks[grid_element_b]) * 0.5f;
     subdiv_ccg.masks[grid_element_a] = mask;
     subdiv_ccg.masks[grid_element_b] = mask;
   }
   if (trace) {
-    t153_note_seam_destination(subdiv_ccg, grid_element_a, before_a, mask_a, writes);
-    t153_note_seam_destination(subdiv_ccg, grid_element_b, before_b, mask_b, writes);
+    t153_note_seam_destination(subdiv_ccg, grid_element_a, before_a, mask_a, writes, channels);
+    t153_note_seam_destination(subdiv_ccg, grid_element_b, before_b, mask_b, writes, channels);
   }
 }
 
@@ -3221,40 +3245,53 @@ static void element_accumulator_init(GridElementAccumulator &accumulator)
 static void element_accumulator_add(GridElementAccumulator &accumulator,
                                     const SubdivCCG &subdiv_ccg,
                                     const int elem,
-    const bool update_masks)
+    const CCGUpdateChannels channels)
 {
-  accumulator.co += subdiv_ccg.positions[elem];
-  if (!subdiv_ccg.normals.is_empty()) {
+  if (channels.positions) {
+    accumulator.co += subdiv_ccg.positions[elem];
+  }
+  if (channels.normals && !subdiv_ccg.normals.is_empty()) {
     accumulator.no += subdiv_ccg.normals[elem];
   }
-  if (update_masks && !subdiv_ccg.masks.is_empty()) {
+  if (channels.masks && !subdiv_ccg.masks.is_empty()) {
     accumulator.mask += subdiv_ccg.masks[elem];
   }
 }
 
-static void element_accumulator_mul_fl(GridElementAccumulator &accumulator, const float f)
+static void element_accumulator_mul_fl(GridElementAccumulator &accumulator,
+                                       const float f,
+                                       const CCGUpdateChannels channels)
 {
-  mul_v3_fl(accumulator.co, f);
-  mul_v3_fl(accumulator.no, f);
-  accumulator.mask *= f;
+  if (channels.positions) {
+    mul_v3_fl(accumulator.co, f);
+  }
+  if (channels.normals) {
+    mul_v3_fl(accumulator.no, f);
+  }
+  if (channels.masks) {
+    accumulator.mask *= f;
+  }
 }
 
 static void element_accumulator_copy(SubdivCCG &subdiv_ccg,
                                      const int destination,
                                      const GridElementAccumulator &accumulator,
                                      SeamWrites *writes,
-    const bool update_masks)
+    const CCGUpdateChannels channels)
 {
-  const bool trace = writes || subdiv_ccg.sculpt_journal_baseline.seam_trace_active();
-  float3 before;
+  const bool trace = (channels.positions || channels.masks) &&
+                     (writes || subdiv_ccg.sculpt_journal_baseline.seam_trace_active());
+  float3 before{};
   float before_mask = 0.0f;
   if (trace) {
-    before = subdiv_ccg.positions[destination];
-    if (!subdiv_ccg.masks.is_empty()) {
+    if (channels.positions) {
+      before = subdiv_ccg.positions[destination];
+    }
+    if (channels.masks && !subdiv_ccg.masks.is_empty()) {
       before_mask = subdiv_ccg.masks[destination];
     }
   }
-  {
+  if (channels.positions) {
     auto prewrite_lease = subdiv_ccg.sparse_shadow_lease(
         destination / subdiv_ccg.grid_area, destination / subdiv_ccg.grid_area);
     if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
@@ -3267,14 +3304,14 @@ static void element_accumulator_copy(SubdivCCG &subdiv_ccg,
     }
     subdiv_ccg.positions[destination] = accumulator.co;
   }
-  if (!subdiv_ccg.normals.is_empty()) {
+  if (channels.normals && !subdiv_ccg.normals.is_empty()) {
     subdiv_ccg.normals[destination] = accumulator.no;
   }
-  if (update_masks && !subdiv_ccg.masks.is_empty()) {
+  if (channels.masks && !subdiv_ccg.masks.is_empty()) {
     subdiv_ccg.masks[destination] = accumulator.mask;
   }
   if (trace) {
-    t153_note_seam_destination(subdiv_ccg, destination, before, before_mask, writes);
+    t153_note_seam_destination(subdiv_ccg, destination, before, before_mask, writes, channels);
   }
 }
 
@@ -3282,7 +3319,7 @@ static void subdiv_ccg_average_inner_face_grids(SubdivCCG &subdiv_ccg,
                                                 const CCGKey &key,
                                                 const IndexRange face,
                                                 SeamWrites *writes,
-    const bool update_masks)
+    const CCGUpdateChannels channels)
 {
   const int num_face_grids = face.size();
   const int grid_size = subdiv_ccg.grid_size;
@@ -3292,7 +3329,7 @@ static void subdiv_ccg_average_inner_face_grids(SubdivCCG &subdiv_ccg,
     for (int i = 1; i < grid_size; i++) {
       const int prev_grid_element = grid_xy_to_vert(key, prev_grid, i, 0);
       const int grid_element = grid_xy_to_vert(key, grid, 0, i);
-      average_grid_element(subdiv_ccg, prev_grid_element, grid_element, writes, update_masks);
+      average_grid_element(subdiv_ccg, prev_grid_element, grid_element, writes, channels);
     }
     prev_grid = grid;
   }
@@ -3302,12 +3339,12 @@ static void subdiv_ccg_average_inner_face_grids(SubdivCCG &subdiv_ccg,
   element_accumulator_init(center_accumulator);
   for (const int grid : face) {
     const int grid_center_element = grid_xy_to_vert(key, grid, 0, 0);
-    element_accumulator_add(center_accumulator, subdiv_ccg, grid_center_element, update_masks);
+    element_accumulator_add(center_accumulator, subdiv_ccg, grid_center_element, channels);
   }
-  element_accumulator_mul_fl(center_accumulator, 1.0f / num_face_grids);
+  element_accumulator_mul_fl(center_accumulator, 1.0f / num_face_grids, channels);
   for (const int grid : face) {
     const int grid_center_element = grid_xy_to_vert(key, grid, 0, 0);
-    element_accumulator_copy(subdiv_ccg, grid_center_element, center_accumulator, writes, update_masks);
+    element_accumulator_copy(subdiv_ccg, grid_center_element, center_accumulator, writes, channels);
   }
 }
 
@@ -3316,7 +3353,7 @@ static void subdiv_ccg_average_grids_boundary(SubdivCCG &subdiv_ccg,
                                               const SubdivCCGAdjacentEdge &adjacent_edge,
                                               MutableSpan<GridElementAccumulator> accumulators,
                                               SeamWrites *writes,
-    const bool update_masks)
+    const CCGUpdateChannels channels)
 {
   const int num_adjacent_faces = adjacent_edge.boundary_coords.size();
   const int grid_size2 = subdiv_ccg.grid_size * 2;
@@ -3330,17 +3367,17 @@ static void subdiv_ccg_average_grids_boundary(SubdivCCG &subdiv_ccg,
   for (int face_index = 0; face_index < num_adjacent_faces; face_index++) {
     for (int i = 1; i < grid_size2 - 1; i++) {
       const int grid_element = adjacent_edge.boundary_coords[face_index][i].to_index(key);
-      element_accumulator_add(accumulators[i], subdiv_ccg, grid_element, update_masks);
+      element_accumulator_add(accumulators[i], subdiv_ccg, grid_element, channels);
     }
   }
   for (int i = 1; i < grid_size2 - 1; i++) {
-    element_accumulator_mul_fl(accumulators[i], 1.0f / num_adjacent_faces);
+    element_accumulator_mul_fl(accumulators[i], 1.0f / num_adjacent_faces, channels);
   }
   /* Copy averaged value to all the other faces. */
   for (int face_index = 0; face_index < num_adjacent_faces; face_index++) {
     for (int i = 1; i < grid_size2 - 1; i++) {
       const int grid_element = adjacent_edge.boundary_coords[face_index][i].to_index(key);
-      element_accumulator_copy(subdiv_ccg, grid_element, accumulators[i], writes, update_masks);
+      element_accumulator_copy(subdiv_ccg, grid_element, accumulators[i], writes, channels);
     }
   }
 }
@@ -3349,7 +3386,7 @@ static void subdiv_ccg_average_grids_corners(SubdivCCG &subdiv_ccg,
                                              const CCGKey &key,
                                              const SubdivCCGAdjacentVertex &adjacent_vertex,
                                              SeamWrites *writes,
-    const bool update_masks)
+    const CCGUpdateChannels channels)
 {
   const int num_adjacent_faces = adjacent_vertex.corner_coords.size();
   if (num_adjacent_faces == 1) {
@@ -3360,21 +3397,21 @@ static void subdiv_ccg_average_grids_corners(SubdivCCG &subdiv_ccg,
   element_accumulator_init(accumulator);
   for (int face_index = 0; face_index < num_adjacent_faces; face_index++) {
     const int grid_element = adjacent_vertex.corner_coords[face_index].to_index(key);
-    element_accumulator_add(accumulator, subdiv_ccg, grid_element, update_masks);
+    element_accumulator_add(accumulator, subdiv_ccg, grid_element, channels);
   }
-  element_accumulator_mul_fl(accumulator, 1.0f / num_adjacent_faces);
+  element_accumulator_mul_fl(accumulator, 1.0f / num_adjacent_faces, channels);
   /* Copy averaged value to all the other faces. */
   for (int face_index = 0; face_index < num_adjacent_faces; face_index++) {
     const int grid_element = adjacent_vertex.corner_coords[face_index].to_index(key);
-    element_accumulator_copy(subdiv_ccg, grid_element, accumulator, writes, update_masks);
+    element_accumulator_copy(subdiv_ccg, grid_element, accumulator, writes, channels);
   }
 }
 
 static void subdiv_ccg_average_boundaries(SubdivCCG &subdiv_ccg,
                                           const CCGKey &key,
                                           const IndexMask &adjacent_edge_mask,
-                                          SeamWrites *writes = nullptr,
-    const bool update_masks = true)
+                                          SeamWrites *writes,
+    const CCGUpdateChannels channels)
 {
   threading::EnumerableThreadSpecific<Array<GridElementAccumulator>> all_accumulators(
       [&]() { return Array<GridElementAccumulator>(subdiv_ccg.grid_size * 2); });
@@ -3384,7 +3421,7 @@ static void subdiv_ccg_average_boundaries(SubdivCCG &subdiv_ccg,
         MutableSpan<GridElementAccumulator> accumulators = all_accumulators.local();
         for (const int i : segment) {
           const SubdivCCGAdjacentEdge &adjacent_edge = subdiv_ccg.adjacent_edges[i];
-          subdiv_ccg_average_grids_boundary(subdiv_ccg, key, adjacent_edge, accumulators, writes, update_masks);
+          subdiv_ccg_average_grids_boundary(subdiv_ccg, key, adjacent_edge, accumulators, writes, channels);
         }
       },
       exec_mode::grain_size(1024));
@@ -3393,20 +3430,32 @@ static void subdiv_ccg_average_boundaries(SubdivCCG &subdiv_ccg,
 static void subdiv_ccg_average_corners(SubdivCCG &subdiv_ccg,
                                        const CCGKey &key,
                                        const IndexMask &adjacent_vert_mask,
-                                       SeamWrites *writes = nullptr,
-    const bool update_masks = true)
+                                       SeamWrites *writes,
+    const CCGUpdateChannels channels)
 {
   adjacent_vert_mask.foreach_index(
       [&](const int i) {
         const SubdivCCGAdjacentVertex &adjacent_vert = subdiv_ccg.adjacent_verts[i];
-        subdiv_ccg_average_grids_corners(subdiv_ccg, key, adjacent_vert, writes, update_masks);
+        subdiv_ccg_average_grids_corners(subdiv_ccg, key, adjacent_vert, writes, channels);
       },
       exec_mode::grain_size(1024));
 }
 
 #endif
 
+CCGUpdateChannels BKE_subdiv_ccg_mask_edit_channels()
+{
+  const char *flag = std::getenv("BLENDER_SCULPT_MASK_ONLY_STITCH_B5");
+  return flag && std::strcmp(flag, "1") == 0 ? CCGUpdateChannels::masks_only() :
+                                              CCGUpdateChannels::legacy(true);
+}
+
 void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg, const bool update_masks)
+{
+  BKE_subdiv_ccg_average_grids(subdiv_ccg, CCGUpdateChannels::legacy(update_masks));
+}
+
+void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg, const CCGUpdateChannels channels)
 {
 #ifdef WITH_OPENSUBDIV
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
@@ -3414,13 +3463,13 @@ void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg, const bool update_masks
   /* Average inner boundaries of grids (within one face), across faces
    * from different face-corners. */
   BKE_subdiv_ccg_average_stitch_faces(
-      subdiv_ccg, subdiv_ccg.faces.index_range(), nullptr, update_masks);
+      subdiv_ccg, subdiv_ccg.faces.index_range(), nullptr, channels);
   subdiv_ccg_average_boundaries(
-      subdiv_ccg, key, subdiv_ccg.adjacent_edges.index_range(), nullptr, update_masks);
+      subdiv_ccg, key, subdiv_ccg.adjacent_edges.index_range(), nullptr, channels);
   subdiv_ccg_average_corners(
-      subdiv_ccg, key, subdiv_ccg.adjacent_verts.index_range(), nullptr, update_masks);
+      subdiv_ccg, key, subdiv_ccg.adjacent_verts.index_range(), nullptr, channels);
 #else
-  UNUSED_VARS(subdiv_ccg, update_masks);
+  UNUSED_VARS(subdiv_ccg, channels);
 #endif
 }
 
@@ -3449,7 +3498,7 @@ void subdiv_ccg_average_faces_boundaries_and_corners(SubdivCCG &subdiv_ccg,
                                                      const CCGKey &key,
                                                      const IndexMask &face_mask,
                                                      SeamWrites *writes,
-    const bool update_masks)
+    const CCGUpdateChannels channels)
 {
   Set<int> adjacent_vert_set;
   Set<int> adjacent_edge_set;
@@ -3464,31 +3513,36 @@ void subdiv_ccg_average_faces_boundaries_and_corners(SubdivCCG &subdiv_ccg,
 
   IndexMaskMemory memory;
   subdiv_ccg_average_boundaries(
-      subdiv_ccg, key, IndexMask::from_indices(adjacent_edges.as_span(), memory), writes, update_masks);
+      subdiv_ccg, key, IndexMask::from_indices(adjacent_edges.as_span(), memory), writes, channels);
 
   subdiv_ccg_average_corners(
-      subdiv_ccg, key, IndexMask::from_indices(adjacent_verts.as_span(), memory), writes, update_masks);
+      subdiv_ccg, key, IndexMask::from_indices(adjacent_verts.as_span(), memory), writes, channels);
 }
 
 #endif
 
+void BKE_subdiv_ccg_average_stitch_faces(SubdivCCG &subdiv_ccg, const IndexMask &face_mask, SeamWrites *writes, const bool update_masks)
+{
+  BKE_subdiv_ccg_average_stitch_faces(subdiv_ccg, face_mask, writes, CCGUpdateChannels::legacy(update_masks));
+}
+
 void BKE_subdiv_ccg_average_stitch_faces(SubdivCCG &subdiv_ccg,
                                          const IndexMask &face_mask,
                                          SeamWrites *writes,
-    const bool update_masks)
+    const CCGUpdateChannels channels)
 {
 #ifdef WITH_OPENSUBDIV
   xperf_normal_producer_observe(subdiv_ccg, "REGIONAL_STITCH", face_mask.size());
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   face_mask.foreach_index(
       [&](const int face_index) {
-        subdiv_ccg_average_inner_face_grids(subdiv_ccg, key, subdiv_ccg.faces[face_index], writes, update_masks);
+        subdiv_ccg_average_inner_face_grids(subdiv_ccg, key, subdiv_ccg.faces[face_index], writes, channels);
       },
       exec_mode::grain_size(512));
   /* V2.3: only stitch coarse edges/vertices adjacent to modified faces. */
-  subdiv_ccg_average_faces_boundaries_and_corners(subdiv_ccg, key, face_mask, writes, update_masks);
+  subdiv_ccg_average_faces_boundaries_and_corners(subdiv_ccg, key, face_mask, writes, channels);
 #else
-  UNUSED_VARS(subdiv_ccg, face_mask, writes, update_masks);
+  UNUSED_VARS(subdiv_ccg, face_mask, writes, channels);
 #endif
 }
 
@@ -4350,18 +4404,18 @@ static void shape_key_ccg_stitch_update_normals(SubdivCCG &subdiv_ccg,
   face_mask.foreach_index(
       [&](const int face_index) {
         subdiv_ccg_average_inner_face_grids(
-            subdiv_ccg, key, subdiv_ccg.faces[face_index], nullptr, update_masks);
+            subdiv_ccg, key, subdiv_ccg.faces[face_index], nullptr, CCGUpdateChannels::legacy(update_masks));
       },
       exec_mode::grain_size(512));
-  subdiv_ccg_average_boundaries(subdiv_ccg, key, adjacent_edge_mask, nullptr, update_masks);
-  subdiv_ccg_average_corners(subdiv_ccg, key, adjacent_vert_mask, nullptr, update_masks);
+  subdiv_ccg_average_boundaries(subdiv_ccg, key, adjacent_edge_mask, nullptr, CCGUpdateChannels::legacy(update_masks));
+  subdiv_ccg_average_corners(subdiv_ccg, key, adjacent_vert_mask, nullptr, CCGUpdateChannels::legacy(update_masks));
   r_stitch_ms = (BLI_time_now_seconds() - stitch_start) * 1000.0;
 
   const double normals_start = BLI_time_now_seconds();
   if (!subdiv_ccg.normals.is_empty()) {
-    subdiv_ccg_recalc_inner_grid_normals(subdiv_ccg, face_mask, nullptr, update_masks);
-    subdiv_ccg_average_boundaries(subdiv_ccg, key, adjacent_edge_mask, nullptr, update_masks);
-    subdiv_ccg_average_corners(subdiv_ccg, key, adjacent_vert_mask, nullptr, update_masks);
+    subdiv_ccg_recalc_inner_grid_normals(subdiv_ccg, face_mask, nullptr, CCGUpdateChannels::legacy(update_masks));
+    subdiv_ccg_average_boundaries(subdiv_ccg, key, adjacent_edge_mask, nullptr, CCGUpdateChannels::legacy(update_masks));
+    subdiv_ccg_average_corners(subdiv_ccg, key, adjacent_vert_mask, nullptr, CCGUpdateChannels::legacy(update_masks));
   }
   r_normals_ms = (BLI_time_now_seconds() - normals_start) * 1000.0;
 }
