@@ -286,6 +286,34 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
   }
   std::fprintf(out,"]");
  }
+ /* B3: optional raw XYZ stream, one file per SUMMARY snapshot.
+  * Native float32 byte order; Windows qualification reader uses little endian. */
+ const char *redo_dump=std::getenv("BLENDER_SCULPT_REDO_COORD_DUMP_V01");
+ if(summary&&redo_dump&&std::strcmp(redo_dump,"1")==0){
+  const auto *ccg=ss.subdiv_ccg;
+  bool ok=ccg&&ccg->grids_num>0&&ccg->grid_area>0&&
+      ccg->grids_num==mesh.corners_num&&
+      ccg->positions.size()==int64_t(ccg->grids_num)*ccg->grid_area;
+  char dump_path[FILE_MAX];
+  const int length=std::snprintf(dump_path,sizeof(dump_path),"%s.xyz.f32",path);
+  ok=ok&&length>0&&size_t(length)<sizeof(dump_path);
+  uint64_t written=0;
+  if(ok){
+   FILE *dump=std::fopen(dump_path,"wb");
+   if(!dump){ok=false;}
+   else{
+    static_assert(sizeof(float3)==3*sizeof(float));
+    const auto positions=ccg->positions.as_span();
+    written=std::fwrite(positions.data(),sizeof(float3),size_t(positions.size()),dump);
+    const bool io_error=std::ferror(dump)!=0;
+    const int close_result=std::fclose(dump);
+    ok=!io_error&&close_result==0&&written==uint64_t(positions.size());
+    if(!ok){std::remove(dump_path);}
+   }
+  }
+  std::fprintf(out,",\"redo_coord_dump_valid\":%s,\"redo_coord_dump_samples\":%llu,\"redo_coord_dump_grids\":%d,\"redo_coord_dump_area\":%d",
+               ok?"true":"false",(unsigned long long)written,ok?ccg->grids_num:0,ok?ccg->grid_area:0);
+ }
  const char *ccg_oracle_env=std::getenv("BLENDER_MULTIRES_CCG_ORACLE_T11");
  if(ccg_oracle_env&&std::strcmp(ccg_oracle_env,"1")==0){
   uint64_t normals_hash=1469598103934665603ULL,disps_hash=normals_hash;
