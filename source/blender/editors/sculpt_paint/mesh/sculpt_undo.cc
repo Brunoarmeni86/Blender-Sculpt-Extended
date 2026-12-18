@@ -80,6 +80,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_mesh_types.hh"
 #include "BKE_multires.hh"
+#include "BKE_multires_grid_fingerprint.hh"
 #include "BKE_multires_mask_undo_resample.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "BKE_multires_sculpt_layers.hh"
@@ -3265,6 +3266,42 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
     for (const auto &stage : grid.staged) {
       modified_grids.as_mutable_span().fill_indices(stage.grids.as_span(), true);
     }
+    const char *redo_audit_env = std::getenv("BLENDER_SCULPT_REDO_GRID_AUDIT_V01");
+    const bool redo_audit = redo_audit_env && std::strcmp(redo_audit_env, "1") == 0;
+    const auto audit_grids = [&](const char *phase) {
+      if (!redo_audit || ccg.grid_area <= 0 ||
+          ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area ||
+          ccg.normals.size() != ccg.positions.size()) {
+        return;
+      }
+      bke::multires_grid_audit::Fingerprint p[2], n[2];
+      int counts[2] = {};
+      for (int g = 0; g < ccg.grids_num; ++g) {
+        const int selected = modified_grids[g] ? 1 : 0;
+        ++counts[selected];
+        for (int j = 0; j < ccg.grid_area; ++j) {
+          const int64_t i = int64_t(g) * ccg.grid_area + j;
+          const auto &v = ccg.positions[i];
+          const auto &w = ccg.normals[i];
+          p[selected].add(v.x, v.y, v.z);
+          n[selected].add(w.x, w.y, w.z);
+        }
+      }
+      for (int k = 0; k < 2; ++k) {
+        std::printf("[REDO_GRID_AUDIT] phase=%s selected=%d grids=%d positions=%llu normals=%llu nonfinite_positions=%llu nonfinite_normals=%llu\n",
+                    phase, k, counts[k], (unsigned long long)p[k].hash,
+                    (unsigned long long)n[k].hash, (unsigned long long)p[k].nonfinite,
+                    (unsigned long long)n[k].nonfinite);
+      }
+    };
+    if (redo_audit) {
+      for (int g = 0; g < ccg.grids_num; ++g) {
+        if (modified_grids[g]) {
+          std::printf("[REDO_GRID_INDEX] grid=%d\n", g);
+        }
+      }
+    }
+    audit_grids("BEFORE_SWAP");
     IndexMaskMemory memory;
     const IndexMask all_nodes = bke::pbvh::all_leaf_nodes(pbvh, memory);
     const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
@@ -3278,6 +3315,7 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
             *recorded_layer, storage, &grid, restore_positions, modified_grids)) {
       return reject("PAIRED_LAYER_OR_POSITION_STAGE");
     }
+    audit_grids("AFTER_SWAP");
     ss->pivot_pos = step_data.pivot_pos;
     ss->pivot_rot = step_data.pivot_rot;
     pbvh.tag_positions_changed(changed_nodes);
@@ -3295,6 +3333,7 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
     bke::pbvh::store_bounds_orig(pbvh);
     DEG_id_tag_update(&object.id, ID_RECALC_SYNC_TO_EVAL);
     WM_main_add_notifier(NC_OBJECT | ND_DRAW, &object);
+    audit_grids("AFTER_TAG");
     std::printf("[LAYER_UNDO_V3] mode=CCG_SWAP_CLEAN persistent_synced=1\n");
     return SculptLayerPersistentRestoreResult::Refreshed;
   }
