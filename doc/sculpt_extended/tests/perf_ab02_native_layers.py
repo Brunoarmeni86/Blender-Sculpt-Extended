@@ -75,7 +75,7 @@ def validate_base(record, label, layers):
     t = record["milliseconds"]
     require(type(t) in (int, float) and math.isfinite(t) and t >= 0, "invalid timing")
 
-def parse(lines):
+def parse(lines, labels=LABELS):
     receipts = {}
     label = None
     layers = {}
@@ -89,8 +89,8 @@ def parse(lines):
         marker = markers[0]
         record = decode(line[len(marker):].strip())
         if marker == BEGIN:
-            require(label is None and len(receipts) < len(LABELS), "unexpected BEGIN")
-            require(record == LABELS[len(receipts)], "unexpected snapshot order")
+            require(label is None and len(receipts) < len(labels), "unexpected BEGIN")
+            require(record == labels[len(receipts)], "unexpected snapshot order")
             label, layers = record, {}
         elif marker == LAYER:
             require(label is not None, "orphan layer")
@@ -103,7 +103,7 @@ def parse(lines):
             validate_base(record, label, layers)
             receipts[label] = {"base": record, "layers": layers}
             label = None
-    require(label is None and tuple(receipts) == LABELS, "incomplete audit sequence")
+    require(label is None and tuple(receipts) == labels, "incomplete audit sequence")
     return receipts
 
 
@@ -111,14 +111,14 @@ def f32(value):
     require(type(value) in (int, float) and math.isfinite(value), "invalid scalar")
     return struct.pack("<f", value)
 
-def bind(receipts, snapshots):
+def bind(receipts, snapshots, labels=LABELS):
     """Bind native index receipts to persistent RNA UIDs; ordinary layers only."""
-    require(set(receipts) == set(snapshots) == set(LABELS), "snapshot census mismatch")
+    require(set(receipts) == set(snapshots) == set(labels), "snapshot census mismatch")
     bound = {}
-    reference = snapshots[LABELS[0]]
+    reference = snapshots[labels[0]]
     stable = ("object", "mesh", "modifier", "topology", "identities", "corners",
               "total_levels", "sculpt_levels", "active_layer")
-    for label in LABELS:
+    for label in labels:
         state = snapshots[label]
         receipt = receipts[label]
         base = receipt["base"]
@@ -190,3 +190,31 @@ def compare_bound(bound):
     return {"status": "LIVE_REVIEW_PENDING_MASTER" if pending else "PASS_DIAGNOSTIC_HASHES", "active_uid": active,
             "layer_count": len(a["layers"]), "corrected_lanes": "NOT_CERTIFIED",
             "bytewise_payload_equality": "NOT_CERTIFIED"}
+
+G02_LABELS = ("S0_baseline", "S1_stroke", "P2_committed")
+
+def compare_publication(bound):
+    a,b,p = (bound[label] for label in G02_LABELS)
+    active = a["active_uid"]
+    require(p["base"]["pending_coords"] == 0, "publication remains pending")
+    require(a["base"]["surface_hash"] != b["base"]["surface_hash"], "stroke signal absent")
+    require(b["base"]["surface_hash"] == p["base"]["surface_hash"], "publication surface mismatch")
+    stable = tuple(k for k in BASE_HASHES if k != "surface_hash")
+    for s in (b,p):
+        require(s["active_uid"] == active, "active UID changed")
+        for key in stable:
+            require(s["base"][key] == a["base"][key], "protected base changed: "+key)
+        for uid, old in a["layers"].items():
+            now = s["layers"][uid]
+            for key in ("index","name","level","visible","strength"):
+                require(now[key] == old[key], "layer metadata changed: "+key)
+            if uid != active:
+                require(all(now[k] == old[k] for k in ("grids_hash","l0_hash")), "nonactive payload changed")
+    def payload(s):
+        return tuple(s["layers"][active][k] for k in ("grids_hash","l0_hash"))
+    require(payload(a) != payload(p), "persistent active payload signal absent")
+    if not b["base"]["pending_coords"]:
+        require(payload(b) == payload(p), "clean payload changed on explicit commit")
+    return {"status":"PASS_DIAGNOSTIC_PUBLICATION", "pending_before":b["base"]["pending_coords"],
+            "active_uid":active, "bytewise_payload_equality":"NOT_CERTIFIED",
+            "corrected_lanes":"NOT_CERTIFIED"}
