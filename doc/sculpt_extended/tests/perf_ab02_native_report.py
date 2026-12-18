@@ -5,7 +5,7 @@ from pathlib import Path
 import traceback
 from perf_ab02_native_layers import LABELS, decode, parse, bind, compare_bound, require
 
-from perf_ab02_native_route import publication_windows
+from perf_ab02_native_route import publication_windows, validate_explicit_window
 from perf_ab02_native_layers import G02_LABELS, compare_publication
 from perf_ab02_native_surface import compare
 
@@ -36,7 +36,7 @@ def validate(directory, log, expected_route):
         report["publication_trace"] = [line.strip() for line in lines if line.startswith(("[LAYER_COMMIT_ROUTE]", "[LAYER_COMMIT_GLOBAL_TOTAL]", "[LAYER_COMMIT_LOCAL]"))]
         report["publication_windows"] = publication_windows(lines, labels)
         # Natural Undo may publish outside the stroke window. Do not certify route here.
-        report["admission"] = "NOT_CERTIFIED_EXPLICIT_PUBLICATION" if explicit else "NOT_CERTIFIED_NATURAL_HISTORY"
+        report["admission"] = (validate_explicit_window(report["publication_windows"], receipts[labels[0]]["base"], receipts[labels[1]]["base"]["pending_coords"], expected_route) if explicit else "NOT_CERTIFIED_NATURAL_HISTORY")
         report["geometry"] = "PASS_OFFLINE_SURFACE"
         report["status"] = "REVIEW_REQUIRED"
         report["reason"] = "surface and diagnostic hashes checked; native route and rebuild require review"
