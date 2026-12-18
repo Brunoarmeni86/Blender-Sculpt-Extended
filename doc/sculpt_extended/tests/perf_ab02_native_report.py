@@ -5,7 +5,7 @@ from pathlib import Path
 import traceback
 from perf_ab02_native_layers import LABELS, decode, parse, bind, compare_bound, require
 
-from perf_ab02_native_route import validate_route
+from perf_ab02_native_route import publication_windows
 from perf_ab02_native_layers import G02_LABELS, compare_publication
 from perf_ab02_native_surface import compare
 
@@ -34,11 +34,12 @@ def validate(directory, log, expected_route):
         with Path(log).open(encoding="utf-8", errors="strict") as stream:
             lines = list(stream)
         report["publication_trace"] = [line.strip() for line in lines if line.startswith(("[LAYER_COMMIT_ROUTE]", "[LAYER_COMMIT_GLOBAL_TOTAL]", "[LAYER_COMMIT_LOCAL]"))]
+        report["publication_windows"] = publication_windows(lines, labels)
         # Natural Undo may publish outside the stroke window. Do not certify route here.
         report["admission"] = "NOT_CERTIFIED_EXPLICIT_PUBLICATION" if explicit else "NOT_CERTIFIED_NATURAL_HISTORY"
         report["geometry"] = "PASS_OFFLINE_SURFACE"
         report["status"] = "REVIEW_REQUIRED"
-        report["reason"] = "live history checked; persistent publication and route require separate G02 review"
+        report["reason"] = "surface and diagnostic hashes checked; native route and rebuild require review"
     except Exception:
         report["error"] = traceback.format_exc()
     return report
