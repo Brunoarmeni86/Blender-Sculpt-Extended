@@ -2955,6 +2955,59 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
 
 #ifdef WITH_OPENSUBDIV
 /* Fixture-specific observation only, outside the parallel averaging tasks. */
+/* Per-call bounded snapshot: no shared mutable state or heap allocation. */
+struct RedoNormalDeltaAudit {
+  static constexpr int area = 1089;
+  float3 previous[2][area];
+  bool valid = false;
+
+  void observe(const SubdivCCG &ccg, const char *phase)
+  {
+    const char *env = std::getenv("BLENDER_SCULPT_REDO_ENTRY_AUDIT_V01");
+    if (!env || std::strcmp(env, "1") != 0 || ccg.level != 6 ||
+        ccg.grid_area != area || ccg.grids_num <= 22977 ||
+        ccg.positions.size() != int64_t(ccg.grids_num) * area) {
+      valid = false;
+      return;
+    }
+    const int grids[2] = {9038, 22977};
+    int changed = 0;
+    for (int k = 0; k < 2; ++k) {
+      for (int j = 0; j < area; ++j) {
+        const float3 &v = ccg.positions[int64_t(grids[k]) * area + j];
+        if (valid) {
+          for (int c = 0; c < 3; ++c) {
+            uint32_t a, b;
+            std::memcpy(&a, &previous[k][j][c], sizeof(a));
+            std::memcpy(&b, &v[c], sizeof(b));
+            if (a == b) {
+              continue;
+            }
+            ++changed;
+            if (changed <= 64) {
+              const auto ordered = [](uint32_t x) -> uint32_t {
+                return (x & 0x80000000u) ? 0x80000000u - (x & 0x7fffffffu) :
+                                           0x80000000u + x;
+              };
+              const uint32_t x = ordered(a), y = ordered(b);
+              const bool finite = std::isfinite(previous[k][j][c]) && std::isfinite(v[c]);
+              std::printf("[REDO_NORMAL_DELTA] phase=%s grid=%d sample=%d x=%d y=%d component=%d before=%08x after=%08x abs=%.17g ulp=%u finite=%d\n",
+                          phase, grids[k], j, j % 33, j / 33, c,
+                          unsigned(a), unsigned(b),
+                          std::abs(double(v[c]) - double(previous[k][j][c])),
+                          unsigned(finite ? (x > y ? x - y : y - x) : 0), int(finite));
+            }
+          }
+        }
+        previous[k][j] = v;
+      }
+    }
+    std::printf("[REDO_NORMAL_DELTA_SUMMARY] phase=%s comparable=%d changed=%d truncated=%d\n",
+                phase, int(valid), changed, int(changed > 64));
+    valid = true;
+  }
+};
+
 static void redo_normals_audit(const SubdivCCG &ccg, const char *phase)
 {
   const char *env = std::getenv("BLENDER_SCULPT_REDO_ENTRY_AUDIT_V01");
@@ -2994,11 +3047,15 @@ void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, const bool update_mask
     /* Grids don't have normals, can do early output. */
     return;
   }
+  RedoNormalDeltaAudit delta_audit;
+  delta_audit.observe(subdiv_ccg, "GLOBAL_ENTRY");
   redo_normals_audit(subdiv_ccg, "GLOBAL_ENTRY");
   subdiv_ccg_recalc_inner_grid_normals(
       subdiv_ccg, subdiv_ccg.faces.index_range(), nullptr, update_masks);
+  delta_audit.observe(subdiv_ccg, "GLOBAL_AFTER_INNER");
   redo_normals_audit(subdiv_ccg, "GLOBAL_AFTER_INNER");
   BKE_subdiv_ccg_average_grids(subdiv_ccg, update_masks);
+  delta_audit.observe(subdiv_ccg, "GLOBAL_AFTER_AVERAGE");
   redo_normals_audit(subdiv_ccg, "GLOBAL_AFTER_AVERAGE");
 #else
   UNUSED_VARS(subdiv_ccg, update_masks);
@@ -3019,12 +3076,16 @@ void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg,
     /* No faces changed, so nothing to do here. */
     return;
   }
+  RedoNormalDeltaAudit delta_audit;
+  delta_audit.observe(subdiv_ccg, "REGIONAL_ENTRY");
   redo_normals_audit(subdiv_ccg, "REGIONAL_ENTRY");
   subdiv_ccg_recalc_inner_grid_normals(subdiv_ccg, face_mask, writes, update_masks);
+  delta_audit.observe(subdiv_ccg, "REGIONAL_AFTER_INNER");
   redo_normals_audit(subdiv_ccg, "REGIONAL_AFTER_INNER");
 
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   subdiv_ccg_average_faces_boundaries_and_corners(subdiv_ccg, key, face_mask, writes, update_masks);
+  delta_audit.observe(subdiv_ccg, "REGIONAL_AFTER_BOUNDARY");
   redo_normals_audit(subdiv_ccg, "REGIONAL_AFTER_BOUNDARY");
 #else
   UNUSED_VARS(subdiv_ccg, face_mask, writes, update_masks);
