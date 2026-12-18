@@ -19,6 +19,7 @@
 #include "BLI_time.h"
 #include "BLI_threads.h"
 #include "BKE_subdiv_ccg.hh"
+#include "BKE_multires_grid_fingerprint.hh"
 #include "BKE_multires_layer_smooth_reference.hh"
 #include "BKE_multires_reader_census_stable01.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
@@ -2952,6 +2953,40 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg,
 
 #endif
 
+#ifdef WITH_OPENSUBDIV
+/* Fixture-specific observation only, outside the parallel averaging tasks. */
+static void redo_normals_audit(const SubdivCCG &ccg, const char *phase)
+{
+  const char *env = std::getenv("BLENDER_SCULPT_REDO_ENTRY_AUDIT_V01");
+  if (!env || std::strcmp(env, "1") != 0) {
+    return;
+  }
+  if (ccg.grid_area <= 0 ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area ||
+      ccg.normals.size() != ccg.positions.size()) {
+    std::printf("[REDO_NORMALS_AUDIT] phase=%s invalid=1\n", phase);
+    return;
+  }
+  for (const int g : {9038, 22977}) {
+    if (g >= ccg.grids_num) {
+      continue;
+    }
+    bke::multires_grid_audit::Fingerprint p, n;
+    for (int j = 0; j < ccg.grid_area; ++j) {
+      const int64_t i = int64_t(g) * ccg.grid_area + j;
+      const auto &v = ccg.positions[i];
+      const auto &w = ccg.normals[i];
+      p.add(v.x, v.y, v.z);
+      n.add(w.x, w.y, w.z);
+    }
+    std::printf("[REDO_NORMALS_AUDIT] phase=%s grid=%d view=%p level=%d area=%d positions=%llu normals=%llu nonfinite_positions=%llu nonfinite_normals=%llu\n",
+                phase, g, static_cast<const void *>(&ccg), ccg.level, ccg.grid_area,
+                (unsigned long long)p.hash, (unsigned long long)n.hash,
+                (unsigned long long)p.nonfinite, (unsigned long long)n.nonfinite);
+  }
+}
+#endif
+
 void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, const bool update_masks)
 {
 #ifdef WITH_OPENSUBDIV
@@ -2959,9 +2994,12 @@ void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, const bool update_mask
     /* Grids don't have normals, can do early output. */
     return;
   }
+  redo_normals_audit(subdiv_ccg, "GLOBAL_ENTRY");
   subdiv_ccg_recalc_inner_grid_normals(
       subdiv_ccg, subdiv_ccg.faces.index_range(), nullptr, update_masks);
+  redo_normals_audit(subdiv_ccg, "GLOBAL_AFTER_INNER");
   BKE_subdiv_ccg_average_grids(subdiv_ccg, update_masks);
+  redo_normals_audit(subdiv_ccg, "GLOBAL_AFTER_AVERAGE");
 #else
   UNUSED_VARS(subdiv_ccg, update_masks);
 #endif
@@ -2981,10 +3019,13 @@ void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg,
     /* No faces changed, so nothing to do here. */
     return;
   }
+  redo_normals_audit(subdiv_ccg, "REGIONAL_ENTRY");
   subdiv_ccg_recalc_inner_grid_normals(subdiv_ccg, face_mask, writes, update_masks);
+  redo_normals_audit(subdiv_ccg, "REGIONAL_AFTER_INNER");
 
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   subdiv_ccg_average_faces_boundaries_and_corners(subdiv_ccg, key, face_mask, writes, update_masks);
+  redo_normals_audit(subdiv_ccg, "REGIONAL_AFTER_BOUNDARY");
 #else
   UNUSED_VARS(subdiv_ccg, face_mask, writes, update_masks);
 #endif
