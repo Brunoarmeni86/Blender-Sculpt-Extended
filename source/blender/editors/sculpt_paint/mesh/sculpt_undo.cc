@@ -6088,7 +6088,12 @@ static size_t node_size_in_bytes(const Node &node)
 
 void push_end_ex(Object &ob, const bool use_nested_undo)
 {
-  StepData *step_data = get_step_data();
+  StepData *step_data = get_pending_step_data();
+  if (!step_data) {
+    return;
+  }
+  UndoStack *ustack = ED_undo_stack_get();
+  auto *us = reinterpret_cast<SculptUndoStep *>(ustack->step_init);
 
   /* Move undo node storage from map to vector. */
   step_data->nodes.reserve(step_data->undo_nodes_by_pbvh_node.size());
@@ -6150,20 +6155,18 @@ void push_end_ex(Object &ob, const bool use_nested_undo)
     std::printf("[METADATA_UNDO_OWNER] phase=SCULPT_END step=%p name=%s depth=%d nested=%d publish=%d\n", static_cast<const void *>(step), step ? step->name : "", int(wm->op_undo_depth), int(use_nested_undo), int(wm->op_undo_depth == 0 || use_nested_undo));
     std::fflush(stdout);
   }
+  save_active_attribute(ob, &us->active_color_end);
   if (wm->op_undo_depth == 0 || use_nested_undo) {
-    UndoStack *ustack = ED_undo_stack_get();
-    BKE_undosys_step_push(ustack, nullptr, nullptr);
+    const eUndoPushReturn result = BKE_undosys_step_push(ustack, nullptr, nullptr);
+    if (!(result & UNDO_PUSH_RET_SUCCESS)) {
+      return;
+    }
     if (wm->op_undo_depth == 0) {
       BKE_undosys_stack_limit_steps_and_memory_defaults(ustack);
     }
     WM_file_tag_modified();
   }
 
-  UndoStack *ustack = ED_undo_stack_get();
-  SculptUndoStep *us = reinterpret_cast<SculptUndoStep *>(
-      BKE_undosys_stack_init_or_active_with_type(ustack, BKE_UNDOSYS_TYPE_SCULPT));
-
-  save_active_attribute(ob, &us->active_color_end);
 }
 
 void push_end(Object &ob)
