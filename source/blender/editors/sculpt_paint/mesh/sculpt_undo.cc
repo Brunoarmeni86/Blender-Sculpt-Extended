@@ -3243,6 +3243,34 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
       if (g >= view->grids_num) {
         continue;
       }
+      const Mesh &coarse = *id_cast<Mesh *>(object.data);
+      const auto corners = coarse.corner_verts();
+      const auto edges = coarse.corner_edges();
+      if (g < corners.size() && g < edges.size() &&
+          g < view->grid_to_face_map.size()) {
+        const int face = view->grid_to_face_map[g];
+        if (face >= 0 && face < coarse.faces().size() && face < view->faces.size()) {
+          const IndexRange range = coarse.faces()[face];
+          const IndexRange ccg_range = view->faces[face];
+          if (range.contains(g) && ccg_range.start() == range.start() &&
+              ccg_range.size() == range.size()) {
+            const int local = g - range.start();
+            const int prev = range.start() + (local + range.size() - 1) % range.size();
+            std::printf("[REDO_GRID_TOPOLOGY] phase=%s grid=%d face=%d corner=%d vertex=%d edge_next=%d edge_prev=%d face_size=%d\n",
+                        phase, g, face, local, corners[g], edges[g], edges[prev],
+                        int(range.size()));
+          }
+          else {
+            std::printf("[REDO_GRID_TOPOLOGY] phase=%s grid=%d invalid=1\n", phase, g);
+          }
+        }
+        else {
+          std::printf("[REDO_GRID_TOPOLOGY] phase=%s grid=%d invalid=1\n", phase, g);
+        }
+      }
+      else {
+        std::printf("[REDO_GRID_TOPOLOGY] phase=%s grid=%d invalid=1\n", phase, g);
+      }
       bke::multires_grid_audit::Fingerprint p;
       for (int j = 0; j < view->grid_area; ++j) {
         const auto &v = view->positions[int64_t(g) * view->grid_area + j];
