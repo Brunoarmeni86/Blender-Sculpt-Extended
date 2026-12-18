@@ -7,6 +7,7 @@
  */
 
 #include <memory>
+#include <cstdlib>
 
 #include "BKE_subdiv.hh"
 #include "BKE_sculpt_cold_start_profile.hh"
@@ -24,6 +25,7 @@
 #include "opensubdiv_capi.hh"
 #include "opensubdiv_converter_capi.hh"
 #ifdef WITH_OPENSUBDIV
+#  include "BKE_multires_global_frame_converter_v02.hh"
 #  include "opensubdiv_evaluator.hh"
 #  include "opensubdiv_topology_refiner.hh"
 #endif
@@ -99,6 +101,18 @@ bool settings_equal(const Settings *settings_a, const Settings *settings_b)
  */
 
 /* Creation from scratch. */
+#ifdef WITH_OPENSUBDIV
+static auto capture_geometry_v02(const Settings &s, const OpenSubdiv_Converter &c)
+{
+  using namespace multires_global_frame_v02;
+  const char *flag = std::getenv("BLENDER_SCULPT_COMMIT_GLOBAL_GEOMETRY_SHADOW_V02");
+  if (!flag || std::strcmp(flag, "1") != 0) {
+    return std::unique_ptr<const GeometryIdentity>{};
+  }
+  return capture_converter({s.is_simple, s.is_adaptive, s.use_creases, s.level,
+                            int(s.vtx_boundary_interpolation), int(s.fvar_linear_interpolation)}, c);
+}
+#endif
 
 Subdiv *new_from_converter(const Settings *settings, OpenSubdiv_Converter *converter)
 {
@@ -122,6 +136,9 @@ Subdiv *new_from_converter(const Settings *settings, OpenSubdiv_Converter *conve
   Subdiv *subdiv = MEM_new<Subdiv>(__func__);
   subdiv->settings = *settings;
   subdiv->topology_refiner = osd_topology_refiner.release();
+  if (subdiv->topology_refiner) {
+    subdiv->global_geometry_identity_v02 = capture_geometry_v02(*settings, *converter);
+  }
   subdiv->evaluator = nullptr;
   subdiv->displacement_evaluator = nullptr;
   stats_end(&stats, SUBDIV_STATS_TOPOLOGY_REFINER_CREATION_TIME);
@@ -180,6 +197,13 @@ Subdiv *update_from_converter(Subdiv *subdiv,
     can_reuse_subdiv = false;
   }
   if (can_reuse_subdiv) {
+    if (subdiv->global_geometry_identity_v02) {
+      auto current = capture_geometry_v02(*settings, *converter);
+      if (!current || !subdiv->global_geometry_identity_v02->exact_match(*current)) {
+        subdiv->global_geometry_identity_v02.reset();
+        subdiv->invalidate_global_frame_v01();
+      }
+    }
     sculpt_cold_v01::event("SUBDIV_DESCRIPTOR_DECISION", "route=REUSE reason=%s descriptor=%p",
                           reason, static_cast<void *>(subdiv));
     return subdiv;
@@ -364,6 +388,7 @@ bool uses_retained_cpu_assets_perf06(const Subdiv &candidate, const Subdiv &reta
 
 void release_topology(Subdiv &subdiv)
 {
+  subdiv.global_geometry_identity_v02.reset();
   subdiv.invalidate_global_frame_v01();
 #ifdef WITH_OPENSUBDIV
   if (subdiv.shared_cpu_topology_s02) {
