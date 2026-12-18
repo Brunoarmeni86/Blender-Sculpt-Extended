@@ -4,7 +4,6 @@ import json
 import math
 import os
 import sys
-import time
 import traceback
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -27,7 +26,8 @@ def run():
     if ack.exists():
         raise RuntimeError("stale acknowledgement")
     bpy.context.preferences.use_preferences_save = False
-    bpy.context.preferences.edit.use_global_undo = True
+    if not bpy.context.preferences.edit.use_global_undo:
+        raise RuntimeError("global undo must be enabled before launch")
     obj = bpy.context.object
     if obj is None or obj.type != "MESH":
         raise RuntimeError("select fixture mesh")
@@ -59,14 +59,10 @@ def run():
     a = capture(OUT, "S0_baseline")
     (OUT / "INSTRUCTIONS.txt").write_text(
         "Draw exactly one geometry stroke on the active layer. Release mouse. "
-        "Press F3 and search AB02 Confirm Stroke, or create empty STROKE_DONE file. "
+        "Press F3 and search AB02 Confirm Stroke. "
         "Do not change tools, layers, mode or history afterwards.\n", encoding="utf-8")
     print("AB02_STROKE_READY", str(OUT), flush=True)
-    deadline = time.monotonic()+600
-    while not ack.exists() and not acknowledged:
-        if time.monotonic() > deadline:
-            raise TimeoutError("stroke acknowledgement missing")
-        yield 0.5
+    yield None  # suspend timer until explicit operator acknowledgement
     b = capture(OUT, "S1_stroke")
     d = compare_states(a,b)
     report["comparisons"]["stroke"] = d
@@ -115,14 +111,21 @@ class AB02_OT_confirm(bpy.types.Operator):
         global acknowledged
         if not (OUT / "INSTRUCTIONS.txt").exists():
             return {"CANCELLED"}
+        if acknowledged or not waiting:
+            return {"CANCELLED"}
         acknowledged = True
+        bpy.app.timers.register(tick, first_interval=0.25)
         return {"FINISHED"}
 
 bpy.utils.register_class(AB02_OT_confirm)
 steps = run()
+waiting = False
 def tick():
+    global waiting
     try:
-        return next(steps)
+        delay = next(steps)
+        waiting = delay is None
+        return delay
     except StopIteration:
         pass
     except Exception:
@@ -132,4 +135,4 @@ def tick():
     bpy.ops.wm.quit_blender()
     return None
 
-bpy.app.timers.register(tick,first_interval=1.0,persistent=True)
+bpy.app.timers.register(tick,first_interval=15.0)
