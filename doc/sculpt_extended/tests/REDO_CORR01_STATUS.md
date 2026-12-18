@@ -50,3 +50,49 @@ preflight and separate installation has been provided; result not yet received.
 Next gates: native compile/install/smoke, VERIFY02 causal trace on LionSculpt L6,
 shared-sample identity if needed, then B5 correction and regression testing.
 R08 optimization remains gated. Do not treat publication or checkout as native PASS.
+
+## Continuation handoff — 2026-12-18, after VERIFY02
+Latest native source: db5a8a1cfb692ccfcc83b8e33a7eb75926c58b59.
+Reports supplied in chat: REDO_CORR01_BUILD02_FIX03_20261218_111838_REPORT.zip
+and REDO_CORR01_VERIFY02_20261218_112232_REPORT.zip.
+Prior session reported build/install/smoke PASS and workload FAIL (Redo did not
+restore committed state). These are session-reported findings; re-open original
+reports before certifying them. No raw XYZ dumps in VERIFY02.
+Windows executable:
+C:\BlenderDev\R08_GLOBAL_FRAME_V01\install_REDO_CORR01_B4_20261218_111838\blender.exe
+Fixture: %USERPROFILE%\Documents\work\LionSculpt.blend (copy before testing).
+Workload: C:\BlenderDev\BC2_D6_TEST\BSE\doc\sculpt_extended\tests\bc2_w03_commit_workload.py.
+R08 flags disabled; diagnostic flags REDO_ENTRY_AUDIT_V01 and REDO_GRID_AUDIT_V01
+with BLENDER_SCULPT_ prefix enabled. 
+
+Reported causal finding: clean regional normal refresh before Redo exchange
+changes four Z components on grids 9038 and 22977 during
+REGIONAL_AFTER_BOUNDARY, not REGIONAL_AFTER_INNER. Earlier VERIFY01 reported
+max absolute difference 2.3283064365386963e-10. Do not relax equality.
+Inspect original logs for exact bit patterns, sample IDs and topology before
+using them as test expectations. Global normal averaging also reportedly
+changes coordinates. Root kernel within boundary averaging remains to isolate.
+
+### Resume here: B5 (not implemented)
+1. Audit BKE_subdiv_ccg.hh and intern/subdiv_ccg.cc callsites, including
+   BKE_subdiv_ccg_update_normals, BKE_subdiv_ccg_recalc_normals,
+   BKE_subdiv_ccg_average_grids, subdiv_ccg_average_faces_boundaries_and_corners,
+   average_grid_element, GridElementAccumulator and seam journal.
+2. Introduce explicit channel policy with legacy-compatible defaults.
+   Proposed policies: NormalsOnly, GeometryAndNormals, MasksOnly, AllChannels;
+   exact representation to be decided after auditing all combinations.
+3. Propagate policy through inner/boundary/global averaging; protect coordinate
+   stores and coordinate journal/shadow capture, retain legitimate stitching.
+4. Migrate PBVH Tree::update_normals and sculpt refresh/Undo callers only after
+   checking producer contracts. Do not blanket-disable stitching on clean flags.
+5. Verify masks, normals, hidden data, ownership, persistent layers and
+   legitimate geometry operations. Compile incrementally and repeat VERIFY01
+   full raw comparison plus VERIFY02 trace, then repeated Undo/Redo regressions.
+6. Keep R08 retention/R09 optimization gated until correctness is demonstrated.
+
+User workflow: incremental actual GitHub commits on experiment/r08-global-frame-v01,
+compare-and-swap branch updates, Instant unless user consents to higher effort.
+Windows build root C:\BlenderDev\R08_GLOBAL_FRAME_V01 (source/build).
+Preserve prior installs; verify LFS SHA256 rather than reset/clean.
+Use PowerShell & { ... } wrapper and report ZIP even on failure.
+Do not claim stable release or native correctness from diagnostic success.
