@@ -6029,6 +6029,17 @@ void push_end_ex(Object &ob, const bool use_nested_undo)
     step_data->nodes.append(std::move(node));
   }
   step_data->undo_nodes_by_pbvh_node.clear();
+  if (const char *flag = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
+      flag && std::strcmp(flag, "1") == 0) {
+    std::printf("[METADATA_UNDO_OWNER] phase=LIVE_FINALIZE payload=%p object=%p mesh=%p session=%p pbvh=%p partition=%llu\n",
+                static_cast<const void *>(step_data),
+                static_cast<const void *>(step_data->live_node_owner),
+                static_cast<const void *>(step_data->live_node_data),
+                static_cast<const void *>(step_data->live_node_session),
+                static_cast<const void *>(step_data->live_node_tree),
+                static_cast<unsigned long long>(step_data->live_node_partition));
+    std::fflush(stdout);
+  }
   step_data->live_node_owner = nullptr;
   step_data->live_node_owner_uid = 0;
   step_data->live_node_data = nullptr;
