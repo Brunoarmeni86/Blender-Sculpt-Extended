@@ -1197,6 +1197,18 @@ static SculptUndoStep *get_active_step()
   return reinterpret_cast<SculptUndoStep *>(us);
 }
 
+/* Capture/finalize must never fall back to a published history step. */
+static StepData *get_pending_step_data()
+{
+  UndoStack *ustack = ED_undo_stack_get();
+  if (!ustack || !ustack->step_init ||
+      ustack->step_init->type != BKE_UNDOSYS_TYPE_SCULPT)
+  {
+    return nullptr;
+  }
+  return &reinterpret_cast<SculptUndoStep *>(ustack->step_init)->data;
+}
+
 static StepData *get_step_data()
 {
   if (SculptUndoStep *us = get_active_step()) {
@@ -5959,7 +5971,7 @@ void push_begin(const Scene &scene, Object &ob, const wmOperator *op)
 
 bool capture_deleted_layer_group(MultiresModifierData &mmd, const int group_id)
 {
-  StepData *step_data = get_step_data();
+  StepData *step_data = get_pending_step_data();
   if (!step_data || group_id <= 0 || !step_data->layer_deleted_group.is_empty()) {
     return false;
   }
@@ -5983,7 +5995,7 @@ bool capture_deleted_layer_group(MultiresModifierData &mmd, const int group_id)
 
 bool capture_layer_group_merge(MultiresModifierData &mmd, const int group_id)
 {
-  StepData *step_data = get_step_data();
+  StepData *step_data = get_pending_step_data();
   if (!step_data || group_id <= 0 || !step_data->layer_merged_group.is_empty()) {
     return false;
   }
@@ -6008,7 +6020,7 @@ bool capture_layer_group_merge(MultiresModifierData &mmd, const int group_id)
 
 bool finalize_layer_group_merge(MultiresModifierData &mmd)
 {
-  StepData *step_data = get_step_data();
+  StepData *step_data = get_pending_step_data();
   const MultiresSculptLayer *merged = bke::multires_layers::active(mmd);
   if (!step_data || step_data->layer_merged_group.is_empty() || !merged) {
     return false;
@@ -6022,7 +6034,7 @@ bool finalize_layer_group_merge(MultiresModifierData &mmd)
 
 void cancel_layer_group_merge_capture()
 {
-  if (StepData *step_data = get_step_data()) {
+  if (StepData *step_data = get_pending_step_data()) {
     step_data->layer_merged_group.clear();
     step_data->layer_merge_live_names.clear();
     step_data->layer_merge_active_name.clear();
