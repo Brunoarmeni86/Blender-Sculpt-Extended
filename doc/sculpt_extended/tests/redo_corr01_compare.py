@@ -1,0 +1,88 @@
+"""REDO-CORR01 B3: bounded-memory comparison of native little-endian XYZ dumps.
+Run with Python and NumPy: python redo_corr01_compare.py REPORT_DIRECTORY
+"""
+import argparse
+import json
+import math
+from pathlib import Path
+import numpy as np
+
+
+def compare(root, left, right):
+    def load(label):
+        p = root / (label + ".json")
+        meta = json.loads(p.read_text(encoding="utf-8"))
+        if not meta.get("redo_coord_dump_valid"):
+            raise ValueError(f"{label}: invalid dump")
+        n = int(meta["redo_coord_dump_samples"])
+        grids = int(meta["redo_coord_dump_grids"])
+        area = int(meta["redo_coord_dump_area"])
+        raw = Path(str(p) + ".xyz.f32")
+        if min(n, grids, area) <= 0 or n != grids * area or raw.stat().st_size != n * 12:
+            raise ValueError(f"{label}: invalid extent")
+        return np.memmap(raw, dtype="<f4", mode="r", shape=(grids, area, 3)), grids, area
+
+    a, grids, area = load(left)
+    b, g2, a2 = load(right)
+    if (grids, area) != (g2, a2):
+        raise ValueError("layout mismatch")
+    side = math.isqrt(area)
+    if side * side != area:
+        raise ValueError("non-square grid")
+    j = np.arange(area)
+    x, y = j % side, j // side
+    bx, by = (x == 0) | (x == side - 1), (y == 0) | (y == side - 1)
+    categories = {"corner": bx & by, "edge": bx ^ by, "interior": ~(bx | by)}
+    regions = dict.fromkeys(categories, 0)
+    changed_grids = []
+    components = samples = nonfinite = finite_count = max_ulp = 0
+    sum_abs = sum_sq = max_abs = 0.0
+    for start in range(0, grids, max(1, 262144 // area)):
+        stop = min(grids, start + max(1, 262144 // area))
+        u, v = a[start:stop], b[start:stop]
+        ub, vb = u.view("<u4"), v.view("<u4")
+        diff = ub != vb
+        changed = diff.any(axis=2)
+        components += int(diff.sum())
+        samples += int(changed.sum())
+        changed_grids.extend((start + np.flatnonzero(changed.any(axis=1))).tolist())
+        for name, mask in categories.items():
+            regions[name] += int(changed[:, mask].sum())
+        finite = np.isfinite(u) & np.isfinite(v)
+        nonfinite += int((~finite).sum())
+        finite_count += int(finite.sum())
+        d = np.abs(u[finite].astype(np.float64) - v[finite].astype(np.float64))
+        if d.size:
+            max_abs = max(max_abs, float(d.max()))
+            sum_abs += float(d.sum())
+            sum_sq += float(np.dot(d, d))
+            def ordered(bits):
+                z = bits.astype(np.int64)
+                return np.where(z & 0x80000000, 0x80000000 - (z & 0x7fffffff), 0x80000000 + z)
+            ulp = np.abs(ordered(ub[finite]) - ordered(vb[finite]))
+            max_ulp = max(max_ulp, int(ulp.max()))
+    return dict(left=left, right=right, grids=grids, area=area,
+                changed_grids=changed_grids, changed_samples=samples,
+                changed_components=components, nonfinite_components=nonfinite,
+                finite_components=finite_count, max_abs=max_abs if finite_count else None,
+                mean_abs=sum_abs / finite_count if finite_count else None,
+                rms=math.sqrt(sum_sq / finite_count) if finite_count else None,
+                max_ulp=max_ulp if finite_count else None, changed_by_grid_location=regions,
+                bitwise_equal=components == 0, comparable=nonfinite == 0)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    args = parser.parse_args()
+    pairs = [("COMMIT_3", "REDO"), ("COMMIT_2", "UNDO"), ("COMMIT_3", "UNDO")]
+    result = [compare(args.root, a, b) for a, b in pairs]
+    (args.root / "redo_numeric_comparison.json").write_text(
+        json.dumps(result, indent=2, allow_nan=False), encoding="utf-8")
+    for row in result:
+        print(row["left"], row["right"], "changed grids", len(row["changed_grids"]),
+              "samples", row["changed_samples"], "max abs", row["max_abs"], "RMS", row["rms"])
+
+
+if __name__ == "__main__":
+    main()
