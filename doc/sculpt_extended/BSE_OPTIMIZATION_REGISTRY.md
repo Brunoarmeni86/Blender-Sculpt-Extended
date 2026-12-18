@@ -129,3 +129,17 @@ Frozen sculpt_undo.cc blob 3ab2e31c51231a4c9dc1c9557bef601758e17e5a; undo_system
 | G07 | Deferred redo retirement | undo_system.cc 519–549, 627–636, 706–720 | preserved until successful candidate publication |
 
 Controls: BLENDER_SCULPT_UNDO_FORCE_RAW_V01=1 bypasses compression; BLENDER_SCULPT_UNDO_STAGE_SERIAL=1 forces serial staging, not serial compression. Both default off. Scratch estimate 128 MiB is not a hard process-memory cap: at least one lane even if largest node exceeds budget; retained payloads, allocator capacity and ZSTD workspace excluded from staging estimate. Raw selection after compression saves retained bytes, not attempted compression time. Compare default/raw and default/serial separately with real stroke and layer payloads, exact Undo/Redo, memory and timings; trace UNDO_COMPRESSION_ADMISSION and UNDO_COMPRESSION_RECOVERY. No missing mechanism identified in inspected subset. Historical patch equivalence and native performance remain pending. No C++ changes.
+
+## H — Shape Key local update (partial; Draw Transport pending)
+Frozen multires_sculpt_layers.cc blob 13aad424971e26201f08f3da09caa1cfdf9d0a7a.
+| ID | Mechanism | Evidence | Status |
+|---|---|---|---|
+| H01 | Local shape update | 6753–6799 | conditional: relative nonbasis key, clean CCG, grids PBVH, single-user mesh, no active stroke/filter/expand, no external MDISPS |
+| H02 | Topology-aware support | 6860–6905 | default auto; DIRTY_SUPPORT=1 forces one ring, =2 two rings |
+| H03 | Local coverage limit | 6940–6978 | LOCAL_MAX_PERCENT defaults 100, valid numeric override clamped 1–100 |
+| H04 | PBVH inverse index | 7037–7100 | default ON |
+| H05 | PBVH index cross-check | 7070–7100 | default ON; full node scan still performed on indexed route |
+| H06 | Prepared spare evaluator | 7160–7214 | default ON; Subdiv-owned CPU evaluator, previous evaluator retained on success, restored on failure |
+| H07 | Displacement binding reuse | 7215–7235 | opt-in first character 1 plus binding match |
+
+All H flags above use BLENDER_SHAPEKEY_ prefix. H05 disabling VERIFY is explicitly benchmark-only, not production admission proof. H06 reuploads numeric coarse positions/UV/vertex data; reuse is not numeric continuity. H07 fallback attaches and initializes displacement evaluator; scoped cleanup restores previous on failure. Native traces SHAPEKEY_SUPPORT_LIMIT, SHAPEKEY_PBVH_INDEX, SHAPEKEY_DISPLACEMENT. Compare small/large support, regular/pole topology, repeated key changes, fallback and exact geometry. Draw Transport search on default branch returned no results; not evidence of absence on frozen revision. Exact source location and historical comparison pending. No native run or C++ change.
