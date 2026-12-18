@@ -6,6 +6,7 @@ import traceback
 from perf_ab02_native_layers import LABELS, decode, parse, bind, compare_bound, require
 
 from perf_ab02_native_route import validate_route
+from perf_ab02_native_surface import compare
 
 def validate(directory, log, expected_route):
     directory = Path(directory)
@@ -21,11 +22,19 @@ def validate(directory, log, expected_route):
         with Path(log).open(encoding="utf-8", errors="strict") as stream:
             receipts = parse(stream)
         report["layers"] = compare_bound(bind(receipts, snapshots))
+        pairs = ((0,1),(0,2),(1,3))
+        for i,j in pairs:
+            delta = compare(directory / (LABELS[i]+".mrgeo"), directory / (LABELS[j]+".mrgeo"))
+            require(delta["mask_bitwise"] and delta["visibility_bitwise"], "protected surface changed")
+            require(delta["max_euclidean_delta"] > 1e-5 if j == 1 else delta["xyz_bitwise"], "offline geometry mismatch")
         with Path(log).open(encoding="utf-8", errors="strict") as stream:
-            report["admission"] = validate_route(stream, expected_route, receipts[LABELS[0]]["base"])
-        report["geometry"] = "PASS_REPORTED_BY_GUI"
+            lines = list(stream)
+        report["publication_trace"] = [line.strip() for line in lines if line.startswith(("[LAYER_COMMIT_ROUTE]", "[LAYER_COMMIT_GLOBAL_TOTAL]", "[LAYER_COMMIT_LOCAL]"))]
+        # Natural Undo may publish outside the stroke window. Do not certify route here.
+        report["admission"] = "NOT_CERTIFIED_NATURAL_HISTORY"
+        report["geometry"] = "PASS_OFFLINE_SURFACE"
         report["status"] = "REVIEW_REQUIRED"
-        report["reason"] = "diagnostic route and hashes passed; runtime review and release gates remain"
+        report["reason"] = "live history checked; persistent publication and route require separate G02 review"
     except Exception:
         report["error"] = traceback.format_exc()
     return report
