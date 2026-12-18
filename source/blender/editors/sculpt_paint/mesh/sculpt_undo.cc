@@ -306,6 +306,7 @@ struct SculptLayerUndoMetadata {
   int group_flag;
   std::string group_name;
   int uid = 0;
+  bool saved_visible = false;
 };
 
 struct SculptLayerUndoDeletedItem {
@@ -410,6 +411,7 @@ struct StepData {
   /* Lightweight post-Add state replacing the visible Memfile history entry.
    * The preceding Memfile is retained, not decoded for the first stroke undo. */
   bool layer_add_boundary_anchor = false;
+  bool layer_metadata_only = false;
 
   /** Name of the object associated with this undo data (`object.id.name`). */
   std::string object_name;
@@ -2670,7 +2672,8 @@ static LayerGroupRestoreResult sculpt_layer_undo_metadata_restore(bContext *C,
                                                Object &object,
                                                StepData &step_data)
 {
-  if (!sculpt_layer_undo_metadata_enabled() || step_data.layer_metadata.is_empty()) {
+  if ((!step_data.layer_metadata_only && !sculpt_layer_undo_metadata_enabled()) ||
+      step_data.layer_metadata.is_empty()) {
     return LayerGroupRestoreResult::NotApplicable;
   }
   MultiresModifierData *mmd = nullptr;
@@ -2716,7 +2719,9 @@ static LayerGroupRestoreResult sculpt_layer_undo_metadata_restore(bContext *C,
                            ((layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0) != saved.visible;
     changed |= saved.name != layer->name ||
                layer->group_id != saved.group_id || layer->group_flag != saved.group_flag ||
-               saved.group_name != layer->group_name;
+               saved.group_name != layer->group_name ||
+               saved.saved_visible !=
+                   ((layer->flag & MULTIRES_SCULPT_LAYER_GROUP_SAVED_VISIBLE) != 0);
   }
   const MultiresSculptLayer *current_active = bke::multires_layers::active(*mmd);
   MultiresSculptLayer *wanted_active = saved_active_name.empty() ? nullptr :
@@ -2753,7 +2758,8 @@ static LayerGroupRestoreResult sculpt_layer_undo_metadata_restore(bContext *C,
                                      (layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0,
                                      layer.group_id,
                                      layer.group_flag,
-                                     layer.group_name, layer.sculpt_uid});
+                                     layer.group_name, layer.sculpt_uid,
+                                     (layer.flag & MULTIRES_SCULPT_LAYER_GROUP_SAVED_VISIBLE) != 0});
   }
   for (const int index : ordered_layers.index_range()) {
     MultiresSculptLayer &layer = *ordered_layers[index];
@@ -2767,6 +2773,12 @@ static LayerGroupRestoreResult sculpt_layer_undo_metadata_restore(bContext *C,
     }
     else {
       layer.flag &= ~MULTIRES_SCULPT_LAYER_VISIBLE;
+    }
+    if (saved.saved_visible) {
+      layer.flag |= MULTIRES_SCULPT_LAYER_GROUP_SAVED_VISIBLE;
+    }
+    else {
+      layer.flag &= ~MULTIRES_SCULPT_LAYER_GROUP_SAVED_VISIBLE;
     }
     layer.group_id = saved.group_id;
     layer.group_flag = saved.group_flag;
@@ -2786,10 +2798,15 @@ static LayerGroupRestoreResult sculpt_layer_undo_metadata_restore(bContext *C,
       index++;
     }
   }
-  bke::multires_layers::weight_hot_delta_cache_invalidate();
-  multires_force_sculpt_rebuild(&object);
-  DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
-  BKE_scene_graph_evaluated_ensure(depsgraph, CTX_data_main(C));
+  if (composition_changed) {
+    bke::multires_layers::weight_hot_delta_cache_invalidate();
+    multires_force_sculpt_rebuild(&object);
+    DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
+    BKE_scene_graph_evaluated_ensure(depsgraph, CTX_data_main(C));
+  }
+  else {
+    DEG_id_tag_update(&object.id, ID_RECALC_SYNC_TO_EVAL);
+  }
   WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, &object);
   std::printf("[LAYER_UNDO_METADATA] mode=RESTORE layers=%d\n",
               int(step_data.layer_metadata.size()));
@@ -4020,10 +4037,12 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
   ViewLayer *view_layer = CTX_data_view_layer(C);
   RegionView3D *rv3d = CTX_wm_region_view3d(C);
   BKE_view_layer_synced_ensure(*bmain, scene, view_layer);
-  Object &object = *BKE_view_layer_active_object_get(view_layer);
-  if (step_data.object_name != object.id.name) {
+  Object *active_object = BKE_view_layer_active_object_get(view_layer);
+  if (!active_object || step_data.object_name != active_object->id.name) {
+    if (step_data.layer_metadata_only) step_data.position_restore_rejected = true;
     return;
   }
+  Object &object = *active_object;
 
   /* Q08D0: current stroke snapshots do not own Axis/Low state. Do
    * not allow either the persistent exchange or deferred/native CCG
@@ -4081,9 +4100,14 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
     if (delete_result == LayerGroupRestoreResult::Restored) {
       return;
     }
-    if (sculpt_layer_undo_metadata_restore(C, depsgraph, object, step_data) ==
-        LayerGroupRestoreResult::Rejected) {
+    const LayerGroupRestoreResult metadata_result = sculpt_layer_undo_metadata_restore(
+        C, depsgraph, object, step_data);
+    if (metadata_result == LayerGroupRestoreResult::Rejected ||
+        (step_data.layer_metadata_only && metadata_result != LayerGroupRestoreResult::Restored)) {
       step_data.position_restore_rejected = true;
+      return;
+    }
+    if (step_data.layer_metadata_only) {
       return;
     }
   }
@@ -5561,10 +5585,12 @@ static void save_active_attribute(Object &object, SculptAttrRef *attr)
  * Does not save topology counts, as that data is unneeded for full geometry pushes and
  * requires the PBVH to exist.
  */
-static void save_common_data(Object &ob, SculptUndoStep *us)
+static void save_common_data(Object &ob,
+                             SculptUndoStep *us,
+                             const MultiresModifierData *metadata_modifier = nullptr)
 {
   us->data.object_name = ob.id.name;
-  if (ob.runtime->sculpt_session && ob.runtime->sculpt_session->subdiv_ccg &&
+  if (!metadata_modifier && ob.runtime->sculpt_session && ob.runtime->sculpt_session->subdiv_ccg &&
       ob.runtime->sculpt_session->multires_modifier &&
       (sculpt_layer_undo_ccg_enabled() || sculpt_layer_undo_frame_enabled() ||
        sculpt_layer_undo_persistent_enabled() ||
@@ -5629,9 +5655,10 @@ static void save_common_data(Object &ob, SculptUndoStep *us)
   }
 
 
-  if (sculpt_layer_undo_metadata_enabled()) {
+  if (metadata_modifier || sculpt_layer_undo_metadata_enabled()) {
     for (ModifierData &md : ob.modifiers) {
-      if (md.type != eModifierType_Multires) {
+      if (md.type != eModifierType_Multires ||
+          (metadata_modifier && &md != &metadata_modifier->modifier)) {
         continue;
       }
       const auto &mmd = reinterpret_cast<const MultiresModifierData &>(md);
@@ -5648,7 +5675,8 @@ static void save_common_data(Object &ob, SculptUndoStep *us)
                                         (layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0,
                                         layer.group_id,
                                         layer.group_flag,
-                                        layer.group_name, layer.sculpt_uid});
+                                        layer.group_name, layer.sculpt_uid,
+                                     (layer.flag & MULTIRES_SCULPT_LAYER_GROUP_SAVED_VISIBLE) != 0});
       }
       break;
     }
@@ -5969,17 +5997,44 @@ void push_begin(const Scene &scene, Object &ob, const wmOperator *op)
   push_begin_ex(scene, ob, op->type->name);
 }
 
+bool push_layer_metadata_begin(Object &ob, MultiresModifierData &mmd, const wmOperator *op)
+{
+  UndoStack *ustack = ED_undo_stack_get();
+  if (!ustack || ustack->step_init || mmd.sculpt_layers.is_empty() ||
+      !undo_layer_stack_identity_valid(mmd)) {
+    return false;
+  }
+  SculptUndoStep *us = reinterpret_cast<SculptUndoStep *>(
+      BKE_undosys_step_push_init_with_type(
+          ustack, nullptr, op->type->name, BKE_UNDOSYS_TYPE_SCULPT, true));
+  if (!us) {
+    return false;
+  }
+  us->data.layer_metadata_only = true;
+  save_common_data(ob, us, &mmd);
+  if (us->data.layer_metadata.is_empty()) {
+    BKE_undosys_step_cancel_pending(ustack, &us->step, BKE_UNDOSYS_TYPE_SCULPT);
+    return false;
+  }
+  return true;
+}
+
 bool capture_deleted_layer_group(MultiresModifierData &mmd, const int group_id)
 {
   StepData *step_data = get_pending_step_data();
-  if (!step_data || group_id <= 0 || !step_data->layer_deleted_group.is_empty()) {
+  if (!step_data || step_data->layer_metadata_modifier != mmd.modifier.name ||
+      group_id <= 0 || !step_data->layer_deleted_group.is_empty()) {
     return false;
   }
   int index = 0;
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
     if (layer.group_id == group_id) {
-      step_data->layer_deleted_group.append(
-          {index, bke::multires_layers::clone_detached(layer)});
+      MultiresSculptLayer *clone = bke::multires_layers::clone_detached(layer);
+      if (!clone) {
+        step_data->layer_deleted_group.clear();
+        return false;
+      }
+      step_data->layer_deleted_group.append({index, clone});
     }
     index++;
   }
@@ -5996,14 +6051,19 @@ bool capture_deleted_layer_group(MultiresModifierData &mmd, const int group_id)
 bool capture_layer_group_merge(MultiresModifierData &mmd, const int group_id)
 {
   StepData *step_data = get_pending_step_data();
-  if (!step_data || group_id <= 0 || !step_data->layer_merged_group.is_empty()) {
+  if (!step_data || step_data->layer_metadata_modifier != mmd.modifier.name ||
+      group_id <= 0 || !step_data->layer_merged_group.is_empty()) {
     return false;
   }
   int index = 0;
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
     if (layer.group_id == group_id) {
-      step_data->layer_merged_group.append(
-          {index, bke::multires_layers::clone_detached(layer)});
+      MultiresSculptLayer *clone = bke::multires_layers::clone_detached(layer);
+      if (!clone) {
+        step_data->layer_merged_group.clear();
+        return false;
+      }
+      step_data->layer_merged_group.append({index, clone});
     }
     index++;
   }
@@ -6011,6 +6071,18 @@ bool capture_layer_group_merge(MultiresModifierData &mmd, const int group_id)
     step_data->layer_merged_group.clear();
     return false;
   }
+  /* The merge retains the last member's identity and the group's name. */
+  const auto &first = *step_data->layer_merged_group.first().layer;
+  const auto &last = *step_data->layer_merged_group.last().layer;
+  const char *merged_name = first.group_name[0] ? first.group_name : "Merged Group";
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (layer.group_id != group_id && undo_layer_matches(layer, last.sculpt_uid, merged_name)) {
+      step_data->layer_merged_group.clear();
+      return false;
+    }
+  }
+  step_data->layer_merge_live_names.append(merged_name);
+  step_data->layer_merge_live_uids.append(last.sculpt_uid);
   if (const MultiresSculptLayer *active = bke::multires_layers::active(mmd)) {
     step_data->layer_merge_active_name = active->name;
     step_data->layer_merge_active_uid = active->sculpt_uid;
@@ -6086,11 +6158,11 @@ static size_t node_size_in_bytes(const Node &node)
   return size;
 }
 
-void push_end_ex(Object &ob, const bool use_nested_undo)
+bool push_end_ex(Object &ob, const bool use_nested_undo)
 {
   StepData *step_data = get_pending_step_data();
   if (!step_data) {
-    return;
+    return false;
   }
   UndoStack *ustack = ED_undo_stack_get();
   auto *us = reinterpret_cast<SculptUndoStep *>(ustack->step_init);
@@ -6156,17 +6228,21 @@ void push_end_ex(Object &ob, const bool use_nested_undo)
     std::fflush(stdout);
   }
   save_active_attribute(ob, &us->active_color_end);
+  if (step_data->layer_metadata_only) {
+    ED_undosys_stack_memfile_id_changed_tag(ustack, &ob.id);
+    ED_undosys_stack_memfile_id_changed_tag(ustack, ob.data);
+  }
   if (wm->op_undo_depth == 0 || use_nested_undo) {
     const eUndoPushReturn result = BKE_undosys_step_push(ustack, nullptr, nullptr);
     if (!(result & UNDO_PUSH_RET_SUCCESS)) {
-      return;
+      return false;
     }
     if (wm->op_undo_depth == 0) {
       BKE_undosys_stack_limit_steps_and_memory_defaults(ustack);
     }
     WM_file_tag_modified();
   }
-
+  return true;
 }
 
 void push_end(Object &ob)
@@ -6264,7 +6340,7 @@ static bool step_encode(bContext * /*C*/, Main *bmain, UndoStep *us_p)
   us->step.is_applied = true;
 
   /* We do not flush data when entering sculpt mode - this is currently indicated by Type::None */
-  if (us->data.type != Type::None) {
+  if (us->data.type != Type::None || us->data.layer_metadata_only) {
     bmain->is_memfile_undo_flush_needed = true;
   }
 

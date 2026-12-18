@@ -90,6 +90,8 @@ struct UndoStep {
   bool use_old_bmain_data;
   /** For use by undo systems that accumulate changes (mesh-sculpt & image-painting). */
   bool is_applied;
+  /** Pending native step retains the redo tail until successful encoding. */
+  bool defer_redo_retirement;
   /** Transient decode refusal, set by a cumulative decoder to the actual
    * refused step. The loader consumes and clears this after the callback. */
   UndoStep *decode_rejected_at;
@@ -251,7 +253,8 @@ void BKE_undosys_stack_group_end(UndoStack *ustack);
 UndoStep *BKE_undosys_step_push_init_with_type(UndoStack *ustack,
                                                bContext *C,
                                                const char *name,
-                                               const UndoType *ut);
+                                               const UndoType *ut,
+                                               bool defer_redo_retirement = false);
 UndoStep *BKE_undosys_step_push_init(UndoStack *ustack, bContext *C, const char *name);
 
 /** Discard only the matching unpublished candidate; never retire history. */

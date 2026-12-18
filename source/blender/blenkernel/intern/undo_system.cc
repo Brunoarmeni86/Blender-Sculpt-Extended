@@ -515,9 +515,14 @@ void BKE_undosys_stack_limit_steps_and_memory(UndoStack *ustack, int steps, size
 UndoStep *BKE_undosys_step_push_init_with_type(UndoStack *ustack,
                                                bContext *C,
                                                const char *name,
-                                               const UndoType *ut)
+                                               const UndoType *ut,
+                                               const bool defer_redo_retirement)
 {
   UNDO_NESTED_ASSERT(false);
+  if (defer_redo_retirement && (!ustack || ustack->step_init ||
+                                ut->step_foreach_ID_ref || ut != BKE_UNDOSYS_TYPE_SCULPT)) {
+    return nullptr;
+  }
   if (ut->step_encode_init) {
     undosys_stack_validate(ustack, false);
 
@@ -529,7 +534,7 @@ UndoStep *BKE_undosys_step_push_init_with_type(UndoStack *ustack,
       }
       undosys_step_free_pending(ustack);
     }
-    if (ustack->step_active) {
+    if (!defer_redo_retirement && ustack->step_active) {
       undosys_stack_clear_all_last(ustack, ustack->step_active->next);
     }
 
@@ -538,6 +543,7 @@ UndoStep *BKE_undosys_step_push_init_with_type(UndoStack *ustack,
       STRNCPY(us->name, name);
     }
     us->type = ut;
+    us->defer_redo_retirement = defer_redo_retirement;
     ustack->step_init = us;
     const char *meta_audit = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
   if (meta_audit && std::strcmp(meta_audit, "1") == 0) {
@@ -592,6 +598,10 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
   bool is_not_empty = ustack->step_active != nullptr;
   eUndoPushReturn retval = UNDO_PUSH_RET_FAILURE;
 
+  if (ustack->step_init && ustack->step_init->type != ut) {
+    return retval;
+  }
+
   /* For uninitialized MemFile pushes, refuse before removing redo steps.
    * Initialized native steps have their own lifetime/encode protocol. */
   if (!ustack->step_init && ut->step_encode_preflight &&
@@ -608,10 +618,10 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
     retval |= UNDO_PUSH_RET_OVERRIDE_CHANGED;
   }
 
-  /* An uninitialized MemFile encoder can use the active predecessor while
-   * keeping redo alive until encode succeeds. Other undo types have their
-   * own initialization/companion protocol and retain the legacy ordering. */
-  const bool defer_redo_retirement = !ustack->step_init && ut == BKE_UNDOSYS_TYPE_MEMFILE;
+  /* MemFile and explicitly scoped native metadata encoders retain redo until
+   * successful encoding. Other types retain their legacy companion protocol. */
+  const bool defer_redo_retirement = ustack->step_init ?
+      ustack->step_init->defer_redo_retirement : ut == BKE_UNDOSYS_TYPE_MEMFILE;
   const auto retire_redo = [&]() {
     while (ustack->steps.last != ustack->step_active) {
       UndoStep *us_iter = static_cast<UndoStep *>(ustack->steps.last);
@@ -689,15 +699,21 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
                     static_cast<void *>(ustack), static_cast<void *>(us), us->name, ut->name);
         std::fflush(stdout);
       }
+      if (us->defer_redo_retirement) {
+        UNDO_NESTED_CHECK_BEGIN;
+        us->type->step_free(us);
+        UNDO_NESTED_CHECK_END;
+      }
       MEM_delete(us);
       undosys_stack_validate(ustack, is_not_empty);
       return retval;
     }
     if (defer_redo_retirement) {
-      /* Successful MemFile references only the active history, not redo.
+      /* The successful candidate references only active history, not redo.
        * Free the old future tail backwards before linking the new step. */
       retire_redo();
     }
+    us->defer_redo_retirement = false;
     ustack->step_active = us;
     BLI_addtail(&ustack->steps, us);
       if (const char *flag = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");

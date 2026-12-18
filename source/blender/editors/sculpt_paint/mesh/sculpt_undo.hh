@@ -75,6 +75,9 @@ void push_nodes(const Depsgraph &depsgraph,
  */
 void push_begin(const Scene &scene, Object &ob, const wmOperator *op);
 
+/** Dedicated metadata candidate for the selected modifier. */
+bool push_layer_metadata_begin(Object &ob, MultiresModifierData &mmd, const wmOperator *op);
+
 /** Capture only payloads that a destructive group delete is about to remove. */
 bool capture_deleted_layer_group(MultiresModifierData &mmd, int group_id);
 
@@ -99,7 +102,7 @@ void push_enter_sculpt_mode(const Scene &scene, Object &ob, const wmOperator *op
  */
 void push_begin_ex(const Scene &scene, Object &ob, const char *name);
 void push_end(Object &ob);
-void push_end_ex(Object &ob, bool use_nested_undo);
+bool push_end_ex(Object &ob, bool use_nested_undo);
 
 void restore_from_bmesh_enter_geometry(const StepData &step_data, Mesh &mesh);
 bool has_bmesh_log_entry();
