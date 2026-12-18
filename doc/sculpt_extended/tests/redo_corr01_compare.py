@@ -80,6 +80,10 @@ def checkpoint_positions(root, label, selected):
     raw = Path(str(p) + ".xyz.f32")
     if not meta.get("redo_coord_dump_valid") or grids <= 0 or area <= 0 or raw.stat().st_size != grids * area * 12:
         raise ValueError("invalid checkpoint dump")
+    if not selected or any(g < 0 or g >= grids for g in selected):
+        raise ValueError("invalid checkpoint region")
+    if int(meta["redo_coord_dump_samples"]) != grids * area:
+        raise ValueError("checkpoint sample count mismatch")
     data = np.memmap(raw, dtype=np.uint8, mode="r", shape=(grids, area * 12))
     hashes = [14695981039346656037, 14695981039346656037]
     mask = (1 << 64) - 1
@@ -107,7 +111,10 @@ def main():
         for line in log.splitlines():
             match = re.search(r"\[REDO_GRID_INDEX\] grid=(\d+)", line)
             if match:
-                current.add(int(match.group(1)))
+                index = int(match.group(1))
+                if index in current:
+                    raise ValueError("duplicate undo grid index")
+                current.add(index)
             if "[REDO_GRID_AUDIT] phase=BEFORE_SWAP selected=0" in line:
                 groups.append(current)
                 current = set()
@@ -132,6 +139,15 @@ def main():
             raise ValueError("incomplete native checkpoint sequence")
         report = []
         for label, region, native in zip(("UNDO", "REDO"), groups, checkpoints):
+            meta = json.loads((args.root / (label + ".json")).read_text(encoding="utf-8"))
+            grids = int(meta["redo_coord_dump_grids"])
+            if any(g < 0 or g >= grids for g in region):
+                raise ValueError("checkpoint region outside layout")
+            for phase in ("BEFORE_SWAP", "AFTER_SWAP", "AFTER_TAG"):
+                for k, count in (("0", grids - len(region)), ("1", len(region))):
+                    item = native[phase, k]
+                    if item["grids"] != count or item["nonfinite_positions"] or item["nonfinite_normals"]:
+                        raise ValueError("invalid native checkpoint extent or nonfinite data")
             post = checkpoint_positions(args.root, label, region)
             report.append(dict(label=label, native={phase: [native[phase, k] for k in ("0", "1")]
                                                    for phase in ("BEFORE_SWAP", "AFTER_SWAP", "AFTER_TAG")},
