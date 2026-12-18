@@ -2483,6 +2483,19 @@ static void sculpt_layer_metadata_undo_audit(bContext *C,
   const bool runtime = ob.runtime != nullptr;
   const bool session = runtime && ob.runtime->sculpt_session != nullptr;
   const bool pbvh = session && bke::object::pbvh_get(ob) != nullptr;
+  const UndoStep *init = stack ? stack->step_init : nullptr;
+  const UndoStep *active = stack ? stack->step_active : nullptr;
+  std::printf("[METADATA_UNDO_IDENTITY] phase=%s init=%p init_name=%s init_type=%s "
+              "active=%p active_name=%s active_type=%s object=%p mesh=%p\n",
+              phase,
+              static_cast<const void *>(init),
+              init ? init->name : "",
+              init && init->type ? init->type->name : "",
+              static_cast<const void *>(active),
+              active ? active->name : "",
+              active && active->type ? active->type->name : "",
+              static_cast<const void *>(&ob),
+              static_cast<const void *>(ob.data));
   std::printf("[METADATA_UNDO_AUDIT] phase=%s stack=%p step_init=%p active=%p "
               "scene=%d runtime=%d session=%d pbvh=%d background=%d\n",
               phase,
