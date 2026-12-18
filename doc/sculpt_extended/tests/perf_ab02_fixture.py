@@ -51,6 +51,46 @@ def run():
         report["baseline"] = baseline
         scenario = os.environ.get("BSE_AB02_SCENARIO", "WEIGHT_COMPOSITION")
         report["scenario"] = scenario
+        if scenario in ("SHAPE_KEY", "CCG_REBUILD"):
+            bpy.context.view_layer.objects.active = obj
+            obj.select_set(True)
+            key = None
+            if scenario == "SHAPE_KEY":
+                if obj.data.shape_keys is not None:
+                    raise RuntimeError("requires fixture without existing shape keys")
+                obj.shape_key_add(name="Basis")
+                key = obj.shape_key_add(name="AB02_Local")
+                key.data[0].co.z += 0.01
+                key.value = 0.0
+                baseline = snapshot(obj, mod)
+                report["baseline"] = baseline
+            for rep in range(3):
+                t = time.perf_counter()
+                bpy.ops.object.mode_set(mode="SCULPT")
+                bpy.context.view_layer.update()
+                enter = time.perf_counter() - t
+                change = None
+                if key is not None:
+                    t = time.perf_counter()
+                    key.value = 1.0
+                    bpy.context.view_layer.update()
+                    change = time.perf_counter() - t
+                t = time.perf_counter()
+                bpy.ops.object.mode_set(mode="OBJECT")
+                bpy.context.view_layer.update()
+                leave = time.perf_counter() - t
+                changed = snapshot(obj, mod)
+                if key is not None:
+                    key.value = 0.0
+                restored = snapshot(obj, mod)
+                report["samples"].append({"rep": rep, "enter_seconds": enter,
+                    "change_seconds": change, "leave_seconds": leave,
+                    "changed": changed, "restored": restored})
+                if restored != baseline:
+                    raise RuntimeError("mode/key restoration mismatch")
+            report["status"] = "REVIEW_REQUIRED"
+            report["route_requirement"] = "Native CCG/PBVH admission must be verified from logs; mode transition alone is insufficient."
+            return None
         if scenario == "SUBDIVISION":
             bpy.context.view_layer.objects.active = obj
             obj.select_set(True)
