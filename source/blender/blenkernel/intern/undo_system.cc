@@ -643,6 +643,12 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
     CLOG_DEBUG(&LOG, "addr=%p, name='%s', type='%s'", us, us->name, us->type->name);
 
     if (!undosys_step_encode(C, G_MAIN, ustack, us)) {
+      if (const char *flag = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
+          flag && std::strcmp(flag, "1") == 0) {
+        std::printf("[METADATA_UNDO_OWNER] phase=ENCODE_FAILURE stack=%p step=%p name=%s type=%s\n",
+                    static_cast<void *>(ustack), static_cast<void *>(us), us->name, ut->name);
+        std::fflush(stdout);
+      }
       MEM_delete(us);
       undosys_stack_validate(ustack, is_not_empty);
       return retval;
@@ -654,6 +660,12 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
     }
     ustack->step_active = us;
     BLI_addtail(&ustack->steps, us);
+      if (const char *flag = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
+          flag && std::strcmp(flag, "1") == 0) {
+        std::printf("[METADATA_UNDO_OWNER] phase=STEP_PUBLISHED stack=%p step=%p name=%s type=%s\n",
+                    static_cast<void *>(ustack), static_cast<void *>(us), us->name, ut->name);
+        std::fflush(stdout);
+      }
     use_memfile_step = us->use_memfile_step;
   }
 
