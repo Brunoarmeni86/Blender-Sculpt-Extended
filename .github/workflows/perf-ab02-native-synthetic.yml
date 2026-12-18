@@ -1,0 +1,26 @@
+name: PERF-AB02 native synthetic
+on:
+  push:
+    branches:
+      - fix/undo-meta01-a08-candidate
+    paths:
+      - 'doc/sculpt_extended/tests/*perf_ab02_native*'
+      - '.github/workflows/perf-ab02-native-synthetic.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: doc/sculpt_extended/tests
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Synthetic native receipt tests
+        working-directory: doc/sculpt_extended/tests
+        run: python -B -m unittest -v test_perf_ab02_native_layers
