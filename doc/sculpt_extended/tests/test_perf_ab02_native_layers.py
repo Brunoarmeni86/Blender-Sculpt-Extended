@@ -3,6 +3,7 @@ import json
 import unittest
 from perf_ab02_native_layers import LABELS, BASE_HASHES, parse, bind, compare_bound
 from perf_ab02_native_route import validate_route
+from perf_ab02_native_layers import G02_LABELS, compare_publication
 
 def fixture():
     lines, snapshots = [], {}
@@ -56,6 +57,29 @@ class NativeTests(unittest.TestCase):
         self.lines[7] = self.lines[7].replace('"native_hash": "'+"0"*16+'"', '"native_hash": "'+"9"*16+'"')
         with self.assertRaises(ValueError):
             self.compare()
+
+    def publication(self, pending_after=0, mutate_other=False):
+        lines = self.lines[:8] + [line.replace(LABELS[3], G02_LABELS[2]) for line in self.lines[12:16]]
+        lines[7] = lines[7].replace('"pending_coords": 0', '"pending_coords": 1')
+        lines[5] = lines[5].replace("2"*16, "1"*16)
+        lines[11] = lines[11].replace('"pending_coords": 0', '"pending_coords": '+str(pending_after))
+        if mutate_other:
+            lines[10] = lines[10].replace("3"*16, "4"*16)
+        snapshots = {G02_LABELS[0]:self.snapshots[LABELS[0]],
+                     G02_LABELS[1]:self.snapshots[LABELS[1]],
+                     G02_LABELS[2]:self.snapshots[LABELS[3]]}
+        return compare_publication(bind(parse(lines,G02_LABELS),snapshots,G02_LABELS))
+
+    def test_explicit_publication(self):
+        self.assertEqual(self.publication()["status"], "PASS_DIAGNOSTIC_PUBLICATION")
+
+    def test_explicit_pending_rejected(self):
+        with self.assertRaises(ValueError):
+            self.publication(pending_after=1)
+
+    def test_explicit_nonactive_rejected(self):
+        with self.assertRaises(ValueError):
+            self.publication(mutate_other=True)
 
     def test_truncated(self):
         with self.assertRaises(ValueError):
