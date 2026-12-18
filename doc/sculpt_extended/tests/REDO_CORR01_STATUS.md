@@ -155,3 +155,62 @@ B5 implementation:
    validation and regression/performance qualification remain open. No
    general clean-refresh policy or stable release is approved. R08/R09
    retention stays gated until native evidence succeeds.
+
+
+## BUILD03 / VERIFY03 / UNDO-META01 checkpoint (2026-12-18)
+Tested source: f1f97baf163ecdd57a6377e3a31a15902e5cf203. Native Windows B5 executable ran the workload.
+Original VERIFY03 receipts and NUMERIC_RESULTS.json were re-opened for this
+documentation update. Reports retained locally:
+- REDO_CORR01_BUILD03_20261218_120259_REPORT.zip (build success session-reported).
+- REDO_CORR01_VERIFY03_20261218_122633_REPORT.zip.
+- REDO_CORR01_VERIFY03_20261218_122633_REPORT_NUMERIC.zip.
+- REDO_CORR01_VERIFY0405_PREFLIGHT_20261218_123920_REPORT.zip.
+- REDO_CORR01_VERIFY0405A_20261218_124134_REPORT.zip.
+- REDO_CORR01_VERIFY0405A_FIX01_20261218_124316_REPORT.zip.
+
+### B5-H: LionSculpt L6 numerical acceptance
+R08 disabled. A legacy (0/0) reproduces Redo failure: 2 grids (9038,22977),
+4 edge samples / 4 XYZ components, max absolute 2.3283064365386963e-10,
+max 16 ULP, no nonfinite components. B normals-only (1/0) and C combined
+(1/1) receipts COMPLETE_REVIEW_REQUIRED with no internal error.
+For each B/C, COMMIT_3 -> REDO, REENTER and RESTORED_LEVEL are BITWISE_EQUAL
+in the independent local NumPy comparison report: 91,783,098 components
+per comparison, zero changed components, zero nonfinite, zero ULP.
+Six successful comparisons, 550,698,588 component comparisons in total.
+All six pairs and A COMMIT_3 share SHA256:
+2cfc00aa4f1a425fe8a3da0957c6ee46f8e4e8554e72a3a0b1a4df5001c9ad92.
+Raw dumps remain on Windows; the uploaded numeric report is evidence of
+the local comparison, not a second execution against raw bytes here.
+A reentry/restored snapshots are missing because its workload failed.
+B5-H accepted for this fixture only. Mask-specific operator activation,
+full topology identity, independent normals accuracy, repeated stress,
+save/reopen and performance remain unqualified. Do not enable by default.
+
+### VERIFY0405-A / FIX01: separate metadata Undo blocker
+Both original and timer-separated FIX01 reports have four FAIL receipts
+(A legacy, B normals-only, C mask-only, D combined), all at
+bpy.ops.sculpt.multires_layer_group_create(), with:
+"Sculpt layer metadata Undo context is unavailable".
+FIX01 summary confirms 4/8 checkpoints for every configuration.
+Original test line 72; FIX01 line 92. Timer separation did not resolve it.
+Earlier session review reported preserved Mask/visibility/displacement
+fingerprints at first four checkpoints, and FIX01 undo.poll False versus
+group-create.poll True; recheck full traces before certifying those details.
+No evidence of a B5-specific regression from this matrix; common failure
+does not establish when the defect originated.
+
+### Resume: UNDO-META01 and independent Mask qualification
+- Audit SculptLayerMetadataUndoScope in sculpt_ops.cc, ED_undo_stack_get,
+  step_init ownership, scene/runtime/session/PBVH availability, push_begin
+  and push_end_ex, rebuild and poll contracts. Identify the exact failed
+  precondition before changing behavior. Do not remove guards, bypass
+  snapshots, or close another operator's transaction.
+- Local read-only extraction runner UNDO_META01_AUDIT01 was supplied;
+  report not yet received. No native fix implemented.
+- VERIFY0405-B: independent Mask Init/Filter/Expand in 0/0,1/0,0/1,1/1
+  matrix; assert actual operator route, mask changes/equivalence, coordinate
+  preservation, hidden data and Undo/Redo. Do not require group creation.
+- VERIFY0405-C/D/E/F: repeated multilayer Undo/Redo, geometry-positive
+  strokes, journal/PBVH/sparse shadow, Shape Keys/symmetry, deterministic
+  repeated performance tests. Investigate reported B timing anomaly.
+- R08-F5 and R09 remain gated. No stable merge or default flag change.
