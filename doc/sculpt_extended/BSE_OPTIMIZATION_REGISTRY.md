@@ -68,3 +68,17 @@ For each optimization record historical commit, current source symbol/blob, defa
 ## Pending
 D sparse storage and retained pages; E PBVH/CCG; F Angelo CORE PERF; G Undo compression; H Shape Keys/Draw Transport; I Mask/Face Sets/Polypaint; J remaining flags; K selective recovery only after evidence; M runtime qualification.
 PERF-AB01 report must be independently re-read before recording numerical results. No native test was run as part of this source audit.
+
+## D — Sparse storage and retained pages (2026-12-18)
+Frozen multires.cc blob dc71219ca9821f975de612f690862189d2edcc0c.
+| ID | Mechanism | Evidence | Status |
+|---|---|---|---|
+| D01 | Compact staging | 3320–3355: exact journal, top-level only, no dense hot grids, savings >=12.5% | default ON, conditional |
+| D02 | Sparse dirty-grid publication | 3628–3700: selected destinations, replacement budget and alias checks | present, runtime pending |
+| D03 | Implicit zero preservation | 18735–18765, 19219–19243: BLENDER_MULTIRES_LAYER_KEEP_IMPLICIT_ZERO_PERF06 defaults to ordinary_sparse; preserves null pages | conditional default |
+| D04 | Exact page retention | 18749–18759, 18816–18829, 19219–19249: BLENDER_SCULPT_COMMIT_RETAIN_EXACT_PAGES default ON within strict ordinary geometry-only admission; exact memcmp | present, runtime pending |
+| D05 | Retained evaluator assets PERF06 | 4733, 11018, 18339: BLENDER_MULTIRES_LAYER_RETAINED_ASSETS_PERF06 exact 1 | opt-in |
+| D06 | Sparse factor RC2C | 4867: BLENDER_MULTIRES_LAYER_SPARSE_RC2C exact 1 | opt-in, authority unverified |
+| D07 | Shared raw preview PERF06 | 11132: BLENDER_MULTIRES_LAYER_SHARED_RAW_PERF06 exact 1 | opt-in, authority unverified |
+
+D03/D04 ordinary_sparse excludes diagnostic/repair routes, lower levels, dirty masks/hidden, live displacement, correction stages and external MDISPS. D04 further requires original single-user local mesh, main thread, no active stroke/filter/expand cache, no shape key, single modifier, no sculpt base mesh or shrinkwrap. Exact page retention avoids pointer replacement but still performs full candidate extraction and exact comparison; master generations, evaluator invalidation and full sync deliberately unchanged. It is not proof of sparse computation. D02 staged publication checks allocation extents and disjointness; do not remove safety checks for speed. Native counters: PERF06_KEEP_IMPLICIT_ZERO and STABLE01_RETAIN_EXACT_PAGES (route, retained grids, bytes). Compare local commit vs global candidate, correction stage vs ordinary layer, top vs lower level, and full sync cost. No missing implementation established in this subset; historical PERF03 L5–L7 storage coverage remains open. No native test executed.
