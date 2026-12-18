@@ -1423,6 +1423,10 @@ static wmOperatorStatus wm_operator_exec(bContext *C,
   if (op->type->exec) {
     if (op->type->flag & OPTYPE_UNDO) {
       wm->op_undo_depth++;
+      if (const char *flag = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01"); flag && std::strcmp(flag, "1") == 0) {
+        std::printf("[METADATA_UNDO_OWNER] phase=WM_BEGIN op=%s depth=%d\n", op->type->idname, int(wm->op_undo_depth));
+        std::fflush(stdout);
+      }
     }
 
     retval = op->type->exec(C, op);
@@ -1728,6 +1732,10 @@ static wmOperatorStatus wm_operator_invoke(bContext *C,
 
       if (op->type->flag & OPTYPE_UNDO) {
         wm->op_undo_depth++;
+        if (const char *flag = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01"); flag && std::strcmp(flag, "1") == 0) {
+          std::printf("[METADATA_UNDO_OWNER] phase=WM_BEGIN op=%s depth=%d\n", op->type->idname, int(wm->op_undo_depth));
+          std::fflush(stdout);
+        }
       }
 
       retval = op->type->invoke(C, op, &event_temp);
@@ -1740,6 +1748,10 @@ static wmOperatorStatus wm_operator_invoke(bContext *C,
     else if (op->type->exec) {
       if (op->type->flag & OPTYPE_UNDO) {
         wm->op_undo_depth++;
+        if (const char *flag = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01"); flag && std::strcmp(flag, "1") == 0) {
+          std::printf("[METADATA_UNDO_OWNER] phase=WM_BEGIN op=%s depth=%d\n", op->type->idname, int(wm->op_undo_depth));
+          std::fflush(stdout);
+        }
       }
 
       retval = op->type->exec(C, op);

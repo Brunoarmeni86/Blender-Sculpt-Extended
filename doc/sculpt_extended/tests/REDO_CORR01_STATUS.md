@@ -214,3 +214,7 @@ does not establish when the defect originated.
   strokes, journal/PBVH/sparse shadow, Shape Keys/symmetry, deterministic
   repeated performance tests. Investigate reported B timing anomaly.
 - R08-F5 and R09 remain gated. No stable merge or default flag change.
+
+## UNDO-META01 C4 diagnostic campaign
+
+FIX02 reproduced the Group Create admission failure in all four B5 configurations with a non-null pending step before and after commit. C3 and C4-A–F add opt-in identity, encode, publication, editor skip, MemFile suspension, live ownership and WM begin traces. Enable BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01=1. The new undo_meta01_checkpoints.py is a reduced GUI reproduction ending at Group Create; its markers correlate native traces but do not independently inspect the Undo stack. Run the original FIX02 workload separately for merge/undo/redo coverage. Native build and runtime validation pending. No admission guard removed.
