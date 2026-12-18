@@ -1,0 +1,4 @@
+# TEST09-C2 screening
+Archive BC2_NATIVE_TEST09C2_20261217_233028.zip; prior report analysis: 85 invocations, Compact 25 FAIL, Commit 20 INCOMPLETE, ShapeKey 10 REVIEW_REQUIRED and 30 INCOMPLETE. Compact baseline also exhibits RNA normals discrepancy; defer correction. Commit median ms BASE 40.069, cache 39.571, parallel 40.079, combined 39.972; no activation witness, cross-configuration parity not established. ShapeKey recorded snapshot parity 5/5 matrices, all eight combinations; native route activation unproved. Total attempted across A/B, recovery, C1 and C2: 195. No qualification.
+
+TEST10 gates: verify pinned binary/source correspondence and route availability; verify activation markers; isolate R08 state differences; ownership/invalidation; ShapeKey persistence and interactive Undo; only then performance qualification. No production changes or merge.

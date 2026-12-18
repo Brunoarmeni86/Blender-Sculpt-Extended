@@ -1,0 +1,2 @@
+# TEST10-A
+Archive BC2_TEST10A_20261217_234732.zip, 16 entries. FLAG_MATRIX.csv confirms 13/13 SourcePresent and BinaryStringPresent. Source pin 28ef5e143feaba111a67edddfe31a4f4127f59a8. R05 combines existing flags. String presence is not runtime activation, and source grep is not a control-flow proof. TEST10-B must identify eligibility, fallback and diagnostic gates before further native runs. No qualification or production changes.

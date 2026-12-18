@@ -1,0 +1,69 @@
+name: BC2 W03 Python audit
+on:
+  push:
+    branches: [audit/bc2-w03-e2-runner]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: doc/sculpt_extended/tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax
+        run: python -m compileall -q bc2_w03_*.py test_bc2_w03_*.py
+      - name: Unit tests
+        run: python -m unittest discover -v -p 'test_bc2_w03_*.py'
+      - name: Interaction plan
+        run: python bc2_w03_interaction_plan.py --output /tmp/bc2-plan.json
+      - name: Dry run with inert placeholders
+        run: |
+          touch /tmp/bc2-blender /tmp/bc2-multires /tmp/bc2-mesh /tmp/bc2-shapekey
+          python bc2_w03_campaign.py --blender /tmp/bc2-blender --multires /tmp/bc2-multires --mesh /tmp/bc2-mesh --shapekey /tmp/bc2-shapekey --output /tmp/bc2-dry
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bc2-python-audit
+          path: |
+            /tmp/bc2-plan.json
+            /tmp/bc2-dry
+
+  windows-preflight:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: doc/sculpt_extended/tests
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Parse PowerShell launcher
+        run: |
+          $tokens=$null
+          $errors=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'Run-BC2-W03-R10.ps1'),[ref]$tokens,[ref]$errors)
+          if($errors.Count){$errors | Out-String | Write-Host; throw 'PowerShell syntax failed'}
+      - name: Windows inert repeated dry run
+        run: |
+          $fixture=Join-Path $env:RUNNER_TEMP 'bc2-fixtures'
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          foreach($name in @('blender.exe','multires.blend','mesh.blend','shape.blend')){
+            [IO.File]::WriteAllText((Join-Path $fixture $name),'INERT PLACEHOLDER ONLY')
+          }
+          & .\Run-BC2-W03-R10.ps1 -Blender (Join-Path $fixture 'blender.exe') -Multires (Join-Path $fixture 'multires.blend') -Mesh (Join-Path $fixture 'mesh.blend') -ShapeKey (Join-Path $fixture 'shape.blend') -OutputRoot (Join-Path $env:RUNNER_TEMP 'bc2-output') -Repeats 3
+          if($LASTEXITCODE -ne 0){throw 'Windows dry run failed'}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bc2-windows-preflight
+          path: ${{ runner.temp }}/bc2-output
