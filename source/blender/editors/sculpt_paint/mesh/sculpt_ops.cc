@@ -2470,14 +2470,42 @@ static void sculpt_layer_metadata_notify(bContext *C, Object &ob)
   WM_event_add_notifier(C, NC_SPACE | ND_SPACE_PROPERTIES, nullptr);
 }
 
+/* Observation only: do not ensure PBVH, initialize Undo or change ownership. */
+static void sculpt_layer_metadata_undo_audit(bContext *C,
+                                            Object &ob,
+                                            const char *phase,
+                                            const UndoStack *stack)
+{
+  const char *flag = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
+  if (!flag || std::strcmp(flag, "1") != 0) {
+    return;
+  }
+  const bool runtime = ob.runtime != nullptr;
+  const bool session = runtime && ob.runtime->sculpt_session != nullptr;
+  const bool pbvh = session && bke::object::pbvh_get(ob) != nullptr;
+  std::printf("[METADATA_UNDO_AUDIT] phase=%s stack=%p step_init=%p active=%p "
+              "scene=%d runtime=%d session=%d pbvh=%d background=%d\n",
+              phase,
+              static_cast<const void *>(stack),
+              static_cast<const void *>(stack ? stack->step_init : nullptr),
+              static_cast<const void *>(stack ? stack->step_active : nullptr),
+              int(CTX_data_scene(C) != nullptr),
+              int(runtime),
+              int(session),
+              int(pbvh),
+              int(G.background));
+  std::fflush(stdout);
+}
+
 class SculptLayerMetadataUndoScope {
  private:
   Object &ob_;
+  bContext *context_;
   bool captured_ = false;
   bool allowed_ = false;
 
  public:
-  SculptLayerMetadataUndoScope(bContext *C, Object &ob, wmOperator *op) : ob_(ob)
+  SculptLayerMetadataUndoScope(bContext *C, Object &ob, wmOperator *op) : ob_(ob), context_(C)
   {
     /* ED_undo_stack_get may return null in a background process until an
      * explicit ed.undo_push. Do not pass a null stack by reference to the
@@ -2485,6 +2513,7 @@ class SculptLayerMetadataUndoScope {
      * Metadata-only script operations follow Blender's background no-stack
      * convention. Operations requiring an owned snapshot check captured(). */
     const UndoStack *stack = ED_undo_stack_get();
+    sculpt_layer_metadata_undo_audit(C, ob_, "ENTRY", stack);
     if (!stack && G.background) {
       allowed_ = true;
       std::printf("[LAYER_METADATA_UNDO_SCOPE] mode=BACKGROUND_NO_STACK\n");
@@ -2498,6 +2527,7 @@ class SculptLayerMetadataUndoScope {
       return;
     }
     undo::push_begin(*scene, ob_, op);
+    sculpt_layer_metadata_undo_audit(C, ob_, "AFTER_BEGIN", ED_undo_stack_get());
     captured_ = true;
     allowed_ = true;
   }
@@ -2508,7 +2538,9 @@ class SculptLayerMetadataUndoScope {
   ~SculptLayerMetadataUndoScope()
   {
     if (captured_) {
+      sculpt_layer_metadata_undo_audit(context_, ob_, "BEFORE_END", ED_undo_stack_get());
       undo::push_end_ex(ob_, true);
+      sculpt_layer_metadata_undo_audit(context_, ob_, "AFTER_END", ED_undo_stack_get());
     }
   }
 };
@@ -3729,7 +3761,9 @@ static wmOperatorStatus sculpt_multires_layer_group_create_exec(bContext *C, wmO
   if (ob == nullptr) return OPERATOR_CANCELLED;
   MultiresModifierData *mmd = sculpt_multires_layer_modifier(*ob);
   if (mmd == nullptr) return OPERATOR_CANCELLED;
+  sculpt_layer_metadata_undo_audit(C, *ob, "GROUP_BEFORE_COMMIT", ED_undo_stack_get());
   if (!sculpt_multires_layer_commit_if_pending(*ob, *op)) return OPERATOR_CANCELLED;
+  sculpt_layer_metadata_undo_audit(C, *ob, "GROUP_AFTER_COMMIT", ED_undo_stack_get());
   const std::vector<SculptLayerVisibilityState> visibility_before =
       sculpt_layer_visibility_snapshot(*mmd);
 
