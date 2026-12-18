@@ -979,6 +979,8 @@ void multires_reshape_global_frame_shadow_v01(const MultiresReshapeContext *resh
                               r.top.level, r.top.grid_size, r.num_grids};
   std::shared_ptr<global_frame::Cache> candidate;
   auto previous = owner.global_frame_shadow;
+  /* V02 shares the exact V01 allocation; release its lease before replacement. */
+  owner.global_frame_binding_v02.reset();
   if (!owner.global_frame_revision.ready || !owner.evaluator || r.need_free_subdiv ||
       r.detached_subdivision_v01 || r.top.level != r.reshape.level ||
       r.base_corner_verts.size() != r.num_grids || r.grid_to_face_index.size() != r.num_grids)
@@ -1032,6 +1034,14 @@ void multires_reshape_global_frame_shadow_v01(const MultiresReshapeContext *resh
   else if (candidate) {
     owner.global_frame_shadow = candidate;
   }
+  if (valid && examined && owner.global_frame_shadow &&
+      owner.global_geometry_identity_v02 && owner.global_cage_snapshot_v02) {
+    owner.global_frame_binding_v02 = bke::multires_global_frame_v02::FrameBinding::create(
+        owner.global_geometry_identity_v02, owner.global_cage_snapshot_v02,
+        owner.global_frame_shadow, key.level, size_t(key.side), size_t(key.grids));
+  }
+  std::printf("[R08_GLOBAL_FRAME_V02] state=%s authority=0\\n",
+              owner.global_frame_binding_v02 ? "BOUND" : "UNBOUND");
   std::printf("[R08_GLOBAL_FRAME_V01] state=%s epoch=%llu grids=%zu samples=%zu "
               "bytes=%zu mismatches=%zu nonfinite=%zu authority=0\n",
               !examined ? "BYPASS" : (!valid ? "REJECT" : (task.build ? "BUILD" : "HIT")),
