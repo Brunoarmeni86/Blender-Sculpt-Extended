@@ -5918,7 +5918,9 @@ void push_begin_ex(const Scene & /*scene*/, Object &ob, const char *name)
       int(ustack->step_active && ustack->step_active->type == BKE_UNDOSYS_TYPE_MEMFILE),
       int(ustack->step_init != nullptr));
   }
-  sculpt_layer_first_stroke_anchor_ensure(*ustack, ob);
+  if (!ustack->sculpt_python_no_undo) {
+    sculpt_layer_first_stroke_anchor_ensure(*ustack, ob);
+  }
   cold_trace.mark("first_stroke_anchor");
 
   /* If possible, we need to tag the object and its geometry data as 'changed in the future' in
@@ -6231,6 +6233,17 @@ bool push_end_ex(Object &ob, const bool use_nested_undo)
   if (step_data->layer_metadata_only) {
     ED_undosys_stack_memfile_id_changed_tag(ustack, &ob.id);
     ED_undosys_stack_memfile_id_changed_tag(ustack, ob.data);
+  }
+  /* A metadata scope can request nested publication for an interactive operator.
+   * Under Python's explicit no-Undo boundary, release its completed capture instead. */
+  if (ustack->sculpt_python_no_undo && us->step.sculpt_python_no_undo && use_nested_undo) {
+    G_MAIN->is_memfile_undo_flush_needed = true;
+    const bool released = BKE_undosys_step_cancel_pending(
+        ustack, &us->step, BKE_UNDOSYS_TYPE_SCULPT);
+    if (released) {
+      WM_file_tag_modified();
+    }
+    return released;
   }
   if (wm->op_undo_depth == 0 || use_nested_undo) {
     const eUndoPushReturn result = BKE_undosys_step_push(ustack, nullptr, nullptr);

@@ -2052,7 +2052,14 @@ wmOperatorStatus WM_operator_call_py(bContext *C,
   /* Not especially nice using undo depth here. It's used so Python never
    * triggers undo or stores an operator's last used state. */
   wmWindowManager *wm = CTX_wm_manager(C);
+  UndoStack *sculpt_scope = nullptr;
   if (!is_undo && wm) {
+    if (wm->op_undo_depth == 0 && wm->runtime->undo_stack &&
+        !wm->runtime->undo_stack->step_init)
+    {
+      sculpt_scope = wm->runtime->undo_stack;
+      sculpt_scope->sculpt_python_no_undo = true;
+    }
     wm->op_undo_depth++;
   }
 
@@ -2060,8 +2067,31 @@ wmOperatorStatus WM_operator_call_py(bContext *C,
 
   if (!is_undo && wm && (wm == CTX_wm_manager(C))) {
     wm->op_undo_depth--;
-    /* Observe the outer Python suppression boundary before changing ownership
-     * semantics. A nested caller may legitimately own a pending step. */
+    /* Dispose only captures opened by this outer no-Undo call. Never dispose a
+     * pre-existing step or a capture still owned by a running modal operator. */
+    if (sculpt_scope && sculpt_scope == wm->runtime->undo_stack) {
+      sculpt_scope->sculpt_python_no_undo = false;
+      UndoStep *pending = sculpt_scope->step_init;
+      if (pending && pending->type == BKE_UNDOSYS_TYPE_SCULPT &&
+          pending->sculpt_python_no_undo)
+      {
+        if (!(retval & OPERATOR_RUNNING_MODAL) &&
+            (retval & (OPERATOR_FINISHED | OPERATOR_CANCELLED)))
+        {
+          if (BKE_undosys_step_cancel_pending(
+                  sculpt_scope, pending, BKE_UNDOSYS_TYPE_SCULPT) &&
+              (retval & OPERATOR_FINISHED))
+          {
+            CTX_data_main(C)->is_memfile_undo_flush_needed = true;
+            WM_file_tag_modified();
+          }
+        }
+        else {
+          /* Modal execution can finish later outside Python's suppression scope. */
+          pending->sculpt_python_no_undo = false;
+        }
+      }
+    }
     if (wm->op_undo_depth == 0) {
       const char *audit = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
       if (audit && std::strcmp(audit, "1") == 0) {

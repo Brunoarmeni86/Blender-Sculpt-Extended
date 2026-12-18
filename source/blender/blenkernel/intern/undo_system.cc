@@ -524,6 +524,9 @@ UndoStep *BKE_undosys_step_push_init_with_type(UndoStack *ustack,
     return nullptr;
   }
   if (ut->step_encode_init) {
+    const bool python_no_undo = ustack->sculpt_python_no_undo &&
+                                ut == BKE_UNDOSYS_TYPE_SCULPT;
+    const bool preserve_redo = defer_redo_retirement || python_no_undo;
     undosys_stack_validate(ustack, false);
 
     if (UndoStep *us = ustack->step_init) {
@@ -534,7 +537,7 @@ UndoStep *BKE_undosys_step_push_init_with_type(UndoStack *ustack,
       }
       undosys_step_free_pending(ustack);
     }
-    if (!defer_redo_retirement && ustack->step_active) {
+    if (!preserve_redo && ustack->step_active) {
       undosys_stack_clear_all_last(ustack, ustack->step_active->next);
     }
 
@@ -543,7 +546,8 @@ UndoStep *BKE_undosys_step_push_init_with_type(UndoStack *ustack,
       STRNCPY(us->name, name);
     }
     us->type = ut;
-    us->defer_redo_retirement = defer_redo_retirement;
+    us->defer_redo_retirement = preserve_redo;
+    us->sculpt_python_no_undo = python_no_undo;
     ustack->step_init = us;
     const char *meta_audit = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
   if (meta_audit && std::strcmp(meta_audit, "1") == 0) {
@@ -714,6 +718,7 @@ eUndoPushReturn BKE_undosys_step_push_with_type(UndoStack *ustack,
       retire_redo();
     }
     us->defer_redo_retirement = false;
+    us->sculpt_python_no_undo = false;
     ustack->step_active = us;
     BLI_addtail(&ustack->steps, us);
       if (const char *flag = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");

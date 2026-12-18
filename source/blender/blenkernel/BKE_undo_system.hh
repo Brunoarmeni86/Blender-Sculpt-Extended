@@ -65,6 +65,8 @@ struct UndoStack {
    * That is done once end is called.
    */
   UndoStep *step_init;
+  /** Outermost Python call with Undo disabled, starting without a pending step. */
+  bool sculpt_python_no_undo;
 
   /**
    * Keep track of nested group begin/end calls,
@@ -92,6 +94,8 @@ struct UndoStep {
   bool is_applied;
   /** Pending native step retains the redo tail until successful encoding. */
   bool defer_redo_retirement;
+  /** Temporary Sculpt capture owned by the Python no-Undo scope. */
+  bool sculpt_python_no_undo;
   /** Transient decode refusal, set by a cumulative decoder to the actual
    * refused step. The loader consumes and clears this after the callback. */
   UndoStep *decode_rejected_at;
