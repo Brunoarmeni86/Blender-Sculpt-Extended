@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 #include "BKE_multires_polypaint_l0_v04d.hh"
+#include "BKE_multires_grid_fingerprint.hh"
 #include <chrono>
 #include <set>
 #include "MEM_guardedalloc.h"
@@ -257,6 +258,33 @@ inline bool color_v04_export(bContext *C,wmOperator *op){
   emit("shared_materialized_counts",inventory.materialized);std::fprintf(out,",");
   emit("shared_owner_notifications",owner.notifications().channel);
   std::fprintf(out,",\"shared_owner_exhausted\":%s",owner.notifications().exhausted?"true":"false");
+ }
+ /* REDO-CORR01 B2: read-only regional observation, independent of T11. */
+ const char *redo_audit=std::getenv("BLENDER_SCULPT_REDO_GRID_AUDIT_V01");
+ if(summary&&redo_audit&&std::strcmp(redo_audit,"1")==0){
+  const auto *ccg=ss.subdiv_ccg;
+  const bool valid=ccg&&ccg->grids_num>0&&ccg->grid_area>0&&
+      ccg->grids_num==mesh.corners_num&&
+      ccg->positions.size()==int64_t(ccg->grids_num)*ccg->grid_area&&
+      ccg->normals.size()==ccg->positions.size();
+  std::fprintf(out,",\"redo_grid_audit_valid\":%s,\"redo_grid_area\":%d,\"redo_grid_fingerprints\":[",
+               valid?"true":"false",valid?ccg->grid_area:0);
+  if(valid){
+   for(int g=0;g<ccg->grids_num;++g){
+    bke::multires_grid_audit::Fingerprint p,n;
+    for(int j=0;j<ccg->grid_area;++j){
+     const int64_t i=int64_t(g)*ccg->grid_area+j;
+     const auto &v=ccg->positions[i];
+     const auto &w=ccg->normals[i];
+     p.add(v.x,v.y,v.z);
+     n.add(w.x,w.y,w.z);
+    }
+    std::fprintf(out,"%s[\"%llu\",\"%llu\",%llu,%llu]",g?",":"",
+                 (unsigned long long)p.hash,(unsigned long long)n.hash,
+                 (unsigned long long)p.nonfinite,(unsigned long long)n.nonfinite);
+   }
+  }
+  std::fprintf(out,"]");
  }
  const char *ccg_oracle_env=std::getenv("BLENDER_MULTIRES_CCG_ORACLE_T11");
  if(ccg_oracle_env&&std::strcmp(ccg_oracle_env,"1")==0){
