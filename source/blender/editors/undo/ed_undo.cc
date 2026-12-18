@@ -746,27 +746,45 @@ void ED_undo_redo(bContext *C)
 
 void ED_undo_push_op(bContext *C, wmOperator *op)
 {
+  auto audit = [&](const char *phase) {
+    const char *flag = std::getenv("BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01");
+    if (!flag || std::strcmp(flag, "1") != 0) {
+      return;
+    }
+    const UndoStack *stack = ED_undo_stack_get();
+    const UndoStep *step = stack ? stack->step_init : nullptr;
+    std::printf("[METADATA_UNDO_OWNER] phase=%s op=%s step=%p name=%s\n",
+                phase, op->type->idname, static_cast<const void *>(step),
+                step ? step->name : "");
+    std::fflush(stdout);
+  };
+  audit("ED_PUSH_ENTRY");
   /* in future, get undo string info? */
   if (op->flag & OP_BSE_SYMMETRY_COMMITTED) {
+    audit("ED_PUSH_SKIP_SYMMETRY");
     op->flag &= ~OP_BSE_SYMMETRY_COMMITTED;
     WM_file_tag_modified();
     std::fprintf(stderr,"[BSE_SYMMETRY_UNDO] duplicate_wm_push_skipped=1\n");
     return;
   }
   if (op->flag & OP_BSE_SEPARATE_COMMITTED) {
+    audit("ED_PUSH_SKIP_SEPARATE");
     op->flag &= ~OP_BSE_SEPARATE_COMMITTED;
     WM_file_tag_modified();
     std::fprintf(stderr, "[BSE_SEPARATE_TERMINAL] duplicate_wm_push_skipped=1\n");
     return;
   }
   if (op->flag & OP_BSE_SEPARATE_MEMFILE) {
+    audit("ED_PUSH_FORCE_MEMFILE");
     op->flag &= ~OP_BSE_SEPARATE_MEMFILE;
     Main *bmain = CTX_data_main(C);
     bmain->use_memfile_full_barrier = true;
     ed_undo_push_typed(C, op->type->name, BKE_UNDOSYS_TYPE_MEMFILE, op->reports);
+    audit("ED_PUSH_MEMFILE_EXIT");
     return;
   }
   ED_undo_push(C, op->type->name);
+  audit("ED_PUSH_EXIT");
 }
 
 void ED_undo_grouped_push_op(bContext *C, wmOperator *op)
