@@ -38,6 +38,25 @@ class NativeTests(unittest.TestCase):
     def test_valid(self):
         self.assertEqual(self.compare()["status"], "PASS_DIAGNOSTIC_HASHES")
 
+    def test_legacy_rec_off(self):
+        self.lines = [line.replace('"recording": 1', '"recording": 0') for line in self.lines]
+        self.assertEqual(self.compare()["status"], "PASS_DIAGNOSTIC_HASHES")
+
+    def test_pending_live(self):
+        self.lines[7] = self.lines[7].replace('"pending_coords": 0', '"pending_coords": 1')
+        self.lines[5] = self.lines[5].replace("2"*16, "1"*16)
+        self.assertEqual(self.compare()["status"], "LIVE_REVIEW_PENDING_MASTER")
+
+    def test_pending_baseline_rejected(self):
+        self.lines[3] = self.lines[3].replace('"pending_coords": 0', '"pending_coords": 1')
+        with self.assertRaises(ValueError):
+            self.compare()
+
+    def test_base_mutation_rejected(self):
+        self.lines[7] = self.lines[7].replace('"native_hash": "'+"0"*16+'"', '"native_hash": "'+"9"*16+'"')
+        with self.assertRaises(ValueError):
+            self.compare()
+
     def test_truncated(self):
         with self.assertRaises(ValueError):
             parse(self.lines[:-1])
