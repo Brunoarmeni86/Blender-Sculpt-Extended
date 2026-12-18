@@ -58,7 +58,8 @@ def capture(directory, label):
     area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
     region = next(r for r in area.regions if r.type == "WINDOW")
     with bpy.context.temp_override(window=window, area=area, region=region):
-        result = bpy.ops.sculpt.multires_base_fingerprint(audit03_dump_path=str(path))
+        result = bpy.ops.sculpt.multires_base_fingerprint(audit03_dump_path=str(path), label=label,
+                                                        include_layer_payloads=True, include_surface=True)
     if result != {"FINISHED"}:
         raise RuntimeError("native capture refused")
     checked = compare(path, path)
