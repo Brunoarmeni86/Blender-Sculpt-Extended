@@ -2702,6 +2702,16 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
          captured_revision == multires_absolute_payload_revision;
 }
 
+/* D7-C04C3: conservative first admission scope. A single native layer
+ * avoids treating an unverified change to another layer as scalar-only.
+ * Multilayer reuse requires a separate exact composition proof. */
+static bool multires_stable_single_layer_scope(
+    const MultiresModifierData &mmd, const MultiresSculptLayer &layer)
+{
+  return mmd.sculpt_layers.count() == 1 &&
+         &*mmd.sculpt_layers.begin() == &layer && layer.sculpt_uid > 0;
+}
+
 [[maybe_unused]] static bool multires_stable_capture_owned(
     Object &object, MultiresModifierData &mmd, const MultiresSculptLayer &layer,
     const Span<int> footprint, const Span<int> payload,
@@ -2725,7 +2735,8 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
     return false;
   }
   auto *transaction = ccg->sculpt_absolute_coordinator_ensure(
-      native_admitted && binding.valid() && std::isfinite(weight) && budget > 0);
+      native_admitted && multires_stable_single_layer_scope(mmd, layer) &&
+      binding.valid() && std::isfinite(weight) && budget > 0);
   if (!transaction) {
     return false;
   }
