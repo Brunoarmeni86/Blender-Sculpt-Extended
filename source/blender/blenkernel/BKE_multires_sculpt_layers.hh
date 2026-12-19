@@ -487,6 +487,17 @@ bool sample_tangent(const MultiresSculptLayer &layer,
 namespace absolute_v01 {
 struct Reference;
 }
+/* Diagnostic snapshot only. Caller serializes native CCG access. */
+struct WeightObservation {
+  uint64_t view_generation = 0;
+  uint64_t surface_epoch = 0;
+  uint64_t composition_epoch = 0;
+  uint64_t composition_revision = 0;
+  uint64_t payload_revision = 0;
+  uint64_t layer_uid = 0;
+  int level = 0;
+};
+WeightObservation weight_absolute_observe(SubdivCCG &ccg, const MultiresSculptLayer &layer);
 /* Detached diagnostic capture only; caller serializes CCG access. */
 bool weight_absolute_shadow_capture(SubdivCCG &ccg,
                                     const MultiresSculptLayer &layer,
