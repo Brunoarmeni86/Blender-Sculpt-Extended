@@ -365,3 +365,21 @@ Profiles A frozen BUILD08, B FIX07 observation OFF, C FIX07 observation ON. L2-L
 - Accept historical residual for this regression gate only; no universal geometric tolerance or long-run stability certification.
 - Compact report does not include raw MRGEO03 surfaces; comparisons were not independently recomputed. Persistent payload fingerprints, Undo/Redo, save/reopen and performance remain separate gates.
 - Next REG01-B performance overhead (A/B/C, independent repetitions, no capture overhead in timed section), then REG01-C persistence, SHADOW01/02, DRIFT01, MEM01, PERF01. Keep BUILD08 and FIX07 frozen. No production absolute composition or authoritative reference reuse; PUBLISH01 locked.
+
+
+## ABS01 REGRESSION01-B — preliminary performance acceptance (2026-12-19)
+
+Evidence: REPORT_ABS01_REG01B_20261219_083814_COMPACT.zip; performance.json inspected directly, 145 archive entries. Runner commits 6633ba00c10e, b5096a1ed4a1, 1ac97920d586.
+36 process configurations, three repetitions per profile/level, ABC/BCA/CAB rotation, 100 SIGNED_ZERO edits each, first 10 excluded. Timed strength assignment plus view-layer update; native captures outside timed section. BLENDER_LAYER_RESP_TRACE enabled for all profiles.
+All four level rows MEASURED_NOT_CERTIFIED.
+
+| Level | A median ms | B median ms | C median ms | B/A overhead % | C/B overhead % |
+|---|---:|---:|---:|---:|---:|
+| L2 | 1.19145 | 1.13350 | 1.15305 | -4.864 | +1.725 |
+| L3 | 1.67015 | 1.68810 | 1.64945 | +1.075 | -2.290 |
+| L4 | 3.43930 | 3.48925 | 3.47350 | +1.452 | -0.451 |
+| L5 | 10.05980 | 9.94425 | 9.84610 | -1.149 | -0.987 |
+
+Median process P95 A/B/C (ms): L2 1.3641/1.3355/1.4487; L3 2.0321/2.0231/1.9987; L4 4.2456/4.2017/4.3148; L5 10.5659/10.5198/10.1684.
+L4 C process medians 3.4598/3.4735/4.18095 ms, CV 11.13%; monitor and repeat if needed. L2 C median P95 increases approximately 8.5% versus B. All positive median overheads below preliminary 3% threshold; no systematic median regression detected in this fixture. Negative overhead is not proof of speedup. Aggregate report inspected; individual timing samples not independently recomputed. No production benchmark or absolute kernel acceleration certification.
+Decision: preliminary acceptance, no C++ changes based on this evidence. Next REG01-C persistent payload fingerprints, Undo/Redo, save/reopen; then SHADOW01/02, DRIFT01, MEM01, PERF01. BUILD08/FIX07 frozen; PUBLISH01 locked.
