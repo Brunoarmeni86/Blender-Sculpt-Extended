@@ -127,7 +127,7 @@ TEST(MultiresStableReferenceV01, OwnerDetachedAndRestored)
   const int payload[] = {0};
   auto s = initial();
   constexpr int64_t budget = 65536;
-  ASSERT_TRUE(owner.initialize(surface.as_span(), footprint, payload,
+  ASSERT_TRUE(owner.initialize(surface.as_span(), Span<int>(footprint, 2), Span<int>(payload, 1),
                                delta.as_span(), 1, s, budget, 0));
   surface[0] = float3(99.0f);
   delta[0] = float3(99.0f);
@@ -156,10 +156,10 @@ TEST(MultiresStableReferenceV01, OwnerBudgetAndRevocation)
   const int grids[] = {0};
   const auto s = initial();
   constexpr int64_t budget = 65536;
-  EXPECT_FALSE(owner.initialize(surface, grids, grids, delta, 1, s, 1, 0));
+  EXPECT_FALSE(owner.initialize(Span<float3>(surface, 1), Span<int>(grids, 1), Span<int>(grids, 1), Span<float3>(delta, 1), 1, s, 1, 0));
   EXPECT_EQ(owner.charge(), 0);
-  ASSERT_TRUE(owner.initialize(surface, grids, grids, delta, 1, s, budget, 0));
-  EXPECT_FALSE(owner.initialize(surface, grids, grids, delta, 1, s, budget, 0));
+  ASSERT_TRUE(owner.initialize(Span<float3>(surface, 1), Span<int>(grids, 1), Span<int>(grids, 1), Span<float3>(delta, 1), 1, s, budget, 0));
+  EXPECT_FALSE(owner.initialize(Span<float3>(surface, 1), Span<int>(grids, 1), Span<int>(grids, 1), Span<float3>(delta, 1), 1, s, budget, 0));
   Array<float3> output;
   EXPECT_FALSE(owner.compose(s, 0.0f, owner.charge(), 0, output));
   EXPECT_TRUE(output.is_empty());
@@ -183,8 +183,8 @@ TEST(MultiresStableReferenceV01, OwnerRejectsMalformedPayload)
   const int inside[] = {0};
   const float3 bad[] = {float3(std::numeric_limits<float>::infinity())};
   const auto s = initial();
-  EXPECT_FALSE(owner.initialize(surface, footprint, outside, delta, 1, s, 65536, 0));
-  EXPECT_FALSE(owner.initialize(surface, footprint, inside, bad, 1, s, 65536, 0));
+  EXPECT_FALSE(owner.initialize(Span<float3>(surface, 2), Span<int>(footprint, 1), Span<int>(outside, 1), Span<float3>(delta, 1), 1, s, 65536, 0));
+  EXPECT_FALSE(owner.initialize(Span<float3>(surface, 2), Span<int>(footprint, 1), Span<int>(inside, 1), Span<float3>(bad, 1), 1, s, 65536, 0));
   EXPECT_FALSE(owner.valid());
   EXPECT_EQ(owner.charge(), 0);
 }
