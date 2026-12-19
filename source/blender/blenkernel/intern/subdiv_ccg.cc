@@ -3534,6 +3534,14 @@ void BKE_subdiv_ccg_average_stitch_faces(SubdivCCG &subdiv_ccg,
     const CCGUpdateChannels channels)
 {
 #ifdef WITH_OPENSUBDIV
+  /* ABS01-F06-B4: observe potential XYZ stores once per operation. */
+  if (channels.positions && !face_mask.is_empty()) {
+    const char *absolute = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_V01");
+    if (absolute && std::strcmp(absolute, "1") == 0) {
+      std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+      subdiv_ccg.sculpt_absolute_surface_changed_locked();
+    }
+  }
   xperf_normal_producer_observe(subdiv_ccg, "REGIONAL_STITCH", face_mask.size());
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
   face_mask.foreach_index(
@@ -4385,6 +4393,14 @@ static void shape_key_ccg_stitch_update_normals(SubdivCCG &subdiv_ccg,
 {
   Set<int> adjacent_vert_set;
   Set<int> adjacent_edge_set;
+  /* ABS01-F06-B4: observe potential XYZ stores once per operation. */
+  if (!face_mask.is_empty()) {
+    const char *absolute = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_V01");
+    if (absolute && std::strcmp(absolute, "1") == 0) {
+      std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+      subdiv_ccg.sculpt_absolute_surface_changed_locked();
+    }
+  }
   xperf_normal_producer_observe(subdiv_ccg, "REUSED_ADJACENCY_STITCH", face_mask.size());
   subdiv_ccg_affected_face_adjacency(
       subdiv_ccg, face_mask, adjacent_vert_set, adjacent_edge_set);
