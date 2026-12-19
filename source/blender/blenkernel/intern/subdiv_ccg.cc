@@ -4523,6 +4523,7 @@ void BKE_subdiv_ccg_stitch_update_normals_reuse(SubdivCCG &subdiv_ccg,
 {
   shape_key_ccg_stitch_update_normals(
       subdiv_ccg, face_mask, r_stitch_ms, r_normals_ms, update_masks);
+  subdiv_ccg.sculpt_absolute_stitch_completed(face_mask.size());
 }
 
 #endif  /* WITH_OPENSUBDIV */
