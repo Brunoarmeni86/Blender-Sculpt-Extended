@@ -1697,7 +1697,10 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
       const bool reused = bke::multires_layers::weight_stable_prepare(
           *reuse_ccg, *layer, old_value, value,
           bke::multires_layers::StableWeightChange::Strength, true,
-          128LL * 1024 * 1024, 0, reuse_candidate);
+          128LL * 1024 * 1024,
+          /* Reserve space for the later canonical footprint. One index
+           * per live grid is a conservative upper bound. */
+          256 + int64_t(reuse_ccg->grids_num) * sizeof(int), reuse_candidate);
       std::printf("[ABS01_D7_STABLE_REUSE] prepared=%d authority=0\n", int(reused));
     }
     else {
@@ -2149,7 +2152,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
      * remains armed on every early return. */
     try {
       constexpr int64_t budget = 128LL * 1024 * 1024;
-      if (write_grids.size() <= (budget - 256) / int64_t(sizeof(int)) &&
+      if (write_grids.size() > 0 && write_grids.size() <= ccg->grids_num &&
+          write_grids.size() <= (budget - 256) / int64_t(sizeof(int)) &&
           stable_guard.arm(before.view_generation)) {
         stable_footprint = Array<int>(write_grids.size());
         int64_t index = 0;
