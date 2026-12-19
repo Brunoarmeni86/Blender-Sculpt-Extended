@@ -58,6 +58,7 @@
 #include "BKE_sculpt_cold_start_profile.hh"
 #include "multires_layer_cache_budget.hh"
 #include "multires_weight_multi_cache_v01.hh"
+#include "multires_weight_absolute_v01.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_multires_reader_census_stable01.hh"
 #include "BKE_sculpt_facesets_visibility_rc2.hh"
@@ -2414,6 +2415,26 @@ static std::mutex &multires_weight_hot_delta_cache_mutex()
 {
   static std::mutex mutex;
   return mutex;
+}
+
+/* Caller holds the hot-cache mutex and serializes native CCG access.
+ * Lock order matches direct delta publication: hot cache -> CCG journal.
+ * This is a diagnostic snapshot, not an admission proof or lifetime lease. */
+[[maybe_unused]] static bke::multires_layers::absolute_v01::Binding
+multires_absolute_binding_hot_locked(SubdivCCG &ccg, const uint64_t layer_uid)
+{
+  if (!SubdivCCG::absolute_observation_enabled()) {
+    return {};
+  }
+  std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
+  bke::multires_layers::absolute_v01::Binding binding;
+  binding.view_generation = ccg.sculpt_absolute_view_generation();
+  binding.surface_epoch = ccg.sculpt_absolute_surface_epoch;
+  binding.composition_epoch = ccg.sculpt_absolute_composition_epoch;
+  binding.payload_epoch = multires_absolute_payload_epoch;
+  binding.layer_uid = layer_uid;
+  binding.level = ccg.level;
+  return binding.valid() ? binding : bke::multires_layers::absolute_v01::Binding{};
 }
 
 void bke::multires_layers::weight_hot_delta_cache_invalidate(
