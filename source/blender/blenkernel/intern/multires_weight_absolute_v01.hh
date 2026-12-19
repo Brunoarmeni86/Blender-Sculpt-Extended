@@ -91,6 +91,27 @@ inline bool fits(const int64_t grids, const int area, const int64_t budget)
   return grids <= (budget - overhead) / per_grid;
 }
 
+/* Combined incremental budget: existing cache charge, retained reference,
+ * new reference and detached output coexist until successful publication.
+ * Caller supplies actual retained charges under the cache lock. No claim
+ * about allocator overhead or total process peak memory. */
+inline bool transaction_fits(const int64_t budget,
+                             const int64_t cache_charge,
+                             const int64_t retained_charge,
+                             const int64_t grids,
+                             const int area)
+{
+  if (budget <= 0 || cache_charge < 0 || retained_charge < 0 ||
+      cache_charge > budget || retained_charge > budget - cache_charge ||
+      grids <= 0 || area <= 0) {
+    return false;
+  }
+  constexpr int64_t overhead = sizeof(Reference) + 256;
+  const int64_t remaining = budget - cache_charge - retained_charge;
+  const int64_t per_grid = sizeof(int) + int64_t(area) * 2 * sizeof(float3);
+  return remaining >= overhead && grids <= (remaining - overhead) / per_grid;
+}
+
 /* Capture a sorted, unique, caller-validated footprint into detached storage.
  * No live surface writes. Failure leaves the previous reference untouched.
  * Budget covers the candidate alone; caller must account for any retained
