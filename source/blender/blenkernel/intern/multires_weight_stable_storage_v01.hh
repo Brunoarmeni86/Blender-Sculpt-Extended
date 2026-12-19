@@ -14,12 +14,14 @@ class StorageIdentity {
   uint64_t serial_ = 0;
   StableBinding current_;
   bool active_ = false;
+  bool diagnostic_only_ = false;
   bool exhausted_ = false;
 
  public:
   void revoke()
   {
     active_ = false;
+    diagnostic_only_ = false;
     current_ = {};
     serial_ = 0;
   }
@@ -74,6 +76,7 @@ class StorageIdentity {
     }
     ++serial_;
     current_ = candidate.observed.after;
+    diagnostic_only_ = true;
     destination = candidate;
     return true;
   }
@@ -91,7 +94,7 @@ class StorageIdentity {
                 TransitionReceipt &destination)
   {
     destination = {};
-    if (!active_ || serial_ == std::numeric_limits<uint64_t>::max() ||
+    if (diagnostic_only_ || !active_ || serial_ == std::numeric_limits<uint64_t>::max() ||
         !current_.matches(before)) {
       revoke();
       return false;
