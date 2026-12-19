@@ -25,13 +25,14 @@ struct Binding {
   uint64_t view_generation = 0;
   uint64_t composition_epoch = 0;
   uint64_t surface_epoch = 0;
+  uint64_t payload_epoch = 0;
   uint64_t layer_uid = 0;
   int level = 0;
 
   bool valid() const
   {
     return view_generation != 0 && composition_epoch != 0 &&
-           surface_epoch != 0 && layer_uid != 0 && level > 0 && level <= 13;
+           surface_epoch != 0 && payload_epoch != 0 && layer_uid != 0 && level > 0 && level <= 13;
   }
 
   bool matches(const Binding &other) const
@@ -40,6 +41,7 @@ struct Binding {
            view_generation == other.view_generation &&
            composition_epoch == other.composition_epoch &&
            surface_epoch == other.surface_epoch &&
+           payload_epoch == other.payload_epoch &&
            layer_uid == other.layer_uid && level == other.level;
   }
 };
