@@ -495,6 +495,16 @@ bool weight_absolute_shadow_capture(SubdivCCG &ccg,
                                     int64_t budget,
                                     absolute_v01::Reference &destination);
 
+/* Pre-write, read-only tangent oracle; no cache population or live writes. */
+bool weight_absolute_shadow_compose(Object &object,
+                                    MultiresModifierData &mmd,
+                                    const MultiresSculptLayer &layer,
+                                    const absolute_v01::Reference &reference,
+                                    Span<int> payload_grids,
+                                    float next_weight,
+                                    int64_t budget,
+                                    Array<float3> &destination);
+
 void weight_absolute_composition_invalidate();
 void weight_hot_delta_cache_invalidate(const MultiresSculptLayer *layer = nullptr);
 
