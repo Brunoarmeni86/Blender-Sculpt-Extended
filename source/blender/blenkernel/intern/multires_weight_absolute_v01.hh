@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include <algorithm>
 #include <cmath>
+#include <new>
+#include <utility>
 #include <cstdint>
 #include <limits>
 #include "BLI_array.hh"
@@ -36,6 +39,55 @@ inline bool fits(const int64_t grids, const int area, const int64_t budget)
   }
   const int64_t per_grid = sizeof(int) + int64_t(area) * sizeof(float3);
   return grids <= (budget - overhead) / per_grid;
+}
+
+/* Capture a sorted, unique, caller-validated footprint into detached storage.
+ * No live surface writes. Failure leaves the previous reference untouched.
+ * Budget covers the candidate alone; caller must account for any retained
+ * reference and other cache allocations separately. */
+inline bool capture(const Span<float3> surface,
+                    const Span<int> footprint,
+                    const int area,
+                    const float weight,
+                    const int64_t budget,
+                    Reference &destination)
+{
+  if (!std::isfinite(weight) || !fits(footprint.size(), area, budget) ||
+      surface.size() % area != 0 ||
+      footprint.size() > surface.size() / area) {
+    return false;
+  }
+  try {
+    Reference candidate;
+    candidate.area = area;
+    candidate.weight = weight;
+    candidate.grids = Array<int>(footprint);
+    std::sort(candidate.grids.begin(), candidate.grids.end());
+    int previous = -1;
+    for (const int grid : candidate.grids) {
+      if (grid <= previous || grid >= surface.size() / area) {
+        return false;
+      }
+      previous = grid;
+    }
+    candidate.positions = Array<float3>(int64_t(footprint.size()) * area);
+    for (const int64_t j : candidate.grids.index_range()) {
+      const auto src = surface.slice(int64_t(candidate.grids[j]) * area, area);
+      auto dst = candidate.positions.as_mutable_span().slice(j * area, area);
+      for (int i = 0; i < area; i++) {
+        const float3 &p = src[i];
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+          return false;
+        }
+        dst[i] = p;
+      }
+    }
+    destination = std::move(candidate);
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
 }
 
 /* Pure arithmetic candidate. Input reference must never be updated from the
