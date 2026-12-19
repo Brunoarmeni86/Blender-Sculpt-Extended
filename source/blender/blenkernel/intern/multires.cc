@@ -2800,9 +2800,22 @@ bool bke::multires_layers::weight_stable_capture_initial(
     ccg.sculpt_absolute_coordinator_clear();
     return false;
   }
+  /* AUDIT07 FIX05: charge the currently resident native weight caches
+   * as well as detached storage and caller staging on every preparation.
+   * Snapshot only: this is not a process-wide reservation or writer lease. */
+  int64_t cache_charge;
+  {
+    std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+    cache_charge = multires_absolute_cache_charge_hot_locked(budget);
+  }
+  if (cache_charge < 0 || cache_charge > budget - external_charge) {
+    ccg.sculpt_absolute_coordinator_clear();
+    return false;
+  }
   try {
     if (ccg.sculpt_absolute_coordinator->prepare(
-            binding, weight, next_weight, kind, budget, external_charge, destination)) {
+            binding, weight, next_weight, kind, budget,
+            external_charge + cache_charge, destination)) {
       return true;
     }
   }
