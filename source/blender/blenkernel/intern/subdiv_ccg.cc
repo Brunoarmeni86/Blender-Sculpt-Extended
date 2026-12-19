@@ -1917,9 +1917,12 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
         absolute_observation->surface_epoch == subdiv_ccg.sculpt_absolute_surface_epoch &&
         absolute_observation->composition_epoch == subdiv_ccg.sculpt_absolute_composition_epoch &&
         absolute_observation->faces == face_mask.size() && !update_masks;
-    /* Observation only: keep the existing invalidation until native
-     * provenance and writer boundaries have been validated. */
-    subdiv_ccg.sculpt_absolute_external_write_locked();
+    /* A matched scoped observation accounts only for this regional writer.
+     * Never clear an existing external-write observation. Other writers
+     * retain their independent invalidation paths. */
+    if (!observation_matches) {
+      subdiv_ccg.sculpt_absolute_external_write_locked();
+    }
     if (absolute_observation) {
       std::printf("[ABS01_D7_REGIONAL_PROVENANCE] matched=%d authority=0\n",
                   int(observation_matches));
