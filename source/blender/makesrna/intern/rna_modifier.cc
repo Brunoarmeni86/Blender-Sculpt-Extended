@@ -2312,6 +2312,10 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   const double direct_start = BLI_time_now_seconds();
   bool hot_delta_hit = false;
   const Span<int> validated_payload_grids = payload_grids.as_span();
+  const bool stable_receipt_enabled = !stable_candidate.is_empty() &&
+                                      stable_guard.current_view() == ccg;
+  const auto stable_receipt_before = stable_receipt_enabled ?
+      ccg->sculpt_absolute_direct_write_snapshot() : SubdivCCG::AbsoluteDirectWriteReceipt{};
   const bool direct_ok = !force_evaluator_rebind && bke::multires_layers::weight_direct_delta(
       ob, *mmd, layer, direct_weight_delta, nullptr, &hot_delta_hit, &validated_payload_grids,
       true /* no writable master acquisition on a composition-only transaction */);
@@ -2326,6 +2330,20 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   if (direct_ok)
   {
     compare_absolute();
+    if (stable_receipt_enabled && stable_guard.current_view() == ccg) {
+      const auto receipt = ccg->sculpt_absolute_direct_write_snapshot();
+      const bool serial_ok = stable_receipt_before.serial != 0 &&
+                             receipt.serial > stable_receipt_before.serial &&
+                             receipt.serial - stable_receipt_before.serial == 1;
+      const bool identity_ok = receipt.view_generation == before.view_generation &&
+                               receipt.layer_uid == before.layer_uid;
+      const bool extent_ok = ccg->grid_area > 0 &&
+                             receipt.grids == payload_grids.size() &&
+                             receipt.samples == int64_t(payload_grids.size()) * ccg->grid_area;
+      std::printf("[ABS01_D7_DIRECT_RECEIPT] serial=%d identity=%d extent=%d external=%d authority=0\n",
+                  int(serial_ok), int(identity_ok), int(extent_ok),
+                  int(ccg->sculpt_absolute_external_write_observed()));
+    }
     if (!stable_candidate.is_empty() && stable_guard.current_view() == ccg) {
       compare_weight_candidate(stable_footprint.as_span(),
                                ccg->grid_area,
