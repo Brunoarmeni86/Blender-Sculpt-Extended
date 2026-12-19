@@ -2689,6 +2689,34 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
   }
 }
 
+/* D7-C03A: acquire into the current CCG-owned slot only after independent
+ * native admission. No RNA caller is enabled by this adapter. */
+[[maybe_unused]] static bool multires_stable_capture_owned(
+    Object &object, MultiresModifierData &mmd, const MultiresSculptLayer &layer,
+    const Span<int> footprint, const Span<int> payload,
+    const bke::multires_layers::absolute_v01::Binding &binding,
+    const float weight, const bool native_admitted, const int64_t budget)
+{
+  if (!object.runtime || !object.runtime->sculpt_session) {
+    return false;
+  }
+  SubdivCCG *ccg = object.runtime->sculpt_session->subdiv_ccg;
+  if (!ccg) {
+    return false;
+  }
+  auto *transaction = ccg->sculpt_absolute_coordinator_ensure(
+      native_admitted && binding.valid() && std::isfinite(weight) && budget > 0);
+  if (!transaction) {
+    return false;
+  }
+  if (!multires_stable_capture_native(object, mmd, layer, footprint, payload,
+                                      binding, weight, native_admitted, budget, *transaction)) {
+    ccg->sculpt_absolute_coordinator_clear();
+    return false;
+  }
+  return true;
+}
+
 bool bke::multires_layers::weight_absolute_shadow_compose(
     Object &object, MultiresModifierData &mmd, const MultiresSculptLayer &layer,
     const absolute_v01::Reference &reference, const Span<int> payload_grids,
