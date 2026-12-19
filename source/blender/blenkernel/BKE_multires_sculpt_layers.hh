@@ -540,6 +540,9 @@ bool weight_stable_complete(SubdivCCG &ccg, const MultiresSculptLayer &layer,
                             bool exclusive_scalar_verified, bool native_completed,
                             bool lifetime_verified, bool footprint_verified);
 bool weight_stable_verify_coverage(SubdivCCG &ccg, Span<int> footprint, Span<int> payload);
+bool weight_stable_complete_shadow(SubdivCCG &ccg, const MultiresSculptLayer &layer,
+                                   float weight, StableWeightChange change,
+                                   bool observations_matched);
 void weight_stable_revoke(SubdivCCG &ccg);
 
 void weight_absolute_composition_invalidate();
