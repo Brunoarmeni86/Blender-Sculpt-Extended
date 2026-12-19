@@ -208,6 +208,9 @@ struct SubdivCCG : NonCopyable {
    * Not a guard on CCG lifetime or the coordinate store itself. */
   bool sculpt_position_footprint_merge_allowed_locked()
   {
+    /* ABS01-F06-B2: observe native stores even if footprint admission fails.
+     * This is a post-store observation, not a pre-write barrier. */
+    sculpt_absolute_surface_changed_locked();
     using namespace bke::multires_journal;
     if (position_footprint_merge(grids_num,
                                  positions.size(),
