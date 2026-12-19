@@ -2376,6 +2376,9 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   const bool stable_receipt_enabled = !stable_candidate.is_empty() &&
                                       stable_guard.current_view() == ccg;
   bool stable_direct_receipt_matches = false;
+  bool stable_reconstruction_matches = false;
+  uint64_t stable_reconstruction_serial = 0;
+  uint64_t stable_reconstruction_surface = 0;
   bool stable_expected_stitch = false;
   const auto stable_stitch_before = stable_receipt_enabled ?
       ccg->sculpt_absolute_stitch_snapshot() : SubdivCCG::AbsoluteStitchReceipt{};
@@ -2519,6 +2522,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       const char *tag;
       const Array<float3> &candidate;
       const IndexMask &faces;
+      bool finite_comparison = false;
     };
     const bool stable_probe = !stable_candidate.is_empty() && stable_guard.current_view() == ccg;
     AbsoluteReconstructionProbe probe{
@@ -2528,7 +2532,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
         stable_probe ? "ABS01_D7_STABLE_COMPARE" : "ABS01_SHADOW01_COMPARE",
         stable_probe ? stable_candidate : absolute_candidate, face_mask};
     const auto observe_reconstruction = +[](const SubdivCCG &surface, void *data) noexcept {
-      const auto &p = *static_cast<const AbsoluteReconstructionProbe *>(data);
+      auto &p = *static_cast<AbsoluteReconstructionProbe *>(data);
       struct Stats {
         int64_t count = 0, changed = 0, nonfinite = 0;
         double max = 0.0, sum = 0.0;
@@ -2578,6 +2582,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
           st.max = std::max(st.max, std::sqrt(squared));
         }
       }
+      p.finite_comparison = !p.candidate.is_empty() &&
+          stats[0].nonfinite == 0 && stats[1].nonfinite == 0 && stats[2].nonfinite == 0;
       const char *labels[] = {"INTERIOR", "BOUNDARY", "SEAM_ONLY"};
       for (int k = 0; k < 3; k++) {
         const Stats &st = stats[k];
@@ -2617,6 +2623,12 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
           reconstruction_after.view_generation == rebind_before.view_generation &&
           reconstruction_after.faces == face_mask.size() &&
           reconstruction_after.surface_epoch == surface_after.surface_epoch;
+      stable_reconstruction_matches = observe_provenance && receipt_matches &&
+          probe.finite_comparison &&
+          surface_after.payload_revision == rebind_before.payload_revision &&
+          !ccg->sculpt_absolute_external_write_observed();
+      stable_reconstruction_serial = reconstruction_after.serial;
+      stable_reconstruction_surface = reconstruction_after.surface_epoch;
       std::printf("[ABS01_D7_RECONSTRUCTION_EVIDENCE] rebind=%d receipt=%d payload=%d "
                   "external=%d authority=0\n", int(rebind_continuity), int(receipt_matches),
                   int(surface_after.payload_revision == rebind_before.payload_revision),
@@ -2710,6 +2722,28 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                 "receipt=%d external=%d surface_advanced=%d authority=0\n",
                 int(lifetime_ok), int(payload_ok), int(composition_ok),
                 int(receipt_ok), int(external), int(after.surface_epoch > before.surface_epoch));
+  }
+  if (stable_receipt_enabled && !direct_ok && stable_guard.current_view() == ccg) {
+    const auto after = rna_multires_weight_snapshot(ob, layer);
+    const auto receipt = ccg->sculpt_absolute_reconstruction_snapshot();
+    const bool matched = stable_reconstruction_matches &&
+        receipt.serial == stable_reconstruction_serial &&
+        receipt.surface_epoch == stable_reconstruction_surface &&
+        after.surface_epoch == stable_reconstruction_surface &&
+        after.surface_epoch > before.surface_epoch &&
+        after.view_generation == before.view_generation &&
+        after.layer_uid == before.layer_uid && after.level == before.level &&
+        before.payload_revision != 0 && after.payload_revision == before.payload_revision &&
+        after.composition_epoch > before.composition_epoch &&
+        after.composition_epoch - before.composition_epoch == 1 &&
+        !ccg->sculpt_absolute_external_write_observed();
+    const bool completed = bke::multires_layers::weight_stable_complete_shadow(
+        *ccg, layer, next_effective_weight, stable_kind, matched);
+    if (completed) {
+      stable_guard.disarm();
+    }
+    std::printf("[ABS01_D7_RECONSTRUCTION_COMPLETE] matched=%d shadow_completed=%d authority=0\n",
+                int(matched), int(completed));
   }
   /* D7-C04B2: observe the completed regional surface path, including
    * stitching/normals and PBVH bounds. This is not an exclusivity proof. */
