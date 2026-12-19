@@ -284,6 +284,19 @@ static void memfile_undosys_step_decode(
     }
   });
   BLI_assert(undo_direction != STEP_INVALID);
+  /* D7-C05C: invalidate old live views before Main decode, including
+   * reused depsgraphs and failed decodes. No old pointers survive this loop.
+   * Deferred evaluator destruction remains owned by the native lifetime. */
+  if (SubdivCCG::absolute_observation_enabled()) {
+    for (Object &object : bmain->objects) {
+      SculptSession *ss = object.runtime ? object.runtime->sculpt_session : nullptr;
+      if (ss && ss->subdiv_ccg) {
+        SubdivCCG &ccg = *ss->subdiv_ccg;
+        std::lock_guard lock(ccg.sculpt_dirty_position_grids_mutex);
+        ccg.sculpt_absolute_external_write_locked();
+      }
+    }
+  }
   /* LAYER_CCG_UNDO_CACHE_GUARD_V1: remains active through scene/depsgraph
    * restoration, including destruction of evaluated meshes on workers. */
   const bke::multires_layers::undo_cache::ScopedDiscardCacheWrites layer_cache_restore_guard;
