@@ -45,13 +45,13 @@ struct TransitionReceipt {
 
 /* Pure validator, not a proof producer. All verification flags default to
  * false. No assumption about the number of surface epoch increments. */
-inline bool transition_valid(const StableBinding &current,
-                             const TransitionReceipt &receipt)
+inline bool transition_observations_valid(const StableBinding &current,
+                                          const TransitionReceipt &receipt)
 {
   const auto &a = receipt.before;
   const auto &b = receipt.after;
   if (!current.matches(a) || !b.valid() ||
-      !receipt.exclusive_scalar_verified || !receipt.native_completed ||
+      !receipt.native_completed ||
       !receipt.lifetime_verified || !receipt.footprint_verified ||
       (receipt.kind != TransitionKind::Strength &&
        receipt.kind != TransitionKind::Visibility)) {
@@ -68,6 +68,26 @@ inline bool transition_valid(const StableBinding &current,
          b.observed.payload_epoch >= a.observed.payload_epoch &&
          (a.effective_weight == b.effective_weight ||
           b.observed.surface_epoch > a.observed.surface_epoch);
+}
+
+/* Strict completion retains its original exclusivity requirement. */
+inline bool transition_valid(const StableBinding &current,
+                             const TransitionReceipt &receipt)
+{
+  return receipt.exclusive_scalar_verified && transition_observations_valid(current, receipt);
+}
+
+/* Distinct diagnostic receipt: never convertible to an exclusive proof. */
+struct ShadowTransitionReceipt {
+  TransitionReceipt observed;
+  bool observations_matched = false;
+};
+
+inline bool shadow_transition_valid(const StableBinding &current,
+                                    const ShadowTransitionReceipt &receipt)
+{
+  return receipt.observations_matched && !receipt.observed.exclusive_scalar_verified &&
+         transition_observations_valid(current, receipt.observed);
 }
 
 /* Advance only the observation receipt. The geometric anchor is deliberately
