@@ -218,6 +218,15 @@ struct SubdivCCG : NonCopyable {
    * Parallel writers never touch or destroy the coordinator. Only a serialized
    * native consumer may acknowledge this notification after revocation. */
   bool sculpt_absolute_external_write_pending = false;
+  /* Serialized coordinator owner only; zero means no captured payload. */
+  uint64_t sculpt_absolute_captured_payload_revision = 0;
+
+  bool sculpt_absolute_external_write_observed() const
+  {
+    std::lock_guard<std::mutex> lock(sculpt_dirty_position_grids_mutex);
+    return sculpt_absolute_external_write_pending;
+  }
+
 
   /* D7-C04B1: observation of a completed direct-delta writer, not an
    * authorization or a proof of exclusive access. Journal mutex protected.
