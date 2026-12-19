@@ -149,6 +149,12 @@ struct SubdivCCG : NonCopyable {
   std::unique_ptr<bke::multires_layers::stable_reference_v01::TransactionCoordinator,
                   MultiresStableCoordinatorDeleter> sculpt_absolute_coordinator;
 
+  /* Native caller must hold the view alive and serialize all coordinator access.
+   * Admission is not established by allocation or a lifetime generation alone. */
+  bke::multires_layers::stable_reference_v01::TransactionCoordinator *
+  sculpt_absolute_coordinator_ensure(bool native_admitted);
+  void sculpt_absolute_coordinator_clear();
+
   /* Optional instance witness; does not own or pin the evaluated mesh. */
   bke::multires_journal::LifetimeWitness sculpt_lifetime_witness{
       bke::multires_journal::native_lifetime_probe_enabled() ||
