@@ -2532,6 +2532,86 @@ static bool multires_weight_hot_delta_cache_enabled()
   return v==nullptr || v[0]=='\0' || v[0]!='0';
 }
 
+bool bke::multires_layers::weight_absolute_shadow_compose(
+    Object &object, MultiresModifierData &mmd, const MultiresSculptLayer &layer,
+    const absolute_v01::Reference &reference, const Span<int> payload_grids,
+    const float next_weight, const int64_t budget, Array<float3> &destination)
+{
+  if (!reference.valid() || !destination.is_empty() || !std::isfinite(next_weight) ||
+      !SubdivCCG::absolute_observation_enabled() || layer.sculpt_uid <= 0 ||
+      correction_stage_present(mmd) || !object.runtime || !object.runtime->sculpt_session ||
+      !layer.disps || layer.level != mmd.totlvl || mmd.sculptlvl != mmd.totlvl) {
+    return false;
+  }
+  SubdivCCG *ccg = object.runtime->sculpt_session->subdiv_ccg;
+  Mesh *mesh = BKE_mesh_from_object(&object);
+  if (!ccg || !mesh || !ccg->subdiv || ccg->level != mmd.totlvl ||
+      ccg->grids_num != mesh->corners_num || layer.grids_num != ccg->grids_num ||
+      reference.area != ccg->grid_area || ccg->grid_size < 2 ||
+      int64_t(ccg->grid_size) * ccg->grid_size != reference.area ||
+      !CustomData_get_layer(&mesh->corner_data, CD_MDISPS)) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+  if (!reference.binding.matches(multires_absolute_binding_hot_locked(*ccg, uint64_t(layer.sculpt_uid)))) {
+    return false;
+  }
+  const int area = reference.area, side = ccg->grid_size;
+  const int64_t charge = multires_absolute_cache_charge_hot_locked(budget);
+  if (!absolute_v01::transaction_fits(budget, charge, 0, reference.grids.size(), area) ||
+      payload_grids.is_empty() || payload_grids.size() > reference.grids.size()) {
+    return false;
+  }
+  const int64_t remaining = budget - charge - sizeof(absolute_v01::Reference) - 256 -
+      reference.grids.size() * int64_t(sizeof(int)) -
+      reference.positions.size() * int64_t(sizeof(float3));
+  const int64_t samples = payload_grids.size() * int64_t(area);
+  if (remaining < 128 || samples > (remaining - 128) / int64_t(sizeof(float3)) ||
+      reference.positions.size() > (remaining - 128) / int64_t(sizeof(float3)) - samples) {
+    return false;
+  }
+  int previous = -1;
+  for (const int grid : payload_grids) {
+    if (grid <= previous || grid >= ccg->grids_num ||
+        !std::binary_search(reference.grids.begin(), reference.grids.end(), grid) ||
+        !layer.disps[grid].disps || layer.disps[grid].totdisp != area) {
+      return false;
+    }
+    previous = grid;
+  }
+  try {
+    MultiresReshapeContext context{};
+    if (!multires_reshape_context_create_from_ccg_evaluation(&context, ccg, mesh, mmd.totlvl)) {
+      return false;
+    }
+    BLI_SCOPED_DEFER([&]() { multires_reshape_context_free(&context); });
+    Array<float3> deltas(samples);
+    const float inv = 1.0f / float(side - 1);
+    threading::parallel_for(payload_grids.index_range(), 1, [&](const IndexRange range) {
+      for (const int64_t j : range) {
+        const int grid = payload_grids[j];
+        const MDisps &lg = layer.disps[grid];
+        for (int y = 0; y < side; y++) {
+          for (int x = 0; x < side; x++) {
+            const int i = y * side + x;
+            const GridCoord coord{grid, float(x) * inv, float(y) * inv};
+            float3 P;
+            float3x3 tangent;
+            multires_reshape_evaluate_base_mesh_limit_at_grid(&context, &coord, P, tangent);
+            deltas[j * area + i] = tangent * float3(lg.disps[i]);
+          }
+        }
+      }
+    });
+    return absolute_v01::compose_region(reference, payload_grids, deltas.as_span(),
+                                        next_weight, remaining - samples * int64_t(sizeof(float3)),
+                                        destination);
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+}
+
 bool bke::multires_layers::weight_direct_delta(Object &object,
                                                MultiresModifierData &mmd,
                                                const MultiresSculptLayer &layer,
