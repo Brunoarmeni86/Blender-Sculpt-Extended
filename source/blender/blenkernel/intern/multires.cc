@@ -2740,6 +2740,10 @@ static bool multires_stable_single_layer_scope(
   if (!transaction) {
     return false;
   }
+  if (!ccg->sculpt_absolute_claim_initial_capture()) {
+    ccg->sculpt_absolute_coordinator_clear();
+    return false;
+  }
   if (!multires_stable_capture_native(object, mmd, layer, footprint, payload,
                                       binding, weight, native_admitted, budget, *transaction)) {
     ccg->sculpt_absolute_coordinator_clear();
