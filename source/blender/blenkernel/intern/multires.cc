@@ -2472,7 +2472,9 @@ bool bke::multires_layers::weight_absolute_shadow_capture(
     absolute_v01::Reference &destination)
 {
   if (!SubdivCCG::absolute_observation_enabled() || layer.sculpt_uid <= 0 ||
-      destination.valid() || !std::isfinite(previous_weight)) {
+      !destination.grids.is_empty() || !destination.positions.is_empty() ||
+      !std::isfinite(previous_weight) || ccg.grid_area <= 0 || ccg.grids_num <= 0 ||
+      ccg.positions.size() != int64_t(ccg.grids_num) * ccg.grid_area) {
     return false;
   }
   std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
@@ -2481,8 +2483,14 @@ bool bke::multires_layers::weight_absolute_shadow_capture(
     return false;
   }
   const auto binding = multires_absolute_binding_hot_locked(ccg, uint64_t(layer.sculpt_uid));
-  return absolute_v01::capture(ccg.positions, footprint, ccg.grid_area,
-                               previous_weight, binding, budget - charge, destination);
+  absolute_v01::Reference candidate;
+  if (!absolute_v01::capture(ccg.positions, footprint, ccg.grid_area,
+                             previous_weight, binding, budget - charge, candidate) ||
+      !binding.matches(multires_absolute_binding_hot_locked(ccg, uint64_t(layer.sculpt_uid)))) {
+    return false;
+  }
+  destination = std::move(candidate);
+  return true;
 }
 
 /* Scalar composition changes revoke the global reference receipt without
