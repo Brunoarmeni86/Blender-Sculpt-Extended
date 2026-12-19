@@ -50,6 +50,34 @@ class StorageIdentity {
     return current_;
   }
 
+  bool complete_shadow(const StableBinding &before, const Binding &after,
+                       const float weight, const TransitionKind kind,
+                       const bool observations_matched, ShadowTransitionReceipt &destination)
+  {
+    destination = {};
+    if (!active_ || serial_ == std::numeric_limits<uint64_t>::max() ||
+        !current_.matches(before)) {
+      revoke();
+      return false;
+    }
+    ShadowTransitionReceipt candidate;
+    candidate.observed.before = before;
+    candidate.observed.after = {after, epoch_, serial_ + 1, weight};
+    candidate.observed.kind = kind;
+    candidate.observed.native_completed = observations_matched;
+    candidate.observed.lifetime_verified = observations_matched;
+    candidate.observed.footprint_verified = observations_matched;
+    candidate.observations_matched = observations_matched;
+    if (!shadow_transition_valid(current_, candidate)) {
+      revoke();
+      return false;
+    }
+    ++serial_;
+    current_ = candidate.observed.after;
+    destination = candidate;
+    return true;
+  }
+
   /* Verification flags are supplied by the audited native transaction,
    * never synthesized here. Failed or replayed transitions revoke admission. */
   bool complete(const StableBinding &before,
