@@ -1,0 +1,7 @@
+# AUDIT04A.8 — Sample runs and common factor interfaces
+2026-12-19. Direct source at 9cb538916151f50f1bc98ca985ce2c40664fb042.
+- source/blender/editors/sculpt_paint/mesh/sculpt_sample_runs.hh blob 679bf2379cb425c809c23d9a14cca4f741b66105: SculptSampleRun {int64_t start,size}; builder holds one pending run, extends only exact consecutive ID, emits on discontinuity or finish. Preserves encounter order, repeated IDs and unsorted grids. Constant builder state, emitted storage depends on caller. No sorting/dedup, no value compression. Caller must finish; signed overflow at extreme arbitrary IDs not guarded in helper; actual valid ID range to verify.
+- sculpt.cc blob 5d672be424cfcd7ef5e6f4ac78930e5ac02f12e5 line 22 includes helper; actual call sites not yet inspected. Lines 159–231 texture diagnostic counters distinguish calls from unique vertices, read-once flag; not performance certification.
+- mesh_brush_common.hh blob fd13a56e7895d749ea9261342d6085bc39851b0b lines 38–39,190–248: shared factor API for Mesh, indexed Mesh, Grids, BMesh and original-data routes. Existing factor multiplication semantics. PP02 caller uses calc_factors_common_grids; Mask Direct retains separate explicit factor pipeline. Do not equate common API with unified storage.
+- PP09 peak counters and PP08 seam diagnostics observed in sculpt_polypaint_v04.hh lines 36–37; actual PP09 implementation pending. PP06 unresolved.
+Next inspect run call sites, default flags, actual common factor implementation, PP09 and native benchmark reports. No source modifications or tests.
