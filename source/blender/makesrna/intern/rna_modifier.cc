@@ -2375,6 +2375,11 @@ static void rna_MultiresSculptLayer_visible_set(PointerRNA *ptr, bool value)
     return;
   }
   if ((ob->mode & OB_MODE_SCULPT) == 0) {
+    /* Match the Strength setter: an original Object Mode scalar edit
+     * invalidates detached composition observations without touching CCG. */
+    if (SubdivCCG::absolute_observation_enabled()) {
+      bke::multires_layers::weight_absolute_composition_invalidate();
+    }
     bke::multires_layers::set_visible(*layer, value);
     DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY | ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
     return;
