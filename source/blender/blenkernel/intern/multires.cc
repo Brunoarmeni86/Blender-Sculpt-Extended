@@ -2883,6 +2883,18 @@ bool bke::multires_layers::weight_stable_complete(
       exclusive_scalar_verified, native_completed, lifetime_verified, footprint_verified);
 }
 
+bool bke::multires_layers::weight_stable_verify_coverage(
+    SubdivCCG &ccg, const Span<int> footprint, const Span<int> payload)
+{
+  if (!ccg.sculpt_absolute_coordinator ||
+      ccg.sculpt_absolute_external_write_observed() ||
+      !ccg.sculpt_absolute_coordinator->verify_coverage(footprint, payload)) {
+    ccg.sculpt_absolute_coordinator_clear();
+    return false;
+  }
+  return true;
+}
+
 void bke::multires_layers::weight_stable_revoke(SubdivCCG &ccg)
 {
   ccg.sculpt_absolute_coordinator_clear();
