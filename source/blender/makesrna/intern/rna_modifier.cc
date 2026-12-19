@@ -2819,6 +2819,14 @@ static void rna_MultiresSculptLayer_visible_set(PointerRNA *ptr, bool value)
     return;
   }
   const auto before = rna_multires_weight_snapshot(*ob, *layer);
+  /* Visibility changes membership and may rebuild the evaluator. Until
+   * that path has a qualified completion receipt, retire the old anchor
+   * even when the effective weight is zero and no coordinates change. */
+  SculptSession *ss = ob->runtime ? ob->runtime->sculpt_session : nullptr;
+  if (ss && ss->subdiv_ccg && ss->subdiv_ccg->sculpt_absolute_coordinator) {
+    bke::multires_layers::weight_stable_revoke(*ss->subdiv_ccg);
+    std::printf("[ABS01_D7_STABLE_REVOKE] reason=VISIBILITY_MEMBERSHIP authority=0\n");
+  }
   rna_multires_absolute_composition_observe(*ob);
   bke::multires_layers::set_visible(*layer, value);
   if (!rna_MultiresSculptLayer_visible_refresh(ptr, old_value, value, before)) {
