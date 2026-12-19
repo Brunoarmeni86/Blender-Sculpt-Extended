@@ -14,6 +14,7 @@ class StableOwner {
   Array<float3> deltas_;
   StableBinding current_;
   int64_t charge_ = 0;
+  bool diagnostic_only_ = false;
 
  public:
   StableOwner() = default;
@@ -45,6 +46,7 @@ class StableOwner {
     payload_ = {};
     deltas_ = {};
     charge_ = 0;
+    diagnostic_only_ = false;
   }
 
   /* Only admit an empty owner. Capture and delta inputs are borrowed for
@@ -116,7 +118,7 @@ class StableOwner {
 
   bool accept(const TransitionReceipt &receipt)
   {
-    if (!valid() || !advance(current_, receipt)) {
+    if (diagnostic_only_ || !valid() || !advance(current_, receipt)) {
       clear();
       return false;
     }
@@ -130,6 +132,7 @@ class StableOwner {
       return false;
     }
     current_ = receipt.observed.after;
+    diagnostic_only_ = true;
     return true;
   }
 
