@@ -2749,6 +2749,32 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
   return false;
 }
 
+/* D7-C03C: advance only after independently verified native completion.
+ * No coordinate publication is performed here. The caller owns serialization,
+ * lifetime and all four proofs; observational counters alone are insufficient. */
+[[maybe_unused]] static bool multires_stable_complete_owned(
+    SubdivCCG &ccg, const bke::multires_layers::absolute_v01::Binding &after,
+    const float weight,
+    const bke::multires_layers::stable_reference_v01::TransitionKind kind,
+    const bool exclusive_scalar_verified, const bool native_completed,
+    const bool lifetime_verified, const bool footprint_verified)
+{
+  if (!SubdivCCG::absolute_observation_enabled() ||
+      ccg.sculpt_absolute_view_generation() == 0 || !after.valid() ||
+      !std::isfinite(weight) || !exclusive_scalar_verified || !native_completed ||
+      !lifetime_verified || !footprint_verified || !ccg.sculpt_absolute_coordinator) {
+    ccg.sculpt_absolute_coordinator_clear();
+    return false;
+  }
+  if (!ccg.sculpt_absolute_coordinator->complete(
+          after, weight, kind, exclusive_scalar_verified, native_completed,
+          lifetime_verified, footprint_verified)) {
+    ccg.sculpt_absolute_coordinator_clear();
+    return false;
+  }
+  return true;
+}
+
 bool bke::multires_layers::weight_absolute_shadow_compose(
     Object &object, MultiresModifierData &mmd, const MultiresSculptLayer &layer,
     const absolute_v01::Reference &reference, const Span<int> payload_grids,
