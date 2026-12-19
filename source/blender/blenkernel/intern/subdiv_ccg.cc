@@ -1879,7 +1879,8 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
     SubdivCCGMaskEvaluator *mask_evaluator,
     const bool update_masks,
     void (*pre_stitch_observer)(const SubdivCCG &, void *) noexcept,
-    void *observer_data)
+    void *observer_data,
+    const AbsoluteRegionalObservation *absolute_observation)
 {
 #ifdef WITH_OPENSUBDIV
   const auto fixture_batch = displacement_multires_fixture_batch_read();
@@ -1910,7 +1911,19 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
    * The existing pre-stitch observer is diagnostic, not authorization. */
   if (SubdivCCG::absolute_observation_enabled()) {
     std::lock_guard lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+    const bool observation_matches = absolute_observation &&
+        absolute_observation->view_generation != 0 &&
+        absolute_observation->view_generation == subdiv_ccg.sculpt_absolute_view_generation() &&
+        absolute_observation->surface_epoch == subdiv_ccg.sculpt_absolute_surface_epoch &&
+        absolute_observation->composition_epoch == subdiv_ccg.sculpt_absolute_composition_epoch &&
+        absolute_observation->faces == face_mask.size() && !update_masks;
+    /* Observation only: keep the existing invalidation until native
+     * provenance and writer boundaries have been validated. */
     subdiv_ccg.sculpt_absolute_external_write_locked();
+    if (absolute_observation) {
+      std::printf("[ABS01_D7_REGIONAL_PROVENANCE] matched=%d authority=0\n",
+                  int(observation_matches));
+    }
   }
   xperf_normal_producer_observe(subdiv_ccg, "REGIONAL_EVAL", face_mask.size());
   BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg);
@@ -2154,7 +2167,7 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
   return true;
 #else
   UNUSED_VARS(subdiv_ccg, subdiv, face_mask, mask_evaluator, update_masks,
-              pre_stitch_observer, observer_data);
+              pre_stitch_observer, observer_data, absolute_observation);
   return false;
 #endif
 }
