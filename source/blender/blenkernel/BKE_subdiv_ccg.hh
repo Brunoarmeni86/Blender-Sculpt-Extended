@@ -174,6 +174,18 @@ struct SubdivCCG : NonCopyable {
    * after overflow. Never use this counter alone as a cache admission proof. */
   uint64_t sculpt_absolute_surface_epoch = 1;
 
+  /* Observational composition receipt, independent of coordinate stores.
+   * Same journal lock and overflow contract. Not authoritative until all
+   * composition writers and CCG lifetime boundaries have been audited. */
+  uint64_t sculpt_absolute_composition_epoch = 1;
+
+  void sculpt_absolute_composition_changed_locked()
+  {
+    if (sculpt_absolute_composition_epoch != 0) {
+      ++sculpt_absolute_composition_epoch;
+    }
+  }
+
   void sculpt_absolute_surface_changed_locked()
   {
     if (sculpt_absolute_surface_epoch != 0) {
