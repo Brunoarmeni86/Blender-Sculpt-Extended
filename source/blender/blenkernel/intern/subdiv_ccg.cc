@@ -2747,6 +2747,8 @@ SubdivCCG::sculpt_absolute_coordinator_ensure(const bool native_admitted)
 void SubdivCCG::sculpt_absolute_coordinator_clear()
 {
   sculpt_absolute_coordinator.reset();
+  sculpt_absolute_captured_payload_revision = 0;
+  /* Keep the external-write signal sticky until a new qualified view. */
 }
 
 SubdivCCG::~SubdivCCG()
