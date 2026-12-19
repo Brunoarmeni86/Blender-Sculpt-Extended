@@ -2405,6 +2405,32 @@ static MultiresWeightMultiCache &multires_weight_multi_cache()
   return cache;
 }
 
+/* Account for both cache implementations: switching modes does not imply
+ * that the legacy singleton has released its arrays. Caller holds hot mutex.
+ * Saturate at the budget rather than overflowing a combined charge. */
+[[maybe_unused]] static int64_t multires_absolute_cache_charge_hot_locked(const int64_t budget)
+{
+  if (budget <= 0) {
+    return 0;
+  }
+  const MultiresWeightHotDeltaCache &hot = multires_weight_hot_delta_cache();
+  int64_t remaining = budget;
+  const auto charge = [&](const int64_t count, const int64_t stride) {
+    if (count < 0 || count > remaining / stride) {
+      remaining = 0;
+    }
+    else {
+      remaining -= count * stride;
+    }
+  };
+  charge(multires_weight_multi_cache().bytes(), 1);
+  charge(1, sizeof(MultiresWeightHotDeltaCache) + 128);
+  charge(hot.grids.size(), sizeof(int));
+  charge(hot.grid_offsets.size(), sizeof(int));
+  charge(hot.deltas.size(), sizeof(float3));
+  return budget - remaining;
+}
+
 /* Global conservative payload invalidation receipt. Protected by the hot
  * cache mutex. Layer-scoped invalidation also revokes this receipt because
  * a reference may depend on other layers. Zero is sticky after overflow.
