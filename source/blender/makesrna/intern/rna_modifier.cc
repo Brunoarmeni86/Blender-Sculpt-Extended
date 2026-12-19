@@ -2173,8 +2173,63 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       return false;
     }
     const double reconstruct_start = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
+    /* Compare evaluated face interiors separately from boundaries and
+     * seam-only destinations. The reference was captured after stitching. */
+    struct AbsoluteReconstructionProbe {
+      const bke::multires_layers::absolute_v01::Reference &reference;
+      const Array<float3> &candidate;
+      const IndexMask &faces;
+    };
+    AbsoluteReconstructionProbe probe{absolute_reference, absolute_candidate, face_mask};
+    const auto observe_reconstruction = +[](const SubdivCCG &surface, void *data) noexcept {
+      const auto &p = *static_cast<const AbsoluteReconstructionProbe *>(data);
+      struct Stats {
+        int64_t count = 0, changed = 0, nonfinite = 0;
+        double max = 0.0, sum = 0.0;
+      };
+      Stats stats[3];
+      const int side = surface.grid_size;
+      for (const int64_t j : p.reference.grids.index_range()) {
+        const int grid = p.reference.grids[j];
+        const auto offsets = surface.faces.data();
+        const int face = int(std::upper_bound(offsets.begin(), offsets.end(), grid) -
+                             offsets.begin() - 1);
+        const bool evaluated_face = p.faces.contains(face);
+        for (int i = 0; i < p.reference.area; i++) {
+          const int x = i % side, y = i / side;
+          const bool boundary = x == 0 || y == 0 || x == side - 1 || y == side - 1;
+          Stats &st = stats[!evaluated_face ? 2 : boundary ? 1 : 0];
+          ++st.count;
+          const float3 &native = surface.positions[int64_t(grid) * p.reference.area + i];
+          const float3 &candidate = p.candidate[j * p.reference.area + i];
+          double squared = 0.0;
+          for (int axis = 0; axis < 3; axis++) {
+            const double delta = double(native[axis]) - double(candidate[axis]);
+            squared += delta * delta;
+          }
+          if (!std::isfinite(squared)) {
+            ++st.nonfinite;
+            continue;
+          }
+          st.changed += squared != 0.0;
+          st.sum += squared;
+          st.max = std::max(st.max, std::sqrt(squared));
+        }
+      }
+      const char *labels[] = {"INTERIOR", "BOUNDARY", "SEAM_ONLY"};
+      for (int k = 0; k < 3; k++) {
+        const Stats &st = stats[k];
+        const int64_t finite = st.count - st.nonfinite;
+        std::printf("[ABS01_SHADOW01_COMPARE] stage=RECONSTRUCTION_PRE_STITCH class=%s "
+                    "samples=%lld changed=%lld nonfinite=%lld max=%.17g rms=%.17g authority=0\n",
+                    labels[k], static_cast<long long>(st.count),
+                    static_cast<long long>(st.changed), static_cast<long long>(st.nonfinite),
+                    st.max, finite > 0 ? std::sqrt(st.sum / double(finite)) : 0.0);
+      }
+    };
     const bool evaluated=BKE_subdiv_ccg_evaluate_faces_existing(
-        *ccg,*subdiv,face_mask,nullptr,false);
+        *ccg, *subdiv, face_mask, nullptr, false,
+        absolute_candidate.is_empty() ? nullptr : observe_reconstruction, &probe);
     const double reconstruct_end = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
     r_eval_ms=(BLI_time_now_seconds()-eval_start)*1000.0;
     if (!evaluated) {
