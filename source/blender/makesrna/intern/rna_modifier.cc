@@ -1687,10 +1687,8 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
   if (reuse_ccg && reuse_ccg->sculpt_absolute_coordinator) {
     const char *stable_env = std::getenv("BLENDER_SCULPT_WEIGHT_STABLE_SHADOW01");
     const char *oneshot_env = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_SHADOW01");
-    const char *direct_env = std::getenv("BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04");
     if (stable_env && std::strcmp(stable_env, "1") == 0 &&
         !(oneshot_env && std::strcmp(oneshot_env, "1") == 0) &&
-        direct_env && std::strcmp(direct_env, "0") == 0 &&
         (layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) &&
         std::abs(old_value) >= 1e-6f && std::abs(value) >= 1e-6f &&
         reuse_guard.arm(before.view_generation)) {
@@ -2319,19 +2317,19 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                                              const Span<float3> candidate,
                                              const char *tag) {
     if (candidate.is_empty()) {
-      return;
+      return false;
     }
     if (area <= 0 || grids.is_empty() || candidate.size() % area != 0 ||
         candidate.size() / area != grids.size()) {
       std::printf("[%s] stage=DIRECT_PRE_STITCH result=INVALID_LAYOUT authority=0\n", tag);
-      return;
+      return false;
     }
     int previous = -1;
     for (const int grid : grids) {
       if (grid <= previous || grid >= ccg->grids_num ||
           int64_t(grid) >= ccg->positions.size() / area) {
         std::printf("[%s] stage=DIRECT_PRE_STITCH result=INVALID_GRID authority=0\n", tag);
-        return;
+        return false;
       }
       previous = grid;
     }
@@ -2362,6 +2360,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                 tag, static_cast<long long>(candidate.size()),
                 static_cast<long long>(changed), static_cast<long long>(nonfinite),
                 max_error, count > 0 ? std::sqrt(sum_squared / double(count)) : 0.0);
+    return nonfinite == 0;
   };
   const auto compare_absolute = [&]() {
     compare_weight_candidate(absolute_reference.grids.as_span(),
@@ -2376,6 +2375,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   const bool stable_receipt_enabled = !stable_candidate.is_empty() &&
                                       stable_guard.current_view() == ccg;
   bool stable_direct_receipt_matches = false;
+  bool stable_direct_comparison_finite = false;
   bool stable_reconstruction_matches = false;
   uint64_t stable_reconstruction_serial = 0;
   uint64_t stable_reconstruction_surface = 0;
@@ -2414,7 +2414,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                   int(ccg->sculpt_absolute_external_write_observed()));
     }
     if (!stable_candidate.is_empty() && stable_guard.current_view() == ccg) {
-      compare_weight_candidate(stable_footprint.as_span(),
+      stable_direct_comparison_finite = compare_weight_candidate(stable_footprint.as_span(),
                                ccg->grid_area,
                                stable_candidate.as_span(),
                                "ABS01_D7_STABLE_COMPARE");
@@ -2676,7 +2676,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                             after.payload_revision == before.payload_revision;
     const bool composition_ok = after.composition_epoch > before.composition_epoch &&
                                 after.composition_epoch - before.composition_epoch == 1;
-    const bool receipt_ok = stable_direct_receipt_matches &&
+    const bool receipt_ok = stable_direct_comparison_finite && stable_direct_receipt_matches &&
                             receipt.serial > stable_receipt_before.serial &&
                             receipt.serial - stable_receipt_before.serial == 1;
     const auto stitch = ccg->sculpt_absolute_stitch_snapshot();
