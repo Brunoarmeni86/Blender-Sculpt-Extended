@@ -483,6 +483,8 @@ bool sample_tangent(const MultiresSculptLayer &layer,
 /* LAYER_WEIGHT_HOT_CACHE_INVALIDATION_V1
  * Drop cached object-space layer deltas after persistent payload mutation.
  * nullptr invalidates the current hot layer unconditionally. */
+/* Revoke experimental absolute references without evicting unit deltas. */
+void weight_absolute_composition_invalidate();
 void weight_hot_delta_cache_invalidate(const MultiresSculptLayer *layer = nullptr);
 
 bool weight_direct_delta(Object &object,
