@@ -1561,6 +1561,11 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
    * UI/Python edits retain the existing transactional and local refresh path. */
   if (DEG_is_evaluated_id(ptr->owner_id) || BKE_animsys_is_copying_to_original() ||
       (ob->mode & OB_MODE_SCULPT) == 0) {
+    /* Revoke detached references without touching live CCG during animation.
+     * Global payload receipt is deliberately conservative for scalar writes. */
+    if (SubdivCCG::absolute_observation_enabled() && layer->strength != value) {
+      bke::multires_layers::weight_hot_delta_cache_invalidate();
+    }
     layer->strength = value;
     return;
   }
@@ -2212,6 +2217,9 @@ static void rna_MultiresSculptLayer_visible_set(PointerRNA *ptr, bool value)
   /* Animation evaluation and sync must never commit a sculpt stroke or
    * retire the original CCG from within graph evaluation. */
   if (DEG_is_evaluated_id(ptr->owner_id) || BKE_animsys_is_copying_to_original()) {
+    if (SubdivCCG::absolute_observation_enabled()) {
+      bke::multires_layers::weight_hot_delta_cache_invalidate();
+    }
     bke::multires_layers::set_visible(*layer, value);
     return;
   }
