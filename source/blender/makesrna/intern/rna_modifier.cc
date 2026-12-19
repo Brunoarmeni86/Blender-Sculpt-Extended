@@ -2457,6 +2457,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     r_reason="DIRECT_DELTA";
   }
   else {
+    const auto reconstruction_before = ccg->sculpt_absolute_reconstruction_snapshot();
+    const auto rebind_before = rna_multires_weight_snapshot(ob, layer);
     bke::subdiv::Subdiv *subdiv=ccg->subdiv;
     /* Retain the previous evaluator until regional evaluation has succeeded.
      * BKE_subdiv_ccg_evaluate_faces_existing refuses before writing samples. */
@@ -2587,9 +2589,33 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                     st.max, finite > 0 ? std::sqrt(st.sum / double(finite)) : 0.0);
       }
     };
+    const auto rebind_after = rna_multires_weight_snapshot(ob, layer);
+    const bool rebind_continuity =
+        rebind_before.view_generation != 0 &&
+        rebind_after.view_generation == rebind_before.view_generation &&
+        rebind_after.layer_uid == rebind_before.layer_uid &&
+        rebind_after.level == rebind_before.level &&
+        rebind_after.surface_epoch == rebind_before.surface_epoch &&
+        rebind_after.composition_epoch == rebind_before.composition_epoch &&
+        rebind_before.payload_revision != 0 &&
+        rebind_after.payload_revision == rebind_before.payload_revision;
     const bool evaluated=BKE_subdiv_ccg_evaluate_faces_existing(
         *ccg, *subdiv, face_mask, nullptr, false,
         probe.candidate.is_empty() ? nullptr : observe_reconstruction, &probe);
+    if (SubdivCCG::absolute_observation_enabled()) {
+      const auto reconstruction_after = ccg->sculpt_absolute_reconstruction_snapshot();
+      const auto surface_after = rna_multires_weight_snapshot(ob, layer);
+      const bool receipt_matches = evaluated && reconstruction_before.serial != 0 &&
+          reconstruction_after.serial > reconstruction_before.serial &&
+          reconstruction_after.serial - reconstruction_before.serial == 1 &&
+          reconstruction_after.view_generation == rebind_before.view_generation &&
+          reconstruction_after.faces == face_mask.size() &&
+          reconstruction_after.surface_epoch == surface_after.surface_epoch;
+      std::printf("[ABS01_D7_RECONSTRUCTION_EVIDENCE] rebind=%d receipt=%d payload=%d "
+                  "external=%d authority=0\n", int(rebind_continuity), int(receipt_matches),
+                  int(surface_after.payload_revision == rebind_before.payload_revision),
+                  int(ccg->sculpt_absolute_external_write_observed()));
+    }
     stable_candidate = Array<float3>();
     stable_footprint = Array<int>();
     const double reconstruct_end = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
