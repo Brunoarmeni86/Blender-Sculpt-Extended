@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "multires_weight_stable_owner_v01.hh"
+#include "multires_weight_stable_runtime_v01.hh"
+#include "multires_weight_stable_storage_v01.hh"
 #include "testing/testing.h"
 
 namespace blender::bke::multires_layers::stable_reference_v01::tests {
@@ -187,6 +189,119 @@ TEST(MultiresStableReferenceV01, OwnerRejectsMalformedPayload)
   EXPECT_FALSE(owner.initialize(Span<float3>(surface, 2), Span<int>(footprint, 1), Span<int>(inside, 1), Span<float3>(bad, 1), 1, s, 65536, 0));
   EXPECT_FALSE(owner.valid());
   EXPECT_EQ(owner.charge(), 0);
+}
+
+
+static bool capture_runtime(ShadowRuntime &runtime, const StableBinding &s)
+{
+  const float3 surface[] = {float3(1.0f)};
+  const float3 delta[] = {float3(2.0f, 0.0f, 0.0f)};
+  const int grids[] = {0};
+  return runtime.capture(Span<float3>(surface, 1), Span<int>(grids, 1),
+                         Span<int>(grids, 1), Span<float3>(delta, 1),
+                         1, s, 65536, 0);
+}
+
+TEST(MultiresStableReferenceV01, RuntimePrepareComplete)
+{
+  ShadowRuntime runtime;
+  auto s = initial();
+  ASSERT_TRUE(capture_runtime(runtime, s));
+  for (int i = 0; i < 10000; ++i) {
+    auto r = scalar(s);
+    r.after.effective_weight = i % 2 ? 1.0f : -0.75f;
+    Array<float3> output;
+    ASSERT_TRUE(runtime.prepare(s, r.after.effective_weight, r.kind, 65536, 0, output));
+    ASSERT_TRUE(runtime.has_pending());
+    ASSERT_EQ(output.size(), 1);
+    EXPECT_EQ(output[0].x, i % 2 ? 1.0f : -2.5f);
+    ASSERT_TRUE(runtime.complete(r));
+    EXPECT_FALSE(runtime.has_pending());
+    s = r.after;
+  }
+}
+
+TEST(MultiresStableReferenceV01, RuntimeRejectsInvalidCompletion)
+{
+  for (int i = 0; i < 4; ++i) {
+    ShadowRuntime runtime;
+    const auto s = initial();
+    auto r = scalar(s);
+    ASSERT_TRUE(capture_runtime(runtime, s));
+    Array<float3> output;
+    ASSERT_TRUE(runtime.prepare(s, r.after.effective_weight, r.kind, 65536, 0, output));
+    switch (i) {
+      case 0: r.native_completed = false; break;
+      case 1: r.after.effective_weight = 0.0f; break;
+      case 2: r.kind = TransitionKind::Visibility; break;
+      case 3: ++r.before.storage_epoch; break;
+    }
+    EXPECT_FALSE(runtime.complete(r));
+    EXPECT_FALSE(runtime.has_pending());
+    EXPECT_EQ(runtime.retained_charge(), 0);
+  }
+}
+
+TEST(MultiresStableReferenceV01, RuntimeAbortAndDuplicate)
+{
+  ShadowRuntime runtime;
+  const auto s = initial();
+  const auto r = scalar(s);
+  ASSERT_TRUE(capture_runtime(runtime, s));
+  Array<float3> output;
+  ASSERT_TRUE(runtime.prepare(s, r.after.effective_weight, r.kind, 65536, 0, output));
+  Array<float3> duplicate;
+  EXPECT_FALSE(runtime.prepare(s, r.after.effective_weight, r.kind, 65536, 0, duplicate));
+  EXPECT_TRUE(duplicate.is_empty());
+  EXPECT_FALSE(runtime.complete(r));
+  ASSERT_TRUE(capture_runtime(runtime, s));
+  output = {};
+  ASSERT_TRUE(runtime.prepare(s, r.after.effective_weight, r.kind, 65536, 0, output));
+  runtime.abort();
+  EXPECT_FALSE(runtime.complete(r));
+  EXPECT_EQ(runtime.retained_charge(), 0);
+}
+
+TEST(MultiresStableReferenceV01, StorageRejectsForgedBefore)
+{
+  for (int i = 0; i < 2; ++i) {
+    StorageIdentity storage;
+    const auto s = initial();
+    ASSERT_TRUE(storage.begin(s.observed, s.effective_weight, true));
+    auto before = storage.snapshot(s.observed, s.effective_weight);
+    ASSERT_TRUE(before.valid());
+    if (i == 0) {
+      ++before.observed.payload_epoch;
+    }
+    else {
+      before.effective_weight = 0.5f;
+    }
+    EXPECT_FALSE(storage.snapshot(before.observed, before.effective_weight).valid());
+    const auto r = scalar(before);
+    TransitionReceipt receipt;
+    EXPECT_FALSE(storage.complete(before, r.after.observed, r.after.effective_weight,
+                                  r.kind, true, true, true, true, receipt));
+    EXPECT_FALSE(storage.snapshot(s.observed, s.effective_weight).valid());
+  }
+}
+
+TEST(MultiresStableReferenceV01, StorageAdvanceAndReplay)
+{
+  StorageIdentity storage;
+  const auto s = initial();
+  ASSERT_TRUE(storage.begin(s.observed, s.effective_weight, true));
+  const auto before = storage.snapshot(s.observed, s.effective_weight);
+  const auto r = scalar(before);
+  TransitionReceipt receipt;
+  ASSERT_TRUE(storage.complete(before, r.after.observed, r.after.effective_weight,
+                               r.kind, true, true, true, true, receipt));
+  EXPECT_TRUE(receipt.after.matches(r.after));
+  EXPECT_TRUE(storage.snapshot(r.after.observed, r.after.effective_weight).matches(r.after));
+  EXPECT_FALSE(storage.snapshot(s.observed, s.effective_weight).valid());
+  EXPECT_FALSE(storage.complete(before, r.after.observed, r.after.effective_weight,
+                                r.kind, true, true, true, true, receipt));
+  ASSERT_TRUE(storage.begin(s.observed, s.effective_weight, true));
+  EXPECT_NE(storage.snapshot(s.observed, s.effective_weight).storage_epoch, before.storage_epoch);
 }
 
 }  // namespace blender::bke::multires_layers::stable_reference_v01::tests
