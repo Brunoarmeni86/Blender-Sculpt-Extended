@@ -282,6 +282,37 @@ struct SubdivCCG : NonCopyable {
     receipt.faces = faces;
   }
 
+  /* Diagnostic receipt only: does not grant writer authority or clear
+   * the sticky external-write observation. */
+  struct AbsoluteReconstructionReceipt {
+    uint64_t serial = 1;
+    uint64_t view_generation = 0;
+    int64_t faces = 0;
+    uint64_t surface_epoch = 0;
+  };
+  AbsoluteReconstructionReceipt sculpt_absolute_reconstruction_receipt;
+
+  AbsoluteReconstructionReceipt sculpt_absolute_reconstruction_snapshot() const
+  {
+    std::lock_guard<std::mutex> lock(sculpt_dirty_position_grids_mutex);
+    return sculpt_absolute_reconstruction_receipt;
+  }
+
+  void sculpt_absolute_reconstruction_completed(const int64_t faces)
+  {
+    if (!absolute_observation_enabled() || faces <= 0) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(sculpt_dirty_position_grids_mutex);
+    auto &receipt = sculpt_absolute_reconstruction_receipt;
+    if (receipt.serial != 0) {
+      ++receipt.serial;
+    }
+    receipt.view_generation = sculpt_absolute_view_generation();
+    receipt.faces = faces;
+    receipt.surface_epoch = sculpt_absolute_surface_epoch;
+  }
+
   AbsoluteDirectWriteReceipt sculpt_absolute_direct_write;
 
   AbsoluteDirectWriteReceipt sculpt_absolute_direct_write_snapshot() const
