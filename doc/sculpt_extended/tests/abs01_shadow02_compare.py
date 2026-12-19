@@ -7,6 +7,7 @@ import re
 import sys
 from pathlib import Path
 from perf_ab02_native_surface import compare
+from abs01_persistence_fingerprints import parse, require_equal
 
 def digest(path):
     with path.open("rb") as f:
@@ -30,6 +31,35 @@ def load(directory, level, profile):
                 raise ValueError("missing receipt: " + marker)
         if any(int(n) != 0 for line in receipts for n in re.findall(r"nonfinite=(\d+)", line)):
             raise ValueError("nonfinite shadow comparison")
+    fingerprints = parse(directory / "run.log")
+    if set(fingerprints) != set(labels):
+        raise ValueError("fingerprint coverage mismatch")
+    require_equal(fingerprints, labels)
+    steps = {}
+    current = None
+    for line in log.splitlines():
+        if line.startswith("ABS01_SHADOW02_STEP "):
+            current = int(line.split()[1])
+            if current in steps:
+                raise ValueError("duplicate step")
+            steps[current] = []
+        elif "[ABS01_SHADOW01_" in line and current is not None:
+            steps[current].append(line)
+    if set(steps) != set(range(8)):
+        raise ValueError("step coverage mismatch")
+    coverage = {}
+    if profile in ("B", "D"):
+        for i in range(1, 8):
+            lines = steps[i]
+            captured = any("CAPTURE] result=CAPTURED" in l for l in lines)
+            composed = any("COMPOSE] result=COMPOSED" in l for l in lines)
+            compared = any("COMPARE]" in l for l in lines)
+            coverage[str(i)] = dict(captured=captured, composed=composed, compared=compared,
+                                    receipts=lines)
+            if not (captured and composed and compared):
+                raise ValueError("incomplete shadow observation at step " + str(i))
+    data["fingerprints"] = fingerprints
+    data["receipt_coverage"] = coverage
     return data, receipts
 
 def main(root):
@@ -50,6 +80,8 @@ def main(root):
                             "total_levels","sculpt_levels","active_layer","layers","build_sha256"):
                     if u["state"][key] != v["state"][key]:
                         raise ValueError("metadata mismatch: " + key)
+                if x["fingerprints"][label] != y["fingerprints"][label]:
+                    raise ValueError("cross-profile fingerprint mismatch: " + label)
                 p, q = a / (label+".mrgeo"), b / (label+".mrgeo")
                 metrics = compare(p, q)
                 if digest(p) != digest(q):
@@ -58,8 +90,8 @@ def main(root):
             (b / "shadow_receipts.json").write_text(json.dumps(receipts, indent=2), encoding="utf-8")
     (root / "shadow02_compare.json").write_text(json.dumps({
         "status": "SURFACE_BITWISE_PASS_NOT_CERTIFIED",
-        "persistent_payload_gate": "PENDING",
-        "per_edit_receipt_gate": "PENDING",
+        "persistent_payload_gate": "PASS",
+        "per_edit_receipt_gate": "PASS",
         "comparisons": results}, indent=2), encoding="utf-8")
     print("SHADOW02 surface comparisons:", len(results))
 
