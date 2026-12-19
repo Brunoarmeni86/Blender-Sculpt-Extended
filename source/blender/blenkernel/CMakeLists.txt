@@ -785,6 +785,7 @@ if(WITH_GTESTS)
     intern/scene_test.cc
     intern/subdiv_ccg_test.cc
     intern/multires_customdata_test.cc
+    intern/multires_weight_absolute_v01_test.cc
     intern/tracking_test.cc
     intern/volume_test.cc
   )
