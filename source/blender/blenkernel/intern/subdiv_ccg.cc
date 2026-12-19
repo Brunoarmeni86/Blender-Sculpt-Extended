@@ -19,6 +19,7 @@
 #include "BLI_time.h"
 #include "BLI_threads.h"
 #include "BKE_subdiv_ccg.hh"
+#include "multires_weight_stable_runtime_v01.hh"
 #include "BKE_multires_grid_fingerprint.hh"
 #include "BKE_multires_layer_smooth_reference.hh"
 #include "BKE_multires_reader_census_stable01.hh"
@@ -2717,6 +2718,12 @@ bool BKE_subdiv_ccg_adopt_modifier_input(Mesh &result, Mesh &temporary_input)
   return true;
 }
 
+void MultiresStableCoordinatorDeleter::operator()(
+    bke::multires_layers::stable_reference_v01::TransactionCoordinator *ptr) const
+{
+  delete ptr;
+}
+
 SubdivCCG::~SubdivCCG()
 {
   if (bke::multires_journal::native_lifetime_probe_enabled()) {
@@ -2727,6 +2734,8 @@ SubdivCCG::~SubdivCCG()
   }
   /* Mark dead before evaluator/cache destruction, not at member teardown. */
   sculpt_lifetime_witness.retire();
+  /* Release detached reference storage before evaluator/cage teardown. */
+  sculpt_absolute_coordinator.reset();
   ccg_trace_lifecycle_t11("DESTROY_BEGIN", *this);
   bke::multires_layers::smooth_l0_reference_clear(*this);
   if (this->subdiv != nullptr) {
