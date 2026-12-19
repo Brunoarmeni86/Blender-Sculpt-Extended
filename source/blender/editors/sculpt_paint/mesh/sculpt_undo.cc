@@ -3757,6 +3757,13 @@ static bool sculpt_layer_undo_frame_restore(bContext *C,
   const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
   Array<bool> modified_grids(ccg.grids_num, false);
   GridPositionExchange transaction;
+  /* ABS01: revoke the observed coordinate frame before the direct exchange.
+   * Keep the existing transaction and journal semantics unchanged. */
+  const char *absolute = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_V01");
+  if (absolute && std::strcmp(absolute, "1") == 0) {
+    std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
+    ccg.sculpt_absolute_surface_changed_locked();
+  }
   if (!transaction.prepare(ccg.positions, key, *step_data.position_step_storage, ccg.grids_num) ||
       !transaction.exchange(ccg.positions, *step_data.position_step_storage, modified_grids)) {
     step_data.position_restore_rejected = true;
