@@ -2084,6 +2084,36 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     if (!continuity) {
       bke::multires_layers::weight_stable_revoke(*ccg);
     }
+    /* Independent opt-in: do not stack the two experimental memory budgets.
+     * Capture only; no candidate publication or completion is authorized. */
+    const char *stable_env = std::getenv("BLENDER_SCULPT_WEIGHT_STABLE_SHADOW01");
+    const char *oneshot_env = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_SHADOW01");
+    if (continuity && stable_env && std::strcmp(stable_env, "1") == 0 &&
+        !(oneshot_env && std::strcmp(oneshot_env, "1") == 0) &&
+        !ccg->sculpt_absolute_capture_attempted) {
+      constexpr int64_t budget = 128LL * 1024 * 1024;
+      bool captured = false;
+      try {
+        if (write_grids.size() > 0 &&
+            write_grids.size() <= (budget - 256) / int64_t(sizeof(int))) {
+          Array<int> footprint(write_grids.size());
+          int64_t index = 0;
+          for (const int grid : write_grids) {
+            footprint[index++] = grid;
+          }
+          std::sort(footprint.begin(), footprint.end());
+          captured = bke::multires_layers::weight_stable_capture_initial(
+              ob, *mmd, layer, footprint.as_span(), payload_grids.as_span(),
+              previous_effective_weight, true,
+              budget - 256 - footprint.size() * int64_t(sizeof(int)));
+        }
+      }
+      catch (const std::bad_alloc &) {
+        bke::multires_layers::weight_stable_revoke(*ccg);
+      }
+      std::printf("[ABS01_D7_STABLE_CAPTURE] result=%s authority=0\n",
+                  captured ? "CAPTURED" : "REFUSED");
+    }
     std::printf("[ABS01_D7_PREFLIGHT] kind=%s generation=%llu layer=%llu "
                 "continuity=%d authority=0\n",
                 stable_kind == bke::multires_layers::StableWeightChange::Strength ?
