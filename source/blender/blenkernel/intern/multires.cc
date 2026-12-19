@@ -2603,12 +2603,12 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
 [[maybe_unused]] static bool multires_stable_capture_native(
     Object &object, MultiresModifierData &mmd, const MultiresSculptLayer &layer,
     const Span<int> footprint, const Span<int> payload,
-    const bke::multires_layers::stable_reference_v01::StableBinding &binding,
-    const int64_t budget,
-    bke::multires_layers::stable_reference_v01::ShadowRuntime &runtime)
+    const bke::multires_layers::absolute_v01::Binding &binding,
+    const float weight, const bool storage_verified, const int64_t budget,
+    bke::multires_layers::stable_reference_v01::TransactionCoordinator &transaction)
 {
-  runtime.invalidate();
-  if (!binding.valid() || budget <= 0 ||
+  transaction.revoke();
+  if (!storage_verified || !binding.valid() || !std::isfinite(weight) || budget <= 0 ||
       !SubdivCCG::absolute_observation_enabled() || layer.sculpt_uid <= 0 ||
       bke::multires_layers::correction_stage_present(mmd) ||
       !object.runtime || !object.runtime->sculpt_session ||
@@ -2629,7 +2629,7 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
   }
   std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
   const auto observed = multires_absolute_binding_hot_locked(*ccg, uint64_t(layer.sculpt_uid));
-  if (!binding.observed.matches(observed) || footprint.is_empty() ||
+  if (!binding.matches(observed) || footprint.is_empty() ||
       payload.is_empty() || payload.size() > footprint.size()) {
     return false;
   }
@@ -2677,8 +2677,9 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
     if (!observed.matches(multires_absolute_binding_hot_locked(*ccg, uint64_t(layer.sculpt_uid)))) {
       return false;
     }
-    return runtime.capture(ccg->positions, footprint, payload, deltas.as_span(),
-                           ccg->grid_area, binding, budget, external);
+    return transaction.capture(observed, weight, storage_verified, ccg->positions,
+                               footprint, payload, deltas.as_span(), ccg->grid_area,
+                               budget, external);
   }
   catch (const std::bad_alloc &) {
     return false;
