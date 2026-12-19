@@ -2895,6 +2895,28 @@ bool bke::multires_layers::weight_stable_verify_coverage(
   return true;
 }
 
+bool bke::multires_layers::weight_stable_complete_shadow(
+    SubdivCCG &ccg, const MultiresSculptLayer &layer, const float weight,
+    const StableWeightChange change, const bool observations_matched)
+{
+  absolute_v01::Binding binding;
+  if (layer.sculpt_uid > 0) {
+    std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+    binding = multires_absolute_binding_hot_locked(ccg, uint64_t(layer.sculpt_uid));
+  }
+  if (!observations_matched || !binding.valid() || !std::isfinite(weight) ||
+      !SubdivCCG::absolute_observation_enabled() ||
+      ccg.sculpt_absolute_external_write_observed() ||
+      !multires_stable_payload_revision_matches(ccg.sculpt_absolute_captured_payload_revision) ||
+      !ccg.sculpt_absolute_coordinator ||
+      !ccg.sculpt_absolute_coordinator->complete_shadow(
+          binding, weight, multires_stable_kind(change), observations_matched)) {
+    ccg.sculpt_absolute_coordinator_clear();
+    return false;
+  }
+  return true;
+}
+
 void bke::multires_layers::weight_stable_revoke(SubdivCCG &ccg)
 {
   ccg.sculpt_absolute_coordinator_clear();
