@@ -2758,6 +2758,28 @@ static bool multires_stable_single_layer_scope(
   return true;
 }
 
+bool bke::multires_layers::weight_stable_capture_initial(
+    Object &object, MultiresModifierData &mmd, const MultiresSculptLayer &layer,
+    const Span<int> footprint, const Span<int> payload, const float previous_weight,
+    const bool native_admitted, const int64_t budget)
+{
+  if (!native_admitted || !object.runtime || !object.runtime->sculpt_session ||
+      layer.sculpt_uid <= 0 || !SubdivCCG::absolute_observation_enabled()) {
+    return false;
+  }
+  SubdivCCG *ccg = object.runtime->sculpt_session->subdiv_ccg;
+  if (!ccg || ccg->sculpt_absolute_capture_attempted) {
+    return false;
+  }
+  absolute_v01::Binding binding;
+  {
+    std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+    binding = multires_absolute_binding_hot_locked(*ccg, uint64_t(layer.sculpt_uid));
+  }
+  return multires_stable_capture_owned(object, mmd, layer, footprint, payload,
+                                       binding, previous_weight, native_admitted, budget);
+}
+
 /* D7-C03B: detached preparation from an already admitted reference.
  * A failed reuse never silently recaptures from the incrementally edited surface.
  * Caller must serialize native access and keep the CCG alive throughout. */
