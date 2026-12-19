@@ -123,6 +123,16 @@ class StableOwner {
     return true;
   }
 
+  bool accept_shadow(const ShadowTransitionReceipt &receipt)
+  {
+    if (!valid() || !shadow_transition_valid(current_, receipt)) {
+      clear();
+      return false;
+    }
+    current_ = receipt.observed.after;
+    return true;
+  }
+
   /* Output must be empty so its previous allocation cannot escape accounting.
    * Candidate is evaluated from the original anchor, never the last output.
    * Caller must prove live identity independently before requesting a result. */
