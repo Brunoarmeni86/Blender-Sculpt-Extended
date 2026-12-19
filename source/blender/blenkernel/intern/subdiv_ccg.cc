@@ -3059,6 +3059,14 @@ void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg, const CCGUpdateChannel
     return;
   }
   RedoNormalDeltaAudit delta_audit;
+  /* ABS01-F06-B4.3: legacy normal updates may also write XYZ. */
+  if (channels.positions) {
+    const char *absolute = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_V01");
+    if (absolute && std::strcmp(absolute, "1") == 0) {
+      std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+      subdiv_ccg.sculpt_absolute_surface_changed_locked();
+    }
+  }
   delta_audit.observe(subdiv_ccg, "GLOBAL_ENTRY");
   redo_normals_audit(subdiv_ccg, "GLOBAL_ENTRY");
   subdiv_ccg_recalc_inner_grid_normals(
@@ -3097,6 +3105,14 @@ void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg,
     return;
   }
   RedoNormalDeltaAudit delta_audit;
+  /* ABS01-F06-B4.3: legacy normal updates may also write XYZ. */
+  if (channels.positions) {
+    const char *absolute = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_V01");
+    if (absolute && std::strcmp(absolute, "1") == 0) {
+      std::lock_guard<std::mutex> lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+      subdiv_ccg.sculpt_absolute_surface_changed_locked();
+    }
+  }
   delta_audit.observe(subdiv_ccg, "REGIONAL_ENTRY");
   redo_normals_audit(subdiv_ccg, "REGIONAL_ENTRY");
   subdiv_ccg_recalc_inner_grid_normals(subdiv_ccg, face_mask, writes, channels);
