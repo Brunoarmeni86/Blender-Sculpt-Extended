@@ -137,7 +137,22 @@ struct SubdivCCGAdjacentVertex {
 struct SubdivCCG : NonCopyable {
   /* Optional instance witness; does not own or pin the evaluated mesh. */
   bke::multires_journal::LifetimeWitness sculpt_lifetime_witness{
-      bke::multires_journal::native_lifetime_probe_enabled()};
+      bke::multires_journal::native_lifetime_probe_enabled() ||
+      absolute_observation_enabled()};
+
+  static bool absolute_observation_enabled()
+  {
+    const char *value = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_V01");
+    return value && std::strcmp(value, "1") == 0;
+  }
+
+  /* Caller must hold the native view alive and serialize access. A generation
+   * identifies an instance, but does not pin the CCG or certify its contents. */
+  uint64_t sculpt_absolute_view_generation() const
+  {
+    const auto state = sculpt_lifetime_witness.observe().lock();
+    return state && state->alive.load(std::memory_order_acquire) ? state->generation : 0;
+  }
   /**
    * This is a subdivision surface this CCG was created for.
    *
