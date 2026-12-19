@@ -341,3 +341,14 @@ Published candidate commits (branch fix/undo-meta01-a08-candidate):
 - C2a faf46bc5c3a4: independent observational composition epoch under journal mutex; C2b 93541e588f5e: legacy set_frame restore/recovery observation.
 No native compilation or tests performed for these 13 commits. Epoch coverage is incomplete; counters are not publication authority or read leases. B1/B2 unconditional versus later opt-in observations require consistency/performance review. Conservative redundant increments allowed for now.
 Next integrated block (user requested grouped work): C3/C4 audit lifetime witness and unique view generation; D1/D2 audit payload and composition writers, including RNA and Undo/Redo; verify F04 implementation and binding. F05 integrate only after proving current surface identity, complete footprint, stable composition and expected post-own-write epoch; otherwise retain reconstruction. Never treat pointer identity or diagnostic hash as proof. F07 diagnostics/fallback; F08 native numerical and performance tests, including multilayer, seams, Mask/Hide, Undo/Redo, save/reopen, L2-L6 and memory-gated L7. Preserve existing regional/PBVH optimizations. No release promotion.
+
+
+## ABS01 REVIEW01 / KERNEL FINAL — 2026-12-19
+
+- REVIEW01 source `d848431385ae05016e120271c29707087d104d37`: composition-only invalidation preserves unit tangent caches. Native FIX07 configure, compile, install, identity and OFF/ON startup smoke PASS (operator report).
+- FIX07 executable SHA256 `CD960CFDD216D1CAA72CA75B86A5B1E858B0DE1534023B55C78D7F4F40717DA1`; BUILD08 preserved at `03C6BC185E2032199069F374FD94E81BF0E5CD15D3738455068AFE5C9CA7AB4F` per build report.
+- Native test source `cfd36997d91f18508612a92ff9a1d6519e92fc1f`; only test source and CMake registration differ from FIX07.
+- Initial test discovery failed with Windows STATUS_DLL_NOT_FOUND (0xC0000135). FIX01 added existing FIX07 runtime DLL directories to process PATH; no recompilation.
+- Operator console report `REPORT_ABS01_KERNEL_FIX01_20261219_015645`: discovery exit 0, test exit 0, 8 tests, 0 failures/errors/disabled; all eight named cases passed. Suite 6 ms, overall 36 ms, sparse serial oracle 4 ms. XML not independently inspected.
+- Status: KERNEL_TESTS_PASS_NOT_GEOMETRY_CERTIFIED. No live publication, no authoritative reuse, no proof of actual worker count or complete writer coverage. Malformed public Reference internals remain a boundary concern.
+- Next: REGRESSION01 frozen BUILD08 versus FIX07 OFF/ON, same fixture and deterministic edits; compare native surfaces, metadata and persistent payload evidence before shadow integration. Then SHADOW01/02, DRIFT01, MEM01, PERF01. Publication remains locked.
