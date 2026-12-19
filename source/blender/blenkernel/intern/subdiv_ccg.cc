@@ -715,6 +715,14 @@ bool BKE_subdiv_ccg_evaluate_existing(SubdivCCG &subdiv_ccg,
                                       SubdivCCGMaskEvaluator *mask_evaluator,
                                       const bool update_masks)
 {
+  /* D7-C05B: full reevaluation of an existing allocation invalidates
+   * the persistent reference even if the lifetime generation is unchanged.
+   * Do not destroy coordinator storage from an evaluator caller. Fresh
+   * CCG construction uses the private implementation directly. */
+  if (SubdivCCG::absolute_observation_enabled()) {
+    std::lock_guard lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+    subdiv_ccg.sculpt_absolute_external_write_locked();
+  }
   return subdiv_ccg_evaluate_existing_impl(subdiv_ccg, subdiv, mask_evaluator,
                                             update_masks, nullptr);
 }
