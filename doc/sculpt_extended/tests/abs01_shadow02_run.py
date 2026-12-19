@@ -8,7 +8,7 @@ import hashlib
 import random
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from abs01_regression_capture import capture
+from abs01_shadow02_capture import capture
 
 out = Path(os.environ["BSE_TEST_REPORT"]).resolve()
 out.mkdir(parents=True, exist_ok=True)
