@@ -2463,6 +2463,19 @@ multires_absolute_binding_hot_locked(SubdivCCG &ccg, const uint64_t layer_uid)
   return binding.valid() ? binding : bke::multires_layers::absolute_v01::Binding{};
 }
 
+/* Scalar composition changes revoke the global reference receipt without
+ * destroying unit tangent deltas or the sparse payload index. */
+void bke::multires_layers::weight_absolute_composition_invalidate()
+{
+  if (!SubdivCCG::absolute_observation_enabled()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+  if (multires_absolute_payload_epoch != 0) {
+    ++multires_absolute_payload_epoch;
+  }
+}
+
 void bke::multires_layers::weight_hot_delta_cache_invalidate(
     const MultiresSculptLayer *layer)
 {
