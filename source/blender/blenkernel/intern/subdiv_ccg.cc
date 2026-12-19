@@ -1868,7 +1868,9 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
     Subdiv &subdiv,
     const IndexMask &face_mask,
     SubdivCCGMaskEvaluator *mask_evaluator,
-    const bool update_masks)
+    const bool update_masks,
+    void (*pre_stitch_observer)(const SubdivCCG &, void *) noexcept,
+    void *observer_data)
 {
 #ifdef WITH_OPENSUBDIV
   const auto fixture_batch = displacement_multires_fixture_batch_read();
@@ -2102,6 +2104,10 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
     }
   }
 
+  if (pre_stitch_observer) {
+    pre_stitch_observer(subdiv_ccg, observer_data);
+  }
+
   double profile_stitch_ms = 0.0;
   double profile_normals_ms = 0.0;
   if (shape_key_ccg_reuse_adjacency_enabled()) {
@@ -2130,7 +2136,8 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
   }
   return true;
 #else
-  UNUSED_VARS(subdiv_ccg, subdiv, face_mask, mask_evaluator, update_masks);
+  UNUSED_VARS(subdiv_ccg, subdiv, face_mask, mask_evaluator, update_masks,
+              pre_stitch_observer, observer_data);
   return false;
 #endif
 }
