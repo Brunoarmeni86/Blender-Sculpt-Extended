@@ -59,6 +59,7 @@
 #include "multires_layer_cache_budget.hh"
 #include "multires_weight_multi_cache_v01.hh"
 #include "multires_weight_absolute_v01.hh"
+#include "multires_weight_stable_runtime_v01.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BKE_multires_reader_census_stable01.hh"
 #include "BKE_sculpt_facesets_visibility_rc2.hh"
@@ -2566,6 +2567,97 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
       }
     }
   });
+}
+
+/* D6-CD2: detached acquisition only. Caller must independently certify
+ * native lifetime and writer exclusion before supplying a binding.
+ * No persistent global slot is installed by this helper. */
+[[maybe_unused]] static bool multires_stable_capture_native(
+    Object &object, MultiresModifierData &mmd, const MultiresSculptLayer &layer,
+    const Span<int> footprint, const Span<int> payload,
+    const bke::multires_layers::stable_reference_v01::StableBinding &binding,
+    const int64_t budget,
+    bke::multires_layers::stable_reference_v01::ShadowRuntime &runtime)
+{
+  runtime.invalidate();
+  if (!binding.valid() || budget <= 0 ||
+      !SubdivCCG::absolute_observation_enabled() || layer.sculpt_uid <= 0 ||
+      bke::multires_layers::correction_stage_present(mmd) ||
+      !object.runtime || !object.runtime->sculpt_session ||
+      !layer.disps || layer.level != mmd.totlvl || mmd.sculptlvl != mmd.totlvl) {
+    return false;
+  }
+  SubdivCCG *ccg = object.runtime->sculpt_session->subdiv_ccg;
+  Mesh *mesh = BKE_mesh_from_object(&object);
+  if (!ccg || !mesh || !ccg->subdiv || ccg->level != mmd.totlvl ||
+      ccg->grids_num <= 0 || ccg->grids_num != mesh->corners_num ||
+      layer.grids_num != ccg->grids_num || ccg->grid_size < 2 ||
+      ccg->grid_area <= 0 ||
+      int64_t(ccg->grid_size) * ccg->grid_size != ccg->grid_area ||
+      ccg->positions.size() != int64_t(ccg->grids_num) * ccg->grid_area ||
+      !CustomData_get_layer(&mesh->corner_data, CD_MDISPS) ||
+      MEM_allocN_len(layer.disps) / sizeof(MDisps) < size_t(layer.grids_num)) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+  const auto observed = multires_absolute_binding_hot_locked(*ccg, uint64_t(layer.sculpt_uid));
+  if (!binding.observed.matches(observed) || footprint.is_empty() ||
+      payload.is_empty() || payload.size() > footprint.size()) {
+    return false;
+  }
+  int previous = -1;
+  for (const int grid : footprint) {
+    if (grid <= previous || grid >= ccg->grids_num) {
+      return false;
+    }
+    previous = grid;
+  }
+  previous = -1;
+  for (const int grid : payload) {
+    if (grid <= previous || grid >= ccg->grids_num ||
+        !std::binary_search(footprint.begin(), footprint.end(), grid) ||
+        !layer.disps[grid].disps || layer.disps[grid].totdisp != ccg->grid_area ||
+        MEM_allocN_len(layer.disps[grid].disps) / sizeof(float[3]) < size_t(ccg->grid_area)) {
+      return false;
+    }
+    previous = grid;
+  }
+  const int64_t cache = multires_absolute_cache_charge_hot_locked(budget);
+  const int64_t lookup = 256 + (int64_t(mesh->faces_num) +
+      2 * int64_t(mesh->corners_num)) * sizeof(int);
+  const int64_t samples = payload.size() * int64_t(ccg->grid_area);
+  if (cache < 0 || cache > budget || lookup > budget - cache ||
+      samples > (budget - cache - lookup) / int64_t(sizeof(float3))) {
+    return false;
+  }
+  const int64_t staging = samples * int64_t(sizeof(float3));
+  const int64_t external = cache + lookup + staging;
+  const int64_t per_grid = sizeof(int) + int64_t(ccg->grid_area) * sizeof(float3);
+  const int64_t overhead = sizeof(bke::multires_layers::stable_reference_v01::StableOwner) + 512;
+  if (budget - external < overhead ||
+      footprint.size() + payload.size() > (budget - external - overhead) / per_grid) {
+    return false;
+  }
+  try {
+    MultiresReshapeContext context{};
+    if (!multires_reshape_context_create_from_ccg_evaluation(&context, ccg, mesh, mmd.totlvl)) {
+      return false;
+    }
+    BLI_SCOPED_DEFER([&]() { multires_reshape_context_free(&context); });
+    Array<float3> deltas(samples);
+    multires_absolute_unit_deltas(context, layer, payload, ccg->grid_area, ccg->grid_size, deltas);
+    if (!observed.matches(multires_absolute_binding_hot_locked(*ccg, uint64_t(layer.sculpt_uid)))) {
+      return false;
+    }
+    return runtime.capture(ccg->positions, footprint, payload, deltas.as_span(),
+                           ccg->grid_area, binding, budget, external);
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const MultiresReshapeEvaluatorFailure &) {
+    return false;
+  }
 }
 
 bool bke::multires_layers::weight_absolute_shadow_compose(
