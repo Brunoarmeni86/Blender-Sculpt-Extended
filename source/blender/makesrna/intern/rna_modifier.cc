@@ -1498,6 +1498,8 @@ static void rna_MultiresSculptLayer_name_update(
 /* LAYER_WEIGHT_PROFILE_V2_3_FIX */
 static bool rna_multires_visible_fast_refresh(Object &ob,
                                                const MultiresSculptLayer &layer,
+                                               const bke::multires_layers::WeightObservation &before,
+                                               const bke::multires_layers::StableWeightChange stable_kind,
                                                float direct_weight_delta,
                                                float previous_effective_weight,
                                                float next_effective_weight,
@@ -1666,7 +1668,7 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
                 int(old_sampled != new_sampled), int(effective_delta != 0.0f));
   }
   const bool local_ok=rna_multires_visible_fast_refresh(
-      *ob,*layer,effective_delta,old_sampled ? old_value : 0.0f,
+      *ob,*layer,before,bke::multires_layers::StableWeightChange::Strength,effective_delta,old_sampled ? old_value : 0.0f,
       new_sampled ? value : 0.0f,old_sampled != new_sampled || reconstruct_strength,
       support_faces,updated_faces,changed_nodes,
       eval_ms,bounds_ms,reason);
@@ -1830,6 +1832,8 @@ static bool rna_multires_weight_footprint_preflight(
 
 static bool rna_multires_visible_fast_refresh(Object &ob,
                                                const MultiresSculptLayer &layer,
+                                               const bke::multires_layers::WeightObservation &before,
+                                               const bke::multires_layers::StableWeightChange stable_kind,
                                                const float direct_weight_delta,
                                                const float previous_effective_weight,
                                                const float next_effective_weight,
@@ -2058,6 +2062,16 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                 sparse_region ? "SPARSE" : "LEGACY", mesh->faces_num,
                 r_support_faces, r_updated_faces, r_changed_nodes,
                 (BLI_time_now_seconds() - region_start) * 1000.0);
+  }
+
+  /* D7-C06B2-A: carry the pre-mutation observation to the admitted
+   * native footprint. This is diagnostic only, not a storage lease. */
+  if (SubdivCCG::absolute_observation_enabled()) {
+    std::printf("[ABS01_D7_PREFLIGHT] kind=%s generation=%llu layer=%llu authority=0\n",
+                stable_kind == bke::multires_layers::StableWeightChange::Strength ?
+                    "STRENGTH" : "VISIBILITY",
+                static_cast<unsigned long long>(before.view_generation),
+                static_cast<unsigned long long>(before.layer_uid));
   }
 
   /* ABS01 SHADOW01: one-shot detached reference, never a publication permit.
@@ -2386,6 +2400,8 @@ static bool rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr,
   const bool local_ok = ob != nullptr && layer != nullptr &&
       rna_multires_visible_fast_refresh(*ob,
                                         *layer,
+                                        before,
+                                        bke::multires_layers::StableWeightChange::Visibility,
                                         weight_delta,
                                         sampled && old_value ? layer->strength : 0.0f,
                                         sampled && value ? layer->strength : 0.0f,
