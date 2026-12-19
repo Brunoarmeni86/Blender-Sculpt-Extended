@@ -219,6 +219,37 @@ struct SubdivCCG : NonCopyable {
    * native consumer may acknowledge this notification after revocation. */
   bool sculpt_absolute_external_write_pending = false;
 
+  /* D7-C04B1: observation of a completed direct-delta writer, not an
+   * authorization or a proof of exclusive access. Journal mutex protected.
+   * Zero serial after overflow permanently disables this receipt. */
+  struct AbsoluteDirectWriteReceipt {
+    uint64_t serial = 1;
+    uint64_t view_generation = 0;
+    uint64_t layer_uid = 0;
+    int64_t grids = 0;
+    int64_t samples = 0;
+  };
+  AbsoluteDirectWriteReceipt sculpt_absolute_direct_write;
+
+  void sculpt_absolute_direct_write_completed(const uint64_t layer_uid,
+                                              const int64_t grids,
+                                              const int64_t samples)
+  {
+    if (!absolute_observation_enabled()) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(sculpt_dirty_position_grids_mutex);
+    auto &receipt = sculpt_absolute_direct_write;
+    if (receipt.serial != 0) {
+      ++receipt.serial;
+    }
+    receipt.view_generation = sculpt_absolute_view_generation();
+    receipt.layer_uid = layer_uid;
+    receipt.grids = grids;
+    receipt.samples = samples;
+  }
+
+
   void sculpt_absolute_external_write_locked()
   {
     sculpt_absolute_external_write_pending = true;
