@@ -2570,9 +2570,13 @@ bool bke::multires_layers::weight_absolute_shadow_compose(
       payload_grids.is_empty() || payload_grids.size() > reference.grids.size()) {
     return false;
   }
-  const int64_t remaining = budget - charge - sizeof(absolute_v01::Reference) - 256 -
+  /* The borrowed reshape context owns three lookup arrays: face starts,
+   * grid-to-face and PTex starts (at most one entry per corner). */
+  const int64_t lookup_charge = 256 +
+      (int64_t(mesh->faces_num) + 2 * int64_t(mesh->corners_num)) * int64_t(sizeof(int));
+  const int64_t remaining = budget - charge - int64_t(sizeof(absolute_v01::Reference)) - 256 -
       reference.grids.size() * int64_t(sizeof(int)) -
-      reference.positions.size() * int64_t(sizeof(float3));
+      reference.positions.size() * int64_t(sizeof(float3)) - lookup_charge;
   const int64_t samples = payload_grids.size() * int64_t(area);
   if (remaining < 128 || samples > (remaining - 128) / int64_t(sizeof(float3)) ||
       reference.positions.size() > (remaining - 128) / int64_t(sizeof(float3)) - samples) {
