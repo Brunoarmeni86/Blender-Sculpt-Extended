@@ -103,6 +103,13 @@ class ShadowRuntime {
     return pending_;
   }
 
+  /* Read-only coverage check under the same registry lock as prepare. */
+  bool coverage_matches(const Span<int> footprint, const Span<int> payload)
+  {
+    std::lock_guard lock(mutex_);
+    return owner_.coverage_matches(footprint, payload);
+  }
+
   int64_t retained_charge()
   {
     std::lock_guard lock(mutex_);
@@ -151,6 +158,17 @@ class TransactionCoordinator {
     pending_ = storage_.snapshot(observed, weight);
     if (!pending_.valid() ||
         !runtime_.prepare(pending_, next_weight, kind, budget, external_charge, output)) {
+      revoke();
+      return false;
+    }
+    return true;
+  }
+
+  /* Caller serializes native access. A coverage mismatch retires the
+   * reference and any pending candidate; it never grants publication. */
+  bool verify_coverage(const Span<int> footprint, const Span<int> payload)
+  {
+    if (!runtime_.coverage_matches(footprint, payload)) {
       revoke();
       return false;
     }
