@@ -207,6 +207,8 @@ void BKE_subdiv_ccg_invalidate_sculpt_publication(SubdivCCG &subdiv_ccg)
   }
   {
     std::lock_guard lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+    /* ABS01-F06-B1: derived coordinate-frame write observation. */
+    subdiv_ccg.sculpt_absolute_surface_changed_locked();
     subdiv_ccg.sculpt_journal_baseline.retire();
     subdiv_ccg.sculpt_layer_observation = {};
     if (bke::multires_journal::sparse_prewrite_shadow_enabled()) {
