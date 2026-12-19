@@ -2112,6 +2112,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
 
   StableWeightTransactionGuard stable_guard(ob);
   Array<float3> stable_candidate;
+  Array<int> stable_footprint;
   /* D7-C06B2-B: verify continuity before any native coordinate write.
    * The RNA composition has already changed; the surface must not have.
    * This observation alone does not establish exclusive writer ownership. */
@@ -2144,16 +2145,16 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       try {
         if (write_grids.size() > 0 &&
             write_grids.size() <= (budget - 256) / int64_t(sizeof(int))) {
-          Array<int> footprint(write_grids.size());
+          stable_footprint = Array<int>(write_grids.size());
           int64_t index = 0;
           for (const int grid : write_grids) {
-            footprint[index++] = grid;
+            stable_footprint[index++] = grid;
           }
-          std::sort(footprint.begin(), footprint.end());
+          std::sort(stable_footprint.begin(), stable_footprint.end());
           captured = bke::multires_layers::weight_stable_capture_initial(
-              ob, *mmd, layer, footprint.as_span(), payload_grids.as_span(),
+              ob, *mmd, layer, stable_footprint.as_span(), payload_grids.as_span(),
               previous_effective_weight, true,
-              budget - 256 - footprint.size() * int64_t(sizeof(int)));
+              budget - 256 - stable_footprint.size() * int64_t(sizeof(int)));
         }
       }
       catch (const std::bad_alloc &) {
@@ -2169,7 +2170,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
         if (stable_guard.arm(current.view_generation)) {
           prepared = bke::multires_layers::weight_stable_prepare(
               *ccg, layer, previous_effective_weight, next_effective_weight,
-              stable_kind, true, budget, 0, stable_candidate);
+              stable_kind, true, budget,
+              stable_footprint.size() * int64_t(sizeof(int)) + 256, stable_candidate);
         }
         else {
           bke::multires_layers::weight_stable_revoke(*ccg);
@@ -2178,8 +2180,10 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       std::printf("[ABS01_D7_STABLE_PREPARE] result=%s samples=%lld authority=0\n",
                   prepared ? "PREPARED" : "REFUSED",
                   static_cast<long long>(stable_candidate.size()));
-      /* No comparison consumer yet: release staging before native writes. */
-      stable_candidate = Array<float3>();
+      if (!prepared) {
+        stable_candidate = Array<float3>();
+        stable_footprint = Array<int>();
+      }
     }
     std::printf("[ABS01_D7_PREFLIGHT] kind=%s generation=%llu layer=%llu "
                 "continuity=%d authority=0\n",
@@ -2320,6 +2324,15 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   if (direct_ok)
   {
     compare_absolute();
+    if (!stable_candidate.is_empty() && stable_guard.current_view() == ccg) {
+      compare_weight_candidate(stable_footprint.as_span(),
+                               ccg->grid_area,
+                               stable_candidate.as_span(),
+                               "ABS01_D7_STABLE_COMPARE");
+    }
+    /* No completion authority yet. Release diagnostic staging before stitch. */
+    stable_candidate = Array<float3>();
+    stable_footprint = Array<int>();
     /* LAYER_WEIGHT_HOT_SKIP_STITCH_EXP_V1_1_FIX
      * Exact hot-cache HITs apply the cached object-space displacement to all
      * payload samples. Test whether positional stitching is redundant there.
@@ -2357,6 +2370,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     r_reason="DIRECT_DELTA";
   }
   else {
+    stable_candidate = Array<float3>();
+    stable_footprint = Array<int>();
     bke::subdiv::Subdiv *subdiv=ccg->subdiv;
     /* Retain the previous evaluator until regional evaluation has succeeded.
      * BKE_subdiv_ccg_evaluate_faces_existing refuses before writing samples. */
