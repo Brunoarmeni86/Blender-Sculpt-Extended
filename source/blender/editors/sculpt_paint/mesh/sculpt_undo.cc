@@ -3713,6 +3713,15 @@ static bool sculpt_layer_undo_frame_restore(bContext *C,
                   !live_ccg.dirty.masks && live_ccg.sculpt_dirty_position_grids.is_empty();
   }
   const auto set_frame = [&](const Span<SculptLayerUndoFrameItem> frame, const int active) {
+    const char *absolute = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_V01");
+    if (absolute && std::strcmp(absolute, "1") == 0) {
+      SculptSession *live = object.runtime->sculpt_session;
+      if (live && live->subdiv_ccg) {
+        SubdivCCG &view = *live->subdiv_ccg;
+        std::lock_guard<std::mutex> lock(view.sculpt_dirty_position_grids_mutex);
+        view.sculpt_absolute_composition_changed_locked();
+      }
+    }
     int i = 0;
     for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
       const SculptLayerUndoFrameItem &item = frame[i++];
