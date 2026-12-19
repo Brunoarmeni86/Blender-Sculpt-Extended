@@ -2627,7 +2627,18 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
       MEM_allocN_len(layer.disps) / sizeof(MDisps) < size_t(layer.grids_num)) {
     return false;
   }
-  std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+  /* FIX06: measure contention and hold duration before narrowing the
+   * native cache lock. The current binding/cache contract stays intact. */
+  const double lock_requested = BLI_time_now_seconds();
+  std::unique_lock<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+  const double lock_acquired = BLI_time_now_seconds();
+  BLI_SCOPED_DEFER([&]() {
+    const double lock_released = BLI_time_now_seconds();
+    lock.unlock();
+    std::printf("[ABS01_D7_CAPTURE_LOCK] wait_ms=%.3f hold_ms=%.3f authority=0\n",
+                (lock_acquired - lock_requested) * 1000.0,
+                (lock_released - lock_acquired) * 1000.0);
+  });
   const auto observed = multires_absolute_binding_hot_locked(*ccg, uint64_t(layer.sculpt_uid));
   if (!binding.matches(observed) || footprint.is_empty() ||
       payload.is_empty() || payload.size() > footprint.size()) {
