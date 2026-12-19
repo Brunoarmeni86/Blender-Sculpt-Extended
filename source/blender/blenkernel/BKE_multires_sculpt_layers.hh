@@ -516,6 +516,17 @@ bool weight_absolute_shadow_compose(Object &object,
                                     int64_t budget,
                                     Array<float3> &destination);
 
+/* D7-C06A: diagnostic admission only; no coordinate publication.
+ * Caller must serialize the native CCG and supply validated grid coverage. */
+bool weight_stable_capture_initial(Object &object,
+                                   MultiresModifierData &mmd,
+                                   const MultiresSculptLayer &layer,
+                                   Span<int> footprint,
+                                   Span<int> payload,
+                                   float previous_weight,
+                                   bool native_admitted,
+                                   int64_t budget);
+
 void weight_absolute_composition_invalidate();
 void weight_hot_delta_cache_invalidate(const MultiresSculptLayer *layer = nullptr);
 
