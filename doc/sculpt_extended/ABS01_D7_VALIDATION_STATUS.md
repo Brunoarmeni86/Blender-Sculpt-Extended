@@ -22,3 +22,29 @@ Keep BUILD08 untouched. Do not mark D7-B or persistent reference as passed until
 
 ## D7-B01 result — 2026-12-19
 Archive REPORT_D7B01_20261219_125130.zip reopened: six files. JSON confirms five completed tests and six bitwise-equal comparisons, each 98,306 vertices, zero max/RMS/changed. Two-layer alternation, composition restore, 20 session rebuilds, 20 level transitions and save/reload completed; four metadata checks true. D7-B01 geometry PASS. Persistent runtime qualification remains open. Next: D7-C source audit and integration; D7-B02 payload/undo tests in next native campaign.
+
+
+## AUDIT01–07 checkpoint (2026-12-19)
+
+Static inspection only; all post-D6 changes require cumulative native compilation and runtime validation. BUILD08 remains untouched. Shadow authority remains zero.
+
+| Fix | Commit | Scope |
+|---|---|---|
+| FIX01–02 | b8308beb1a86 | Effective zero transitions and finite direct evidence |
+| FIX03 | b7ae5fad2ee3c | Explicit normals-only opt-in, legacy default preserved |
+| FIX04 | f017f49992c9 | MemFile invalidation and detached storage release outside journal lock |
+| FIX05 | e21b5b13c897 | Charge resident weight cache during preparation |
+| FIX06 | c22c9129f43f | Capture lock wait/hold instrumentation; synchronization unchanged |
+
+### Remaining constraints
+
+- CCG positions remain public; observed receipts do not prove exclusive writers.
+- Persistent shadow is single-layer, one initial capture per qualified CCG lifetime. No automatic recapture after incompatible edits.
+- Global payload revision conservatively invalidates unrelated owners. Budget is per transaction, not process-wide; reshape scratch and aggregate resident memory need measurement.
+- Native capture holds the global cache mutex through reshape and delta generation. Measure before changing lock scope.
+- MemFile release assumes serialized editor lifetime; test failed decode and reused depsgraph.
+- True normals-only requires both BLENDER_SCULPT_WEIGHT_HOT_SKIP_STITCH=1 and BLENDER_SCULPT_WEIGHT_HOT_NORMALS_ONLY_V01=1; compare seam coordinates against legacy.
+- Finite comparison is not a numeric tolerance certificate. Direct and reconstruction shadow completions must remain diagnostic only.
+- Verify zero crossings, visibility, repeated shadow reuse, strict promotion refusal, replay, coverage mismatch, memory refusal, payload edit and Undo/Redo. Then run live CCG drift and L2–L5 campaigns. No production publication or performance claim yet.
+
+Next: FIX08 native tests, AUDIT08 cumulative build, runtime campaign. Prior report summaries are not substitutes for new runtime evidence.
