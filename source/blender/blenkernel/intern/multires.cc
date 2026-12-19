@@ -2467,6 +2467,23 @@ multires_absolute_binding_hot_locked(SubdivCCG &ccg, const uint64_t layer_uid)
   return binding.valid() ? binding : bke::multires_layers::absolute_v01::Binding{};
 }
 
+bke::multires_layers::WeightObservation bke::multires_layers::weight_absolute_observe(
+    SubdivCCG &ccg, const MultiresSculptLayer &layer)
+{
+  if (!SubdivCCG::absolute_observation_enabled() || layer.sculpt_uid <= 0) {
+    return {};
+  }
+  std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+  const auto binding = multires_absolute_binding_hot_locked(ccg, uint64_t(layer.sculpt_uid));
+  if (!binding.valid() || !multires_absolute_composition_revision ||
+      !multires_absolute_payload_revision) {
+    return {};
+  }
+  return {binding.view_generation, binding.surface_epoch, binding.composition_epoch,
+          multires_absolute_composition_revision, multires_absolute_payload_revision,
+          binding.layer_uid, binding.level};
+}
+
 bool bke::multires_layers::weight_absolute_shadow_capture(
     SubdivCCG &ccg,
     const MultiresSculptLayer &layer,
