@@ -19,3 +19,6 @@ Final Object Mode equality does not prove absence of transient CCG drift. One-sh
 5. PERF01/MEM01 and final regression campaign.
 
 Keep BUILD08 untouched. Do not mark D7-B or persistent reference as passed until evidence exists. No new build required for current D7-B01 runner.
+
+## D7-B01 result — 2026-12-19
+Archive REPORT_D7B01_20261219_125130.zip reopened: six files. JSON confirms five completed tests and six bitwise-equal comparisons, each 98,306 vertices, zero max/RMS/changed. Two-layer alternation, composition restore, 20 session rebuilds, 20 level transitions and save/reload completed; four metadata checks true. D7-B01 geometry PASS. Persistent runtime qualification remains open. Next: D7-C source audit and integration; D7-B02 payload/undo tests in next native campaign.
