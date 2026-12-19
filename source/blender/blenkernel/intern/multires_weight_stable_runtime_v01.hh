@@ -14,6 +14,18 @@ class ShadowRuntime {
   std::mutex mutex_;
   StableOwner owner_;
   StableBinding current_;
+  bool pending_ = false;
+  float requested_weight_ = 0.0f;
+  TransitionKind requested_kind_ = TransitionKind::Unknown;
+
+  void revoke_locked()
+  {
+    owner_.clear();
+    current_ = {};
+    pending_ = false;
+    requested_weight_ = 0.0f;
+    requested_kind_ = TransitionKind::Unknown;
+  }
 
  public:
   bool capture(const Span<float3> surface,
@@ -26,8 +38,7 @@ class ShadowRuntime {
                const int64_t external_charge)
   {
     std::lock_guard lock(mutex_);
-    owner_.clear();
-    current_ = {};
+    revoke_locked();
     if (!owner_.initialize(surface, footprint, payload, deltas, area,
                            binding, budget, external_charge)) {
       return false;
@@ -36,32 +47,59 @@ class ShadowRuntime {
     return true;
   }
 
-  void invalidate()
-  {
-    std::lock_guard lock(mutex_);
-    owner_.clear();
-    current_ = {};
-  }
-
-  /* Called only after independently verified native completion.
-   * Output is detached and never published to CCG by this registry.
-   * Any rejected receipt or failed staging revokes the entire slot. */
-  bool observe(const TransitionReceipt &receipt,
+  /* Detached preparation; no native publication or binding advancement. */
+  bool prepare(const StableBinding &live,
+               const float next_weight,
+               const TransitionKind kind,
                const int64_t budget,
                const int64_t external_charge,
                Array<float3> &output)
   {
     std::lock_guard lock(mutex_);
-    if (!transition_valid(current_, receipt) ||
-        !owner_.compose(current_, receipt.after.effective_weight,
-                        budget, external_charge, output) ||
-        !owner_.accept(receipt)) {
-      owner_.clear();
-      current_ = {};
+    if (pending_ || !current_.matches(live) || !std::isfinite(next_weight) ||
+        (kind != TransitionKind::Strength && kind != TransitionKind::Visibility) ||
+        !owner_.compose(live, next_weight, budget, external_charge, output)) {
+      revoke_locked();
+      return false;
+    }
+    pending_ = true;
+    requested_weight_ = next_weight;
+    requested_kind_ = kind;
+    return true;
+  }
+
+  /* Requires independently verified native completion. */
+  bool complete(const TransitionReceipt &receipt)
+  {
+    std::lock_guard lock(mutex_);
+    if (!pending_ || receipt.kind != requested_kind_ ||
+        receipt.after.effective_weight != requested_weight_ ||
+        !transition_valid(current_, receipt) || !owner_.accept(receipt)) {
+      revoke_locked();
       return false;
     }
     current_ = receipt.after;
+    pending_ = false;
+    requested_weight_ = 0.0f;
+    requested_kind_ = TransitionKind::Unknown;
     return true;
+  }
+
+  void abort()
+  {
+    std::lock_guard lock(mutex_);
+    revoke_locked();
+  }
+
+  void invalidate()
+  {
+    abort();
+  }
+
+  bool has_pending()
+  {
+    std::lock_guard lock(mutex_);
+    return pending_;
   }
 
   int64_t retained_charge()
