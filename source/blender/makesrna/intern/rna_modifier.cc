@@ -2314,6 +2314,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   const Span<int> validated_payload_grids = payload_grids.as_span();
   const bool stable_receipt_enabled = !stable_candidate.is_empty() &&
                                       stable_guard.current_view() == ccg;
+  bool stable_direct_receipt_matches = false;
   const auto stable_receipt_before = stable_receipt_enabled ?
       ccg->sculpt_absolute_direct_write_snapshot() : SubdivCCG::AbsoluteDirectWriteReceipt{};
   const bool direct_ok = !force_evaluator_rebind && bke::multires_layers::weight_direct_delta(
@@ -2340,6 +2341,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       const bool extent_ok = ccg->grid_area > 0 &&
                              receipt.grids == payload_grids.size() &&
                              receipt.samples == int64_t(payload_grids.size()) * ccg->grid_area;
+      stable_direct_receipt_matches = serial_ok && identity_ok && extent_ok;
       std::printf("[ABS01_D7_DIRECT_RECEIPT] serial=%d identity=%d extent=%d external=%d authority=0\n",
                   int(serial_ok), int(identity_ok), int(extent_ok),
                   int(ccg->sculpt_absolute_external_write_observed()));
@@ -2553,6 +2555,27 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   pbvh->clear_changes();
   ccg->dirty.coords = false;
   r_bounds_ms = (BLI_time_now_seconds() - bounds_start) * 1000.0;
+  /* Observe the final native boundary without granting completion authority.
+   * Stitching and bounds updates may introduce additional native writes. */
+  if (stable_receipt_enabled && direct_ok && stable_guard.current_view() == ccg) {
+    const auto after = rna_multires_weight_snapshot(ob, layer);
+    const auto receipt = ccg->sculpt_absolute_direct_write_snapshot();
+    const bool lifetime_ok = after.view_generation == before.view_generation &&
+                             after.layer_uid == before.layer_uid &&
+                             after.level == before.level;
+    const bool payload_ok = before.payload_revision != 0 &&
+                            after.payload_revision == before.payload_revision;
+    const bool composition_ok = after.composition_epoch > before.composition_epoch &&
+                                after.composition_epoch - before.composition_epoch == 1;
+    const bool receipt_ok = stable_direct_receipt_matches &&
+                            receipt.serial > stable_receipt_before.serial &&
+                            receipt.serial - stable_receipt_before.serial == 1;
+    const bool external = ccg->sculpt_absolute_external_write_observed();
+    std::printf("[ABS01_D7_FINAL_BOUNDARY] lifetime=%d payload=%d composition=%d "
+                "receipt=%d external=%d surface_advanced=%d authority=0\n",
+                int(lifetime_ok), int(payload_ok), int(composition_ok),
+                int(receipt_ok), int(external), int(after.surface_epoch > before.surface_epoch));
+  }
   /* D7-C04B2: observe the completed regional surface path, including
    * stitching/normals and PBVH bounds. This is not an exclusivity proof. */
   if (SubdivCCG::absolute_observation_enabled()) {
