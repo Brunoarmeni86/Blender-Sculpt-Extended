@@ -352,3 +352,16 @@ Next integrated block (user requested grouped work): C3/C4 audit lifetime witnes
 - Operator console report `REPORT_ABS01_KERNEL_FIX01_20261219_015645`: discovery exit 0, test exit 0, 8 tests, 0 failures/errors/disabled; all eight named cases passed. Suite 6 ms, overall 36 ms, sparse serial oracle 4 ms. XML not independently inspected.
 - Status: KERNEL_TESTS_PASS_NOT_GEOMETRY_CERTIFIED. No live publication, no authoritative reuse, no proof of actual worker count or complete writer coverage. Malformed public Reference internals remain a boundary concern.
 - Next: REGRESSION01 frozen BUILD08 versus FIX07 OFF/ON, same fixture and deterministic edits; compare native surfaces, metadata and persistent payload evidence before shadow integration. Then SHADOW01/02, DRIFT01, MEM01, PERF01. Publication remains locked.
+
+
+## ABS01 REGRESSION01-A — SURFACE_BITWISE_PASS (2026-12-19)
+
+Runner commits: A1 adc73b9f3d92, A2 09aeec8f3c51, A3 cc1483e26abe, A4 dc540e6401fa.
+Evidence: REPORT_ABS01_REG01A_20261219_020124_COMPACT.zip, comparison.json inspected.
+Profiles A frozen BUILD08, B FIX07 observation OFF, C FIX07 observation ON. L2-L5, 100 SIGNED_ZERO edits per profile, seed 20261219, return to strength 1.0.
+- 4/4 level rows SURFACE_BITWISE_PASS; 16/16 cross-profile comparisons XYZ bitwise, maximum delta zero at baseline and final checkpoint.
+- 28/28 comparisons Mask and logical visibility bitwise. Comparator identity/metadata checks passed.
+- Within-profile drift: L2/L3 zero; L4 14 changed samples, L5 18 changed samples, maximum Euclidean delta 6.664001874625056e-8 in all three profiles. No additional ABS01 drift detected.
+- Accept historical residual for this regression gate only; no universal geometric tolerance or long-run stability certification.
+- Compact report does not include raw MRGEO03 surfaces; comparisons were not independently recomputed. Persistent payload fingerprints, Undo/Redo, save/reopen and performance remain separate gates.
+- Next REG01-B performance overhead (A/B/C, independent repetitions, no capture overhead in timed section), then REG01-C persistence, SHADOW01/02, DRIFT01, MEM01, PERF01. Keep BUILD08 and FIX07 frozen. No production absolute composition or authoritative reference reuse; PUBLISH01 locked.
