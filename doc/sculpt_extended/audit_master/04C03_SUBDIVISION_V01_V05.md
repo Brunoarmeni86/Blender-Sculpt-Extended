@@ -1,0 +1,8 @@
+# Subdivision V01–V05 native recovery
+Pin 28ef5e143fea, multires_reshape.cc blob b0fe5e98939cc6501ac1fc627949608a1c725a58, lines153–195,939–1018,1090–1208,2490–2568.
+V01 independent grid work, default requested workers 4, valid override 1–8, lanes helper receives 16 MiB scratch target; never parallelize complete layer evaluators. Exact-zero prune path observed, internals pending.
+V02 move original private displacement arrays after allocating descriptor and mask copies, null source pointers, hidden borrowed; fallback original deep copy. Avoids one old XYZ payload copy, not all mesh copies. Coarse evaluator shared only within synchronous compact transaction; mutable high-resolution smooth evaluator separate per surface; RAII cleanup.
+V03 topology cache attached to context when TOPOLOGY or COMBINED enabled; regional route only layer, full grid selection array, CatmullClark, REGIONAL enabled and PRESERVE_RETAINED not enabled. Base phase internals pending.
+V04 drop layer scratch mask before writable CustomData; base retains propagation. Parallel grid preparation uses V01 lanes, finite checks, legacy zero-add semantics. Failure discards detached work.
+V05 COMBINED requires ZERO; inactive regional grids avoid copying base bytes through combined staging; otherwise validate descriptors/allocation and memcpy exact base bytes. V10 fused receipt requires ZERO and PARALLEL, extraction then prune. Transfer final MDisps descriptors into staged owner, discard temporary surface before next layer. Force sculpt rebuild and write target preparation before publication. Corrected High/Axis/Low route not qualified by ordinary path.
+No native tests or source edits. Next inspect smoothing topology, V06–V10, exact zero semantics and startup default function.
