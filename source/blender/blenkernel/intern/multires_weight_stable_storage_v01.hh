@@ -12,7 +12,7 @@ namespace blender::bke::multires_layers::stable_reference_v01 {
 class StorageIdentity {
   uint64_t epoch_ = 0;
   uint64_t serial_ = 0;
-  uint64_t generation_ = 0;
+  StableBinding current_;
   bool active_ = false;
   bool exhausted_ = false;
 
@@ -20,14 +20,14 @@ class StorageIdentity {
   void revoke()
   {
     active_ = false;
-    generation_ = 0;
+    current_ = {};
     serial_ = 0;
   }
 
-  bool begin(const Binding &observed, const bool storage_verified)
+  bool begin(const Binding &observed, const float weight, const bool storage_verified)
   {
     revoke();
-    if (exhausted_ || !storage_verified || !observed.valid()) {
+    if (exhausted_ || !storage_verified || !observed.valid() || !std::isfinite(weight)) {
       return false;
     }
     if (epoch_ == std::numeric_limits<uint64_t>::max()) {
@@ -36,7 +36,7 @@ class StorageIdentity {
     }
     ++epoch_;
     serial_ = 1;
-    generation_ = observed.view_generation;
+    current_ = {observed, epoch_, serial_, weight};
     active_ = true;
     return true;
   }
@@ -44,10 +44,10 @@ class StorageIdentity {
   StableBinding snapshot(const Binding &observed, const float weight) const
   {
     if (!active_ || !observed.valid() ||
-        observed.view_generation != generation_ || !std::isfinite(weight)) {
+        !current_.observed.matches(observed) || weight != current_.effective_weight) {
       return {};
     }
-    return {observed, epoch_, serial_, weight};
+    return current_;
   }
 
   /* Verification flags are supplied by the audited native transaction,
@@ -64,7 +64,7 @@ class StorageIdentity {
   {
     destination = {};
     if (!active_ || serial_ == std::numeric_limits<uint64_t>::max() ||
-        !snapshot(before.observed, before.effective_weight).matches(before)) {
+        !current_.matches(before)) {
       revoke();
       return false;
     }
@@ -81,6 +81,7 @@ class StorageIdentity {
       return false;
     }
     ++serial_;
+    current_ = candidate.after;
     destination = candidate;
     return true;
   }
