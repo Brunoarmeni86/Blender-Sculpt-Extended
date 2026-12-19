@@ -27,6 +27,17 @@ class StableOwner {
 
   int64_t charge() const { return charge_; }
 
+  /* Exact canonical coverage, without copying retained grid indices.
+   * Both input spans must follow the order used by the native capture. */
+  bool coverage_matches(const Span<int> footprint, const Span<int> payload) const
+  {
+    return valid() && footprint.size() == anchor_.grids.size() &&
+           payload.size() == payload_.size() &&
+           std::equal(footprint.begin(), footprint.end(), anchor_.grids.begin()) &&
+           std::equal(payload.begin(), payload.end(), payload_.begin());
+  }
+
+
   void clear()
   {
     current_ = {};
