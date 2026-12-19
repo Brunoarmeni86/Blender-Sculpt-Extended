@@ -2717,6 +2717,17 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
   return true;
 }
 
+/* D7-C04C: payload revision is distinct from the conservative epoch,
+ * which also advances on scalar composition changes. Zero is invalid.
+ * Callers must still prove exclusive scalar composition independently. */
+[[maybe_unused]] static bool multires_stable_payload_revision_matches(
+    const uint64_t captured_revision)
+{
+  std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+  return captured_revision != 0 &&
+         captured_revision == multires_absolute_payload_revision;
+}
+
 /* D7-C03B: detached preparation from an already admitted reference.
  * A failed reuse never silently recaptures from the incrementally edited surface.
  * Caller must serialize native access and keep the CCG alive throughout. */
