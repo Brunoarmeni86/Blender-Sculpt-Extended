@@ -255,6 +255,33 @@ struct SubdivCCG : NonCopyable {
     int64_t grids = 0;
     int64_t samples = 0;
   };
+  struct AbsoluteStitchReceipt {
+    uint64_t serial = 1;
+    uint64_t view_generation = 0;
+    int64_t faces = 0;
+  };
+  AbsoluteStitchReceipt sculpt_absolute_stitch_receipt;
+
+  AbsoluteStitchReceipt sculpt_absolute_stitch_snapshot() const
+  {
+    std::lock_guard<std::mutex> lock(sculpt_dirty_position_grids_mutex);
+    return sculpt_absolute_stitch_receipt;
+  }
+
+  void sculpt_absolute_stitch_completed(const int64_t faces)
+  {
+    if (!absolute_observation_enabled() || faces <= 0) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(sculpt_dirty_position_grids_mutex);
+    auto &receipt = sculpt_absolute_stitch_receipt;
+    if (receipt.serial != 0) {
+      ++receipt.serial;
+    }
+    receipt.view_generation = sculpt_absolute_view_generation();
+    receipt.faces = faces;
+  }
+
   AbsoluteDirectWriteReceipt sculpt_absolute_direct_write;
 
   AbsoluteDirectWriteReceipt sculpt_absolute_direct_write_snapshot() const
