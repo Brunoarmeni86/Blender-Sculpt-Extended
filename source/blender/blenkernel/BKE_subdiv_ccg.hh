@@ -257,6 +257,12 @@ struct SubdivCCG : NonCopyable {
   };
   AbsoluteDirectWriteReceipt sculpt_absolute_direct_write;
 
+  AbsoluteDirectWriteReceipt sculpt_absolute_direct_write_snapshot() const
+  {
+    std::lock_guard<std::mutex> lock(sculpt_dirty_position_grids_mutex);
+    return sculpt_absolute_direct_write;
+  }
+
   void sculpt_absolute_direct_write_completed(const uint64_t layer_uid,
                                               const int64_t grids,
                                               const int64_t samples)
