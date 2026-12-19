@@ -2300,6 +2300,12 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   pbvh->clear_changes();
   ccg->dirty.coords = false;
   r_bounds_ms = (BLI_time_now_seconds() - bounds_start) * 1000.0;
+  /* D7-C04B2: observe the completed regional surface path, including
+   * stitching/normals and PBVH bounds. This is not an exclusivity proof. */
+  if (SubdivCCG::absolute_observation_enabled()) {
+    std::printf("[ABS01_D7_SURFACE_COMPLETED] path=%s faces=%d authority=0\n",
+                direct_ok ? "DIRECT" : "RECONSTRUCTION", r_updated_faces);
+  }
   return true;
 }
 
