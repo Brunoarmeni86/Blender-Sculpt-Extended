@@ -1989,6 +1989,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   /* ABS01 SHADOW01: one-shot detached reference, never a publication permit.
    * Keep it scoped to this synchronous native transaction. */
   bke::multires_layers::absolute_v01::Reference absolute_reference;
+  Array<float3> absolute_candidate;
   const char *absolute_shadow = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_SHADOW01");
   if (absolute_shadow && std::strcmp(absolute_shadow, "1") == 0) {
     std::printf("[ABS01_SHADOW01_BOUNDARY] previous=%.9g next=%.9g delta=%.9g "
@@ -2024,6 +2025,48 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                 static_cast<long long>(absolute_reference.grids.size()),
                 static_cast<long long>(absolute_reference.positions.size()));
   }
+  if (absolute_reference.valid()) {
+    const bool composed = bke::multires_layers::weight_absolute_shadow_compose(
+        ob, *mmd, layer, absolute_reference, payload_grids.as_span(),
+        next_effective_weight, 128LL * 1024 * 1024, absolute_candidate);
+    std::printf("[ABS01_SHADOW01_COMPOSE] result=%s samples=%lld authority=0\n",
+                composed ? "COMPOSED" : "REFUSED",
+                static_cast<long long>(absolute_candidate.size()));
+  }
+  /* Compare only at the direct pre-stitch boundary. Reconstruction already
+   * includes seam processing and is not an equivalent oracle here. */
+  const auto compare_absolute = [&]() {
+    if (absolute_candidate.is_empty()) {
+      return;
+    }
+    double max_error = 0.0, sum_squared = 0.0;
+    int64_t changed = 0, nonfinite = 0;
+    for (const int64_t j : absolute_reference.grids.index_range()) {
+      const int64_t offset = int64_t(absolute_reference.grids[j]) * absolute_reference.area;
+      for (int i = 0; i < absolute_reference.area; i++) {
+        const float3 &native = ccg->positions[offset + i];
+        const float3 &candidate = absolute_candidate[j * absolute_reference.area + i];
+        double squared = 0.0;
+        for (int axis = 0; axis < 3; axis++) {
+          const double delta = double(native[axis]) - double(candidate[axis]);
+          squared += delta * delta;
+        }
+        if (!std::isfinite(squared)) {
+          ++nonfinite;
+          continue;
+        }
+        changed += squared != 0.0;
+        sum_squared += squared;
+        max_error = std::max(max_error, std::sqrt(squared));
+      }
+    }
+    const int64_t count = absolute_candidate.size() - nonfinite;
+    std::printf("[ABS01_SHADOW01_COMPARE] stage=DIRECT_PRE_STITCH samples=%lld changed=%lld "
+                "nonfinite=%lld max=%.17g rms=%.17g authority=0\n",
+                static_cast<long long>(absolute_candidate.size()),
+                static_cast<long long>(changed), static_cast<long long>(nonfinite),
+                max_error, count > 0 ? std::sqrt(sum_squared / double(count)) : 0.0);
+  };
   const double eval_start = BLI_time_now_seconds();
   const double direct_start = BLI_time_now_seconds();
   bool hot_delta_hit = false;
@@ -2041,6 +2084,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
 
   if (direct_ok)
   {
+    compare_absolute();
     /* LAYER_WEIGHT_HOT_SKIP_STITCH_EXP_V1_1_FIX
      * Exact hot-cache HITs apply the cached object-space displacement to all
      * payload samples. Test whether positional stitching is redundant there.
