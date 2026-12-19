@@ -2110,6 +2110,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                 (BLI_time_now_seconds() - region_start) * 1000.0);
   }
 
+  StableWeightTransactionGuard stable_guard(ob);
+  Array<float3> stable_candidate;
   /* D7-C06B2-B: verify continuity before any native coordinate write.
    * The RNA composition has already changed; the surface must not have.
    * This observation alone does not establish exclusive writer ownership. */
@@ -2159,6 +2161,25 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       }
       std::printf("[ABS01_D7_STABLE_CAPTURE] result=%s authority=0\n",
                   captured ? "CAPTURED" : "REFUSED");
+      /* First transition uses the captured pre-write surface and the
+       * current composition binding. Until completion is wired, the guard
+       * deliberately revokes every prepared transaction at scope exit. */
+      bool prepared = false;
+      if (captured) {
+        if (stable_guard.arm(current.view_generation)) {
+          prepared = bke::multires_layers::weight_stable_prepare(
+              *ccg, layer, previous_effective_weight, next_effective_weight,
+              stable_kind, true, budget, 0, stable_candidate);
+        }
+        else {
+          bke::multires_layers::weight_stable_revoke(*ccg);
+        }
+      }
+      std::printf("[ABS01_D7_STABLE_PREPARE] result=%s samples=%lld authority=0\n",
+                  prepared ? "PREPARED" : "REFUSED",
+                  static_cast<long long>(stable_candidate.size()));
+      /* No comparison consumer yet: release staging before native writes. */
+      stable_candidate = Array<float3>();
     }
     std::printf("[ABS01_D7_PREFLIGHT] kind=%s generation=%llu layer=%llu "
                 "continuity=%d authority=0\n",
