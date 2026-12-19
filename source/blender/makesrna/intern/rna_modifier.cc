@@ -1586,6 +1586,52 @@ static void rna_multires_absolute_composition_observe(Object &ob)
   }
 }
 
+/* D7-C06B2-C2c1: scoped cancellation for a synchronous RNA transaction.
+ * The caller must keep the Object alive and serialize native access.
+ * Never retain a CCG pointer across a possible rebuild. */
+class StableWeightTransactionGuard {
+  Object &object_;
+  uint64_t generation_ = 0;
+  bool armed_ = false;
+
+ public:
+  explicit StableWeightTransactionGuard(Object &object) : object_(object) {}
+  StableWeightTransactionGuard(const StableWeightTransactionGuard &) = delete;
+  StableWeightTransactionGuard &operator=(const StableWeightTransactionGuard &) = delete;
+
+  SubdivCCG *current_view() const
+  {
+    SculptSession *ss = object_.runtime ? object_.runtime->sculpt_session : nullptr;
+    SubdivCCG *ccg = ss ? ss->subdiv_ccg : nullptr;
+    return ccg && generation_ != 0 &&
+                   ccg->sculpt_absolute_view_generation() == generation_ ? ccg : nullptr;
+  }
+
+  bool arm(const uint64_t generation)
+  {
+    if (armed_ || generation == 0) {
+      return false;
+    }
+    generation_ = generation;
+    armed_ = current_view() != nullptr;
+    return armed_;
+  }
+
+  void disarm()
+  {
+    armed_ = false;
+  }
+
+  ~StableWeightTransactionGuard()
+  {
+    if (armed_) {
+      if (SubdivCCG *ccg = current_view()) {
+        bke::multires_layers::weight_stable_revoke(*ccg);
+      }
+    }
+  }
+};
+
 static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
 {
   Object *ob=id_cast<Object *>(ptr->owner_id);
