@@ -379,4 +379,69 @@ TEST(MultiresStableReferenceV01, CoordinatorDuplicateAndReplay)
                            true, true, true, true));
 }
 
+
+TEST(MultiresStableReferenceV01, ShadowRepeatedZeroAndVisibility)
+{
+  TransactionCoordinator tx;
+  auto s = initial();
+  ASSERT_TRUE(capture_coordinator(tx, s));
+  const float weights[] = {1.5f, -0.75f, 0.0f, 1.0f};
+  for (int i = 0; i < 10000; ++i) {
+    auto r = scalar(s);
+    r.after.effective_weight = weights[i % 4];
+    r.kind = i % 4 >= 2 ? TransitionKind::Visibility : TransitionKind::Strength;
+    Array<float3> output;
+    ASSERT_TRUE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                           r.kind, 65536, 0, output));
+    ASSERT_EQ(output.size(), 1);
+    EXPECT_EQ(output[0].x, 1.0f + 2.0f * (r.after.effective_weight - 1.0f));
+    ASSERT_TRUE(tx.complete_shadow(r.after.observed, r.after.effective_weight, r.kind, true));
+    s = r.after;
+  }
+}
+
+TEST(MultiresStableReferenceV01, ShadowCannotPromote)
+{
+  TransactionCoordinator tx;
+  auto s = initial();
+  ASSERT_TRUE(capture_coordinator(tx, s));
+  auto r = scalar(s);
+  Array<float3> output;
+  ASSERT_TRUE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                         r.kind, 65536, 0, output));
+  ASSERT_TRUE(tx.complete_shadow(r.after.observed, r.after.effective_weight, r.kind, true));
+  s = r.after;
+  r = scalar(s);
+  r.after.effective_weight = 1.0f;
+  output = {};
+  ASSERT_TRUE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                         r.kind, 65536, 0, output));
+  EXPECT_FALSE(tx.complete(r.after.observed, r.after.effective_weight, r.kind,
+                           true, true, true, true));
+}
+
+TEST(MultiresStableReferenceV01, ShadowCoverageBudgetAndEvidenceRefusal)
+{
+  TransactionCoordinator tx;
+  const auto s = initial();
+  const auto r = scalar(s);
+  const int good[] = {0};
+  const int bad[] = {1};
+  ASSERT_TRUE(capture_coordinator(tx, s));
+  ASSERT_TRUE(tx.verify_coverage(Span<int>(good, 1), Span<int>(good, 1)));
+  EXPECT_FALSE(tx.verify_coverage(Span<int>(good, 1), Span<int>(bad, 1)));
+  Array<float3> output;
+  EXPECT_FALSE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                          r.kind, 65536, 0, output));
+  ASSERT_TRUE(capture_coordinator(tx, s));
+  EXPECT_FALSE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                          r.kind, 65536, 65536, output));
+  EXPECT_TRUE(output.is_empty());
+  ASSERT_TRUE(capture_coordinator(tx, s));
+  ASSERT_TRUE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                         r.kind, 65536, 0, output));
+  EXPECT_FALSE(tx.complete_shadow(r.after.observed, r.after.effective_weight, r.kind, false));
+  EXPECT_FALSE(tx.complete_shadow(r.after.observed, r.after.effective_weight, r.kind, true));
+}
+
 }  // namespace blender::bke::multires_layers::stable_reference_v01::tests
