@@ -2779,7 +2779,9 @@ static void rna_MultiresSculptLayer_strength_update(
 static bool rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr,
                                                   const bool old_value,
                                                   const bool value,
-                                                  const bke::multires_layers::WeightObservation &before)
+                                                  const bke::multires_layers::WeightObservation &before,
+                                                  StableWeightTransactionGuard *reuse_guard,
+                                                  Array<float3> *reuse_candidate)
 {
   Object *ob = id_cast<Object *>(ptr->owner_id);
   auto *layer = static_cast<MultiresSculptLayer *>(ptr->data);
@@ -2795,7 +2797,7 @@ static bool rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr,
                                         *layer,
                                         before,
                                         bke::multires_layers::StableWeightChange::Visibility,
-                                        nullptr, nullptr,
+                                        reuse_guard, reuse_candidate,
                                         weight_delta,
                                         sampled && old_value ? layer->strength : 0.0f,
                                         sampled && value ? layer->strength : 0.0f,
@@ -2885,17 +2887,33 @@ static void rna_MultiresSculptLayer_visible_set(PointerRNA *ptr, bool value)
     return;
   }
   const auto before = rna_multires_weight_snapshot(*ob, *layer);
-  /* Visibility changes membership and may rebuild the evaluator. Until
-   * that path has a qualified completion receipt, retire the old anchor
-   * even when the effective weight is zero and no coordinates change. */
+  StableWeightTransactionGuard reuse_guard(*ob);
+  Array<float3> reuse_candidate;
   SculptSession *ss = ob->runtime ? ob->runtime->sculpt_session : nullptr;
-  if (ss && ss->subdiv_ccg && ss->subdiv_ccg->sculpt_absolute_coordinator) {
-    bke::multires_layers::weight_stable_revoke(*ss->subdiv_ccg);
-    std::printf("[ABS01_D7_STABLE_REVOKE] reason=VISIBILITY_MEMBERSHIP authority=0\n");
+  SubdivCCG *reuse_ccg = ss ? ss->subdiv_ccg : nullptr;
+  if (reuse_ccg && reuse_ccg->sculpt_absolute_coordinator) {
+    const char *stable_env = std::getenv("BLENDER_SCULPT_WEIGHT_STABLE_SHADOW01");
+    const char *oneshot_env = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_SHADOW01");
+    if (stable_env && std::strcmp(stable_env, "1") == 0 &&
+        !(oneshot_env && std::strcmp(oneshot_env, "1") == 0) &&
+        std::isfinite(layer->strength) && std::abs(layer->strength) >= 1e-6f &&
+        reuse_guard.arm(before.view_generation)) {
+      const bool reused = bke::multires_layers::weight_stable_prepare(
+          *reuse_ccg, *layer, old_value ? layer->strength : 0.0f,
+          value ? layer->strength : 0.0f,
+          bke::multires_layers::StableWeightChange::Visibility, true,
+          128LL * 1024 * 1024,
+          256 + int64_t(reuse_ccg->grids_num) * sizeof(int), reuse_candidate);
+      std::printf("[ABS01_D7_STABLE_VISIBILITY_REUSE] prepared=%d authority=0\n", int(reused));
+    }
+    else {
+      bke::multires_layers::weight_stable_revoke(*reuse_ccg);
+    }
   }
   rna_multires_absolute_composition_observe(*ob);
   bke::multires_layers::set_visible(*layer, value);
-  if (!rna_MultiresSculptLayer_visible_refresh(ptr, old_value, value, before)) {
+  if (!rna_MultiresSculptLayer_visible_refresh(ptr, old_value, value, before,
+                                                 &reuse_guard, &reuse_candidate)) {
     return;
   }
   if (rna_multires_visible_trace_enabled()) {
