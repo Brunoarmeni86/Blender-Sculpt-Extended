@@ -2,11 +2,6 @@ name: ABS01 AUDIT08 cumulative native qualification (Linux)
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - checkpoint/abs01-d7-validation
-    paths:
-      - ".github/workflows/abs01-audit08-native.yml"
 
 permissions:
   contents: read
