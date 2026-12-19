@@ -1905,6 +1905,13 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
   }
   const Span<int> face_ptex_offset = face_ptex_offset_get(&subdiv);
 
+  /* D7-C05B2: until a regional caller carries independently verified
+   * transaction provenance, conservatively invalidate persistent reuse.
+   * The existing pre-stitch observer is diagnostic, not authorization. */
+  if (SubdivCCG::absolute_observation_enabled()) {
+    std::lock_guard lock(subdiv_ccg.sculpt_dirty_position_grids_mutex);
+    subdiv_ccg.sculpt_absolute_external_write_locked();
+  }
   xperf_normal_producer_observe(subdiv_ccg, "REGIONAL_EVAL", face_mask.size());
   BKE_subdiv_ccg_invalidate_sculpt_publication(subdiv_ccg);
 
