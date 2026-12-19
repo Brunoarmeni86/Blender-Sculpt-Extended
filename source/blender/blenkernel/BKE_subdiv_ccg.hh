@@ -214,6 +214,17 @@ struct SubdivCCG : NonCopyable {
    * composition writers and CCG lifetime boundaries have been audited. */
   uint64_t sculpt_absolute_composition_epoch = 1;
 
+  /* D7-C04A: sticky external-write notification under the journal mutex.
+   * Parallel writers never touch or destroy the coordinator. Only a serialized
+   * native consumer may acknowledge this notification after revocation. */
+  bool sculpt_absolute_external_write_pending = false;
+
+  void sculpt_absolute_external_write_locked()
+  {
+    sculpt_absolute_external_write_pending = true;
+  }
+
+
   void sculpt_absolute_composition_changed_locked()
   {
     if (sculpt_absolute_composition_epoch != 0) {
@@ -258,6 +269,9 @@ struct SubdivCCG : NonCopyable {
     /* ABS01-F06-B2: observe native stores even if footprint admission fails.
      * This is a post-store observation, not a pre-write barrier. */
     sculpt_absolute_surface_changed_locked();
+    if (absolute_observation_enabled()) {
+      sculpt_absolute_external_write_locked();
+    }
     using namespace bke::multires_journal;
     if (position_footprint_merge(grids_num,
                                  positions.size(),
@@ -343,6 +357,7 @@ struct SubdivCCG : NonCopyable {
       std::lock_guard<std::mutex> lock(sculpt_dirty_position_grids_mutex);
       if (absolute_observe) {
         sculpt_absolute_surface_changed_locked();
+        sculpt_absolute_external_write_locked();
       }
       if (observe) {
         sculpt_journal_observation.record(writer);
