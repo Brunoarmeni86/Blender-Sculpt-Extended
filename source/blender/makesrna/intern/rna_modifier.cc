@@ -2599,9 +2599,15 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
         rebind_after.composition_epoch == rebind_before.composition_epoch &&
         rebind_before.payload_revision != 0 &&
         rebind_after.payload_revision == rebind_before.payload_revision;
+    const AbsoluteRegionalObservation regional_observation{
+        rebind_after.view_generation, rebind_after.surface_epoch,
+        rebind_after.composition_epoch, face_mask.size()};
+    const bool observe_provenance = stable_probe && rebind_continuity &&
+                                    stable_guard.current_view() == ccg;
     const bool evaluated=BKE_subdiv_ccg_evaluate_faces_existing(
         *ccg, *subdiv, face_mask, nullptr, false,
-        probe.candidate.is_empty() ? nullptr : observe_reconstruction, &probe);
+        probe.candidate.is_empty() ? nullptr : observe_reconstruction, &probe,
+        observe_provenance ? &regional_observation : nullptr);
     if (SubdivCCG::absolute_observation_enabled()) {
       const auto reconstruction_after = ccg->sculpt_absolute_reconstruction_snapshot();
       const auto surface_after = rna_multires_weight_snapshot(ob, layer);
