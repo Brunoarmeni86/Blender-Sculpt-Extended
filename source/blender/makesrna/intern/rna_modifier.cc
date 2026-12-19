@@ -1498,6 +1498,8 @@ static void rna_MultiresSculptLayer_name_update(
 static bool rna_multires_visible_fast_refresh(Object &ob,
                                                const MultiresSculptLayer &layer,
                                                float direct_weight_delta,
+                                               float previous_effective_weight,
+                                               float next_effective_weight,
                                                bool force_evaluator_rebind,
                                                int &r_support_faces,
                                                int &r_updated_faces,
@@ -1628,7 +1630,8 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
                 int(old_sampled != new_sampled), int(effective_delta != 0.0f));
   }
   const bool local_ok=rna_multires_visible_fast_refresh(
-      *ob,*layer,effective_delta,old_sampled != new_sampled || reconstruct_strength,
+      *ob,*layer,effective_delta,old_sampled ? old_value : 0.0f,
+      new_sampled ? value : 0.0f,old_sampled != new_sampled || reconstruct_strength,
       support_faces,updated_faces,changed_nodes,
       eval_ms,bounds_ms,reason);
 
@@ -1695,6 +1698,8 @@ static bool rna_multires_visible_base_contribution(const MultiresSculptLayer &la
 static bool rna_multires_visible_fast_refresh(Object &ob,
                                                const MultiresSculptLayer &layer,
                                                const float direct_weight_delta,
+                                               const float previous_effective_weight,
+                                               const float next_effective_weight,
                                                const bool force_evaluator_rebind,
                                                int &r_support_faces,
                                                int &r_updated_faces,
@@ -1980,6 +1985,16 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                 (BLI_time_now_seconds() - region_start) * 1000.0);
   }
 
+  /* ABS01 SHADOW01-A1: observe explicit effective weights at the admitted
+   * pre-write boundary. No reference capture or publication authority yet. */
+  const char *absolute_shadow = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_SHADOW01");
+  if (absolute_shadow && std::strcmp(absolute_shadow, "1") == 0) {
+    std::printf("[ABS01_SHADOW01_BOUNDARY] previous=%.9g next=%.9g delta=%.9g "
+                "payload=%lld footprint=%lld reconstruct=%d authority=0\n",
+                double(previous_effective_weight), double(next_effective_weight),
+                double(direct_weight_delta), static_cast<long long>(payload_grids.size()),
+                static_cast<long long>(write_grids.size()), int(force_evaluator_rebind));
+  }
   const double eval_start = BLI_time_now_seconds();
   const double direct_start = BLI_time_now_seconds();
   bool hot_delta_hit = false;
@@ -2157,6 +2172,8 @@ static bool rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr,
       rna_multires_visible_fast_refresh(*ob,
                                         *layer,
                                         weight_delta,
+                                        sampled && old_value ? layer->strength : 0.0f,
+                                        sampled && value ? layer->strength : 0.0f,
                                         sampled && old_value != value,
                                         support_faces,
                                         updated_faces,
