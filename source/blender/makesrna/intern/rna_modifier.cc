@@ -2064,14 +2064,33 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                 (BLI_time_now_seconds() - region_start) * 1000.0);
   }
 
-  /* D7-C06B2-A: carry the pre-mutation observation to the admitted
-   * native footprint. This is diagnostic only, not a storage lease. */
+  /* D7-C06B2-B: verify continuity before any native coordinate write.
+   * The RNA composition has already changed; the surface must not have.
+   * This observation alone does not establish exclusive writer ownership. */
   if (SubdivCCG::absolute_observation_enabled()) {
-    std::printf("[ABS01_D7_PREFLIGHT] kind=%s generation=%llu layer=%llu authority=0\n",
+    const auto current = rna_multires_weight_snapshot(ob, layer);
+    const bool continuity =
+        before.view_generation != 0 && before.layer_uid != 0 &&
+        before.surface_epoch != 0 && before.composition_epoch != 0 &&
+        before.payload_revision != 0 &&
+        current.view_generation == before.view_generation &&
+        current.layer_uid == before.layer_uid && current.level == before.level &&
+        current.surface_epoch == before.surface_epoch &&
+        current.payload_revision == before.payload_revision &&
+        current.composition_epoch > before.composition_epoch &&
+        current.composition_epoch - before.composition_epoch == 1 &&
+        current.composition_revision >= before.composition_revision &&
+        !ccg->sculpt_absolute_external_write_observed();
+    if (!continuity) {
+      bke::multires_layers::weight_stable_revoke(*ccg);
+    }
+    std::printf("[ABS01_D7_PREFLIGHT] kind=%s generation=%llu layer=%llu "
+                "continuity=%d authority=0\n",
                 stable_kind == bke::multires_layers::StableWeightChange::Strength ?
                     "STRENGTH" : "VISIBILITY",
                 static_cast<unsigned long long>(before.view_generation),
-                static_cast<unsigned long long>(before.layer_uid));
+                static_cast<unsigned long long>(before.layer_uid),
+                int(continuity));
   }
 
   /* ABS01 SHADOW01: one-shot detached reference, never a publication permit.
