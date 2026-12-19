@@ -1496,10 +1496,14 @@ static void rna_MultiresSculptLayer_name_update(
 }
 
 /* LAYER_WEIGHT_PROFILE_V2_3_FIX */
+class StableWeightTransactionGuard;
+
 static bool rna_multires_visible_fast_refresh(Object &ob,
                                                const MultiresSculptLayer &layer,
                                                const bke::multires_layers::WeightObservation &before,
                                                const bke::multires_layers::StableWeightChange stable_kind,
+                                               StableWeightTransactionGuard *reuse_guard,
+                                               Array<float3> *reuse_candidate,
                                                float direct_weight_delta,
                                                float previous_effective_weight,
                                                float next_effective_weight,
@@ -1676,6 +1680,30 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
     return;
   }
   const auto before = rna_multires_weight_snapshot(*ob, *layer);
+  StableWeightTransactionGuard reuse_guard(*ob);
+  Array<float3> reuse_candidate;
+  SculptSession *reuse_ss = ob->runtime ? ob->runtime->sculpt_session : nullptr;
+  SubdivCCG *reuse_ccg = reuse_ss ? reuse_ss->subdiv_ccg : nullptr;
+  if (reuse_ccg && reuse_ccg->sculpt_absolute_coordinator) {
+    const char *stable_env = std::getenv("BLENDER_SCULPT_WEIGHT_STABLE_SHADOW01");
+    const char *oneshot_env = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_SHADOW01");
+    const char *direct_env = std::getenv("BLENDER_SCULPT_STRENGTH_RECONSTRUCT_PERF04");
+    if (stable_env && std::strcmp(stable_env, "1") == 0 &&
+        !(oneshot_env && std::strcmp(oneshot_env, "1") == 0) &&
+        direct_env && std::strcmp(direct_env, "0") == 0 &&
+        (layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) &&
+        std::abs(old_value) >= 1e-6f && std::abs(value) >= 1e-6f &&
+        reuse_guard.arm(before.view_generation)) {
+      const bool reused = bke::multires_layers::weight_stable_prepare(
+          *reuse_ccg, *layer, old_value, value,
+          bke::multires_layers::StableWeightChange::Strength, true,
+          128LL * 1024 * 1024, 0, reuse_candidate);
+      std::printf("[ABS01_D7_STABLE_REUSE] prepared=%d authority=0\n", int(reused));
+    }
+    else {
+      bke::multires_layers::weight_stable_revoke(*reuse_ccg);
+    }
+  }
   rna_multires_absolute_composition_observe(*ob);
   layer->strength=value;
   const bool visible=(layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE)!=0;
@@ -1714,7 +1742,7 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
                 int(old_sampled != new_sampled), int(effective_delta != 0.0f));
   }
   const bool local_ok=rna_multires_visible_fast_refresh(
-      *ob,*layer,before,bke::multires_layers::StableWeightChange::Strength,effective_delta,old_sampled ? old_value : 0.0f,
+      *ob,*layer,before,bke::multires_layers::StableWeightChange::Strength,&reuse_guard,&reuse_candidate,effective_delta,old_sampled ? old_value : 0.0f,
       new_sampled ? value : 0.0f,old_sampled != new_sampled || reconstruct_strength,
       support_faces,updated_faces,changed_nodes,
       eval_ms,bounds_ms,reason);
@@ -1880,6 +1908,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                                                const MultiresSculptLayer &layer,
                                                const bke::multires_layers::WeightObservation &before,
                                                const bke::multires_layers::StableWeightChange stable_kind,
+                                               StableWeightTransactionGuard *reuse_guard,
+                                               Array<float3> *reuse_candidate,
                                                const float direct_weight_delta,
                                                const float previous_effective_weight,
                                                const float next_effective_weight,
@@ -2113,6 +2143,31 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   StableWeightTransactionGuard stable_guard(ob);
   Array<float3> stable_candidate;
   Array<int> stable_footprint;
+  if (reuse_guard && reuse_candidate && !reuse_candidate->is_empty() &&
+      reuse_guard->current_view() == ccg) {
+    /* Transfer only after exact footprint validation; the outer guard
+     * remains armed on every early return. */
+    try {
+      constexpr int64_t budget = 128LL * 1024 * 1024;
+      if (write_grids.size() <= (budget - 256) / int64_t(sizeof(int)) &&
+          stable_guard.arm(before.view_generation)) {
+        stable_footprint = Array<int>(write_grids.size());
+        int64_t index = 0;
+        for (const int grid : write_grids) {
+          stable_footprint[index++] = grid;
+        }
+        std::sort(stable_footprint.begin(), stable_footprint.end());
+        if (bke::multires_layers::weight_stable_verify_coverage(
+                *ccg, stable_footprint.as_span(), payload_grids.as_span())) {
+          stable_candidate = std::move(*reuse_candidate);
+          reuse_guard->disarm();
+        }
+      }
+    }
+    catch (const std::bad_alloc &) {
+      bke::multires_layers::weight_stable_revoke(*ccg);
+    }
+  }
   /* D7-C06B2-B: verify continuity before any native coordinate write.
    * The RNA composition has already changed; the surface must not have.
    * This observation alone does not establish exclusive writer ownership. */
@@ -2132,6 +2187,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
         !ccg->sculpt_absolute_external_write_observed();
     if (!continuity) {
       bke::multires_layers::weight_stable_revoke(*ccg);
+      stable_candidate = Array<float3>();
+      stable_footprint = Array<int>();
     }
     /* Independent opt-in: do not stack the two experimental memory budgets.
      * Capture only; no candidate publication or completion is authorized. */
@@ -2668,6 +2725,7 @@ static bool rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr,
                                         *layer,
                                         before,
                                         bke::multires_layers::StableWeightChange::Visibility,
+                                        nullptr, nullptr,
                                         weight_delta,
                                         sampled && old_value ? layer->strength : 0.0f,
                                         sampled && value ? layer->strength : 0.0f,
