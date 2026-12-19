@@ -2557,7 +2557,9 @@ bool bke::multires_layers::weight_absolute_shadow_compose(
       ccg->grids_num != mesh->corners_num || layer.grids_num != ccg->grids_num ||
       reference.area != ccg->grid_area || ccg->grid_size < 2 ||
       int64_t(ccg->grid_size) * ccg->grid_size != reference.area ||
-      !CustomData_get_layer(&mesh->corner_data, CD_MDISPS)) {
+      !CustomData_get_layer(&mesh->corner_data, CD_MDISPS) ||
+      layer.grids_num <= 0 ||
+      MEM_allocN_len(layer.disps) / sizeof(MDisps) < size_t(layer.grids_num)) {
     return false;
   }
   std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
@@ -2586,7 +2588,8 @@ bool bke::multires_layers::weight_absolute_shadow_compose(
   for (const int grid : payload_grids) {
     if (grid <= previous || grid >= ccg->grids_num ||
         !std::binary_search(reference.grids.begin(), reference.grids.end(), grid) ||
-        !layer.disps[grid].disps || layer.disps[grid].totdisp != area) {
+        !layer.disps[grid].disps || layer.disps[grid].totdisp != area ||
+        MEM_allocN_len(layer.disps[grid].disps) / sizeof(float[3]) < size_t(area)) {
       return false;
     }
     previous = grid;
@@ -2620,6 +2623,9 @@ bool bke::multires_layers::weight_absolute_shadow_compose(
                                         destination);
   }
   catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const MultiresReshapeEvaluatorFailure &) {
     return false;
   }
 }
