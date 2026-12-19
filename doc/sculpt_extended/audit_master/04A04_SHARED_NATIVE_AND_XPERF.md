@@ -1,0 +1,16 @@
+# Shared native mechanisms and XPERF — recovery pass 04
+2026-12-19. Direct reads of XPERF convergence d8d94caaf727de3d5f13da8366179163d9a1fe60, ANG02 audit 36c61f632a76a4eff5e07aaf863a5a33263bd400, and two native headers at V15 8e65ede16fad8832ea462c4968e9a7f23fb2f350.
+
+## Native Polypaint, lines 1–120
+source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_local_v04.hh blob 850ba726ccdcfd4285195c51757c7a07c23621dc: PaintResult sequential vector of index/before/after; interior samples skip visited lookup and seam sorting; seam-only visited set, sorted duplicate closure, conservative minimum influence, averaged RGBA, hidden protection, finite checks, emit changed samples only. Blur/Smear use separate neighbor-dependent graph. Input influence remains unordered_map; no claim all hash allocations eliminated.
+sculpt_polypaint_v04.hh blob 2baa8558cfb82403f6495b3d37e51fb0a932aaab: thread_local exact-size scratch pool, 32 MiB retained cap per thread (not total peak), rectangle stage descriptor, sorted grid delta lookup, native cage L0/CCG routes, master identity/level checks, paint broad sample limit differs from bounded Blur/Smear, reads original MDisps and GridPaintMask. Shared protection inputs, not evidence of shared physical geometry/color/mask storage. Need later publication and undo lines, current branch comparison.
+
+## XPERF historical convergence
+PERF06 4f6949fd7ec20c19a030f92514ca0935b4848b69 and XPERF 5cd751794024b7b38904f970e8d30601760a362b shared exact blobs per historical audit: immutable store 1fc4d4f692fbc0ca192a798a9ff8348451ef1024; multichannel recovery 2dd321ba718fca0b461308fdad738b2bb10c6fc1; mutation batch 527d30db1f2091d0fb48abb1396db73050b67742; local publication receipt 742d802c1327a2cc3fbf16f9dcbf602e777a3ec2; sparse prewrite 57919df1b19d043806931b9dc3b427c295b2d7d7. SCP native V04 absent at both pins. Polypaint Compute and T153 ancestors of PERF06, not proof of enabled behavior. Existing PERF06 PBVH face bounds P1, main S06 two-row normal scratch, compact staging and PERF04 sparse layer Undo should not be duplicated.
+C01 derived normal tile cache with actual read lease and independent revision; C02 word-clear and P1 hardening; C03 isolated SCP V04; C04 extend existing detached store with retained-root budget and leases; C05 native combined parity before dense retirement. Distinguish exact journal, prewrite verification, authoritative Undo, recovery pages and derived residency. Historical comparison capped at 300 files.
+
+## ANG02
+GPL-2.0-or-later Angelo pin 9fba39a672123dfaf88a2727daa9ff0c36ec8714; adapted helper 95bc2cffe4cafc0995dcc0da43b04434f45c3c2e. Bounded 64 KiB CPU payload per active extractor, contiguous loose geometry uploads for positions/normals/paint flags/edge factors, preserve prefix and scalar fallback. Historical synthetic reference 827d559752a9f1fd3ec808e52a69e30a1209544a: 1000 fixtures PASS, modeled calls 2130941 to 1372, max scratch 65532 bytes; not driver calls or speedup. Native parity and actual 5.4 re-port pending. ANG01A still to inspect.
+
+## Next
+Recover sample run builder and Mask Direct exact sources; inspect native paint publish/Undo and compare with current release. No new native edits/tests; historical results and direct limited source reads only.
