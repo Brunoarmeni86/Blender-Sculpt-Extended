@@ -2540,6 +2540,34 @@ static bool multires_weight_hot_delta_cache_enabled()
   return v==nullptr || v[0]=='\0' || v[0]!='0';
 }
 
+/* Shared read-only tangent kernel. Caller validates payload extents and
+ * holds the native evaluation context alive throughout the parallel loop. */
+static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
+                                          const MultiresSculptLayer &layer,
+                                          const Span<int> payload_grids,
+                                          const int area,
+                                          const int side,
+                                          Array<float3> &deltas)
+{
+  const float inv = 1.0f / float(side - 1);
+  threading::parallel_for(payload_grids.index_range(), 1, [&](const IndexRange range) {
+    for (const int64_t j : range) {
+      const int grid = payload_grids[j];
+      const MDisps &lg = layer.disps[grid];
+      for (int y = 0; y < side; y++) {
+        for (int x = 0; x < side; x++) {
+          const int i = y * side + x;
+          const GridCoord coord{grid, float(x) * inv, float(y) * inv};
+          float3 P;
+          float3x3 tangent;
+          multires_reshape_evaluate_base_mesh_limit_at_grid(&context, &coord, P, tangent);
+          deltas[j * area + i] = tangent * float3(lg.disps[i]);
+        }
+      }
+    }
+  });
+}
+
 bool bke::multires_layers::weight_absolute_shadow_compose(
     Object &object, MultiresModifierData &mmd, const MultiresSculptLayer &layer,
     const absolute_v01::Reference &reference, const Span<int> payload_grids,
@@ -2601,23 +2629,7 @@ bool bke::multires_layers::weight_absolute_shadow_compose(
     }
     BLI_SCOPED_DEFER([&]() { multires_reshape_context_free(&context); });
     Array<float3> deltas(samples);
-    const float inv = 1.0f / float(side - 1);
-    threading::parallel_for(payload_grids.index_range(), 1, [&](const IndexRange range) {
-      for (const int64_t j : range) {
-        const int grid = payload_grids[j];
-        const MDisps &lg = layer.disps[grid];
-        for (int y = 0; y < side; y++) {
-          for (int x = 0; x < side; x++) {
-            const int i = y * side + x;
-            const GridCoord coord{grid, float(x) * inv, float(y) * inv};
-            float3 P;
-            float3x3 tangent;
-            multires_reshape_evaluate_base_mesh_limit_at_grid(&context, &coord, P, tangent);
-            deltas[j * area + i] = tangent * float3(lg.disps[i]);
-          }
-        }
-      }
-    });
+    multires_absolute_unit_deltas(context, layer, payload_grids, area, side, deltas);
     return absolute_v01::compose_region(reference, payload_grids, deltas.as_span(),
                                         next_weight, remaining - samples * int64_t(sizeof(float3)),
                                         destination);
