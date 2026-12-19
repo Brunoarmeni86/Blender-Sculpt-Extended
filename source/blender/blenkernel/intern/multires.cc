@@ -2437,6 +2437,9 @@ static MultiresWeightMultiCache &multires_weight_multi_cache()
  * a reference may depend on other layers. Zero is sticky after overflow.
  * Observation only; no cache admission authority. */
 static uint64_t multires_absolute_payload_epoch = 1;
+/* Separate diagnostic lanes; the legacy epoch remains conservative. */
+static uint64_t multires_absolute_composition_revision = 1;
+static uint64_t multires_absolute_payload_revision = 1;
 
 static std::mutex &multires_weight_hot_delta_cache_mutex()
 {
@@ -2505,6 +2508,9 @@ void bke::multires_layers::weight_absolute_composition_invalidate()
   if (multires_absolute_payload_epoch != 0) {
     ++multires_absolute_payload_epoch;
   }
+  if (multires_absolute_composition_revision != 0) {
+    ++multires_absolute_composition_revision;
+  }
 }
 
 void bke::multires_layers::weight_hot_delta_cache_invalidate(
@@ -2513,8 +2519,13 @@ void bke::multires_layers::weight_hot_delta_cache_invalidate(
   blender::bke::sculpt_cold_v01::Scope cold_trace("layer.invalidate_weight_cache", layer);
   payload_index_invalidate(layer);
   std::unique_lock<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
-  if (SubdivCCG::absolute_observation_enabled() && multires_absolute_payload_epoch != 0) {
-    ++multires_absolute_payload_epoch;
+  if (SubdivCCG::absolute_observation_enabled()) {
+    if (multires_absolute_payload_epoch != 0) {
+      ++multires_absolute_payload_epoch;
+    }
+    if (multires_absolute_payload_revision != 0) {
+      ++multires_absolute_payload_revision;
+    }
   }
   MultiresWeightHotDeltaCache &hot = multires_weight_hot_delta_cache();
   const int removed = multires_weight_multi_cache().invalidate(
