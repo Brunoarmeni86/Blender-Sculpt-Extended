@@ -4080,6 +4080,22 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
     }
   }
 
+  /* D7-C05A: revoke before any persistent exchange or native restore.
+   * Undo/Redo runs on the serialized editor path. Do not retain the old
+   * reference even when restoration subsequently fails. Pivot-only steps
+   * have already returned above. */
+  if (object.runtime && object.runtime->sculpt_session) {
+    if (SubdivCCG *ccg = object.runtime->sculpt_session->subdiv_ccg) {
+      if (SubdivCCG::absolute_observation_enabled()) {
+        {
+          std::lock_guard<std::mutex> lock(ccg->sculpt_dirty_position_grids_mutex);
+          ccg->sculpt_absolute_external_write_locked();
+        }
+        ccg->sculpt_absolute_coordinator_clear();
+      }
+    }
+  }
+
   const SculptLayerPersistentRestoreResult persistent_result =
       sculpt_layer_undo_persistent_restore(C, depsgraph, object, step_data);
   if (persistent_result == SculptLayerPersistentRestoreResult::Refreshed) {
