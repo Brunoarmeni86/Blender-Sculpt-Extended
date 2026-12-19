@@ -527,6 +527,20 @@ bool weight_stable_capture_initial(Object &object,
                                    bool native_admitted,
                                    int64_t budget);
 
+/* Detached diagnostic transaction adapters. No publication authority.
+ * The caller must independently establish every completion proof. */
+enum class StableWeightChange { Strength, Visibility };
+bool weight_stable_prepare(SubdivCCG &ccg, const MultiresSculptLayer &layer,
+                           float previous_weight, float next_weight,
+                           StableWeightChange change, bool native_admitted,
+                           int64_t budget, int64_t external_charge,
+                           Array<float3> &destination);
+bool weight_stable_complete(SubdivCCG &ccg, const MultiresSculptLayer &layer,
+                            float weight, StableWeightChange change,
+                            bool exclusive_scalar_verified, bool native_completed,
+                            bool lifetime_verified, bool footprint_verified);
+void weight_stable_revoke(SubdivCCG &ccg);
+
 void weight_absolute_composition_invalidate();
 void weight_hot_delta_cache_invalidate(const MultiresSculptLayer *layer = nullptr);
 
