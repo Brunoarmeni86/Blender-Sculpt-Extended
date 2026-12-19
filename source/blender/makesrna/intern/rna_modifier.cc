@@ -2245,20 +2245,39 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   }
   /* Compare only at the direct pre-stitch boundary. Reconstruction already
    * includes seam processing and is not an equivalent oracle here. */
-  const auto compare_absolute = [&]() {
-    if (absolute_candidate.is_empty()) {
+  /* Common detached direct-boundary oracle. Validate the entire layout
+   * before indexing either surface. No coordinate writes. */
+  const auto compare_weight_candidate = [&](const Span<int> grids,
+                                             const int area,
+                                             const Span<float3> candidate,
+                                             const char *tag) {
+    if (candidate.is_empty()) {
       return;
+    }
+    if (area <= 0 || grids.is_empty() || candidate.size() % area != 0 ||
+        candidate.size() / area != grids.size()) {
+      std::printf("[%s] stage=DIRECT_PRE_STITCH result=INVALID_LAYOUT authority=0\n", tag);
+      return;
+    }
+    int previous = -1;
+    for (const int grid : grids) {
+      if (grid <= previous || grid >= ccg->grids_num ||
+          int64_t(grid) >= ccg->positions.size() / area) {
+        std::printf("[%s] stage=DIRECT_PRE_STITCH result=INVALID_GRID authority=0\n", tag);
+        return;
+      }
+      previous = grid;
     }
     double max_error = 0.0, sum_squared = 0.0;
     int64_t changed = 0, nonfinite = 0;
-    for (const int64_t j : absolute_reference.grids.index_range()) {
-      const int64_t offset = int64_t(absolute_reference.grids[j]) * absolute_reference.area;
-      for (int i = 0; i < absolute_reference.area; i++) {
+    for (const int64_t j : grids.index_range()) {
+      const int64_t offset = int64_t(grids[j]) * area;
+      for (int i = 0; i < area; i++) {
         const float3 &native = ccg->positions[offset + i];
-        const float3 &candidate = absolute_candidate[j * absolute_reference.area + i];
+        const float3 &expected = candidate[j * area + i];
         double squared = 0.0;
         for (int axis = 0; axis < 3; axis++) {
-          const double delta = double(native[axis]) - double(candidate[axis]);
+          const double delta = double(native[axis]) - double(expected[axis]);
           squared += delta * delta;
         }
         if (!std::isfinite(squared)) {
@@ -2270,12 +2289,18 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
         max_error = std::max(max_error, std::sqrt(squared));
       }
     }
-    const int64_t count = absolute_candidate.size() - nonfinite;
-    std::printf("[ABS01_SHADOW01_COMPARE] stage=DIRECT_PRE_STITCH samples=%lld changed=%lld "
+    const int64_t count = candidate.size() - nonfinite;
+    std::printf("[%s] stage=DIRECT_PRE_STITCH samples=%lld changed=%lld "
                 "nonfinite=%lld max=%.17g rms=%.17g authority=0\n",
-                static_cast<long long>(absolute_candidate.size()),
+                tag, static_cast<long long>(candidate.size()),
                 static_cast<long long>(changed), static_cast<long long>(nonfinite),
                 max_error, count > 0 ? std::sqrt(sum_squared / double(count)) : 0.0);
+  };
+  const auto compare_absolute = [&]() {
+    compare_weight_candidate(absolute_reference.grids.as_span(),
+                             absolute_reference.area,
+                             absolute_candidate.as_span(),
+                             "ABS01_SHADOW01_COMPARE");
   };
   const double eval_start = BLI_time_now_seconds();
   const double direct_start = BLI_time_now_seconds();
