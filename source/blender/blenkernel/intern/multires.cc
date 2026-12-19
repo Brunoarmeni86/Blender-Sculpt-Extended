@@ -2717,6 +2717,38 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
   return true;
 }
 
+/* D7-C03B: detached preparation from an already admitted reference.
+ * A failed reuse never silently recaptures from the incrementally edited surface.
+ * Caller must serialize native access and keep the CCG alive throughout. */
+[[maybe_unused]] static bool multires_stable_prepare_owned(
+    SubdivCCG &ccg, const bke::multires_layers::absolute_v01::Binding &binding,
+    const float weight, const float next_weight,
+    const bke::multires_layers::stable_reference_v01::TransitionKind kind,
+    const bool native_admitted, const int64_t budget, const int64_t external_charge,
+    Array<float3> &destination)
+{
+  if (!native_admitted || !SubdivCCG::absolute_observation_enabled() ||
+      ccg.sculpt_absolute_view_generation() == 0 || !binding.valid() ||
+      !destination.is_empty() || !std::isfinite(weight) || !std::isfinite(next_weight) ||
+      budget <= 0 || external_charge < 0 || external_charge > budget ||
+      !ccg.sculpt_absolute_coordinator) {
+    ccg.sculpt_absolute_coordinator_clear();
+    return false;
+  }
+  try {
+    if (ccg.sculpt_absolute_coordinator->prepare(
+            binding, weight, next_weight, kind, budget, external_charge, destination)) {
+      return true;
+    }
+  }
+  catch (const std::bad_alloc &) {
+    /* Diagnostic allocation failure must not change the native path. */
+  }
+  destination = Array<float3>();
+  ccg.sculpt_absolute_coordinator_clear();
+  return false;
+}
+
 bool bke::multires_layers::weight_absolute_shadow_compose(
     Object &object, MultiresModifierData &mmd, const MultiresSculptLayer &layer,
     const absolute_v01::Reference &reference, const Span<int> payload_grids,
