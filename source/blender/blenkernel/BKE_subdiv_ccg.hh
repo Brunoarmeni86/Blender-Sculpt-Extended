@@ -692,6 +692,15 @@ bool BKE_subdiv_ccg_can_evaluate_faces_existing(
 /** Re-evaluate only selected coarse faces of an existing CCG.
  * The caller must have refreshed the Subdiv evaluator control mesh first.
  * update_masks=false leaves every CCG mask sample untouched, including seams. */
+/* Borrowed diagnostic provenance for one synchronous regional evaluation.
+ * This is not a writer lease and does not authorize coordinate publication. */
+struct AbsoluteRegionalObservation {
+  uint64_t view_generation = 0;
+  uint64_t surface_epoch = 0;
+  uint64_t composition_epoch = 0;
+  int64_t faces = 0;
+};
+
 bool BKE_subdiv_ccg_evaluate_faces_existing(
     SubdivCCG &subdiv_ccg,
     blender::bke::subdiv::Subdiv &subdiv,
@@ -699,7 +708,8 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
     SubdivCCGMaskEvaluator *mask_evaluator = nullptr,
     bool update_masks = true,
     void (*pre_stitch_observer)(const SubdivCCG &, void *) noexcept = nullptr,
-    void *observer_data = nullptr);
+    void *observer_data = nullptr,
+    const AbsoluteRegionalObservation *absolute_observation = nullptr);
 
 /**
  * Explicit destination authority for CCG seam averaging. Positions are authoritative
