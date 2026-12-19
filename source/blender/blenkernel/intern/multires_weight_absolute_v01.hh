@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <new>
 #include <utility>
@@ -10,6 +11,7 @@
 #include "BLI_array.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_span.hh"
+#include "BLI_task.hh"
 
 namespace blender::bke::multires_layers::absolute_v01 {
 
@@ -162,6 +164,65 @@ inline bool compose_sample(const float3 &reference,
   }
   result = candidate;
   return true;
+}
+
+/* Stage all footprint coordinates, including seam-only grids. Unit deltas
+ * are packed in sorted payload order. No live writes, even on failure.
+ * Caller owns serialization and validates binding and footprint first.
+ * Budget is additional staging storage, not total retained memory. */
+inline bool compose_region(const Reference &reference,
+                           const Span<int> payload_grids,
+                           const Span<float3> unit_deltas,
+                           const float new_weight,
+                           const int64_t budget,
+                           Array<float3> &destination)
+{
+  if (!reference.valid() || !reference.binding.valid() ||
+      !std::isfinite(new_weight) || payload_grids.is_empty() ||
+      payload_grids.size() > reference.grids.size() ||
+      unit_deltas.size() != int64_t(payload_grids.size()) * reference.area ||
+      budget < 128 ||
+      reference.positions.size() > (budget - 128) / int64_t(sizeof(float3))) {
+    return false;
+  }
+  int previous = -1;
+  for (const int grid : payload_grids) {
+    if (grid <= previous ||
+        !std::binary_search(reference.grids.begin(), reference.grids.end(), grid)) {
+      return false;
+    }
+    previous = grid;
+  }
+  try {
+    Array<float3> candidate(reference.positions.as_span());
+    std::atomic<bool> valid{true};
+    threading::parallel_for(payload_grids.index_range(), 1, [&](const IndexRange range) {
+      for (const int64_t j : range) {
+        const auto it = std::lower_bound(reference.grids.begin(),
+                                         reference.grids.end(),
+                                         payload_grids[j]);
+        const int64_t offset = int64_t(it - reference.grids.begin()) * reference.area;
+        for (int i = 0; i < reference.area; i++) {
+          if (!compose_sample(reference.positions[offset + i],
+                              unit_deltas[j * reference.area + i],
+                              reference.weight,
+                              new_weight,
+                              candidate[offset + i])) {
+            valid.store(false, std::memory_order_relaxed);
+            break;
+          }
+        }
+      }
+    });
+    if (!valid.load(std::memory_order_relaxed)) {
+      return false;
+    }
+    destination = std::move(candidate);
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
 }
 
 }  // namespace blender::bke::multires_layers::absolute_v01
