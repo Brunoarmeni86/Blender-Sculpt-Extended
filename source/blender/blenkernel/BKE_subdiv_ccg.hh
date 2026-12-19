@@ -39,6 +39,15 @@
 namespace blender {
 
 struct Mesh;
+namespace bke::multires_layers::stable_reference_v01 {
+class TransactionCoordinator;
+}
+
+/* Out-of-line deletion keeps the experimental runtime private to BKE. */
+struct MultiresStableCoordinatorDeleter {
+  void operator()(bke::multires_layers::stable_reference_v01::TransactionCoordinator *ptr) const;
+};
+
 namespace bke::subdiv {
 struct Subdiv;
 }
@@ -135,6 +144,11 @@ struct SubdivCCGAdjacentVertex {
 
 /** Representation of subdivision surface which uses CCG grids. */
 struct SubdivCCG : NonCopyable {
+  /* D7-C02A: single owner, empty until explicitly admitted by a native caller.
+   * Never pins the CCG; access requires external native serialization. */
+  std::unique_ptr<bke::multires_layers::stable_reference_v01::TransactionCoordinator,
+                  MultiresStableCoordinatorDeleter> sculpt_absolute_coordinator;
+
   /* Optional instance witness; does not own or pin the evaluated mesh. */
   bke::multires_journal::LifetimeWitness sculpt_lifetime_witness{
       bke::multires_journal::native_lifetime_probe_enabled() ||
