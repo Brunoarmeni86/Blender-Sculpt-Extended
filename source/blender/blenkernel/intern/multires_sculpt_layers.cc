@@ -5081,7 +5081,7 @@ MultiresSculptLayer *add(MultiresModifierData &mmd,
   allocate_layer_grids(*layer, level, grids_num);
   assign_new_layer_uid(mmd, *layer);
   if (SubdivCCG::absolute_observation_enabled()) {
-    weight_hot_delta_cache_invalidate();
+    weight_absolute_composition_invalidate();
   }
   BLI_addtail(&mmd.sculpt_layers, layer);
   BLI_uniquename(&mmd.sculpt_layers,
@@ -5372,7 +5372,7 @@ bool move(MultiresModifierData &mmd, const int from_index, const int to_index)
   }
 
   if (SubdivCCG::absolute_observation_enabled()) {
-    weight_hot_delta_cache_invalidate();
+    weight_absolute_composition_invalidate();
   }
   if (active_layer != nullptr) {
     const int active_index = BLI_findindex(&mmd.sculpt_layers, active_layer);
@@ -5824,7 +5824,7 @@ void set_visible(MultiresSculptLayer &layer, const bool visible)
 {
   if (SubdivCCG::absolute_observation_enabled() &&
       ((layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) != 0) != visible) {
-    weight_hot_delta_cache_invalidate();
+    weight_absolute_composition_invalidate();
   }
   if (visible) {
     layer.flag |= MULTIRES_SCULPT_LAYER_VISIBLE;
