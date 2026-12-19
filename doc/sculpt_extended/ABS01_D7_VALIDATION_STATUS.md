@@ -48,3 +48,14 @@ Static inspection only; all post-D6 changes require cumulative native compilatio
 - Verify zero crossings, visibility, repeated shadow reuse, strict promotion refusal, replay, coverage mismatch, memory refusal, payload edit and Undo/Redo. Then run live CCG drift and L2–L5 campaigns. No production publication or performance claim yet.
 
 Next: FIX08 native tests, AUDIT08 cumulative build, runtime campaign. Prior report summaries are not substitutes for new runtime evidence.
+
+
+## Handoff checkpoint — resume in a new session
+
+Branch: `checkpoint/abs01-d7-validation`. Documentation predecessor: `e1962bf31b6dffec5bbc89cb79b3c5a4db7bed1b`. Last code commit: `c22c9129f43f6ec1951e240567c9eef91f524725`.
+
+AUDIT07: FIX01–07 published; FIX08 pending. Resume by locating the D6 native tests from commit b047856ba911d9fdad8fdf7db2d8df8efc969d0a and adding shadow transition, strict promotion refusal, replay, coverage, zero-weight and budget refusal tests. Inspect actual signatures before editing. Then compile the checkpoint branch in a separate install directory; do not overwrite BUILD08. Run native tests before interactive campaigns.
+
+Last previously reported native baseline: D6 25/25 tests; D7-A L2 18/18 final Object Mode comparisons bitwise equal. These do not validate live CCG drift or the post-D6 code. D7-B reported results require original archive verification if used as certification. Runtime validation of FIX01–06 is outstanding. In particular verify zero normalization at both setter and prepare call, finite comparison gate, seam preservation, MemFile lifetime, budget refusals and lock timings.
+
+Production admission remains blocked on native writer exclusion, live surface equivalence, rollback and performance/memory evidence. Do not merge or enable production publication on the basis of diagnostic receipts. Keep authority=0. Continue incrementally, recording actual commit hashes and test evidence.
