@@ -484,6 +484,17 @@ bool sample_tangent(const MultiresSculptLayer &layer,
  * Drop cached object-space layer deltas after persistent payload mutation.
  * nullptr invalidates the current hot layer unconditionally. */
 /* Revoke experimental absolute references without evicting unit deltas. */
+namespace absolute_v01 {
+struct Reference;
+}
+/* Detached diagnostic capture only; caller serializes CCG access. */
+bool weight_absolute_shadow_capture(SubdivCCG &ccg,
+                                    const MultiresSculptLayer &layer,
+                                    Span<int> footprint,
+                                    float previous_weight,
+                                    int64_t budget,
+                                    absolute_v01::Reference &destination);
+
 void weight_absolute_composition_invalidate();
 void weight_hot_delta_cache_invalidate(const MultiresSculptLayer *layer = nullptr);
 
