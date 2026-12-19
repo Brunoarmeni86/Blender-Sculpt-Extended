@@ -1538,6 +1538,39 @@ static void rna_multires_layer_report_fallback_refusal(Object &ob,
 
 /* Interactive composition observation only. Do not touch the live CCG from
  * evaluated/animation scalar setters; those routes need separate admission. */
+/* Diagnostic only: no retained CCG pointer and no writer-exclusion claim. */
+static bke::multires_layers::WeightObservation rna_multires_weight_snapshot(
+    Object &ob, const MultiresSculptLayer &layer)
+{
+  if (!SubdivCCG::absolute_observation_enabled() || !ob.runtime) {
+    return {};
+  }
+  SculptSession *ss = ob.runtime->sculpt_session;
+  return ss && ss->subdiv_ccg ?
+      bke::multires_layers::weight_absolute_observe(*ss->subdiv_ccg, layer) :
+      bke::multires_layers::WeightObservation{};
+}
+
+static void rna_multires_weight_receipt(
+    Object &ob, const MultiresSculptLayer &layer,
+    const bke::multires_layers::WeightObservation &before,
+    const char *kind, const bool local_ok)
+{
+  if (!before.view_generation) {
+    return;
+  }
+  const auto after = local_ok ? rna_multires_weight_snapshot(ob, layer) :
+                               bke::multires_layers::WeightObservation{};
+  const bool continuity = local_ok && after.view_generation == before.view_generation &&
+      after.layer_uid == before.layer_uid && after.level == before.level &&
+      after.payload_revision == before.payload_revision &&
+      after.surface_epoch >= before.surface_epoch &&
+      after.composition_epoch >= before.composition_epoch &&
+      after.composition_revision >= before.composition_revision;
+  std::printf("[ABS01_D6_OBSERVATION] kind=%s local=%d continuity=%d authority=0\n",
+              kind, int(local_ok), int(continuity));
+}
+
 static void rna_multires_absolute_composition_observe(Object &ob)
 {
   if (!SubdivCCG::absolute_observation_enabled() || !ob.runtime) {
@@ -1594,10 +1627,12 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
     }
     return;
   }
+  const auto before = rna_multires_weight_snapshot(*ob, *layer);
   rna_multires_absolute_composition_observe(*ob);
   layer->strength=value;
   const bool visible=(layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE)!=0;
   if (!visible) {
+    rna_multires_weight_receipt(*ob, *layer, before, "STRENGTH_METADATA", true);
     rna_multires_layer_recording_finish(*ob);
     DEG_id_tag_update(&ob->id,ID_RECALC_SYNC_TO_EVAL | ID_RECALC_PARAMETERS);
     if (rna_multires_visible_trace_enabled()) {
@@ -1635,6 +1670,7 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
       new_sampled ? value : 0.0f,old_sampled != new_sampled || reconstruct_strength,
       support_faces,updated_faces,changed_nodes,
       eval_ms,bounds_ms,reason);
+  rna_multires_weight_receipt(*ob, *layer, before, "STRENGTH", local_ok);
 
   if (local_ok) {
     rna_multires_layer_recording_finish(*ob);
@@ -2291,7 +2327,8 @@ static void rna_MultiresSculptLayer_strength_update(
 
 static bool rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr,
                                                   const bool old_value,
-                                                  const bool value)
+                                                  const bool value,
+                                                  const bke::multires_layers::WeightObservation &before)
 {
   Object *ob = id_cast<Object *>(ptr->owner_id);
   auto *layer = static_cast<MultiresSculptLayer *>(ptr->data);
@@ -2315,6 +2352,7 @@ static bool rna_MultiresSculptLayer_visible_refresh(PointerRNA *ptr,
                                         eval_ms,
                                         bounds_ms,
                                         reason);
+  rna_multires_weight_receipt(*ob, *layer, before, "VISIBILITY", local_ok);
   if (local_ok) {
     /* Sync the property to evaluated state without a geometry rebuild. */
     rna_multires_layer_recording_finish(*ob);
@@ -2392,9 +2430,10 @@ static void rna_MultiresSculptLayer_visible_set(PointerRNA *ptr, bool value)
     }
     return;
   }
+  const auto before = rna_multires_weight_snapshot(*ob, *layer);
   rna_multires_absolute_composition_observe(*ob);
   bke::multires_layers::set_visible(*layer, value);
-  if (!rna_MultiresSculptLayer_visible_refresh(ptr, old_value, value)) {
+  if (!rna_MultiresSculptLayer_visible_refresh(ptr, old_value, value, before)) {
     return;
   }
   if (rna_multires_visible_trace_enabled()) {
