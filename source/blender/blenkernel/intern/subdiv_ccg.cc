@@ -2724,6 +2724,31 @@ void MultiresStableCoordinatorDeleter::operator()(
   delete ptr;
 }
 
+bke::multires_layers::stable_reference_v01::TransactionCoordinator *
+SubdivCCG::sculpt_absolute_coordinator_ensure(const bool native_admitted)
+{
+  if (!native_admitted || !absolute_observation_enabled() ||
+      sculpt_absolute_view_generation() == 0) {
+    sculpt_absolute_coordinator_clear();
+    return nullptr;
+  }
+  if (!sculpt_absolute_coordinator) {
+    using Coordinator = bke::multires_layers::stable_reference_v01::TransactionCoordinator;
+    try {
+      sculpt_absolute_coordinator.reset(new Coordinator());
+    }
+    catch (const std::bad_alloc &) {
+      return nullptr;
+    }
+  }
+  return sculpt_absolute_coordinator.get();
+}
+
+void SubdivCCG::sculpt_absolute_coordinator_clear()
+{
+  sculpt_absolute_coordinator.reset();
+}
+
 SubdivCCG::~SubdivCCG()
 {
   if (bke::multires_journal::native_lifetime_probe_enabled()) {
