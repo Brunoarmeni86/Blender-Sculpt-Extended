@@ -884,6 +884,7 @@ static const EnumPropertyItem grease_pencil_build_time_mode_items[] = {
 #  include "BKE_multires.hh"
 #  include "BKE_multires_sculpt_layers.hh"
 #  include "BKE_multires_layer_region_v01.hh"
+#  include "../../blenkernel/intern/multires_weight_absolute_v01.hh"
 #  include "BKE_object.hh"
 #  include "BKE_ocean.h"
 #  include "BKE_particle.h"
@@ -1985,8 +1986,9 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                 (BLI_time_now_seconds() - region_start) * 1000.0);
   }
 
-  /* ABS01 SHADOW01-A1: observe explicit effective weights at the admitted
-   * pre-write boundary. No reference capture or publication authority yet. */
+  /* ABS01 SHADOW01: one-shot detached reference, never a publication permit.
+   * Keep it scoped to this synchronous native transaction. */
+  bke::multires_layers::absolute_v01::Reference absolute_reference;
   const char *absolute_shadow = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_SHADOW01");
   if (absolute_shadow && std::strcmp(absolute_shadow, "1") == 0) {
     std::printf("[ABS01_SHADOW01_BOUNDARY] previous=%.9g next=%.9g delta=%.9g "
@@ -1994,6 +1996,33 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                 double(previous_effective_weight), double(next_effective_weight),
                 double(direct_weight_delta), static_cast<long long>(payload_grids.size()),
                 static_cast<long long>(write_grids.size()), int(force_evaluator_rebind));
+  }
+  if (absolute_shadow && std::strcmp(absolute_shadow, "1") == 0 &&
+      SubdivCCG::absolute_observation_enabled()) {
+    /* Fixed experimental ceiling. Charge the temporary footprint separately
+     * before allocating it; native cache growth later is not reserved here. */
+    constexpr int64_t budget = 128LL * 1024 * 1024;
+    bool captured = false;
+    try {
+      if (write_grids.size() > 0 &&
+          write_grids.size() <= (budget - 256) / int64_t(sizeof(int))) {
+        Array<int> footprint(write_grids.size());
+        int64_t i = 0;
+        for (const int grid : write_grids) {
+          footprint[i++] = grid;
+        }
+        captured = bke::multires_layers::weight_absolute_shadow_capture(
+            *ccg, layer, footprint.as_span(), previous_effective_weight,
+            budget - 256 - footprint.size() * int64_t(sizeof(int)), absolute_reference);
+      }
+    }
+    catch (const std::bad_alloc &) {
+      /* Observation failure must not change native admission. */
+    }
+    std::printf("[ABS01_SHADOW01_CAPTURE] result=%s grids=%lld samples=%lld authority=0\n",
+                captured ? "CAPTURED" : "REFUSED",
+                static_cast<long long>(absolute_reference.grids.size()),
+                static_cast<long long>(absolute_reference.positions.size()));
   }
   const double eval_start = BLI_time_now_seconds();
   const double direct_start = BLI_time_now_seconds();
