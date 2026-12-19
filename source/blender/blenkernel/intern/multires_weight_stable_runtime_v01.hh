@@ -86,6 +86,22 @@ class ShadowRuntime {
     return true;
   }
 
+  bool complete_shadow(const ShadowTransitionReceipt &receipt)
+  {
+    std::lock_guard lock(mutex_);
+    if (!pending_ || receipt.observed.kind != requested_kind_ ||
+        receipt.observed.after.effective_weight != requested_weight_ ||
+        !shadow_transition_valid(current_, receipt) || !owner_.accept_shadow(receipt)) {
+      revoke_locked();
+      return false;
+    }
+    current_ = receipt.observed.after;
+    pending_ = false;
+    requested_weight_ = 0.0f;
+    requested_kind_ = TransitionKind::Unknown;
+    return true;
+  }
+
   void abort()
   {
     std::lock_guard lock(mutex_);
@@ -172,6 +188,20 @@ class TransactionCoordinator {
       revoke();
       return false;
     }
+    return true;
+  }
+
+  bool complete_shadow(const Binding &after, const float weight, const TransitionKind kind,
+                       const bool observations_matched)
+  {
+    ShadowTransitionReceipt receipt;
+    if (!pending_.valid() ||
+        !storage_.complete_shadow(pending_, after, weight, kind, observations_matched, receipt) ||
+        !runtime_.complete_shadow(receipt)) {
+      revoke();
+      return false;
+    }
+    pending_ = {};
     return true;
   }
 
