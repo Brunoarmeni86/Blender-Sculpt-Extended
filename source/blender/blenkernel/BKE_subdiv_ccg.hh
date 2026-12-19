@@ -541,7 +541,9 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
     blender::bke::subdiv::Subdiv &subdiv,
     const IndexMask &face_mask,
     SubdivCCGMaskEvaluator *mask_evaluator = nullptr,
-    bool update_masks = true);
+    bool update_masks = true,
+    void (*pre_stitch_observer)(const SubdivCCG &, void *) noexcept = nullptr,
+    void *observer_data = nullptr);
 
 /**
  * Explicit destination authority for CCG seam averaging. Positions are authoritative
