@@ -2315,6 +2315,9 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
   const bool stable_receipt_enabled = !stable_candidate.is_empty() &&
                                       stable_guard.current_view() == ccg;
   bool stable_direct_receipt_matches = false;
+  bool stable_expected_stitch = false;
+  const auto stable_stitch_before = stable_receipt_enabled ?
+      ccg->sculpt_absolute_stitch_snapshot() : SubdivCCG::AbsoluteStitchReceipt{};
   const auto stable_receipt_before = stable_receipt_enabled ?
       ccg->sculpt_absolute_direct_write_snapshot() : SubdivCCG::AbsoluteDirectWriteReceipt{};
   const bool direct_ok = !force_evaluator_rebind && bke::multires_layers::weight_direct_delta(
@@ -2367,6 +2370,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     const bool hot_skip_stitch =
         hot_delta_hit && skip_env != nullptr && skip_env[0] != '\0' && skip_env[0] != '0';
 
+    stable_expected_stitch = !hot_skip_stitch && !face_mask.is_empty();
     const double surface_start = BLI_time_now_seconds();
     double stitch_ms = 0.0;
     double normals_ms = 0.0;
@@ -2570,6 +2574,16 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     const bool receipt_ok = stable_direct_receipt_matches &&
                             receipt.serial > stable_receipt_before.serial &&
                             receipt.serial - stable_receipt_before.serial == 1;
+    const auto stitch = ccg->sculpt_absolute_stitch_snapshot();
+    const bool stitch_ok = stable_stitch_before.serial != 0 && stitch.serial != 0 &&
+        (stable_expected_stitch ?
+             stitch.serial > stable_stitch_before.serial &&
+             stitch.serial - stable_stitch_before.serial == 1 &&
+             stitch.view_generation == before.view_generation &&
+             stitch.faces == face_mask.size() :
+             stitch.serial == stable_stitch_before.serial);
+    std::printf("[ABS01_D7_STITCH_RECEIPT] expected=%d matched=%d authority=0\n",
+                int(stable_expected_stitch), int(stitch_ok));
     const bool external = ccg->sculpt_absolute_external_write_observed();
     std::printf("[ABS01_D7_FINAL_BOUNDARY] lifetime=%d payload=%d composition=%d "
                 "receipt=%d external=%d surface_advanced=%d authority=0\n",
