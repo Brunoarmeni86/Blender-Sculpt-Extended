@@ -2150,6 +2150,7 @@ bool BKE_subdiv_ccg_evaluate_faces_existing(
         profile_normals_ms,
         profile_total_ms);
   }
+  subdiv_ccg.sculpt_absolute_reconstruction_completed(face_mask.size());
   return true;
 #else
   UNUSED_VARS(subdiv_ccg, subdiv, face_mask, mask_evaluator, update_masks,
