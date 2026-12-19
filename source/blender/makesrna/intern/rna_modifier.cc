@@ -2372,8 +2372,6 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     r_reason="DIRECT_DELTA";
   }
   else {
-    stable_candidate = Array<float3>();
-    stable_footprint = Array<int>();
     bke::subdiv::Subdiv *subdiv=ccg->subdiv;
     /* Retain the previous evaluator until regional evaluation has succeeded.
      * BKE_subdiv_ccg_evaluate_faces_existing refuses before writing samples. */
@@ -2428,11 +2426,20 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     /* Compare evaluated face interiors separately from boundaries and
      * seam-only destinations. The reference was captured after stitching. */
     struct AbsoluteReconstructionProbe {
-      const bke::multires_layers::absolute_v01::Reference &reference;
+      Span<int> grids;
+      int area;
+      uint64_t generation;
+      const char *tag;
       const Array<float3> &candidate;
       const IndexMask &faces;
     };
-    AbsoluteReconstructionProbe probe{absolute_reference, absolute_candidate, face_mask};
+    const bool stable_probe = !stable_candidate.is_empty() && stable_guard.current_view() == ccg;
+    AbsoluteReconstructionProbe probe{
+        stable_probe ? stable_footprint.as_span() : absolute_reference.grids.as_span(),
+        stable_probe ? ccg->grid_area : absolute_reference.area,
+        ccg->sculpt_absolute_view_generation(),
+        stable_probe ? "ABS01_D7_STABLE_COMPARE" : "ABS01_SHADOW01_COMPARE",
+        stable_probe ? stable_candidate : absolute_candidate, face_mask};
     const auto observe_reconstruction = +[](const SubdivCCG &surface, void *data) noexcept {
       const auto &p = *static_cast<const AbsoluteReconstructionProbe *>(data);
       struct Stats {
@@ -2441,19 +2448,35 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       };
       Stats stats[3];
       const int side = surface.grid_size;
-      for (const int64_t j : p.reference.grids.index_range()) {
-        const int grid = p.reference.grids[j];
+      if (side <= 0 || p.area <= 0 || int64_t(side) * side != p.area ||
+          p.generation == 0 || surface.sculpt_absolute_view_generation() != p.generation ||
+          p.candidate.size() % p.area != 0 ||
+          p.candidate.size() / p.area != p.grids.size()) {
+        std::printf("[%s] stage=RECONSTRUCTION_PRE_STITCH result=INVALID_LAYOUT authority=0\n", p.tag);
+        return;
+      }
+      int previous_grid = -1;
+      for (const int grid : p.grids) {
+        if (grid <= previous_grid || grid >= surface.grids_num ||
+            int64_t(grid) >= surface.positions.size() / p.area) {
+          std::printf("[%s] stage=RECONSTRUCTION_PRE_STITCH result=INVALID_GRID authority=0\n", p.tag);
+          return;
+        }
+        previous_grid = grid;
+      }
+      for (const int64_t j : p.grids.index_range()) {
+        const int grid = p.grids[j];
         const auto offsets = surface.faces.data();
         const int face = int(std::upper_bound(offsets.begin(), offsets.end(), grid) -
                              offsets.begin() - 1);
         const bool evaluated_face = p.faces.contains(face);
-        for (int i = 0; i < p.reference.area; i++) {
+        for (int i = 0; i < p.area; i++) {
           const int x = i % side, y = i / side;
           const bool boundary = x == 0 || y == 0 || x == side - 1 || y == side - 1;
           Stats &st = stats[!evaluated_face ? 2 : boundary ? 1 : 0];
           ++st.count;
-          const float3 &native = surface.positions[int64_t(grid) * p.reference.area + i];
-          const float3 &candidate = p.candidate[j * p.reference.area + i];
+          const float3 &native = surface.positions[int64_t(grid) * p.area + i];
+          const float3 &candidate = p.candidate[j * p.area + i];
           double squared = 0.0;
           for (int axis = 0; axis < 3; axis++) {
             const double delta = double(native[axis]) - double(candidate[axis]);
@@ -2472,16 +2495,18 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       for (int k = 0; k < 3; k++) {
         const Stats &st = stats[k];
         const int64_t finite = st.count - st.nonfinite;
-        std::printf("[ABS01_SHADOW01_COMPARE] stage=RECONSTRUCTION_PRE_STITCH class=%s "
+        std::printf("[%s] stage=RECONSTRUCTION_PRE_STITCH class=%s "
                     "samples=%lld changed=%lld nonfinite=%lld max=%.17g rms=%.17g authority=0\n",
-                    labels[k], static_cast<long long>(st.count),
+                    p.tag, labels[k], static_cast<long long>(st.count),
                     static_cast<long long>(st.changed), static_cast<long long>(st.nonfinite),
                     st.max, finite > 0 ? std::sqrt(st.sum / double(finite)) : 0.0);
       }
     };
     const bool evaluated=BKE_subdiv_ccg_evaluate_faces_existing(
         *ccg, *subdiv, face_mask, nullptr, false,
-        absolute_candidate.is_empty() ? nullptr : observe_reconstruction, &probe);
+        probe.candidate.is_empty() ? nullptr : observe_reconstruction, &probe);
+    stable_candidate = Array<float3>();
+    stable_footprint = Array<int>();
     const double reconstruct_end = profile_reconstruction ? BLI_time_now_seconds() : 0.0;
     r_eval_ms=(BLI_time_now_seconds()-eval_start)*1000.0;
     if (!evaluated) {
