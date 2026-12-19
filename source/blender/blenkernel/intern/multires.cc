@@ -2842,6 +2842,52 @@ bool bke::multires_layers::weight_stable_capture_initial(
   return true;
 }
 
+static bke::multires_layers::stable_reference_v01::TransitionKind multires_stable_kind(
+    const bke::multires_layers::StableWeightChange change)
+{
+  using Kind = bke::multires_layers::stable_reference_v01::TransitionKind;
+  using Change = bke::multires_layers::StableWeightChange;
+  switch (change) {
+    case Change::Strength: return Kind::Strength;
+    case Change::Visibility: return Kind::Visibility;
+  }
+  return Kind::Unknown;
+}
+
+bool bke::multires_layers::weight_stable_prepare(
+    SubdivCCG &ccg, const MultiresSculptLayer &layer,
+    const float previous_weight, const float next_weight, const StableWeightChange change,
+    const bool native_admitted, const int64_t budget, const int64_t external_charge,
+    Array<float3> &destination)
+{
+  absolute_v01::Binding binding;
+  if (layer.sculpt_uid > 0) {
+    std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+    binding = multires_absolute_binding_hot_locked(ccg, uint64_t(layer.sculpt_uid));
+  }
+  return multires_stable_prepare_owned(ccg, binding, previous_weight, next_weight,
+      multires_stable_kind(change), native_admitted, budget, external_charge, destination);
+}
+
+bool bke::multires_layers::weight_stable_complete(
+    SubdivCCG &ccg, const MultiresSculptLayer &layer, const float weight,
+    const StableWeightChange change, const bool exclusive_scalar_verified,
+    const bool native_completed, const bool lifetime_verified, const bool footprint_verified)
+{
+  absolute_v01::Binding binding;
+  if (layer.sculpt_uid > 0) {
+    std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+    binding = multires_absolute_binding_hot_locked(ccg, uint64_t(layer.sculpt_uid));
+  }
+  return multires_stable_complete_owned(ccg, binding, weight, multires_stable_kind(change),
+      exclusive_scalar_verified, native_completed, lifetime_verified, footprint_verified);
+}
+
+void bke::multires_layers::weight_stable_revoke(SubdivCCG &ccg)
+{
+  ccg.sculpt_absolute_coordinator_clear();
+}
+
 bool bke::multires_layers::weight_absolute_shadow_compose(
     Object &object, MultiresModifierData &mmd, const MultiresSculptLayer &layer,
     const absolute_v01::Reference &reference, const Span<int> payload_grids,
