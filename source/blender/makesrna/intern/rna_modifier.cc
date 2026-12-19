@@ -2605,11 +2605,14 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     const StableDirectEvidence evidence{
         lifetime_ok, payload_ok, composition_ok, receipt_ok, stitch_ok,
         !external, after.surface_epoch > before.surface_epoch};
-    std::printf("[ABS01_D7_COMPLETION_EVIDENCE] matched=%d exclusive_proven=0 "
-                "complete_authorized=0 authority=0\n", int(evidence.observations_match()));
-    if (!evidence.observations_match()) {
-      bke::multires_layers::weight_stable_revoke(*ccg);
+    const bool shadow_completed = bke::multires_layers::weight_stable_complete_shadow(
+        *ccg, layer, next_effective_weight, stable_kind, evidence.observations_match());
+    if (shadow_completed) {
+      stable_guard.disarm();
     }
+    std::printf("[ABS01_D7_COMPLETION_EVIDENCE] matched=%d exclusive_proven=0 "
+                "complete_authorized=0 shadow_completed=%d authority=0\n",
+                int(evidence.observations_match()), int(shadow_completed));
     std::printf("[ABS01_D7_FINAL_BOUNDARY] lifetime=%d payload=%d composition=%d "
                 "receipt=%d external=%d surface_advanced=%d authority=0\n",
                 int(lifetime_ok), int(payload_ok), int(composition_ok),
