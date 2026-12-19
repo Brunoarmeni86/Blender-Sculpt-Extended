@@ -1690,10 +1690,13 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
     if (stable_env && std::strcmp(stable_env, "1") == 0 &&
         !(oneshot_env && std::strcmp(oneshot_env, "1") == 0) &&
         (layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) &&
-        std::abs(old_value) >= 1e-6f && std::abs(value) >= 1e-6f &&
+        std::isfinite(old_value) && std::isfinite(value) &&
+        (std::abs(old_value) >= 1e-6f || std::abs(value) >= 1e-6f) &&
         reuse_guard.arm(before.view_generation)) {
       const bool reused = bke::multires_layers::weight_stable_prepare(
-          *reuse_ccg, *layer, old_value, value,
+          *reuse_ccg, *layer,
+          std::abs(old_value) >= 1e-6f ? old_value : 0.0f,
+          std::abs(value) >= 1e-6f ? value : 0.0f,
           bke::multires_layers::StableWeightChange::Strength, true,
           128LL * 1024 * 1024,
           /* Reserve space for the later canonical footprint. One index
@@ -2222,8 +2225,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       std::printf("[ABS01_D7_STABLE_CAPTURE] result=%s authority=0\n",
                   captured ? "CAPTURED" : "REFUSED");
       /* First transition uses the captured pre-write surface and the
-       * current composition binding. Until completion is wired, the guard
-       * deliberately revokes every prepared transaction at scope exit. */
+       * current composition binding. The guard revokes at scope exit unless
+       * diagnostic completion succeeds and explicitly disarms it. */
       bool prepared = false;
       if (captured) {
         if (bke::multires_layers::weight_stable_verify_coverage(
@@ -2708,7 +2711,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
       }
     };
     const StableDirectEvidence evidence{
-        lifetime_ok, payload_ok, composition_ok, receipt_ok, stitch_ok,
+        lifetime_ok, payload_ok, composition_ok,
+        receipt_ok && stable_direct_comparison_finite, stitch_ok,
         !external, after.surface_epoch > before.surface_epoch};
     const bool shadow_completed = bke::multires_layers::weight_stable_complete_shadow(
         *ccg, layer, next_effective_weight, stable_kind, evidence.observations_match());
