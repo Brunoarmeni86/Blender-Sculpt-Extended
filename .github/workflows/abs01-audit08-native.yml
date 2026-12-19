@@ -1,0 +1,96 @@
+name: ABS01 AUDIT08 cumulative native qualification (Linux)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - checkpoint/abs01-d7-validation
+    paths:
+      - ".github/workflows/abs01-audit08-native.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: abs01-audit08-native-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compile-and-ordinary-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      CC: gcc-14
+      CXX: g++-14
+    steps:
+      - name: Check out exact integration revision
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 1
+      - name: Establish evidence directory
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/abs01-audit08-evidence"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/abs01-audit08-evidence/commit.txt"
+          df -h | tee "$RUNNER_TEMP/abs01-audit08-evidence/disk-before.txt"
+      - name: Materialize Blender dependencies and runtime assets
+        shell: bash
+        run: |
+          set -o pipefail
+          make update 2>&1 | tee "$RUNNER_TEMP/abs01-audit08-evidence/update.log"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if grep -RIl --fixed-strings "version https://git-lfs.github.com/spec/v1" release scripts; then
+            echo "Unresolved runtime Git LFS assets"
+            exit 1
+          fi
+      - name: Install Linux toolchain and dependencies
+        shell: bash
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y gcc-14 g++-14
+          sudo ./build_files/build_environment/install_linux_packages.py 2>&1 | tee "$RUNNER_TEMP/abs01-audit08-evidence/packages.log"
+      - name: Compile release candidate without offline CUDA binaries
+        shell: bash
+        run: |
+          set -o pipefail
+          make release NPROCS=2 BUILD_CMAKE_ARGS="-DWITH_CYCLES_CUDA_BINARIES=OFF -DWITH_GTESTS=ON" 2>&1 | tee "$RUNNER_TEMP/abs01-audit08-evidence/build.log"
+      - name: Verify executable and run ordinary native campaign
+        shell: bash
+        run: |
+          set -o pipefail
+          blender="$(realpath ../build_linux_release/bin/blender)"
+          test -x "$blender"
+          sha256sum "$blender" > "$RUNNER_TEMP/abs01-audit08-evidence/blender.sha256"
+          "$blender" --background --factory-startup --python-exit-code 1 --python-expr "import bpy; assert bpy.app.build_options.opensubdiv; print(bpy.app.version_string)" 2>&1 | tee "$RUNNER_TEMP/abs01-audit08-evidence/startup.log"
+      - name: Run ABS01 native suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/abs01-audit08-evidence"
+          build="$(realpath ../build_linux_release)"
+          find "$build" -type f -executable -name '*test*' > "$out/test-executables.txt"
+          found=0
+          while IFS= read -r exe; do
+            case "$(basename "$exe")" in
+              blender_test|blenkernel_test|blenkernel_tests|blender_tests) ;;
+              *) continue ;;
+            esac
+            "$exe" --gtest_list_tests > "$out/discovery-$found.txt"
+            if grep -q '^MultiresStableReferenceV01\.' "$out/discovery-$found.txt"; then
+              "$exe" --gtest_filter='MultiresStableReferenceV01.*:*AbsoluteKernelTest.*' --gtest_output="xml:$out/native.xml" 2>&1 | tee "$out/native.log"
+              found=1
+              break
+            fi
+          done < "$out/test-executables.txt"
+          test "$found" = 1
+          python3 -c 'import sys,xml.etree.ElementTree as E; r=E.parse(sys.argv[1]).getroot(); assert int(r.attrib["tests"]) == 28 and int(r.attrib["failures"]) == 0 and int(r.attrib["errors"]) == 0 and int(r.attrib.get("disabled",0)) == 0' "$out/native.xml"
+      - name: Upload evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ABS01-AUDIT08-${{ github.run_id }}
+          path: ${{ runner.temp }}/abs01-audit08-evidence
+          if-no-files-found: warn
+          retention-days: 14
