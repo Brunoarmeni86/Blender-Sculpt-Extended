@@ -221,6 +221,23 @@ struct SubdivCCG : NonCopyable {
   /* Serialized coordinator owner only; zero means no captured payload. */
   uint64_t sculpt_absolute_captured_payload_revision = 0;
 
+  /* A view may supply its initial reference once. A failed or revoked
+   * capture must not silently rebase on an incrementally edited surface.
+   * Access is restricted to the serialized coordinator owner. */
+  bool sculpt_absolute_capture_attempted = false;
+
+  bool sculpt_absolute_claim_initial_capture()
+  {
+    if (sculpt_absolute_capture_attempted ||
+        sculpt_absolute_view_generation() == 0 ||
+        sculpt_absolute_external_write_observed()) {
+      return false;
+    }
+    sculpt_absolute_capture_attempted = true;
+    return true;
+  }
+
+
   bool sculpt_absolute_external_write_observed() const
   {
     std::lock_guard<std::mutex> lock(sculpt_dirty_position_grids_mutex);
