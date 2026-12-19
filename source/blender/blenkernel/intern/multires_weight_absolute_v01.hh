@@ -16,7 +16,34 @@ namespace blender::bke::multires_layers::absolute_v01 {
 /* Detached experimental reference. No live CCG access or publication authority.
  * Caller must prove current surface identity, complete seam footprint and
  * unchanged composition before use. Never serialize this cache. */
+/* Caller-supplied identity receipt. Epochs must come from audited native
+ * writers, not from pointer identity or a diagnostic hash alone.
+ * Zero means unavailable: refuse reuse. */
+struct Binding {
+  uint64_t view_generation = 0;
+  uint64_t composition_epoch = 0;
+  uint64_t surface_epoch = 0;
+  uint64_t layer_uid = 0;
+  int level = 0;
+
+  bool valid() const
+  {
+    return view_generation != 0 && composition_epoch != 0 &&
+           surface_epoch != 0 && layer_uid != 0 && level > 0 && level <= 13;
+  }
+
+  bool matches(const Binding &other) const
+  {
+    return valid() && other.valid() &&
+           view_generation == other.view_generation &&
+           composition_epoch == other.composition_epoch &&
+           surface_epoch == other.surface_epoch &&
+           layer_uid == other.layer_uid && level == other.level;
+  }
+};
+
 struct Reference {
+  Binding binding;
   Array<int> grids;
   Array<float3> positions;
   float weight = 0.0f;
@@ -28,6 +55,25 @@ struct Reference {
            positions.size() == int64_t(grids.size()) * area;
   }
 };
+
+/* Read-only admission. No epoch advancement or publication authority.
+ * Footprint must be canonical (sorted, unique), as stored by capture. */
+inline bool reusable(const Reference &reference,
+                     const Binding &current,
+                     const Span<int> footprint,
+                     const int area)
+{
+  if (!reference.valid() || !reference.binding.matches(current) ||
+      reference.area != area || reference.grids.size() != footprint.size()) {
+    return false;
+  }
+  for (const int64_t i : footprint.index_range()) {
+    if (reference.grids[i] != footprint[i]) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /* Charge only owned arrays plus conservative metadata; not process peak RAM.
  * Reject before allocation. */
@@ -49,16 +95,18 @@ inline bool capture(const Span<float3> surface,
                     const Span<int> footprint,
                     const int area,
                     const float weight,
+                    const Binding &binding,
                     const int64_t budget,
                     Reference &destination)
 {
-  if (!std::isfinite(weight) || !fits(footprint.size(), area, budget) ||
+  if (!binding.valid() || !std::isfinite(weight) || !fits(footprint.size(), area, budget) ||
       surface.size() % area != 0 ||
       footprint.size() > surface.size() / area) {
     return false;
   }
   try {
     Reference candidate;
+    candidate.binding = binding;
     candidate.area = area;
     candidate.weight = weight;
     candidate.grids = Array<int>(footprint);
