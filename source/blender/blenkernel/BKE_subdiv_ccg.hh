@@ -290,8 +290,13 @@ struct SubdivCCG : NonCopyable {
     const bool revoke = perf02 && std::strcmp(perf02, "1") == 0;
     const bool observe = runtime_enabled();
     const bool shadow = sparse_prewrite_shadow_enabled();
-    if (revoke || observe || shadow) {
+    const char *absolute = std::getenv("BLENDER_SCULPT_WEIGHT_ABSOLUTE_V01");
+    const bool absolute_observe = absolute && std::strcmp(absolute, "1") == 0;
+    if (revoke || observe || shadow || absolute_observe) {
       std::lock_guard<std::mutex> lock(sculpt_dirty_position_grids_mutex);
+      if (absolute_observe) {
+        sculpt_absolute_surface_changed_locked();
+      }
       if (observe) {
         sculpt_journal_observation.record(writer);
       }
