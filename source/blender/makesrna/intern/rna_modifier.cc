@@ -2473,8 +2473,11 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     r_reason="DIRECT_DELTA";
   }
   else {
-    const auto reconstruction_before = ccg->sculpt_absolute_reconstruction_snapshot();
-    const auto rebind_before = rna_multires_weight_snapshot(ob, layer);
+    const bool observe_reconstruction_receipt = SubdivCCG::absolute_observation_enabled();
+    const auto reconstruction_before = observe_reconstruction_receipt ?
+        ccg->sculpt_absolute_reconstruction_snapshot() : SubdivCCG::AbsoluteReconstructionReceipt{};
+    const auto rebind_before = observe_reconstruction_receipt ?
+        rna_multires_weight_snapshot(ob, layer) : bke::multires_layers::WeightObservation{};
     bke::subdiv::Subdiv *subdiv=ccg->subdiv;
     /* Retain the previous evaluator until regional evaluation has succeeded.
      * BKE_subdiv_ccg_evaluate_faces_existing refuses before writing samples. */
@@ -2608,7 +2611,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                     st.max, finite > 0 ? std::sqrt(st.sum / double(finite)) : 0.0);
       }
     };
-    const auto rebind_after = rna_multires_weight_snapshot(ob, layer);
+    const auto rebind_after = observe_reconstruction_receipt ?
+        rna_multires_weight_snapshot(ob, layer) : bke::multires_layers::WeightObservation{};
     const bool rebind_continuity =
         rebind_before.view_generation != 0 &&
         rebind_after.view_generation == rebind_before.view_generation &&
@@ -2627,7 +2631,7 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
         *ccg, *subdiv, face_mask, nullptr, false,
         probe.candidate.is_empty() ? nullptr : observe_reconstruction, &probe,
         observe_provenance ? &regional_observation : nullptr);
-    if (SubdivCCG::absolute_observation_enabled()) {
+    if (observe_reconstruction_receipt) {
       const auto reconstruction_after = ccg->sculpt_absolute_reconstruction_snapshot();
       const auto surface_after = rna_multires_weight_snapshot(ob, layer);
       const bool receipt_matches = evaluated && reconstruction_before.serial != 0 &&
