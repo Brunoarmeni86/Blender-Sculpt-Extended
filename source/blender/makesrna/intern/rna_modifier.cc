@@ -2167,7 +2167,9 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
        * deliberately revokes every prepared transaction at scope exit. */
       bool prepared = false;
       if (captured) {
-        if (stable_guard.arm(current.view_generation)) {
+        if (bke::multires_layers::weight_stable_verify_coverage(
+                *ccg, stable_footprint.as_span(), payload_grids.as_span()) &&
+            stable_guard.arm(current.view_generation)) {
           prepared = bke::multires_layers::weight_stable_prepare(
               *ccg, layer, previous_effective_weight, next_effective_weight,
               stable_kind, true, budget,
