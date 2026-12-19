@@ -169,6 +169,17 @@ struct SubdivCCG : NonCopyable {
    * only grids that received a non-zero displacement. PBVH node expansion remains
    * the conservative fallback for writers that do not participate in this journal. */
   mutable std::mutex sculpt_dirty_position_grids_mutex;
+  /* ABS01-F06-A: observation only until every native coordinate writer is
+   * covered. Protected by the journal mutex. Zero is permanently unavailable
+   * after overflow. Never use this counter alone as a cache admission proof. */
+  uint64_t sculpt_absolute_surface_epoch = 1;
+
+  void sculpt_absolute_surface_changed_locked()
+  {
+    if (sculpt_absolute_surface_epoch != 0) {
+      ++sculpt_absolute_surface_epoch;
+    }
+  }
   Array<bool> sculpt_dirty_position_grid_flags;
   Vector<int> sculpt_dirty_position_grids;
   /* T15 shadow observation only; protected by the same journal mutex. */
