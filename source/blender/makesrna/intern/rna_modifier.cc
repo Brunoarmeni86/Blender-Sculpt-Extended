@@ -2033,6 +2033,12 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
                 composed ? "COMPOSED" : "REFUSED",
                 static_cast<long long>(absolute_candidate.size()));
   }
+  /* The candidate and canonical grid list suffice for comparison.
+   * Release the captured coordinates before native cache growth. */
+  absolute_reference.positions = Array<float3>();
+  if (absolute_candidate.is_empty()) {
+    absolute_reference = bke::multires_layers::absolute_v01::Reference{};
+  }
   /* Compare only at the direct pre-stitch boundary. Reconstruction already
    * includes seam processing and is not an equivalent oracle here. */
   const auto compare_absolute = [&]() {
