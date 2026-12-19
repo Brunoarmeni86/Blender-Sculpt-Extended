@@ -1533,6 +1533,21 @@ static void rna_multires_layer_report_fallback_refusal(Object &ob,
   std::fflush(stdout);
 }
 
+/* Interactive composition observation only. Do not touch the live CCG from
+ * evaluated/animation scalar setters; those routes need separate admission. */
+static void rna_multires_absolute_composition_observe(Object &ob)
+{
+  if (!SubdivCCG::absolute_observation_enabled() || !ob.runtime) {
+    return;
+  }
+  SculptSession *ss = ob.runtime->sculpt_session;
+  if (ss && ss->subdiv_ccg) {
+    SubdivCCG &ccg = *ss->subdiv_ccg;
+    std::lock_guard<std::mutex> lock(ccg.sculpt_dirty_position_grids_mutex);
+    ccg.sculpt_absolute_composition_changed_locked();
+  }
+}
+
 static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
 {
   Object *ob=id_cast<Object *>(ptr->owner_id);
@@ -1571,6 +1586,7 @@ static void rna_MultiresSculptLayer_strength_set(PointerRNA *ptr, float value)
     }
     return;
   }
+  rna_multires_absolute_composition_observe(*ob);
   layer->strength=value;
   const bool visible=(layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE)!=0;
   if (!visible) {
@@ -2219,6 +2235,7 @@ static void rna_MultiresSculptLayer_visible_set(PointerRNA *ptr, bool value)
     }
     return;
   }
+  rna_multires_absolute_composition_observe(*ob);
   bke::multires_layers::set_visible(*layer, value);
   if (!rna_MultiresSculptLayer_visible_refresh(ptr, old_value, value)) {
     return;
