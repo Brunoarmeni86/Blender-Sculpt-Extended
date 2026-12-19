@@ -1732,6 +1732,102 @@ static bool rna_multires_visible_base_contribution(const MultiresSculptLayer &la
   return false;
 }
 
+/* D7-C06B1: read-only footprint and PBVH admission. Mask storage remains
+ * owned by the caller for the entire native refresh. */
+static bool rna_multires_weight_footprint_preflight(
+    SubdivCCG &ccg,
+    bke::pbvh::Tree &pbvh,
+    const IndexMask &face_mask,
+    const Span<int> payload_grids,
+    const Span<bke::pbvh::GridsNode> nodes,
+    IndexMaskMemory &node_memory,
+    Set<int> &write_grids,
+    IndexMask &changed_nodes,
+    bool &sparse_coverage,
+    bool &index_shadow,
+    bool &inverse_available,
+    bool &inverse_exact,
+    const char *&r_reason)
+{
+  if (!BKE_subdiv_ccg_region_grid_footprint(ccg, face_mask, write_grids)) {
+    r_reason = "INVALID_WRITE_FOOTPRINT";
+    return false;
+  }
+  /* Direct delta writes the layer payload support before stitching. */
+  for (const int grid : payload_grids) {
+    if (!write_grids.contains(grid)) {
+      r_reason = "PAYLOAD_OUTSIDE_FOOTPRINT";
+      return false;
+    }
+  }
+
+  changed_nodes = IndexMask::from_predicate(
+      nodes.index_range(),
+      node_memory,
+      [&](const int node_i) {
+        for (const int grid : nodes[node_i].grids()) {
+          if (write_grids.contains(grid)) {
+            return true;
+          }
+        }
+        return false;
+      },
+      exec_mode::grain_size(1));
+  if (changed_nodes.is_empty()) {
+    r_reason = "NO_PBVH_NODES";
+    return false;
+  }
+  /* PERF06-F12: avoid a full grid-sized zero-fill for very sparse updates.
+   * Keep the full PBVH scan above as the ownership oracle until the inverse
+   * index lifetime is proved. Dense updates retain the compact bit vector. */
+  sparse_coverage = int64_t(write_grids.size()) * 128 < ccg.grids_num;
+  Set<int> covered_sparse;
+  BitVector<> covered_grids(sparse_coverage ? 0 : ccg.grids_num, false);
+  /* F12-B: read-only comparison against the same full scan. An exact
+   * observation is not a partition lifetime or publication permit. */
+  const char *index_shadow_env = std::getenv("BLENDER_LAYER_PBVH_INDEX_SHADOW_PERF06");
+  index_shadow = index_shadow_env && std::strcmp(index_shadow_env, "1") == 0;
+  const Span<int> inverse = index_shadow ? pbvh.grid_to_node_index() : Span<int>{};
+  inverse_available = index_shadow && inverse.size() == ccg.grids_num;
+  inverse_exact = inverse_available && pbvh.partition_generation() != 0;
+  bool valid_nodes = true;
+  changed_nodes.foreach_index([&](const int node_i) {
+    for (const int grid : nodes[node_i].grids()) {
+      if (grid < 0 || grid >= ccg.grids_num) {
+        valid_nodes = false;
+        continue;
+      }
+      if (write_grids.contains(grid)) {
+        if (inverse_exact && inverse[grid] != node_i) {
+          inverse_exact = false;
+        }
+        if (sparse_coverage) {
+          if (!covered_sparse.add(grid)) {
+            valid_nodes = false;
+          }
+        }
+        else {
+          if (covered_grids[grid]) {
+            valid_nodes = false;
+          }
+          covered_grids[grid].set();
+        }
+      }
+    }
+  });
+  if (!valid_nodes) {
+    r_reason = "INVALID_PBVH_GRID";
+    return false;
+  }
+  for (const int grid : write_grids) {
+    if (sparse_coverage ? !covered_sparse.contains(grid) : !covered_grids[grid]) {
+      r_reason = "INCOMPLETE_PBVH_COVERAGE";
+      return false;
+    }
+  }
+  return true;
+}
+
 static bool rna_multires_visible_fast_refresh(Object &ob,
                                                const MultiresSculptLayer &layer,
                                                const float direct_weight_delta,
@@ -1922,83 +2018,25 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
           [&](const int face) { return affected[face]; },
           exec_mode::grain_size(64));
   Set<int> write_grids;
-  if (!BKE_subdiv_ccg_region_grid_footprint(*ccg, face_mask, write_grids)) {
-    r_reason = "INVALID_WRITE_FOOTPRINT";
-    return false;
-  }
-  /* Direct delta writes the layer payload support before stitching. */
-  for (const int grid : payload_grids) {
-    if (!write_grids.contains(grid)) {
-      r_reason = "PAYLOAD_OUTSIDE_FOOTPRINT";
-      return false;
-    }
-  }
-
   const Span<bke::pbvh::GridsNode> nodes = pbvh->nodes<bke::pbvh::GridsNode>();
   IndexMaskMemory node_memory;
-  const IndexMask changed_nodes = IndexMask::from_predicate(
-      nodes.index_range(),
-      node_memory,
-      [&](const int node_i) {
-        for (const int grid : nodes[node_i].grids()) {
-          if (write_grids.contains(grid)) {
-            return true;
-          }
-        }
-        return false;
-      },
-      exec_mode::grain_size(1));
-  if (changed_nodes.is_empty()) {
-    r_reason = "NO_PBVH_NODES";
+  IndexMask changed_nodes;
+  bool sparse_coverage = false, index_shadow = false;
+  bool inverse_available = false, inverse_exact = false;
+  if (!rna_multires_weight_footprint_preflight(*ccg,
+                                             *pbvh,
+                                             face_mask,
+                                             payload_grids.as_span(),
+                                             nodes,
+                                             node_memory,
+                                             write_grids,
+                                             changed_nodes,
+                                             sparse_coverage,
+                                             index_shadow,
+                                             inverse_available,
+                                             inverse_exact,
+                                             r_reason)) {
     return false;
-  }
-  /* PERF06-F12: avoid a full grid-sized zero-fill for very sparse updates.
-   * Keep the full PBVH scan above as the ownership oracle until the inverse
-   * index lifetime is proved. Dense updates retain the compact bit vector. */
-  const bool sparse_coverage = int64_t(write_grids.size()) * 128 < ccg->grids_num;
-  Set<int> covered_sparse;
-  BitVector<> covered_grids(sparse_coverage ? 0 : ccg->grids_num, false);
-  /* F12-B: read-only comparison against the same full scan. An exact
-   * observation is not a partition lifetime or publication permit. */
-  const char *index_shadow_env = std::getenv("BLENDER_LAYER_PBVH_INDEX_SHADOW_PERF06");
-  const bool index_shadow = index_shadow_env && std::strcmp(index_shadow_env, "1") == 0;
-  const Span<int> inverse = index_shadow ? pbvh->grid_to_node_index() : Span<int>{};
-  const bool inverse_available = index_shadow && inverse.size() == ccg->grids_num;
-  bool inverse_exact = inverse_available && pbvh->partition_generation() != 0;
-  bool valid_nodes = true;
-  changed_nodes.foreach_index([&](const int node_i) {
-    for (const int grid : nodes[node_i].grids()) {
-      if (grid < 0 || grid >= ccg->grids_num) {
-        valid_nodes = false;
-        continue;
-      }
-      if (write_grids.contains(grid)) {
-        if (inverse_exact && inverse[grid] != node_i) {
-          inverse_exact = false;
-        }
-        if (sparse_coverage) {
-          if (!covered_sparse.add(grid)) {
-            valid_nodes = false;
-          }
-        }
-        else {
-          if (covered_grids[grid]) {
-            valid_nodes = false;
-          }
-          covered_grids[grid].set();
-        }
-      }
-    }
-  });
-  if (!valid_nodes) {
-    r_reason = "INVALID_PBVH_GRID";
-    return false;
-  }
-  for (const int grid : write_grids) {
-    if (sparse_coverage ? !covered_sparse.contains(grid) : !covered_grids[grid]) {
-      r_reason = "INCOMPLETE_PBVH_COVERAGE";
-      return false;
-    }
   }
   r_changed_nodes = int(changed_nodes.size());
   if (index_shadow) {
