@@ -292,8 +292,13 @@ static void memfile_undosys_step_decode(
       SculptSession *ss = object.runtime ? object.runtime->sculpt_session : nullptr;
       if (ss && ss->subdiv_ccg) {
         SubdivCCG &ccg = *ss->subdiv_ccg;
-        std::lock_guard lock(ccg.sculpt_dirty_position_grids_mutex);
-        ccg.sculpt_absolute_external_write_locked();
+        {
+          std::lock_guard lock(ccg.sculpt_dirty_position_grids_mutex);
+          ccg.sculpt_absolute_external_write_locked();
+        }
+        /* The serialized editor decode boundary owns this live view.
+         * Release detached storage outside the journal lock. */
+        ccg.sculpt_absolute_coordinator_clear();
       }
     }
   }
