@@ -2691,6 +2691,17 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
 
 /* D7-C03A: acquire into the current CCG-owned slot only after independent
  * native admission. No RNA caller is enabled by this adapter. */
+/* D7-C04C: payload revision is distinct from the conservative epoch,
+ * which also advances on scalar composition changes. Zero is invalid.
+ * Callers must still prove exclusive scalar composition independently. */
+[[maybe_unused]] static bool multires_stable_payload_revision_matches(
+    const uint64_t captured_revision)
+{
+  std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+  return captured_revision != 0 &&
+         captured_revision == multires_absolute_payload_revision;
+}
+
 [[maybe_unused]] static bool multires_stable_capture_owned(
     Object &object, MultiresModifierData &mmd, const MultiresSculptLayer &layer,
     const Span<int> footprint, const Span<int> payload,
@@ -2704,6 +2715,15 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
   if (!ccg) {
     return false;
   }
+  uint64_t revision;
+  {
+    std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+    revision = multires_absolute_payload_revision;
+  }
+  if (!revision || ccg->sculpt_absolute_external_write_observed()) {
+    ccg->sculpt_absolute_coordinator_clear();
+    return false;
+  }
   auto *transaction = ccg->sculpt_absolute_coordinator_ensure(
       native_admitted && binding.valid() && std::isfinite(weight) && budget > 0);
   if (!transaction) {
@@ -2714,18 +2734,13 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
     ccg->sculpt_absolute_coordinator_clear();
     return false;
   }
+  if (!multires_stable_payload_revision_matches(revision) ||
+      ccg->sculpt_absolute_external_write_observed()) {
+    ccg->sculpt_absolute_coordinator_clear();
+    return false;
+  }
+  ccg->sculpt_absolute_captured_payload_revision = revision;
   return true;
-}
-
-/* D7-C04C: payload revision is distinct from the conservative epoch,
- * which also advances on scalar composition changes. Zero is invalid.
- * Callers must still prove exclusive scalar composition independently. */
-[[maybe_unused]] static bool multires_stable_payload_revision_matches(
-    const uint64_t captured_revision)
-{
-  std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
-  return captured_revision != 0 &&
-         captured_revision == multires_absolute_payload_revision;
 }
 
 /* D7-C03B: detached preparation from an already admitted reference.
@@ -2738,7 +2753,9 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
     const bool native_admitted, const int64_t budget, const int64_t external_charge,
     Array<float3> &destination)
 {
-  if (!native_admitted || !SubdivCCG::absolute_observation_enabled() ||
+  if (ccg.sculpt_absolute_external_write_observed() ||
+      !multires_stable_payload_revision_matches(ccg.sculpt_absolute_captured_payload_revision) ||
+      !native_admitted || !SubdivCCG::absolute_observation_enabled() ||
       ccg.sculpt_absolute_view_generation() == 0 || !binding.valid() ||
       !destination.is_empty() || !std::isfinite(weight) || !std::isfinite(next_weight) ||
       budget <= 0 || external_charge < 0 || external_charge > budget ||
@@ -2770,7 +2787,9 @@ static void multires_absolute_unit_deltas(MultiresReshapeContext &context,
     const bool exclusive_scalar_verified, const bool native_completed,
     const bool lifetime_verified, const bool footprint_verified)
 {
-  if (!SubdivCCG::absolute_observation_enabled() ||
+  if (ccg.sculpt_absolute_external_write_observed() ||
+      !multires_stable_payload_revision_matches(ccg.sculpt_absolute_captured_payload_revision) ||
+      !SubdivCCG::absolute_observation_enabled() ||
       ccg.sculpt_absolute_view_generation() == 0 || !after.valid() ||
       !std::isfinite(weight) || !exclusive_scalar_verified || !native_completed ||
       !lifetime_verified || !footprint_verified || !ccg.sculpt_absolute_coordinator) {
