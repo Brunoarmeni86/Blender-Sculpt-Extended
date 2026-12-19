@@ -304,4 +304,79 @@ TEST(MultiresStableReferenceV01, StorageAdvanceAndReplay)
   EXPECT_NE(storage.snapshot(s.observed, s.effective_weight).storage_epoch, before.storage_epoch);
 }
 
+static bool capture_coordinator(TransactionCoordinator &tx, const StableBinding &s,
+                                const bool verified = true)
+{
+  const float3 surface[] = {float3(1.0f)};
+  const float3 delta[] = {float3(2.0f, 0.0f, 0.0f)};
+  const int grids[] = {0};
+  return tx.capture(s.observed, s.effective_weight, verified,
+                    Span<float3>(surface, 1), Span<int>(grids, 1),
+                    Span<int>(grids, 1), Span<float3>(delta, 1), 1, 65536, 0);
+}
+
+TEST(MultiresStableReferenceV01, CoordinatorRepeatedTransitions)
+{
+  TransactionCoordinator tx;
+  auto s = initial();
+  ASSERT_TRUE(capture_coordinator(tx, s));
+  for (int i = 0; i < 10000; ++i) {
+    auto r = scalar(s);
+    r.after.effective_weight = i % 2 ? 1.0f : -0.75f;
+    Array<float3> output;
+    ASSERT_TRUE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                           r.kind, 65536, 0, output));
+    ASSERT_EQ(output.size(), 1);
+    EXPECT_EQ(output[0].x, i % 2 ? 1.0f : -2.5f);
+    ASSERT_TRUE(tx.complete(r.after.observed, r.after.effective_weight, r.kind,
+                            true, true, true, true));
+    s = r.after;
+  }
+}
+
+TEST(MultiresStableReferenceV01, CoordinatorAdmissionAndRevocation)
+{
+  TransactionCoordinator tx;
+  const auto s = initial();
+  const auto r = scalar(s);
+  Array<float3> output;
+  EXPECT_FALSE(capture_coordinator(tx, s, false));
+  EXPECT_FALSE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                          r.kind, 65536, 0, output));
+  ASSERT_TRUE(capture_coordinator(tx, s));
+  ASSERT_TRUE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                         r.kind, 65536, 0, output));
+  EXPECT_FALSE(tx.complete(r.after.observed, r.after.effective_weight, r.kind,
+                           true, true, false, true));
+  output = {};
+  EXPECT_FALSE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                          r.kind, 65536, 0, output));
+  EXPECT_FALSE(tx.complete(r.after.observed, r.after.effective_weight, r.kind,
+                           true, true, true, true));
+}
+
+TEST(MultiresStableReferenceV01, CoordinatorDuplicateAndReplay)
+{
+  TransactionCoordinator tx;
+  const auto s = initial();
+  const auto r = scalar(s);
+  ASSERT_TRUE(capture_coordinator(tx, s));
+  Array<float3> output;
+  ASSERT_TRUE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                         r.kind, 65536, 0, output));
+  Array<float3> duplicate;
+  EXPECT_FALSE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                          r.kind, 65536, 0, duplicate));
+  EXPECT_FALSE(tx.complete(r.after.observed, r.after.effective_weight, r.kind,
+                           true, true, true, true));
+  ASSERT_TRUE(capture_coordinator(tx, s));
+  output = {};
+  ASSERT_TRUE(tx.prepare(s.observed, s.effective_weight, r.after.effective_weight,
+                         r.kind, 65536, 0, output));
+  ASSERT_TRUE(tx.complete(r.after.observed, r.after.effective_weight, r.kind,
+                          true, true, true, true));
+  EXPECT_FALSE(tx.complete(r.after.observed, r.after.effective_weight, r.kind,
+                           true, true, true, true));
+}
+
 }  // namespace blender::bke::multires_layers::stable_reference_v01::tests
