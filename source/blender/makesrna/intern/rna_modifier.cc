@@ -2441,9 +2441,18 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     const double surface_start = BLI_time_now_seconds();
     double stitch_ms = 0.0;
     double normals_ms = 0.0;
+    /* AUDIT07 FIX03: isolate the true normals-only experiment from the
+     * historical hot path, which also averages XYZ through legacy channels. */
+    const char *normals_only_env = hot_skip_stitch ?
+        std::getenv("BLENDER_SCULPT_WEIGHT_HOT_NORMALS_ONLY_V01") : nullptr;
+    const bool strict_normals_only = normals_only_env &&
+        std::strcmp(normals_only_env, "1") == 0;
     if (hot_skip_stitch) {
       const double normals_start = BLI_time_now_seconds();
-      BKE_subdiv_ccg_update_normals(*ccg, face_mask, nullptr, false);
+      BKE_subdiv_ccg_update_normals(
+          *ccg, face_mask, nullptr,
+          strict_normals_only ? CCGUpdateChannels::normals_only() :
+                                CCGUpdateChannels::legacy(false));
       normals_ms = (BLI_time_now_seconds() - normals_start) * 1000.0;
     }
     else {
@@ -2454,7 +2463,8 @@ static bool rna_multires_visible_fast_refresh(Object &ob,
     if (rna_multires_visible_trace_enabled()) {
       std::printf(
           "[LAYER_WEIGHT_PROFILE] stage=SURFACE mode=%s stitch=%.3fms normals=%.3fms total=%.3fms\n",
-          hot_skip_stitch ? "HOT_NORMALS_ONLY" : "EXACT_STITCH_NORMALS",
+          hot_skip_stitch ? (strict_normals_only ? "HOT_NORMALS_ONLY" : "HOT_LEGACY_NORMALS") :
+                            "EXACT_STITCH_NORMALS",
           stitch_ms,
           normals_ms,
           surface_ms);
