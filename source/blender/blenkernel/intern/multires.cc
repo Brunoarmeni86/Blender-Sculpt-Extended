@@ -3031,6 +3031,9 @@ bool bke::multires_layers::weight_direct_delta(Object &object,
         for (const int i: IndexRange(area)) pos[i]+=d[i]*weight_delta;
       }
     });
+    ccg->sculpt_absolute_direct_write_completed(
+      layer.sculpt_uid > 0 ? uint64_t(layer.sculpt_uid) : 0,
+      payload_grids.size(), int64_t(payload_grids.size()) * area);
     if (BLI_getenv("BLENDER_LAYER_RESP_TRACE")) {
       std::printf("[LAYER_WEIGHT_HOT_DELTA] mode=%s grids=%d samples=%lld bytes=%.1fMiB ms=%.3f\n",
                   exact_hit ? "HIT" : "BUILD", int(payload_grids.size()),
@@ -3070,6 +3073,9 @@ bool bke::multires_layers::weight_direct_delta(Object &object,
       }
     }
   });
+  ccg->sculpt_absolute_direct_write_completed(
+      layer.sculpt_uid > 0 ? uint64_t(layer.sculpt_uid) : 0,
+      payload_grids.size(), int64_t(payload_grids.size()) * area);
   return true;
 }
 
