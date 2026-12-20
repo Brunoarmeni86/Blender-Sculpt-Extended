@@ -1,0 +1,12 @@
+# BUILD10 T02-A — final L5/L6 checkpoint, 2026-12-20
+Verified from uploaded T02_A04_FIX01_20261219_194345.zip, both matrix FINAL_REPORT.json files. Tested binary 86b6f5c8fc13, SHA256 4f43482dba2a48403a34293878a9c6fba9533295b994210f56be40f205e6ad58. LionSculpt ten legacy layers. L4 fixture SHA256 68763c2980e01596f0be35c0ceeaa99e839bc4d79240e58bfc0bad5301218ee6; L5 fixture f463bd0ded445ff928280cc0510dfd7820431bf356b21708b553e38169465f3f.
+| Configuration | L5 median s | L6 median s | L5 peak working MiB | L6 peak working MiB | L5 exact | L6 exact |
+|---|---:|---:|---:|---:|---:|---:|
+| A00 release | 8.034 | 28.098 | 3872.53 | 12580.38 | 48/48 | 48/48 |
+| A02 base phase | 8.079 | 27.250 | 3893.36 | 12580.99 | 72/72 | 72/72 |
+| A04 no combined | 12.523 | 44.223 | 3748.54 | 12102.98 | 72/72 | 72/72 |
+| A07 all17 off | 33.837 | 118.424 | 4614.98 | 15332.38 | 4/72 | 6/72 |
+| A08 only V06 | 34.229 | 118.682 | 4614.57 | 15335.41 | 72/72 | 72/72 |
+30/30 execution PASS, 360 surfaces, 672 comparisons, 538/672 exact overall; 528/528 exact with V06 enabled, 28,480,581,888 scalar components (264 comparisons per level, 11 full comparison runs per level). Source fixture and executable unchanged in both matrices. A07 max coordinate delta L5 1.0728836e-6, L6 1.9073486e-6; max normal component delta 0.01850903 and 0.05384862. Execution PASS does not imply all numerical comparisons pass. Reference is release R1, not independent mathematical or stock Blender reference.
+Release vs internal A07 ~4.21x both levels; peak working set reduction ~16.09% L5 and 17.95% L6 (742.45 and 2752 MiB). A04 changes topology and base phase as well as combined, not isolated V05. A08 isolates V06 among 17 controls, compact remains enabled. L6 campaign wall 48889.511 s vs L5 1319.383 s; unexplained, retain raw value, do not infer cause. Operator medians distinct from wall.
+Recommendation: retain release profile, V06 and Combined V05, preserve all 17 mechanisms, leave V03 topology/base phase off and base cache zero pending contrary evidence. No BUILD11 solely for subdivision. T02-A qualified for tested fixture/profile, not full release certification. Four startup RNA diagnostics, clean build, persistence, native route receipts, T02-B layers/commit, C PBVH/CCG, D Undo/Redo, E channels, F shape keys, G ABS01/R08, H cumulative and VANILLA-PERF01 no-layer comparison remain open. No source changes. PORT54 must preserve these mechanisms and requalify on pinned 5.4; no 5.4 performance claim.
