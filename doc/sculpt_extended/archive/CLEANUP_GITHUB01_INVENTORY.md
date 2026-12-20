@@ -886,3 +886,74 @@ No refs retired; PR and LFS recovery checks pending.
 ]
 ```
 No refs retired; internal V31 ancestry, PR and LFS recovery checks pending.
+
+## CONSOLIDATE02-C1 — internal family ancestry
+```json
+[
+  {
+    "base": "experiment/physics-v31d4-contact-reach",
+    "head": "experiment/physics-v31d11.9-architecture-review",
+    "status": "ahead",
+    "ahead": 57,
+    "behind": 0,
+    "merge_base": "ea26ebccdee1c5a1efa34ad0f9fbbc073eb2d26a"
+  },
+  {
+    "base": "experiment/physics-v31d5-continuous-stroke",
+    "head": "experiment/physics-v31d11.9-architecture-review",
+    "status": "diverged",
+    "ahead": 57,
+    "behind": 9,
+    "merge_base": "ea26ebccdee1c5a1efa34ad0f9fbbc073eb2d26a"
+  },
+  {
+    "base": "experiment/physics-v31d6-continuous-transport",
+    "head": "experiment/physics-v31d11.9-architecture-review",
+    "status": "ahead",
+    "ahead": 47,
+    "behind": 0,
+    "merge_base": "abb3149b4896e51290bb33cfd5c77cceafcc5f57"
+  },
+  {
+    "base": "experiment/physics-v31d7-multichart-contact",
+    "head": "experiment/physics-v31d11.9-architecture-review",
+    "status": "diverged",
+    "ahead": 47,
+    "behind": 6,
+    "merge_base": "abb3149b4896e51290bb33cfd5c77cceafcc5f57"
+  },
+  {
+    "base": "experiment/physics-v31d8-thin-support",
+    "head": "experiment/physics-v31d11.9-architecture-review",
+    "status": "diverged",
+    "ahead": 47,
+    "behind": 6,
+    "merge_base": "abb3149b4896e51290bb33cfd5c77cceafcc5f57"
+  },
+  {
+    "base": "experiment/physics-v31d9-coverage-diagnostic",
+    "head": "experiment/physics-v31d11.9-architecture-review",
+    "status": "ahead",
+    "ahead": 39,
+    "behind": 0,
+    "merge_base": "71cb6479f7815acf1b3fed1c8c95dcef16447817"
+  },
+  {
+    "base": "experiment/physics-v31d10a-local-guard",
+    "head": "experiment/physics-v31d11.9-architecture-review",
+    "status": "ahead",
+    "ahead": 33,
+    "behind": 0,
+    "merge_base": "48ada4c1cc30d3f1b30abc372b965a0baeb5f3f5"
+  },
+  {
+    "base": "experiment/physics-v32-native-material",
+    "head": "experiment/physics-v32a-validation",
+    "status": "ahead",
+    "ahead": 3,
+    "behind": 0,
+    "merge_base": "29ad9eba8df28fb216e0efd0f263945bc3cbdbd4"
+  }
+]
+```
+No refs retired. PR and LFS recovery checks pending.
