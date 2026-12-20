@@ -19,7 +19,7 @@ Copy-Item -LiteralPath $InputBlend -Destination $fixture
 if ((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne $InputSHA256) { throw 'Copied fixture mismatch' }
 $stdout=Join-Path $out 'stdout.log'
 $stderr=Join-Path $out 'stderr.log'
-$script=Join-Path $PSScriptRoot 'perf_ab02_native_stroke.py'
+$script=Join-Path $PSScriptRoot 'q01_build10_stroke.py'
 $psi=New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName=$Exe
 $psi.Arguments='--factory-startup --disable-autoexec "'+$fixture+'" --python "'+$script+'"'
