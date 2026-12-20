@@ -167,3 +167,177 @@ Branch names returned by connector: 160. Pagination exhausted: true. Names alone
 - `ui/conform-two-paths`
 
 Next: collect exact head SHAs, PR dependencies, ancestry and unique changes; inventory releases/assets, tags, workflows and artifacts separately. No binary deletion until fallback accepted. Connector inventory of releases and repository-wide artifacts not yet available.
+
+## G03-A — first ancestry screening
+Base: 86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d
+
+```json
+[
+  {
+    "branch": "stable/stable01",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1422,
+    "merge_base": "e5dd279c41d2d2f93c95365754392c7e75179b95",
+    "files": 0
+  },
+  {
+    "branch": "stable/stable01-next",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1315,
+    "merge_base": "61f75664c6f5a0e493cdeabbb27dc3dc2771c34d",
+    "files": 0
+  },
+  {
+    "branch": "main",
+    "status": "diverged",
+    "ahead": 92,
+    "behind": 3539,
+    "merge_base": "4a43b4387b38c1d05cfe8599a741040ab7ca03f9",
+    "files": 31
+  },
+  {
+    "branch": "stable/opt-stable01",
+    "status": "ahead",
+    "ahead": 12,
+    "behind": 0,
+    "merge_base": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "files": 9
+  },
+  {
+    "branch": "audit/port54-00",
+    "status": "diverged",
+    "ahead": 27,
+    "behind": 1043,
+    "merge_base": "361abc4c6c830cef81088fc4953ddbbe53566430",
+    "files": 19
+  },
+  {
+    "branch": "build/linux-5.2.3-20261023",
+    "status": "diverged",
+    "ahead": 2,
+    "behind": 3347,
+    "merge_base": "74517c578a8a08cf60ada31e5b31e86cb244a1e8",
+    "files": 1
+  },
+  {
+    "branch": "audit/master-bse-continuity",
+    "status": "diverged",
+    "ahead": 136,
+    "behind": 366,
+    "merge_base": "859cc98630e5fc043009345328787f8b1304926f",
+    "files": 120
+  },
+  {
+    "branch": "audit/bc2-w03-e2-runner",
+    "status": "diverged",
+    "ahead": 200,
+    "behind": 3539,
+    "merge_base": "4a43b4387b38c1d05cfe8599a741040ab7ca03f9",
+    "files": 87
+  },
+  {
+    "branch": "build/linux-integrated-20261030",
+    "status": "diverged",
+    "ahead": 2,
+    "behind": 3339,
+    "merge_base": "cd0c653f83eeac4259f83ecbbeb0f1b84d3d14f9",
+    "files": 1
+  },
+  {
+    "branch": "release/sculpt-extended-native-20261020",
+    "status": "diverged",
+    "ahead": 2,
+    "behind": 3532,
+    "merge_base": "b63dd98c27ae8d636046cf18cd54b7ed967f9cc8",
+    "files": 2
+  },
+  {
+    "branch": "build/linux-rocky8-gpu-20261023",
+    "status": "diverged",
+    "ahead": 6,
+    "behind": 3346,
+    "merge_base": "d62af38df29b687ecf6a10985b032b6694a062c5",
+    "files": 2
+  },
+  {
+    "branch": "release-upload/linux-20261023",
+    "status": "diverged",
+    "ahead": 1,
+    "behind": 3346,
+    "merge_base": "d62af38df29b687ecf6a10985b032b6694a062c5",
+    "files": 1
+  },
+  {
+    "branch": "release-upload/multires-linux-20261024",
+    "status": "diverged",
+    "ahead": 1,
+    "behind": 3345,
+    "merge_base": "7eb49ddcb0df065d12129df06134437d795b5c70",
+    "files": 1
+  },
+  {
+    "branch": "release-upload/rocky-20261024",
+    "status": "diverged",
+    "ahead": 2,
+    "behind": 3346,
+    "merge_base": "d62af38df29b687ecf6a10985b032b6694a062c5",
+    "files": 1
+  }
+]
+```
+
+Open PR search snapshot (not a complete dependency audit):
+[
+  {
+    "title": "BC2 W03-E2: isolated historical probe coordinator (no production activation)",
+    "url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/pull/29"
+  },
+  {
+    "title": "D12: dedicated Clay Buildup and Flesh Flow engines",
+    "url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/pull/28"
+  },
+  {
+    "title": "D11.10–D11.13 artistic brush engine (experimental, do not merge)",
+    "url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/pull/27"
+  },
+  {
+    "title": "Draft: D11.6-A experimental normal Mesh preview (no merge)",
+    "url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/pull/26"
+  },
+  {
+    "title": "D11 hybrid foundation — CI validation only",
+    "url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/pull/25"
+  },
+  {
+    "title": "WIP: Opt-in native Clay/Strips/Smooth/Draw XPBD V15 + Grab V14 and Warp CPU kernels",
+    "url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/pull/24"
+  },
+  {
+    "title": "[Draft V12] Opt-in native Sculpt Grab XPBD viewport preview",
+    "url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/pull/23"
+  },
+  {
+    "title": "[Draft R&D] CPU XPBD sculpt physics reference + mask extract core",
+    "url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/pull/21"
+  },
+  {
+    "title": "Checkpoint: congela Draw Transport V01–V07 e progressi Windows del 18 ottobre",
+    "url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/pull/5"
+  },
+  {
+    "title": "Consolidate validated HR Face Sets, detail transfer and layer safety",
+    "url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/pull/4"
+  },
+  {
+    "title": "Multires Bake CPU: UV coverage and Cycles Normal/Vector tangent frames",
+    "url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/pull/2"
+  },
+  {
+    "title": "Sculpt Layers: prepare Edit Mode topology remap for sparse layers",
+    "url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/pull/1"
+  }
+]
+
+Behind/identical means ancestry covered by donor; ahead/diverged requires inspection. No deletion authorization follows from ancestry alone. Head SHAs, PR dependencies and remaining branches pending.
