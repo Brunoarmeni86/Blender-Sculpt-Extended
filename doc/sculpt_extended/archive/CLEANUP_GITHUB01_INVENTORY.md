@@ -420,3 +420,74 @@ Preserve migration and research refs until porting review. No renames/deletions.
   }
 ]
 ```
+
+## G03-B2-A — checkpoints first batch
+```json
+[
+  {
+    "branch": "checkpoint/abs01-d7-validation",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 2,
+    "merge_base": "f999dfee3775b1ec55f726e701bca93a57472383",
+    "files": 0
+  },
+  {
+    "branch": "checkpoint/adaptive-commit-foundation-20261102",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 3332,
+    "merge_base": "09a16d4b8482200101cb30728881ca4524edf019",
+    "files": 0
+  },
+  {
+    "branch": "checkpoint/bake-uv-coverage-native-pass-20261012",
+    "status": "diverged",
+    "ahead": 4,
+    "behind": 3545,
+    "merge_base": "83d81b2dfc2af8ba7763d33fce212dbaa9b5dc49",
+    "files": 15
+  },
+  {
+    "branch": "checkpoint/draw-transport-freeze-20261018",
+    "status": "diverged",
+    "ahead": 1,
+    "behind": 3539,
+    "merge_base": "4a43b4387b38c1d05cfe8599a741040ab7ca03f9",
+    "files": 48
+  },
+  {
+    "branch": "checkpoint/edit-mode-no-corruption-20261012",
+    "status": "diverged",
+    "ahead": 8,
+    "behind": 3545,
+    "merge_base": "83d81b2dfc2af8ba7763d33fce212dbaa9b5dc49",
+    "files": 22
+  },
+  {
+    "branch": "checkpoint/edit-mode-windows-pass-20261011",
+    "status": "diverged",
+    "ahead": 2,
+    "behind": 3545,
+    "merge_base": "83d81b2dfc2af8ba7763d33fce212dbaa9b5dc49",
+    "files": 7
+  },
+  {
+    "branch": "checkpoint/optimized-20261028",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 3340,
+    "merge_base": "233b1a2da926d9200da5321674e54038875813b1",
+    "files": 0
+  },
+  {
+    "branch": "checkpoint/pre54-sculpt-gpu-20261111",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 3297,
+    "merge_base": "50a305d734470d5ad4b630f96643ae8e3f9c0640",
+    "files": 0
+  }
+]
+```
+Ancestry only; preserve refs until PR and recovery checks. No deletions.
