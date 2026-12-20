@@ -1158,12 +1158,12 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
   ot->exec = multiresbake_multipass_exec;
   ot->invoke = multiresbake_multipass_invoke;
   ot->poll = ED_operator_object_active;
-  RNA_def_string(ot->srna, "normal_node", "", 64, "Normal Node", "Image Texture node name in each used material (blank skips map)");
-  RNA_def_string(ot->srna, "vector_tangent_node", "", 64, "Tangent Vector Node", "Image Texture node name in each used material (blank skips map)");
+  RNA_def_string(ot->srna, "normal_node", nullptr, 64, "Normal Node", "Image Texture node name in each used material (blank skips map)");
+  RNA_def_string(ot->srna, "vector_tangent_node", nullptr, 64, "Tangent Vector Node", "Image Texture node name in each used material (blank skips map)");
   RNA_def_boolean(ot->srna, "vector_tangent_lowres", false, "Tangent Vector Low Resolution", "Use low-resolution reference for tangent vector displacement");
-  RNA_def_string(ot->srna, "vector_object_node", "", 64, "Object Vector Node", "Image Texture node name in each used material (blank skips map)");
+  RNA_def_string(ot->srna, "vector_object_node", nullptr, 64, "Object Vector Node", "Image Texture node name in each used material (blank skips map)");
   RNA_def_boolean(ot->srna, "vector_object_lowres", true, "Object Vector Low Resolution", "Use low-resolution reference for object vector displacement");
-  RNA_def_string(ot->srna, "displacement_node", "", 64, "Displacement Node", "Image Texture node name in each used material (blank skips map)");
+  RNA_def_string(ot->srna, "displacement_node", nullptr, 64, "Displacement Node", "Image Texture node name in each used material (blank skips map)");
   RNA_def_boolean(ot->srna, "displacement_lowres", false, "Displacement Low Resolution", "Use low-resolution reference for scalar displacement");
 }
 
