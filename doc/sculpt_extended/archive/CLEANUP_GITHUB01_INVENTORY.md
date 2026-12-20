@@ -752,3 +752,74 @@ Target approximately 15–24 active/archive branches, not a hard quota. Preserve
 ]
 ```
 No tags, merges, renames or deletions performed yet.
+
+## CONSOLIDATE02-A — V33 ancestry
+```json
+[
+  {
+    "base": "experiment/physics-v26-continuous-stroke",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "ahead",
+    "ahead": 35,
+    "behind": 0,
+    "merge_base": "52ddcafba5d42dbf47025cfb7009b04bee178d54"
+  },
+  {
+    "base": "experiment/physics-v27-stroke-engine",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "ahead",
+    "ahead": 12,
+    "behind": 0,
+    "merge_base": "3d873b8d668ae50c15224eaa8a57eb6bee1f988d"
+  },
+  {
+    "base": "experiment/physics-v31d4-contact-reach",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 5,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  },
+  {
+    "base": "experiment/physics-v31d5-continuous-stroke",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 14,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  },
+  {
+    "base": "experiment/physics-v31d6-continuous-transport",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 15,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  },
+  {
+    "base": "experiment/physics-v31d7-multichart-contact",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 21,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  },
+  {
+    "base": "experiment/physics-v31d8-thin-support",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 21,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  },
+  {
+    "base": "experiment/physics-v31d9-coverage-diagnostic",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 23,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  }
+]
+```
+No refs retired; PR and LFS recovery checks pending.
