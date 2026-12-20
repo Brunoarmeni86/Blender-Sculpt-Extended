@@ -12,3 +12,6 @@ After acceptance publish GitHub Release with versioned Windows x64 ZIP, SHA256, 
 
 ## Cleanup after publication
 Retain accepted package, source and useful incremental build, original assets/fixtures, compact evidence and scripts, runner configuration and unpublished work. Remove obsolete installations including BUILD09, intermediate builds, redundant dumps and archives, failed zero-byte E01 ZIP; use safe Git worktree removal. Record reclaimed disk and final smoke test. Scope C:\\BlenderDev only. Do not delete other projects. 
+
+## Superseding decision — clean build before release
+Owner authorizes pre-release cleanup of obsolete builds and generated test outputs. Retain pinned source, dependencies, toolchain, unpublished work, compact audit evidence and existing BUILD10 fallback until acceptance. LionSculpt original is in Documents; verify original exists, then remove redundant generated copies in BlenderDev; never modify Documents. Do not resume E01. Use a fresh CMake build directory and separate install prefix for final release, not stale incremental cache. Record actual SDK discovery, disk capacity, build configuration and runtime qualification. Cleanup execution and clean compilation are not yet verified. No release publication before normal GUI acceptance.
