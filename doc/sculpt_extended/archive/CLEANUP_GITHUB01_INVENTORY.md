@@ -1273,3 +1273,225 @@ No refs retired. PR and LFS recovery checks pending.
 ]
 ```
 Ancestry and changed-file inventory only; no refs retired. Preserve divergent tips pending exclusive implementation review, PR and LFS recovery checks.
+
+## CONSOLIDATE02-C3 — reverse comparisons for exclusive changes
+Changes below are relative to each merge base, not proof of missing functionality in the other tip.
+```json
+[
+  {
+    "base": "experiment/physics-v31d11.9-architecture-review",
+    "head": "experiment/physics-v31d5-continuous-stroke",
+    "ahead": 9,
+    "behind": 57,
+    "files": [
+      {
+        "path": "experimental/sculpt_physics_cpu/CMakeLists.txt",
+        "status": "modified",
+        "add": 7,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/launch_v31d5.ps1",
+        "status": "added",
+        "add": 58,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/stroke_context_v27.hh",
+        "status": "modified",
+        "add": 14,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_continuous_exposure_v31d5.cc",
+        "status": "added",
+        "add": 26,
+        "del": 0
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/brushes/physics_brush_v15.hh",
+        "status": "modified",
+        "add": 98,
+        "del": 5
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+        "status": "modified",
+        "add": 16,
+        "del": 2
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/sculpt_intern.hh",
+        "status": "modified",
+        "add": 1,
+        "del": 0
+      }
+    ]
+  },
+  {
+    "base": "experiment/physics-v31d11.9-architecture-review",
+    "head": "experiment/physics-v31d7-multichart-contact",
+    "ahead": 6,
+    "behind": 47,
+    "files": [
+      {
+        "path": "experimental/sculpt_physics_cpu/CMakeLists.txt",
+        "status": "modified",
+        "add": 8,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/MULTICHART_CONTACT_V31D7.md",
+        "status": "added",
+        "add": 56,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/multichart_contact_v31d7.hh",
+        "status": "added",
+        "add": 192,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_multichart_contact_v31d7.cc",
+        "status": "added",
+        "add": 89,
+        "del": 0
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/brushes/physics_brush_v15.hh",
+        "status": "modified",
+        "add": 27,
+        "del": 6
+      }
+    ]
+  },
+  {
+    "base": "experiment/physics-v31d11.9-architecture-review",
+    "head": "experiment/physics-v31d8-thin-support",
+    "ahead": 6,
+    "behind": 47,
+    "files": [
+      {
+        "path": "experimental/sculpt_physics_cpu/CMakeLists.txt",
+        "status": "modified",
+        "add": 8,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/THIN_SUPPORT_V31D8.md",
+        "status": "added",
+        "add": 59,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/clay_surface_solver.hh",
+        "status": "modified",
+        "add": 36,
+        "del": 4
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/material_transport_v21.hh",
+        "status": "modified",
+        "add": 1,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_narrow_rim_v31d8.cc",
+        "status": "added",
+        "add": 77,
+        "del": 0
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/brushes/physics_brush_v15.hh",
+        "status": "modified",
+        "add": 15,
+        "del": 0
+      }
+    ]
+  },
+  {
+    "base": "experiment/physics-v31d11.9-architecture-review",
+    "head": "experiment/physics-v31d11-hybrid-foundation",
+    "ahead": 1,
+    "behind": 6,
+    "files": [
+      {
+        "path": "experimental/sculpt_physics_cpu/hybrid_foundation_v31d11.hh",
+        "status": "modified",
+        "add": 14,
+        "del": 0
+      }
+    ]
+  },
+  {
+    "base": "experiment/physics-d15-volumetric-only",
+    "head": "experiment/physics-d11.10-13-artistic-engine",
+    "ahead": 19,
+    "behind": 92,
+    "files": [
+      {
+        "path": "doc/physics/FLO_DYNAMICS_SCULPT_INTEGRATION.md",
+        "status": "added",
+        "add": 51,
+        "del": 0
+      },
+      {
+        "path": "doc/sculpt_extended/ARTISTIC_AND_VOLUMETRIC_ROADMAP_20261129.md",
+        "status": "added",
+        "add": 44,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/artistic_domain_swept_v31d1115.hh",
+        "status": "added",
+        "add": 47,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/artistic_domain_v31d1115.hh",
+        "status": "added",
+        "add": 55,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/artistic_geometry_v31d1110.hh",
+        "status": "modified",
+        "add": 6,
+        "del": 4
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/artistic_material_v31d1110.hh",
+        "status": "modified",
+        "add": 15,
+        "del": 4
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/artistic_stroke_v31d1111.hh",
+        "status": "modified",
+        "add": 25,
+        "del": 0
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/artistic_swept_v31d1111.hh",
+        "status": "modified",
+        "add": 32,
+        "del": 8
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/artistic_tool_v31d1110.hh",
+        "status": "modified",
+        "add": 45,
+        "del": 21
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_artistic_material_v31d1110.cc",
+        "status": "modified",
+        "add": 124,
+        "del": 0
+      }
+    ]
+  }
+]
+```
+Preserve divergent tips pending semantic review. No refs retired.
