@@ -625,3 +625,74 @@ Ancestry only; preserve refs until PR and recovery checks. No deletions.
 ]
 ```
 Preserve experimental work for review; ancestry does not establish feature equivalence. No deletions or renames.
+
+## G03-B3-B1 — physical brush experiments
+```json
+[
+  {
+    "branch": "experiment/native-physics-assisted-brushes-20261118",
+    "status": "diverged",
+    "ahead": 201,
+    "behind": 3539,
+    "merge_base": "4a43b4387b38c1d05cfe8599a741040ab7ca03f9",
+    "files": 71
+  },
+  {
+    "branch": "experiment/physics-brushes-warp-multires-granular-20261122",
+    "status": "diverged",
+    "ahead": 1,
+    "behind": 3048,
+    "merge_base": "1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d",
+    "files": 1
+  },
+  {
+    "branch": "experiment/physics-d11.9-multibrush-integration",
+    "status": "diverged",
+    "ahead": 337,
+    "behind": 3048,
+    "merge_base": "1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d",
+    "files": 113
+  },
+  {
+    "branch": "experiment/physics-d11.10-13-artistic-engine",
+    "status": "diverged",
+    "ahead": 434,
+    "behind": 3048,
+    "merge_base": "1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d",
+    "files": 136
+  },
+  {
+    "branch": "experiment/physics-d12-dedicated-engines",
+    "status": "diverged",
+    "ahead": 472,
+    "behind": 3048,
+    "merge_base": "1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d",
+    "files": 143
+  },
+  {
+    "branch": "experiment/physics-d13-dedicated-sculpt-engines",
+    "status": "diverged",
+    "ahead": 486,
+    "behind": 3048,
+    "merge_base": "1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d",
+    "files": 173
+  },
+  {
+    "branch": "experiment/physics-d15-volumetric-only",
+    "status": "diverged",
+    "ahead": 507,
+    "behind": 3048,
+    "merge_base": "1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d",
+    "files": 184
+  },
+  {
+    "branch": "experiment/physics-v16-dense-symmetry-cuda",
+    "status": "diverged",
+    "ahead": 241,
+    "behind": 3048,
+    "merge_base": "1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d",
+    "files": 61
+  }
+]
+```
+Preserve physical brush research separately from initial 5.4 port. Check open PR dependencies and inter-branch ancestry before consolidation. No deletions or renames.
