@@ -2785,3 +2785,123 @@ No refs retired. Divergent tips require semantic and recovery review.
 ]
 ```
 Preserve divergent tips and verify test equivalence and recovery before retiring refs.
+
+## CONSOLIDATE06-A — Separate/Join and ownership
+Frozen base: 86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d
+```json
+[
+  {
+    "head": "integration/sep09e1-detached-copy",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 822,
+    "merge_base": "98bc42b43ffdf7f99052ff175a7dbe9fbf5df889",
+    "files": []
+  },
+  {
+    "head": "integration/sep09e2-high-subset",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 814,
+    "merge_base": "fa00a713fc798e246a3b6362050ac1ca9dc5720b",
+    "files": []
+  },
+  {
+    "head": "integration/sep09ef-ownership-audit",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 801,
+    "merge_base": "a9412de74c63a234016ac4abc811f2f864e344df",
+    "files": []
+  },
+  {
+    "head": "integration/sep09g3-copy-provenance",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 784,
+    "merge_base": "585adaf6f4b6056b1d837d82a100256c8ea8d8de",
+    "files": []
+  },
+  {
+    "head": "integration/sep09g4-remap-ownership",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 778,
+    "merge_base": "ae78ed9d5ed0494c478adacb147a8a8724c7b2ac",
+    "files": []
+  },
+  {
+    "head": "integration/sep09g5-solver-transaction",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 765,
+    "merge_base": "5d788d8b5b0ea7d52c98241c3b1e4b9695424a75",
+    "files": []
+  },
+  {
+    "head": "integration/sep09g-detached-sync",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 794,
+    "merge_base": "7ac7466439f3f0da384bf87ae69043387e4b8ec9",
+    "files": []
+  },
+  {
+    "head": "integration/sep09h-native-subset",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 760,
+    "merge_base": "b7b7461f632ee84270e2e74b735c1fdb20c6c34e",
+    "files": []
+  },
+  {
+    "head": "integration/sep10a-native-flush",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 754,
+    "merge_base": "d7fde00f2db2ab0a0d66e9ffb061af953adafa85",
+    "files": []
+  },
+  {
+    "head": "integration/sep10b-identity-flush",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 745,
+    "merge_base": "f08699240852820fd279ffce24f331ed9649ee2a",
+    "files": []
+  },
+  {
+    "head": "integration/sep10cd-native-transfer",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 739,
+    "merge_base": "aac3865d36b4581c6a81784dc8b7d6c68e381b12",
+    "files": []
+  },
+  {
+    "head": "integration/sep10d2-isolated-main",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 735,
+    "merge_base": "08521867d3b3b3d22e1d11d36de6b58c92deb6f9",
+    "files": []
+  },
+  {
+    "head": "experiment/sep14-final-qualification",
+    "status": "diverged",
+    "ahead": 10,
+    "behind": 664,
+    "merge_base": "a75d79c652018b3d45cfd2f6eb60d61958804b3f",
+    "files": [
+      ".github/workflows/sep14-qualification-contracts.yml",
+      "doc/sculpt_extended/SEP14_FINAL_QUALIFICATION_20261214.md",
+      "doc/sculpt_extended/tests/full_bse_sep14_multilayer_seed_native.py",
+      "doc/sculpt_extended/tests/run_full_bse_sep14_qualification.py",
+      "doc/sculpt_extended/tests/t1539_audit11_binding_index_contract_test.py",
+      "doc/sculpt_extended/tests/t1539_sep14_contract_test.py",
+      "source/blender/editors/mesh/editmesh_tools.cc"
+    ]
+  }
+]
+```
+No refs retired. Ancestry only; preserve divergent tips and verify dependencies and recovery.
