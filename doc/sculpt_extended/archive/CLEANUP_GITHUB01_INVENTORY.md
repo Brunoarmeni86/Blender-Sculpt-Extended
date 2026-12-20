@@ -2274,3 +2274,133 @@ Frozen base: 86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d
 ]
 ```
 Ancestry only. Preserve divergent tips and historical checkpoints until dependency and recovery verification.
+
+## CONSOLIDATE04-B — STABLE01 persistence and layer contracts
+Frozen base: 86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d
+```json
+[
+  {
+    "head": "experiment/stable01-operational-assignment",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1097,
+    "merge_base": "5486c55140112b21aed448f2ba487157594681ce",
+    "files": []
+  },
+  {
+    "head": "experiment/stable01-operational-persistence",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1101,
+    "merge_base": "b0b39f56c96f48c02729242db46d668c003b189f",
+    "files": []
+  },
+  {
+    "head": "experiment/stable01-operational-tangent-sparse",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1094,
+    "merge_base": "7d4bfda3f48ca38524dc17bb8f5aa76140b69cd8",
+    "files": []
+  },
+  {
+    "head": "experiment/stable01-operational-word-clear",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1125,
+    "merge_base": "550099169ae36c4dc3b168372db40a60fe6304d4",
+    "files": []
+  },
+  {
+    "head": "experiment/stable01-regional-domain",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1087,
+    "merge_base": "1051f2ed7576cc6787436714b6c19d5bfa19c2e5",
+    "files": []
+  },
+  {
+    "head": "experiment/stable01-smooth-classic-recovery",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1064,
+    "merge_base": "f2e03bf23fa6ceaa1769ddb21e083c3b71e9dc37",
+    "files": []
+  },
+  {
+    "head": "experiment/stable01-public-qualification",
+    "status": "diverged",
+    "ahead": 5,
+    "behind": 1064,
+    "merge_base": "f2e03bf23fa6ceaa1769ddb21e083c3b71e9dc37",
+    "files": [
+      ".github/workflows/stable01-public01-contract.yml",
+      "doc/sculpt_extended/tests/STABLE01_PUBLIC_QUALIFICATION.md",
+      "doc/sculpt_extended/tests/run_stable01_public_functional.ps1",
+      "doc/sculpt_extended/tests/run_stable01_public_render.ps1",
+      "doc/sculpt_extended/tests/stable01_public_functional.py",
+      "doc/sculpt_extended/tests/stable01_public_functional_extra.py",
+      "doc/sculpt_extended/tests/stable01_public_igc_audit.py",
+      "doc/sculpt_extended/tests/stable01_public_render_compare.py",
+      "doc/sculpt_extended/tests/stable01_public_render_smoke.py"
+    ]
+  },
+  {
+    "head": "fix/stable01-clean-protected-repair",
+    "status": "diverged",
+    "ahead": 1,
+    "behind": 1064,
+    "merge_base": "f2e03bf23fa6ceaa1769ddb21e083c3b71e9dc37",
+    "files": [
+      ".github/workflows/t1539-sparse-prewrite.yml",
+      "doc/sculpt_extended/tests/STABLE01_CLEAN_FIX01_PROTECTION.md",
+      "doc/sculpt_extended/tests/STABLE01_RELEASE_CONTRACT.md",
+      "doc/sculpt_extended/tests/run_perf06_f20_campaign.py",
+      "doc/sculpt_extended/tests/stable01_fix01_protection_test.cc",
+      "source/blender/blenkernel/BKE_multires_reconstruction_audit.hh",
+      "source/blender/blenkernel/intern/multires.cc"
+    ]
+  },
+  {
+    "head": "fix/stable01-clean-staged-equivalence",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1043,
+    "merge_base": "361abc4c6c830cef81088fc4953ddbbe53566430",
+    "files": []
+  },
+  {
+    "head": "audit/stable01-rc2-native-preflight",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1132,
+    "merge_base": "bdf703980f1daa74bf60f75bd2438320e1debae4",
+    "files": []
+  },
+  {
+    "head": "fix/layer-aware-ccg-writeback-v01",
+    "status": "diverged",
+    "ahead": 10,
+    "behind": 3543,
+    "merge_base": "cea35a4f31f575c3f1d4a3eb767b11e56707db7b",
+    "files": [
+      "experiments/layer-aware-ccg-writeback/DEEP-AUDIT-V04.md",
+      "experiments/layer-aware-ccg-writeback/NO-COMMIT-TEARDOWN-V02.md",
+      "experiments/layer-aware-ccg-writeback/README.md",
+      "experiments/layer-aware-ccg-writeback/ROOT-CAUSE-AUDIT-V03.md",
+      "source/blender/blenkernel/intern/multires.cc",
+      "source/blender/blenkernel/intern/object.cc",
+      "source/blender/editors/sculpt_paint/mesh/sculpt.cc"
+    ]
+  },
+  {
+    "head": "fix/preserve-other-layers-smooth-contract-v01",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 3284,
+    "merge_base": "dc81830fc7cc16039acc5a28ca4ba125672efa65",
+    "files": []
+  }
+]
+```
+No refs retired. Ancestry does not establish current behavioral equivalence.
