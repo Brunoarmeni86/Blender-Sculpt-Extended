@@ -1495,3 +1495,666 @@ Changes below are relative to each merge base, not proof of missing functionalit
 ]
 ```
 Preserve divergent tips pending semantic review. No refs retired.
+
+## CONSOLIDATE03-A — CORE PERF Angelo
+```json
+[
+  {
+    "base": "experiment/core-perf-ang03",
+    "head": "experiment/core-perf-ang01a",
+    "status": "diverged",
+    "ahead": 2,
+    "behind": 11,
+    "merge_base": "27fad3eb1a93943c3b54594b765b98ba4ec21152",
+    "files": [
+      {
+        "path": "source/blender/depsgraph/intern/eval/deg_eval.cc",
+        "add": 6,
+        "del": 4,
+        "status": "modified"
+      },
+      {
+        "path": "tests/sculpt_extended/ang01a_parent_reference.mjs",
+        "add": 17,
+        "del": 0,
+        "status": "added"
+      }
+    ]
+  },
+  {
+    "base": "experiment/core-perf-ang03",
+    "head": "experiment/core-perf-ang02",
+    "status": "diverged",
+    "ahead": 7,
+    "behind": 11,
+    "merge_base": "27fad3eb1a93943c3b54594b765b98ba4ec21152",
+    "files": [
+      {
+        "path": "doc/bse/CORE_PERF_ANG02_ANG03_AUDIT_20261213.md",
+        "add": 18,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "source/blender/draw/intern/mesh_extractors/extract_mesh_vbo_edge_fac.cc",
+        "add": 8,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/draw/intern/mesh_extractors/extract_mesh_vbo_lnor.cc",
+        "add": 7,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/draw/intern/mesh_extractors/extract_mesh_vbo_paint_overlay_flag.cc",
+        "add": 7,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/draw/intern/mesh_extractors/extract_mesh_vbo_pos.cc",
+        "add": 28,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/draw/intern/mesh_extractors/extract_mesh_vbo_update.hh",
+        "add": 58,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "tests/sculpt_extended/ang02_loose_upload_reference.mjs",
+        "add": 62,
+        "del": 0,
+        "status": "added"
+      }
+    ]
+  },
+  {
+    "base": "experiment/core-perf-ang02",
+    "head": "experiment/core-perf-ang01a",
+    "status": "diverged",
+    "ahead": 2,
+    "behind": 7,
+    "merge_base": "27fad3eb1a93943c3b54594b765b98ba4ec21152",
+    "files": [
+      {
+        "path": "source/blender/depsgraph/intern/eval/deg_eval.cc",
+        "add": 6,
+        "del": 4,
+        "status": "modified"
+      },
+      {
+        "path": "tests/sculpt_extended/ang01a_parent_reference.mjs",
+        "add": 17,
+        "del": 0,
+        "status": "added"
+      }
+    ]
+  },
+  {
+    "base": "migration/54-source-v30b3",
+    "head": "experiment/core-perf-ang03",
+    "status": "ahead",
+    "ahead": 11,
+    "behind": 0,
+    "merge_base": "27fad3eb1a93943c3b54594b765b98ba4ec21152",
+    "files": [
+      {
+        "path": "doc/bse/CORE_PERF_ANG03A_RESERVATION_AUDIT_20261213.md",
+        "add": 9,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "doc/bse/CORE_PERF_ANG03B_NATIVE_TELEMETRY_20261213.md",
+        "add": 15,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/core_perf/voxel_remesh_budget_candidate.hh",
+        "add": 3,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "source/blender/blenkernel/BKE_voxel_remesh_budget.hh",
+        "add": 115,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "source/blender/blenkernel/CMakeLists.txt",
+        "add": 1,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/blenkernel/intern/mesh_remesh_voxel.cc",
+        "add": 76,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/blenlib/BLI_system.h",
+        "add": 11,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/blenlib/intern/system.cc",
+        "add": 29,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "tests/sculpt_extended/ang03_budget_test.cc",
+        "add": 71,
+        "del": 0,
+        "status": "added"
+      }
+    ]
+  },
+  {
+    "base": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "head": "experiment/core-perf-ang03",
+    "status": "diverged",
+    "ahead": 275,
+    "behind": 3048,
+    "merge_base": "1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d",
+    "files": [
+      {
+        "path": "doc/bse/CORE_PERF_ANG03A_RESERVATION_AUDIT_20261213.md",
+        "add": 9,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "doc/bse/CORE_PERF_ANG03B_NATIVE_TELEMETRY_20261213.md",
+        "add": 15,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "doc/sculpt_extended/MIGRATION_54_START_20261125.md",
+        "add": 68,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "doc/sculpt_extended/PORTING_54_MASTER_MEMO.md",
+        "add": 70,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "doc/sculpt_extended/prepare_migration54.ps1",
+        "add": 104,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/core_perf/voxel_remesh_budget_candidate.hh",
+        "add": 3,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/CMakeLists.txt",
+        "add": 86,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/MATERIAL_BRUSHES_V27_MIGRATION.md",
+        "add": 21,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/ROADMAP_V16_DENSE_SYMMETRY_CUDA.md",
+        "add": 261,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/adapt_material_brushes_v27.py",
+        "add": 222,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/adaptive_material_topology.hh",
+        "add": 180,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/brush_contact.hh",
+        "add": 215,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/clay_material_layer.hh",
+        "add": 174,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/clay_surface_solver.hh",
+        "add": 1087,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/compact_brush_topology.hh",
+        "add": 118,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/compact_native_brush_adapter.hh",
+        "add": 186,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/constraint_batches.hh",
+        "add": 61,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/create_physical_brush_assets.py",
+        "add": 359,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/fluid_pbf_v23.hh",
+        "add": 159,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/global_collision_v29.hh",
+        "add": 123,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/gpu/bench_warp_sculpt_v29.py",
+        "add": 89,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/gpu_workset.cc",
+        "add": 17,
+        "del": 34,
+        "status": "modified"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/gpu_workset.hh",
+        "add": 4,
+        "del": 5,
+        "status": "modified"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/material_history_v21.hh",
+        "add": 62,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/material_point_reference_v21.hh",
+        "add": 184,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/material_profiles_v25.hh",
+        "add": 25,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/material_stability.hh",
+        "add": 135,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/material_transport_v21.hh",
+        "add": 98,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/native_grab_executor_adapter.cc",
+        "add": 341,
+        "del": 23,
+        "status": "modified"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/native_grab_executor_adapter.hh",
+        "add": 25,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/physical_brush_intent.hh",
+        "add": 184,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/physics_core.cc",
+        "add": 8,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/physics_core.hh",
+        "add": 7,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/physics_executor.cc",
+        "add": 71,
+        "del": 7,
+        "status": "modified"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/physics_executor.hh",
+        "add": 5,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/stroke_context_v27.hh",
+        "add": 152,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/symmetry_dab_targets.hh",
+        "add": 59,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_brush_contact.cc",
+        "add": 103,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_clay_material_layer.cc",
+        "add": 89,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_clay_surface_solver.cc",
+        "add": 129,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_compact_brush_topology.cc",
+        "add": 44,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_compact_native_brush_adapter.cc",
+        "add": 198,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_constraint_batches.cc",
+        "add": 40,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_gpu_workset.cc",
+        "add": 39,
+        "del": 1,
+        "status": "modified"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_material_density_v22.cc",
+        "add": 77,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_material_stability.cc",
+        "add": 80,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_material_v21.cc",
+        "add": 93,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_material_v23.cc",
+        "add": 108,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_material_v24.cc",
+        "add": 146,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_material_v25.cc",
+        "add": 466,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_native_other_brushes_executor_adapter.cc",
+        "add": 120,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_physical_brush_intent.cc",
+        "add": 109,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_physics_executor.cc",
+        "add": 34,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_symmetry_dab_targets.cc",
+        "add": 31,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/test_volume_v25.cc",
+        "add": 78,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/verify_blender_brush_trial.py",
+        "add": 100,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/volume_preview_v25.cc",
+        "add": 80,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/volume_session_v25.hh",
+        "add": 122,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "experimental/sculpt_physics_cpu/volume_surface_v25.hh",
+        "add": 182,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "scripts/startup/bl_ui/properties_paint_common.py",
+        "add": 30,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/blenkernel/BKE_mesh_types.hh",
+        "add": 2,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/blenkernel/BKE_voxel_remesh_budget.hh",
+        "add": 115,
+        "del": 0,
+        "status": "added"
+      },
+      {
+        "path": "source/blender/blenkernel/CMakeLists.txt",
+        "add": 1,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/blenkernel/intern/mesh_remesh_voxel.cc",
+        "add": 76,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/blenkernel/intern/mesh_runtime.cc",
+        "add": 2,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/blenkernel/intern/multires.cc",
+        "add": 12,
+        "del": 3,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/blenlib/BLI_system.h",
+        "add": 11,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/blenlib/intern/system.cc",
+        "add": 29,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/blenloader/intern/versioning_520.cc",
+        "add": 15,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/brushes/clay.cc",
+        "add": 13,
+        "del": 3,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/brushes/clay_strips.cc",
+        "add": 74,
+        "del": 11,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/brushes/draw.cc",
+        "add": 20,
+        "del": 7,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/brushes/physics_brush_v15.hh",
+        "add": 1171,
+        "del": 65,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/brushes/smooth.cc",
+        "add": 3,
+        "del": 3,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+        "add": 60,
+        "del": 6,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/sculpt_intern.hh",
+        "add": 19,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+        "add": 30,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.hh",
+        "add": 2,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/makesdna/DNA_brush_types.h",
+        "add": 11,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "source/blender/makesrna/intern/rna_brush.cc",
+        "add": 62,
+        "del": 0,
+        "status": "modified"
+      },
+      {
+        "path": "tests/sculpt_extended/ang03_budget_test.cc",
+        "add": 71,
+        "del": 0,
+        "status": "added"
+      }
+    ]
+  }
+]
+```
+Merge-base-relative inventories, not semantic equivalence or port approval. Preserve divergent tips. No refs retired.
