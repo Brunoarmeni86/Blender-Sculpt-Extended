@@ -1,0 +1,52 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+
+#include "physics_core.hh"
+
+#include <memory>
+#include <string_view>
+
+namespace sculpt_physics {
+
+enum class BackendKind {
+  Auto,
+  Cpu,
+  WarpCuda,
+};
+
+BackendKind backend_kind_from_name(std::string_view name);
+
+/* Brush-facing solver contract. Blender remains responsible for selection,
+ * symmetry, masks, automasking and Undo. Backends receive only exact particle
+ * targets and return positions; this keeps CPU and GPU paths behaviorally
+ * comparable and prevents backend code from reaching editor state. */
+class BrushSolverBackend {
+ public:
+  virtual ~BrushSolverBackend() = default;
+
+  virtual BackendKind kind() const = 0;
+  virtual std::size_t add_particle(Vec3 position, double inverse_mass) = 0;
+  virtual void add_bond(
+      std::size_t a,
+      std::size_t b,
+      double compliance,
+      double yield_strain = std::numeric_limits<double>::infinity(),
+      double plastic_creep = 0.0,
+      double fracture_strain = std::numeric_limits<double>::infinity()) = 0;
+  virtual void set_velocity_damping(double damping_per_second) = 0;
+  virtual void begin_stroke() = 0;
+  /* Restrict material response to particles already covered by the caller's
+   * edit/Undo transaction. Targets are a subset of this region. */
+  virtual bool set_active_region(const std::vector<std::size_t> &particles) = 0;
+  virtual bool set_targets(const std::vector<World::BrushTargetInput> &targets) = 0;
+  virtual void step_local(double dt, int substeps, int iterations, int bond_hops) = 0;
+  virtual const std::vector<Particle> &particles() const = 0;
+};
+
+/* Auto intentionally selects the CPU reference until GPU parity is validated.
+ * An unavailable explicit GPU request also falls back to CPU, so an optional
+ * accelerator can never disable a brush. */
+std::unique_ptr<BrushSolverBackend> create_brush_solver_backend(
+    BackendKind requested, BackendKind *selected = nullptr);
+
+}  // namespace sculpt_physics

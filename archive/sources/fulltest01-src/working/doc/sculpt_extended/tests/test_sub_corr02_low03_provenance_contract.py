@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""LOW03 source-level contract: dormant Low evidence must not become geometry."""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+DNA = ROOT / "source/blender/makesdna/DNA_modifier_types.h"
+RESHAPE = ROOT / "source/blender/blenkernel/intern/multires_reshape.cc"
+LAYERS = ROOT / "source/blender/blenkernel/intern/multires_sculpt_layers.cc"
+
+
+class Low03ProvenanceContract(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dna = DNA.read_text(encoding="utf-8")
+        cls.reshape = RESHAPE.read_text(encoding="utf-8")
+        cls.layers = LAYERS.read_text(encoding="utf-8")
+
+    def test_dna_explicitly_marks_low_as_unevaluated_evidence(self):
+        start = self.dna.index("/* Q07E3b: staged residual evidence")
+        end = self.dna.index("struct MultiresLayerAxisStage", start)
+        section = self.dna[start:end]
+        self.assertIn("NOT evaluated as geometry", section)
+        self.assertIn("struct MultiresLayerResidualStage", section)
+        self.assertIn("float low[3]", section)
+
+    def test_detached_low_storage_is_metadata_only(self):
+        start = self.layers.index("bool residual_stage_set_detached(")
+        end = self.layers.index("bool axis_stage_present(", start)
+        section = self.layers[start:end]
+        self.assertIn("diagnostic metadata owner", section)
+        self.assertIn("layer.disps || layer.grids_num", section)
+        self.assertIn("layer.residual_stage = copy", section)
+
+    def test_low_probe_remains_diagnostic_and_refusal_present(self):
+        start = self.reshape.index("/* SUB-CORR02-LOW02:")
+        end = self.reshape.index("native_layers_valid &= records_bound;", start)
+        section = self.reshape[start:end]
+        self.assertIn("native_surface=0 published=0", section)
+        self.assertNotIn("multires_subdivide_layer_surface(", section)
+        self.assertIn(
+            "Cannot subdivide compensated Sculpt Layers: correction-aware rebase required",
+            self.reshape[end:])
+
+    def native_source_probe(self):
+        start = self.reshape.index("/* SUB-CORR02 LOW03-C1/C2:")
+        end = self.reshape.index("/* SUB-CORR02-NATIVE01:", start)
+        return self.reshape[start:end]
+
+    def test_native_binding_is_exact_source_level_and_explicit(self):
+        probe = self.native_source_probe()
+        self.assertIn('BLENDER_SUBCORR_LOW03_SOURCE_PROBE', probe)
+        self.assertIn("level = detached_modifier.totlvl", probe)
+        self.assertIn("level >= 2 && level <= 9", probe)
+        self.assertIn("count <= 1048576", probe)
+        self.assertLess(probe.index("displacement_attach_from_multires("),
+                        probe.index("displacement_bind_staged_corrections("))
+        self.assertLess(probe.index("displacement_bind_staged_corrections("),
+                        probe.index("eval_begin_from_mesh("))
+        self.assertIn("eval->rc2_force_scalar", probe)
+        self.assertIn("uint64_t(eval->rc2_bound_residuals.size()) != expected_low", probe)
+        self.assertIn("BKE_subdiv_to_ccg(*eval.release()", probe)
+
+    def test_replay_and_snapshot_checks(self):
+        probe = self.native_source_probe()
+        self.assertIn("auto source_surface = reconstruct();", probe)
+        self.assertIn("auto replay = reconstruct();", probe)
+        self.assertIn("std::memcmp(&a, &b, sizeof(float3)) == 0", probe)
+        self.assertIn("matches_snapshot(*mesh, *mmd)", probe)
+        self.assertIn("matches_snapshot(*candidate_mesh, detached_modifier)", probe)
+        self.assertIn("source_valid &= snapshots_valid", probe)
+
+    def test_transfer_is_disposable_and_not_a_rebase(self):
+        probe = self.native_source_probe()
+        self.assertIn("BLENDER_SUBCORR_LOW03_TRANSFER_PROBE", probe)
+        self.assertIn("BKE_mesh_copy_for_eval(*candidate_mesh)", probe)
+        self.assertIn("multires_reshape_from_ccg_impl(level, carrier", probe)
+        self.assertLess(probe.index("source_surface.reset();"),
+                        probe.index("multires_subdivide_layer_surface("))
+        self.assertIn("geometry_only=1 rebase=0 published=0", probe)
+        self.assertIn("!source_valid || (transfer && !transfer_valid)", probe)
+        for forbidden in ("multires_set_tot_level(", "BKE_mesh_nomain_to_mesh",
+                          "multires_flush_sculpt_updates(", "publish = true"):
+            self.assertNotIn(forbidden, probe)
+        self.assertIn("Cannot subdivide compensated Sculpt Layers: native correction rebase required",
+                      self.reshape)
+
+
+if __name__ == "__main__":
+    unittest.main()

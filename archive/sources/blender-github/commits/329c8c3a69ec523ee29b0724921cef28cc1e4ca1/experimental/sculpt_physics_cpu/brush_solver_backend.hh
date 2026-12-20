@@ -1,0 +1,97 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+
+#include "physics_core.hh"
+
+#include <memory>
+#include <string_view>
+
+namespace sculpt_physics {
+
+enum class BackendKind {
+  Auto,
+  Cpu,
+  WarpCuda,
+};
+
+enum class StrokeSolverPurpose {
+  Grab,
+  PhysicalClay,
+  Smooth,
+};
+
+enum class SmoothSolverMode {
+  Laplacian = 0,
+  Taubin = 1,
+  VolumePreserve = 2,
+  Relax = 3,
+  DenseStrong = 4,
+};
+
+BackendKind backend_kind_from_name(std::string_view name);
+
+/* Brush-facing solver contract. Blender remains responsible for selection,
+ * symmetry, masks, automasking and Undo. Backends receive only exact particle
+ * targets and return positions; this keeps CPU and GPU paths behaviorally
+ * comparable and prevents backend code from reaching editor state. */
+class BrushSolverBackend {
+ public:
+  virtual ~BrushSolverBackend() = default;
+
+  virtual BackendKind kind() const = 0;
+  virtual std::size_t add_particle(Vec3 position, double inverse_mass) = 0;
+  virtual void add_bond(
+      std::size_t a,
+      std::size_t b,
+      double compliance,
+      double yield_strain = std::numeric_limits<double>::infinity(),
+      double plastic_creep = 0.0,
+      double fracture_strain = std::numeric_limits<double>::infinity()) = 0;
+  virtual void set_velocity_damping(double damping_per_second) = 0;
+  /* Negative keeps the backend's material-derived value. Zero disables
+   * rest-shape retention, which is required by continuous Smooth. */
+  virtual void set_shape_stiffness_override(double stiffness) = 0;
+  /* Dedicated Smooth path. The active list is compact; topology neighbours
+   * outside it are a read-only collar. Returns false on non-GPU backends. */
+  virtual bool smooth_compact(const std::vector<std::size_t> &active,
+                              const std::vector<float> &weights,
+                              const std::vector<Vec3> &normals,
+                              SmoothSolverMode mode)
+  {
+    (void)active;
+    (void)weights;
+    (void)normals;
+    (void)mode;
+    return false;
+  }
+  virtual void begin_stroke() = 0;
+  /* Restrict material response to particles already covered by the caller's
+   * edit/Undo transaction. Targets are a subset of this region. */
+  virtual bool set_active_region(const std::vector<std::size_t> &particles) = 0;
+  virtual bool set_targets(const std::vector<World::BrushTargetInput> &targets) = 0;
+  virtual void step_local(double dt, int substeps, int iterations, int bond_hops) = 0;
+  virtual const std::vector<Particle> &particles() const = 0;
+};
+
+/* Auto intentionally selects the CPU reference until GPU parity is validated.
+ * An unavailable explicit GPU request also falls back to CPU, so an optional
+ * accelerator can never disable a brush. */
+std::unique_ptr<BrushSolverBackend> create_brush_solver_backend(
+    BackendKind requested, BackendKind *selected = nullptr);
+
+/* One typed owner for experimental physical brush state. Blender keeps this
+ * alive for one native Sculpt stroke. Brush adapters may replace it when the
+ * purpose, topology generation or vertex count changes, but must never share a
+ * solver between unrelated operations. This replaces independent opaque Grab
+ * and Clay caches and is the A0 lifetime foundation for GPU-resident buffers. */
+struct StrokeSolverSession {
+  StrokeSolverPurpose purpose = StrokeSolverPurpose::Grab;
+  BackendKind selected_backend = BackendKind::Cpu;
+  std::size_t vertex_count = 0;
+  std::unique_ptr<BrushSolverBackend> solver;
+};
+
+std::shared_ptr<StrokeSolverSession> create_stroke_solver_session(
+    StrokeSolverPurpose purpose, BackendKind requested, std::size_t vertex_count);
+
+}  // namespace sculpt_physics

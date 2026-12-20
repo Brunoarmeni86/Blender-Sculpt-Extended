@@ -1,0 +1,1878 @@
+{
+  "schema": "bse-source-archive-v1",
+  "generated_utc": "2026-12-20T16:06:06.6919158Z",
+  "entries": [
+    {
+      "archive_path": "blender-github/working/scripts/startup/bl_ui/properties_paint_common.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/bl_ui/properties_paint_common.py",
+      "modification": "modified",
+      "sha256": "a1d3cdcd58700f3d8023090617ccd389ce6ef87fc7ebb4384931a145922a8800",
+      "bytes": 80030
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/bl_ui/properties_polypaint_bake.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/bl_ui/properties_polypaint_bake.py",
+      "modification": "modified",
+      "sha256": "494d7d57950f76ed6fc1688c68859593f1a6e66823b6a82594529bd1ca993219",
+      "bytes": 18540
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/bl_ui/space_view3d_multires_sidebar.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/bl_ui/space_view3d_multires_sidebar.py",
+      "modification": "modified",
+      "sha256": "e555ec29b0fd646de17434711b0574ee44c21a39c5f851c6a6e5a3b0e8e9024e",
+      "bytes": 14218
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/bl_ui/space_view3d_sculpt_destination.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/bl_ui/space_view3d_sculpt_destination.py",
+      "modification": "modified",
+      "sha256": "5a9c77eef9552c6432338b22ae504f6eda7adeb00b4cce10cc84628452e8b2e3",
+      "bytes": 8590
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/bl_ui/space_view3d_sculpt_diagnostics.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/bl_ui/space_view3d_sculpt_diagnostics.py",
+      "modification": "modified",
+      "sha256": "0775f78505eafa865a72bf7793e30cead15ec23832fc101b61ffbfe35a98cc53",
+      "bytes": 2668
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/bl_ui/space_view3d_sculpt_extended.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/bl_ui/space_view3d_sculpt_extended.py",
+      "modification": "modified",
+      "sha256": "aaaf32aa836b2fc9194d76d5d9adde4e0ab7d7e5775293a394b716bd979e67f8",
+      "bytes": 12567
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/sculpt_detail_transport_copy_v01/__init__.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/sculpt_detail_transport_copy_v01/__init__.py",
+      "modification": "modified",
+      "sha256": "27f3872a77fd7b8474e99572f2257428d61c275e22101d2fe6dc4f27a29b7694",
+      "bytes": 20599
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/sculpt_extended_integrated/masked_remesh.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/sculpt_extended_integrated/masked_remesh.py",
+      "modification": "modified",
+      "sha256": "e6bd677a500ba61c9c4a0fb86236929117595b39f6958b2456412ce60ad772d0",
+      "bytes": 10626
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/sculpt_extended_integrated/reference_hotkeys_v2.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/sculpt_extended_integrated/reference_hotkeys_v2.py",
+      "modification": "modified",
+      "sha256": "1147fb310d52ec27848ecfcf125d384ea1144aa4a6ce1f839089239058ae06d2",
+      "bytes": 3288
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/sculpt_extended_integrated/reference_native_snap.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/sculpt_extended_integrated/reference_native_snap.py",
+      "modification": "modified",
+      "sha256": "fdb548e57be92085a8b4645b7ae2c3193fdcae679e3be5f90a51afe5d29d6405",
+      "bytes": 13160
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/sculpt_extended_integrated/symmetry_multires.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/sculpt_extended_integrated/symmetry_multires.py",
+      "modification": "modified",
+      "sha256": "d894c4629a9d4b9ac1a458177585cbf9c2dc751e062d9586744f2c675bd7ffae",
+      "bytes": 2816
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/sculpt_extended_integrated/symmetry_reference_preview_transition.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/sculpt_extended_integrated/symmetry_reference_preview_transition.py",
+      "modification": "modified",
+      "sha256": "fbfe3f25ce8340c839b022ba5d5bdff9dd97fbed2539d89274d630a0759b493e",
+      "bytes": 43357
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/sculpt_extended_integrated/symmetry_shape_v2.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/sculpt_extended_integrated/symmetry_shape_v2.py",
+      "modification": "modified",
+      "sha256": "3dc2ad3635c4c2a43f7847af9cc278d5d28968551f725df9e86f2ae7db9f43b7",
+      "bytes": 20416
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/sculpt_extended_integrated/symmetry_surface.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/sculpt_extended_integrated/symmetry_surface.py",
+      "modification": "modified",
+      "sha256": "4d50acf3488fa0e526615349f8ef4eb0bb4b6f78504ad409e60140b6ba4e45a7",
+      "bytes": 10543
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/sculpt_extended_integrated/symmetry_topology_mask.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/sculpt_extended_integrated/symmetry_topology_mask.py",
+      "modification": "modified",
+      "sha256": "6d15cc9bbee22d6a59495f6442b2c2b1730113466770cdc2ebbed07e3234d5d6",
+      "bytes": 3731
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/sculpt_extended_integrated/symmetry_transition_build.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/sculpt_extended_integrated/symmetry_transition_build.py",
+      "modification": "modified",
+      "sha256": "06690e57353fed9a72a44c067adebf51f9e078e302cb67eccf26eca476bb3ae5",
+      "bytes": 8587
+    },
+    {
+      "archive_path": "blender-github/working/scripts/startup/sculpt_extended_integrated/symmetry_transition_uv.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/sculpt_extended_integrated/symmetry_transition_uv.py",
+      "modification": "modified",
+      "sha256": "613a043cb6a8825b5215413158c8fe69c438f4ac8ad128726d0ac17dc15d9970",
+      "bytes": 11296
+    },
+    {
+      "archive_path": "blender-github/working/source/blender/editors/sculpt_paint/mesh/paint_image_proj.cc",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/paint_image_proj.cc",
+      "modification": "modified",
+      "sha256": "cbe8382033c243bb0fc7ddcdc0a4fc8f5412511364eaec341ba843a9b6265674",
+      "bytes": 264262
+    },
+    {
+      "archive_path": "blender-github/working/source/blender/makesdna/DNA_brush_enums.h",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "source/blender/makesdna/DNA_brush_enums.h",
+      "modification": "modified",
+      "sha256": "a9b65226a0e617c82d5deeedb5239b9e15c3f5ba77b23b58e65021dcf6df5d9c",
+      "bytes": 21064
+    },
+    {
+      "archive_path": "blender-github/working/source/blender/makesrna/intern/rna_brush.cc",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "source/blender/makesrna/intern/rna_brush.cc",
+      "modification": "modified",
+      "sha256": "f71f0b81d6d1a6cb415f5ed63b3ac18e72d9be1519261e91201a7652516c351a",
+      "bytes": 204204
+    },
+    {
+      "archive_path": "fulltest01-src/working/doc/sculpt_extended/tests/hybrid01_02_contract_test.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "doc/sculpt_extended/tests/hybrid01_02_contract_test.cc",
+      "modification": "modified",
+      "sha256": "ef4b39b5820f069be3470ff2c63e1016c794b26f2d0fff5bb761db7a68273798",
+      "bytes": 2887
+    },
+    {
+      "archive_path": "fulltest01-src/working/doc/sculpt_extended/tests/run_fulltest01.py",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "doc/sculpt_extended/tests/run_fulltest01.py",
+      "modification": "modified",
+      "sha256": "be9556f4a804e6ab283809e6798dbb4573befef2db04604bba71bfac78c6f822",
+      "bytes": 16228
+    },
+    {
+      "archive_path": "fulltest01-src/working/doc/sculpt_extended/tests/run_sub_corr02_low03_native.py",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "doc/sculpt_extended/tests/run_sub_corr02_low03_native.py",
+      "modification": "modified",
+      "sha256": "6431884a06c51883f52bd6e3fd5adc0a43e3c3e9dc619545e30120357fba45c8",
+      "bytes": 5844
+    },
+    {
+      "archive_path": "fulltest01-src/working/doc/sculpt_extended/tests/test_sub_corr02_low03_provenance_contract.py",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "doc/sculpt_extended/tests/test_sub_corr02_low03_provenance_contract.py",
+      "modification": "modified",
+      "sha256": "5ae6255e172915762d14f1cc0a7cccef8faf02cb4c8bce9400f0a3a63c80ce0f",
+      "bytes": 4699
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/BKE_multires_hybrid_subdivide.hh",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/BKE_multires_hybrid_subdivide.hh",
+      "modification": "modified",
+      "sha256": "54ca4f5d01bd189b00eace7a8761174a13d9a318fa8365c544e5264cff054e5c",
+      "bytes": 1364
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "modification": "modified",
+      "sha256": "3bd3912902b990127fca7db376dc13157b05bfc85866ca1c46d010e9feffcaf5",
+      "bytes": 29063
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/BKE_multires_separate_low_response.hh",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/BKE_multires_separate_low_response.hh",
+      "modification": "modified",
+      "sha256": "45fc5d5ed4e7476e217aa1dd8d16856e62af84e4a69a5d6d8d6e11b5402499b1",
+      "bytes": 6923
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/BKE_multires_tangent_low_stable01.hh",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/BKE_multires_tangent_low_stable01.hh",
+      "modification": "modified",
+      "sha256": "b07a122e3c7163d16df640dd2b61b071764fcea194edf80af22834ee855c3cc7",
+      "bytes": 2424
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/BKE_subdiv.hh",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/BKE_subdiv.hh",
+      "modification": "modified",
+      "sha256": "6861247cd378cc483c56f26fcd256d7b873f826ef953b0b251e49ec4610826b7",
+      "bytes": 28300
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/BKE_subdiv_ccg.hh",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/BKE_subdiv_ccg.hh",
+      "modification": "modified",
+      "sha256": "f20322f0375dfaacd74bcce2427cbe77bff0814aa929a6ed19ac46a7cefcc465",
+      "bytes": 27872
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/BKE_undo_system.hh",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/BKE_undo_system.hh",
+      "modification": "modified",
+      "sha256": "b6fad39bd9252add9a74d57093d6d3ae2e92b3a05891dfa540621ab855e6ae49",
+      "bytes": 14887
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/CMakeLists.txt",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/CMakeLists.txt",
+      "modification": "modified",
+      "sha256": "f2c9c4fa19a17007ff2b6daae506af603841e38bba515eea0d0ac79a236a1a9f",
+      "bytes": 19419
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/intern/multires.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/intern/multires.cc",
+      "modification": "modified",
+      "sha256": "d56e9a32cd5ffc2280125007fb971776b60e74aff0dc5f441b1a5c0951c4e889",
+      "bytes": 1086872
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/intern/multires_reshape.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/intern/multires_reshape.cc",
+      "modification": "modified",
+      "sha256": "37b954412015a35356079e4c3b087227c50a79eb7e7880e5f28c1492ed21b35a",
+      "bytes": 251795
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/intern/multires_reshape.hh",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/intern/multires_reshape.hh",
+      "modification": "modified",
+      "sha256": "c92b02b67127cb7d3ea63d4fa44d5453f52aa9f5fe147752a0e22f6180803d4e",
+      "bytes": 17383
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/intern/multires_reshape_smooth.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/intern/multires_reshape_smooth.cc",
+      "modification": "modified",
+      "sha256": "f29189d1348ae9685cad6f0afd19b377b6ccfc6a2ff487cd84ec1adcef0f7251",
+      "bytes": 88714
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/intern/multires_reshape_util.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/intern/multires_reshape_util.cc",
+      "modification": "modified",
+      "sha256": "205a17fed1016942938d2aa10f82ed5485ce2b92340707a2832f036d29cae33b",
+      "bytes": 55274
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "modification": "modified",
+      "sha256": "94d17c7ac5bc87c6f2dedbd728e78bbcfac96dcb8ca1f282d45a4cc14b1248f4",
+      "bytes": 290028
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/intern/pbvh.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/intern/pbvh.cc",
+      "modification": "modified",
+      "sha256": "6fc3d2f2cfcefbb13c6942fc0162c65e8977c24214b1e1eceff7b5805712df54",
+      "bytes": 120958
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/intern/subdiv.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/intern/subdiv.cc",
+      "modification": "modified",
+      "sha256": "d0f54cdb656120b5464d64172c7d825a357c56f92c7e3a1ab997c31ce9585844",
+      "bytes": 15747
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/intern/subdiv_ccg.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/intern/subdiv_ccg.cc",
+      "modification": "modified",
+      "sha256": "0b8734dc95600351bf145d166ecac9781928dec96b623eff4c6a17b98e16abb5",
+      "bytes": 188518
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/intern/subdiv_displacement_multires.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/intern/subdiv_displacement_multires.cc",
+      "modification": "modified",
+      "sha256": "8ee4949044b04b4f4da35034219af816594788ffaac9c0a013936cfc42e3b38d",
+      "bytes": 105557
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/intern/subdiv_eval.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/intern/subdiv_eval.cc",
+      "modification": "modified",
+      "sha256": "581fb3ea072a2b2772db7bb8026b72cbb48f33d56f4f7cf5eae9dfc597f185e5",
+      "bytes": 22272
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/blenkernel/intern/undo_system.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/blenkernel/intern/undo_system.cc",
+      "modification": "modified",
+      "sha256": "465c127553022fbfe775c372fd32e56bb7fa555f49f4435c109bd13921d04b43",
+      "bytes": 38076
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/editors/sculpt_paint/mesh/sculpt_expand.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_expand.cc",
+      "modification": "modified",
+      "sha256": "fb8479f424a3d85a13e98a5686d7a0853b253c6dd7295c1a1cae49e783f2623c",
+      "bytes": 128510
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/editors/sculpt_paint/mesh/sculpt_filter_mask.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_filter_mask.cc",
+      "modification": "modified",
+      "sha256": "9a105d0f24ca81cab697dbb5b80c51eed8f5abd550ab17bb90b05a3858ec5000",
+      "bytes": 44941
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/editors/sculpt_paint/mesh/sculpt_mask_init.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_mask_init.cc",
+      "modification": "modified",
+      "sha256": "e34637bd7c1055efad4d494ad47861e162a20e8da04d42b9d8dc5186babcc2d8",
+      "bytes": 11320
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc",
+      "modification": "modified",
+      "sha256": "d49f7d939296ad4c80977d7ad54c53f024c00b65a00a756a1dff8a62764056fe",
+      "bytes": 256872
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_v04_probe.hh",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_v04_probe.hh",
+      "modification": "modified",
+      "sha256": "326cb2c4cfd4ac6d4962289c98ceb79b096ccecd8c273e17a8e36c8cf9164c70",
+      "bytes": 23644
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "modification": "modified",
+      "sha256": "67383434241c6791311e49c878c127c0150bcbcdc5e3254cfde2b6c29d5529c9",
+      "bytes": 287543
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/editors/sculpt_paint/mesh/sculpt_undo.hh",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.hh",
+      "modification": "modified",
+      "sha256": "ac842c3d805df253e764e925ccb80e7ed137036716cd5b6f6a67f486af354f09",
+      "bytes": 3918
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/editors/undo/ed_undo.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/editors/undo/ed_undo.cc",
+      "modification": "modified",
+      "sha256": "e0af3832dbef330a5555da93bf11e17c130bd96b61c8f9d651204cff5e0e5421",
+      "bytes": 47270
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/editors/undo/memfile_undo.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/editors/undo/memfile_undo.cc",
+      "modification": "modified",
+      "sha256": "9896701e20e7bdc35c6d2fbcd759dbd58745accf6162d992a96dd9ac1d1087e2",
+      "bytes": 38489
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/makesdna/DNA_windowmanager_enums.h",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/makesdna/DNA_windowmanager_enums.h",
+      "modification": "modified",
+      "sha256": "ac34fc6c07663708e6976a8a8b25a83c32f0181461910772da8dea69fceaa0f6",
+      "bytes": 2846
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/makesrna/intern/rna_modifier.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/makesrna/intern/rna_modifier.cc",
+      "modification": "modified",
+      "sha256": "2426883b0e80f00935b420fa976b316084bd14a20f077e770f16e2576d2d10e3",
+      "bytes": 598183
+    },
+    {
+      "archive_path": "fulltest01-src/working/source/blender/windowmanager/intern/wm_event_system.cc",
+      "repository": "fulltest01-src",
+      "base_commit": "9",
+      "original_path": "source/blender/windowmanager/intern/wm_event_system.cc",
+      "modification": "modified",
+      "sha256": "8ccc9547aad4a82cb239ae4a3fa8b29426b9dc98101c5a7416266f4ec2706005",
+      "bytes": 244841
+    },
+    {
+      "archive_path": "blender-github/commits/afeb68edff38c512f20af3758de057258d51c5bb/experimental/sculpt_physics_cpu/CMakeLists.txt",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "experimental/sculpt_physics_cpu/CMakeLists.txt",
+      "modification": "local-commit-snapshot",
+      "sha256": "a1f3fefb172ffe0b9238ae110fedc85292ea63c032e4078380975fd60d7277bf",
+      "bytes": 8182
+    },
+    {
+      "archive_path": "blender-github/commits/afeb68edff38c512f20af3758de057258d51c5bb/experimental/sculpt_physics_cpu/brush_solver_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "c2c3946720cc9f0f896ea100acda7276fd97b53b26fb94147a98cf6142178995",
+      "bytes": 2411
+    },
+    {
+      "archive_path": "blender-github/commits/afeb68edff38c512f20af3758de057258d51c5bb/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "057ebd725de0a614d2032dbd73c76c11ca60170c73afa3fbc0c749b1c13a04f1",
+      "bytes": 1515
+    },
+    {
+      "archive_path": "blender-github/commits/afeb68edff38c512f20af3758de057258d51c5bb/experimental/sculpt_physics_cpu/test_brush_solver_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "experimental/sculpt_physics_cpu/test_brush_solver_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "c6f7985f3c7c893c5504eb12ffe0b1eb55b34e73f5852966bf53a4693e219d07",
+      "bytes": 1266
+    },
+    {
+      "archive_path": "blender-github/commits/afeb68edff38c512f20af3758de057258d51c5bb/source/blender/editors/sculpt_paint/CMakeLists.txt",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/editors/sculpt_paint/CMakeLists.txt",
+      "modification": "local-commit-snapshot",
+      "sha256": "71cc6431f79cc14b32c398037f4e3e7bb589e06734db10c36f92822944127128",
+      "bytes": 6630
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/experimental/sculpt_physics_cpu/CMakeLists.txt",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "experimental/sculpt_physics_cpu/CMakeLists.txt",
+      "modification": "local-commit-snapshot",
+      "sha256": "b13dc33402a85e38a2908961bb739e7adffeca961cef967e470891c7f9d37920",
+      "bytes": 9100
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/experimental/sculpt_physics_cpu/brush_solver_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "27b2389bd3ec4c9c6c0e2b584ac28d64be96bc9b2050aac53852ab0f967ed960",
+      "bytes": 3433
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "b816169525abb0297a108f258dff876fe3027ca2cb4d81fb4a495b29be0e760e",
+      "bytes": 1972
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/experimental/sculpt_physics_cpu/physics_core.cc",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "experimental/sculpt_physics_cpu/physics_core.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "1d890ae5e031154c9ab810b89d8abed6326a64307dfd580a1f869b7ecad6223f",
+      "bytes": 32978
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/experimental/sculpt_physics_cpu/physics_core.hh",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "experimental/sculpt_physics_cpu/physics_core.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "372ce8d2d32e460a5d83fc8e6a8133fb92737a74f1e81d4e907181e362e25952",
+      "bytes": 9518
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/experimental/sculpt_physics_gpu/prototype_warp_jacobi.py",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "experimental/sculpt_physics_gpu/prototype_warp_jacobi.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "ffc1a7cfbf72a7ba10bc0a84642181828c77ac3159c0f6e6baa368769910d86b",
+      "bytes": 5487
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/experimental/sculpt_physics_gpu/test_warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "experimental/sculpt_physics_gpu/test_warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "5beb168961cc48b461802795c6485ce745769f4d76a0670da1983e93867fb1d7",
+      "bytes": 2475
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "fac52281b28de935bc40b3697e86433217ffae36207657eba3c3b464a79dd6ed",
+      "bytes": 13211
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/experimental/sculpt_physics_gpu/warp_cuda_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "5ee22c3181d4aefe13de9fb09c37582eb23b655bb194e05b0bf7321e84438c63",
+      "bytes": 241
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/scripts/startup/bl_ui/properties_paint_common.py",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "scripts/startup/bl_ui/properties_paint_common.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "6593af0a89d983470ffbd75b30ee0a948babca9a7ca91bd783964840a4ea9053",
+      "bytes": 80148
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/scripts/startup/sculpt_extended_integrated/__init__.py",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "scripts/startup/sculpt_extended_integrated/__init__.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "09fe743dfb22ac62fe41af16f6f0cb3765fd5700adeaacf3d61d323906c4f97a",
+      "bytes": 5582
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/source/blender/blenkernel/BKE_multires.hh",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "source/blender/blenkernel/BKE_multires.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "3ae37ab601073c25f307658b7be543a4be3ddeb5a78119954098f85769ee4aa4",
+      "bytes": 11510
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/source/blender/blenkernel/intern/multires_reshape.cc",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "source/blender/blenkernel/intern/multires_reshape.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "9260b94ff2fd31e16abaae22fa64598b8707f2f0232b7dada89e1e6f06211a6b",
+      "bytes": 74549
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/source/blender/editors/mesh/editmesh_tools.cc",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "source/blender/editors/mesh/editmesh_tools.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "23ebaf585167d256f14f67035152ce9b97efab8847b9d2aa07d8b9ce4e795fd5",
+      "bytes": 318405
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/source/blender/editors/sculpt_paint/CMakeLists.txt",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "source/blender/editors/sculpt_paint/CMakeLists.txt",
+      "modification": "local-commit-snapshot",
+      "sha256": "c6f17396777bba4e4ba3e350365d7b76c69b217a1e2d5b070a69f23310d060d5",
+      "bytes": 7442
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/source/blender/editors/sculpt_paint/mesh/sculpt_intern.hh",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_intern.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "20eafa4bd74784915f83b2b0d056bdfb68b923f968e9993e4739ea302f319222",
+      "bytes": 39344
+    },
+    {
+      "archive_path": "blender-github/commits/03e9149f94af712da4edad08fd4f7f852443ae4b/source/creator/sculpt_extended_profile.hh",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "source/creator/sculpt_extended_profile.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "3e6bf4ca01543947b4e99efff7d8967d4a5a63432be933daafc57db7878ab528",
+      "bytes": 4795
+    },
+    {
+      "archive_path": "blender-github/commits/90ea4c3174446316f45116fac68563ba3aff1249/experimental/sculpt_physics_cpu/brush_solver_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "fd48f97ffbbd6ffb9a5d9d3290868db3cd1ca16e8229a45fe029e20cbc35c050",
+      "bytes": 3847
+    },
+    {
+      "archive_path": "blender-github/commits/90ea4c3174446316f45116fac68563ba3aff1249/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "47040593332286dc43ef41f44e789f80e42d6335371d229c51d1206b1e467661",
+      "bytes": 2810
+    },
+    {
+      "archive_path": "blender-github/commits/90ea4c3174446316f45116fac68563ba3aff1249/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "85d15c78568396673039de274b305566e64b6f4ee17d43fbe245718a916a4a53",
+      "bytes": 16032
+    },
+    {
+      "archive_path": "blender-github/commits/90ea4c3174446316f45116fac68563ba3aff1249/scripts/startup/bl_ui/properties_paint_common.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/bl_ui/properties_paint_common.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "598d0601c2418250c67f596576b204cbb1f37e04c2eb5b41e73b5616497fe4d6",
+      "bytes": 80685
+    },
+    {
+      "archive_path": "blender-github/commits/90ea4c3174446316f45116fac68563ba3aff1249/scripts/startup/sculpt_extended_integrated/__init__.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/sculpt_extended_integrated/__init__.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "bee9dcc67f2640852a5c947db1ab6cd01547f10ee2555eb100bc19f59c4fa737",
+      "bytes": 5939
+    },
+    {
+      "archive_path": "blender-github/commits/90ea4c3174446316f45116fac68563ba3aff1249/source/blender/editors/sculpt_paint/mesh/sculpt_intern.hh",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_intern.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "1300d6e1c4fc275c532de417df4cee1086d1e72adb846cc1bbdab3fc94b0b1ca",
+      "bytes": 39433
+    },
+    {
+      "archive_path": "blender-github/commits/4757fee85ce26935d3ec7500e7880af7b43b3e0d/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "9",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "fe128281b8eb36f58f386389e7f0ba9c5eb1a1f2624b51da9edb21aa5d8a7d7f",
+      "bytes": 16322
+    },
+    {
+      "archive_path": "blender-github/commits/e92dd68b2a906c5da7a4a49e272962a6439455a1/experimental/sculpt_physics_cpu/brush_solver_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "4",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "f544b98d1b2af977fce9443a100cb67e9390db24788a2aaca8bf776e7372df26",
+      "bytes": 3994
+    },
+    {
+      "archive_path": "blender-github/commits/e92dd68b2a906c5da7a4a49e272962a6439455a1/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "4",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "20a5cb3d02d3ea84cde19a64bd27adb4eadd8996a93d50b42eb6dfceb6bd6d2f",
+      "bytes": 3019
+    },
+    {
+      "archive_path": "blender-github/commits/e92dd68b2a906c5da7a4a49e272962a6439455a1/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "4",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "0713ca998d212fd85598652f54c4c24bb281c71dde0f4e6e4d0e683c6851a951",
+      "bytes": 16653
+    },
+    {
+      "archive_path": "blender-github/commits/fa9b68b22fbc7481fe229eb14d59f4f8f3efab42/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "e4bad6d868ac1992f89d1dbdea2648d76b76bf05e2834ee489ba6154f3062191",
+      "bytes": 3371
+    },
+    {
+      "archive_path": "blender-github/commits/fa9b68b22fbc7481fe229eb14d59f4f8f3efab42/experimental/sculpt_physics_gpu/prototype_warp_smooth.py",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_gpu/prototype_warp_smooth.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "05b945f9d9703afd5b4e1b57145e07eed63a30ac2b3cb9774f00ff4b5249702e",
+      "bytes": 2417
+    },
+    {
+      "archive_path": "blender-github/commits/fa9b68b22fbc7481fe229eb14d59f4f8f3efab42/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "68527fa6ba533ee96ab2bf0922d0d375ac1130156f10d1d5598d70b7fffc16e7",
+      "bytes": 20950
+    },
+    {
+      "archive_path": "blender-github/commits/d2062d2100f1897eda9b3bf4786289bcc838201a/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "f",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "e5c7142d7a7f2e8704aa45d2e9346c4a17d544c46e4fdcada1dc992398bd52cb",
+      "bytes": 21568
+    },
+    {
+      "archive_path": "blender-github/commits/74327e6000aa9727b0b56d776f11b269650ab370/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "d",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "48b15348ea41da390ead5756399a196f143210f0fbbacde77144fad8ddc0fa38",
+      "bytes": 3614
+    },
+    {
+      "archive_path": "blender-github/commits/74327e6000aa9727b0b56d776f11b269650ab370/experimental/sculpt_physics_gpu/prototype_warp_smooth.py",
+      "repository": "blender-github",
+      "base_commit": "d",
+      "original_path": "experimental/sculpt_physics_gpu/prototype_warp_smooth.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "09f0ce21b6f97d55b9939936fce7c69be07f0d575961ecff9653ed14f9b4ff38",
+      "bytes": 3305
+    },
+    {
+      "archive_path": "blender-github/commits/74327e6000aa9727b0b56d776f11b269650ab370/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "d",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "e8aeaeaf89da65311de74c3d65dbdc84a2732afe5fc70c6273415da2ab89fa48",
+      "bytes": 22744
+    },
+    {
+      "archive_path": "blender-github/commits/74327e6000aa9727b0b56d776f11b269650ab370/scripts/startup/bl_ui/properties_paint_common.py",
+      "repository": "blender-github",
+      "base_commit": "d",
+      "original_path": "scripts/startup/bl_ui/properties_paint_common.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "ffd32f3327f2c893300a37ea703fa2c4612273bbbc4cc85da143714ace028f1a",
+      "bytes": 80775
+    },
+    {
+      "archive_path": "blender-github/commits/74327e6000aa9727b0b56d776f11b269650ab370/scripts/startup/sculpt_extended_integrated/__init__.py",
+      "repository": "blender-github",
+      "base_commit": "d",
+      "original_path": "scripts/startup/sculpt_extended_integrated/__init__.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "abe14217a86b519bd3cd41cf3100084920b4b904875e5c0633dfc894bdec8f8a",
+      "bytes": 6781
+    },
+    {
+      "archive_path": "blender-github/commits/078a16176dbb70b0a88e60f456570463fcf824e6/scripts/startup/bl_ui/properties_paint_common.py",
+      "repository": "blender-github",
+      "base_commit": "7",
+      "original_path": "scripts/startup/bl_ui/properties_paint_common.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "c412056191ab4b6b59ec18fe36afb73f435457a8692154531cab2f87fae2a8a4",
+      "bytes": 80874
+    },
+    {
+      "archive_path": "blender-github/commits/078a16176dbb70b0a88e60f456570463fcf824e6/scripts/startup/sculpt_extended_integrated/__init__.py",
+      "repository": "blender-github",
+      "base_commit": "7",
+      "original_path": "scripts/startup/sculpt_extended_integrated/__init__.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "7c13fc8330fbb9bad4097c037d576f4dcdb9139f15164526af316d65bc321890",
+      "bytes": 7346
+    },
+    {
+      "archive_path": "blender-github/commits/329c8c3a69ec523ee29b0724921cef28cc1e4ca1/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "2",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "49f9f69b8ca95fbe4abf67bfc3c678949ed887603d49b02481806cfd91d9d8d1",
+      "bytes": 3642
+    },
+    {
+      "archive_path": "blender-github/commits/329c8c3a69ec523ee29b0724921cef28cc1e4ca1/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "2",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "2741d41c6b98bc51f63348d8b9f3404aa3616d2c80d23f2c073452f4f2c6ffa5",
+      "bytes": 23163
+    },
+    {
+      "archive_path": "blender-github/commits/329c8c3a69ec523ee29b0724921cef28cc1e4ca1/scripts/startup/sculpt_extended_integrated/__init__.py",
+      "repository": "blender-github",
+      "base_commit": "2",
+      "original_path": "scripts/startup/sculpt_extended_integrated/__init__.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "509f27937d68dc2b7cde006abe18cb3d2e556164240a3daaf287aedc42cab08f",
+      "bytes": 7450
+    },
+    {
+      "archive_path": "blender-github/commits/ed1eca7db2be6b067d4f5baccc58c8523f3fc0e5/experimental/sculpt_physics_gpu/prototype_warp_smooth.py",
+      "repository": "blender-github",
+      "base_commit": "9",
+      "original_path": "experimental/sculpt_physics_gpu/prototype_warp_smooth.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "61720225dd6830cf93d8286fe5b6452803b1eabff2ae960247f20133fa14ff46",
+      "bytes": 3324
+    },
+    {
+      "archive_path": "blender-github/commits/ed1eca7db2be6b067d4f5baccc58c8523f3fc0e5/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "9",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "424f0e167ccdf26d50844a86d37b9aace0794f723157e6e857a352880b9df19b",
+      "bytes": 23304
+    },
+    {
+      "archive_path": "blender-github/commits/ef3b5444097f0c8f775196b29e7a72e4ebf00003/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "4217ee842f3f9d981bad644f85e571de5f2db20d1ef2c8b5f1e4fdd1751851be",
+      "bytes": 3719
+    },
+    {
+      "archive_path": "blender-github/commits/ef3b5444097f0c8f775196b29e7a72e4ebf00003/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "661941e4b334604e275e5dccf564d4191e534de9cb1e1c44ea2c8ea42a306b04",
+      "bytes": 23410
+    },
+    {
+      "archive_path": "blender-github/commits/ef3b5444097f0c8f775196b29e7a72e4ebf00003/scripts/startup/sculpt_extended_integrated/__init__.py",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "scripts/startup/sculpt_extended_integrated/__init__.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "0e3ca7f53cb20d8948723af020f99e73c9c9f9a168aa213874139ef729dee385",
+      "bytes": 7284
+    },
+    {
+      "archive_path": "blender-github/commits/ef3b5444097f0c8f775196b29e7a72e4ebf00003/source/blender/blenkernel/BKE_paint.hh",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "source/blender/blenkernel/BKE_paint.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "110c9a9d862c32d6a0bc9c50e461f4c55ff2b7c8a70a92e93e0e3a1824d435b5",
+      "bytes": 24365
+    },
+    {
+      "archive_path": "blender-github/commits/8a258bc139ee12e7748ecee6ba8a6ac76825d520/experimental/sculpt_physics_cpu/brush_solver_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "5c259845922625f977c2a7880f44e206ddcde126c99bcf1aa3c7114b18b5384a",
+      "bytes": 4294
+    },
+    {
+      "archive_path": "blender-github/commits/8a258bc139ee12e7748ecee6ba8a6ac76825d520/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "5d37f837bc6acf73526bf2cd352ac28eece55c49436f5d7baf83029db8e52185",
+      "bytes": 3839
+    },
+    {
+      "archive_path": "blender-github/commits/8a258bc139ee12e7748ecee6ba8a6ac76825d520/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "9566ba4569b65612bc65d02b733de8a95b345bffca970499efb1b25be4a396e6",
+      "bytes": 23795
+    },
+    {
+      "archive_path": "blender-github/commits/ef1c762f2236b05fd32293b67440dc217a60e93f/experimental/sculpt_physics_gpu/prototype_warp_smooth.py",
+      "repository": "blender-github",
+      "base_commit": "8",
+      "original_path": "experimental/sculpt_physics_gpu/prototype_warp_smooth.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "35ae0ae47d5e4465287b5265e71c9ccfde13a976b9acee1b60e471fe6330b043",
+      "bytes": 4244
+    },
+    {
+      "archive_path": "blender-github/commits/ef1c762f2236b05fd32293b67440dc217a60e93f/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "8",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "5ad5bddead4d2e76e03a909d1ba022252507631db98d797a36d346f23fd21cef",
+      "bytes": 24028
+    },
+    {
+      "archive_path": "blender-github/commits/5ca5383b47e3cc07c3191528e2d49cc201eb059b/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "e23cbee70be010c53119d0ff6ab427bf918f8b2e133a00bdaf43e8b613007b94",
+      "bytes": 3959
+    },
+    {
+      "archive_path": "blender-github/commits/5ca5383b47e3cc07c3191528e2d49cc201eb059b/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "6bb1f869e61a6bb0db956ae1e2d6819f758d40b7d6ad06c0732efa7195e77b6a",
+      "bytes": 24599
+    },
+    {
+      "archive_path": "blender-github/commits/39a833a43c3f30876e785338eae273dc3d55bb24/scripts/startup/bl_ui/properties_paint_common.py",
+      "repository": "blender-github",
+      "base_commit": "5",
+      "original_path": "scripts/startup/bl_ui/properties_paint_common.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "3f5fc75495cfda282a80c41389f8c015d5a8321dc7821b6248b1f1cd695a7528",
+      "bytes": 80907
+    },
+    {
+      "archive_path": "blender-github/commits/39a833a43c3f30876e785338eae273dc3d55bb24/source/blender/editors/sculpt_paint/CMakeLists.txt",
+      "repository": "blender-github",
+      "base_commit": "5",
+      "original_path": "source/blender/editors/sculpt_paint/CMakeLists.txt",
+      "modification": "local-commit-snapshot",
+      "sha256": "72478c85bc818419d3bd5f3f134751cbd613b0e65c5ed7d3cc6c91edc5196a2b",
+      "bytes": 7528
+    },
+    {
+      "archive_path": "blender-github/commits/29cc534b800e0951ed49d49e08246001aa2aad71/scripts/startup/bl_ui/properties_paint_common.py",
+      "repository": "blender-github",
+      "base_commit": "3",
+      "original_path": "scripts/startup/bl_ui/properties_paint_common.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "bee5db68f1a197eff0434b2cd81aa0f41364fa6fb63b5de8af7f1d626ff01667",
+      "bytes": 81621
+    },
+    {
+      "archive_path": "blender-github/commits/29cc534b800e0951ed49d49e08246001aa2aad71/scripts/startup/sculpt_extended_integrated/__init__.py",
+      "repository": "blender-github",
+      "base_commit": "3",
+      "original_path": "scripts/startup/sculpt_extended_integrated/__init__.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "36c956a1a1e6117c5fab13165e96aead38d6bfcd708cedf73830d1a622a1092c",
+      "bytes": 8204
+    },
+    {
+      "archive_path": "blender-github/commits/6046f99635887cad7fa1818a3fa56def9cb5356d/scripts/startup/bl_ui/properties_paint_common.py",
+      "repository": "blender-github",
+      "base_commit": "2",
+      "original_path": "scripts/startup/bl_ui/properties_paint_common.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "52054c60660db762b0e4f60b5ef8e10b47938681be3065163594d782cac80cc9",
+      "bytes": 81793
+    },
+    {
+      "archive_path": "blender-github/commits/effeec35e56861f70d1c05b5c6d5d5284021a35c/experimental/sculpt_physics_cpu/brush_solver_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "c",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "bb9995a4b4a6b65d3be6edf209f2c9bb128edd2658d19074ed406459a45ea612",
+      "bytes": 4390
+    },
+    {
+      "archive_path": "blender-github/commits/effeec35e56861f70d1c05b5c6d5d5284021a35c/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "c",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "b031aa99259793b1c3cdf60e8147edbc425ec09a36823c504e1a6c79af05ff4c",
+      "bytes": 4624
+    },
+    {
+      "archive_path": "blender-github/commits/effeec35e56861f70d1c05b5c6d5d5284021a35c/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "c",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "c625b3178337d6bdbc346f8e2ee684d5f6468a57cc0068cd515ef781ce28137e",
+      "bytes": 26692
+    },
+    {
+      "archive_path": "blender-github/commits/7d5c3d7f058a4568a48cb58cc107ff8b3be8c22f/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "2f879d1fb237b77d5e5482e0985f7482d4cfce3a2620f928c62c91cdad76f9da",
+      "bytes": 26890
+    },
+    {
+      "archive_path": "blender-github/commits/f5bbb70534a6143cc2d46c1f3dd8552147e20ce3/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "7",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "3b9786d762b6dccf1e234bafb357591da67b1ab85a1f8dbf04e9253744e2a8f6",
+      "bytes": 4782
+    },
+    {
+      "archive_path": "blender-github/commits/bdc63e1c1cc795f5531de9db92eb9d0f4453a395/scripts/startup/bl_ui/properties_paint_common.py",
+      "repository": "blender-github",
+      "base_commit": "f",
+      "original_path": "scripts/startup/bl_ui/properties_paint_common.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "c2c62c17a4c56ff7994c4a2e5594f8d32d15f6876a23fa2a36dd278cc9e04cc3",
+      "bytes": 82431
+    },
+    {
+      "archive_path": "blender-github/commits/bdc63e1c1cc795f5531de9db92eb9d0f4453a395/scripts/startup/sculpt_extended_integrated/__init__.py",
+      "repository": "blender-github",
+      "base_commit": "f",
+      "original_path": "scripts/startup/sculpt_extended_integrated/__init__.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "fce5cb77f4a9c0913d91d959659f3d8e84314367e223d37c90080bc7d0632084",
+      "bytes": 8813
+    },
+    {
+      "archive_path": "blender-github/commits/bdc63e1c1cc795f5531de9db92eb9d0f4453a395/source/blender/editors/sculpt_paint/mesh/sculpt_pose.cc",
+      "repository": "blender-github",
+      "base_commit": "f",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_pose.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "e984a8edd17a184273485959a6fdee4e4b3ee56d99cf5748d8438728519bf146",
+      "bytes": 101527
+    },
+    {
+      "archive_path": "blender-github/commits/3b499a6d46f3f588cd28311d5eb087dd9c504626/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "6d88f411764377143f3c0de73fdb87a65fdcd25da2c1f7af374b216e7a93f5c4",
+      "bytes": 27489
+    },
+    {
+      "archive_path": "blender-github/commits/3b499a6d46f3f588cd28311d5eb087dd9c504626/scripts/startup/bl_ui/properties_paint_common.py",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "scripts/startup/bl_ui/properties_paint_common.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "85e5624925e886f233a257f852d72f8f2272a249cb8caa1af1e965538ee4ae4a",
+      "bytes": 82936
+    },
+    {
+      "archive_path": "blender-github/commits/3b499a6d46f3f588cd28311d5eb087dd9c504626/scripts/startup/sculpt_extended_integrated/__init__.py",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "scripts/startup/sculpt_extended_integrated/__init__.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "c6a7160fe47d71667f4baed7dfae032dacaf5ec2995a643bde2f067870927744",
+      "bytes": 9479
+    },
+    {
+      "archive_path": "blender-github/commits/3b499a6d46f3f588cd28311d5eb087dd9c504626/source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "9ff460d932622bf72f10089a8f574d08d65da307439485e47a2e74bc9934eb7f",
+      "bytes": 458946
+    },
+    {
+      "archive_path": "blender-github/commits/3b499a6d46f3f588cd28311d5eb087dd9c504626/source/blender/editors/sculpt_paint/mesh/sculpt_intern.hh",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_intern.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "06668034df45f4fb84f810e20d67f8467f9bbba730e41c61cba5ca0759ca1377",
+      "bytes": 39767
+    },
+    {
+      "archive_path": "blender-github/commits/8f1bd5b69b0f2b46579ba016ca75bc8a44f0b3b4/source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+      "repository": "blender-github",
+      "base_commit": "3",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "c3638fb95e1a2aafe9d4272cb2c1b19dd395784745a5fc02f965ae9295938906",
+      "bytes": 462075
+    },
+    {
+      "archive_path": "blender-github/commits/8f1bd5b69b0f2b46579ba016ca75bc8a44f0b3b4/source/blender/editors/sculpt_paint/mesh/sculpt_intern.hh",
+      "repository": "blender-github",
+      "base_commit": "3",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_intern.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "b5555cc28bc66f6c67b634baa2ded02cb2918d55f6e5bc68908eeeb8e00b4053",
+      "bytes": 39949
+    },
+    {
+      "archive_path": "blender-github/commits/4b43ac71ae4df4d26c5420cce7aeb9435c83cac2/source/creator/CMakeLists.txt",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "source/creator/CMakeLists.txt",
+      "modification": "local-commit-snapshot",
+      "sha256": "da42eb6ce72eb7b74b7534dc44b15809ee3ca74fd17d6fe1c0acfde2bf2bf539",
+      "bytes": 70604
+    },
+    {
+      "archive_path": "blender-github/commits/2ca2ab36123ace2e3dfcdec9984d7c4fe33f42ab/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "4",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "ef6d47f993b95dd860b34d68bb08ae5d3d7ef9e6c2ddfac9fa02bfb24e9f70dc",
+      "bytes": 4963
+    },
+    {
+      "archive_path": "blender-github/commits/93ee43edf74a406a7bc7f2ca22dcd6e5b544cd9e/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "2",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "c6830fb37b959921e40ceaf55dd151ff521dac67cce200ed0f6477bb6ac862ab",
+      "bytes": 5274
+    },
+    {
+      "archive_path": "blender-github/commits/0f10f0f6f24b163d9fed4f4c6f95a14907cf3704/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "9",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "ef6d47f993b95dd860b34d68bb08ae5d3d7ef9e6c2ddfac9fa02bfb24e9f70dc",
+      "bytes": 4963
+    },
+    {
+      "archive_path": "blender-github/commits/bba02f9e563bc095727947e680df600196256a55/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "e767a49bf67a16b068a672df098fa5550eca797ee12b4f3224f391b472c76cc0",
+      "bytes": 5062
+    },
+    {
+      "archive_path": "blender-github/commits/bba02f9e563bc095727947e680df600196256a55/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "c44c6ecfe64fdce10342461429c37846e325f86635ae09336c61dda72ba9dc92",
+      "bytes": 27864
+    },
+    {
+      "archive_path": "blender-github/commits/11e986c65e9627e85f6a95d302243c6a951de81d/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "6",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "7f329b36ee2f2bd17619f0a077330f6fc479a4ec48617e174e91c4d909451edc",
+      "bytes": 5310
+    },
+    {
+      "archive_path": "blender-github/commits/a51ab737d853da7309f7bc38d2585f7217fb4bde/doc/sculpt_extended/tests/physical_inflate_dense_probe.py",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "doc/sculpt_extended/tests/physical_inflate_dense_probe.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "3e7d6063bea0b80cbd9768bcfde128c9029e1c951d7d01a016d1b345bd533b31",
+      "bytes": 5221
+    },
+    {
+      "archive_path": "blender-github/commits/d10b43deb04f7be00af843c3eb7308446c11974b/source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "repository": "blender-github",
+      "base_commit": "f",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "63e2a029e760c7aa9acbfb9e3b8100a669d852b10a56b94f196b5377c6e3ce2c",
+      "bytes": 218852
+    },
+    {
+      "archive_path": "blender-github/commits/d43802855af5840f485a727481a50cee6f5a3ac5/source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "repository": "blender-github",
+      "base_commit": "9",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "40f03705cebe97505c872e2fc34a03a0ef013e19238064bc81f570784c0e1a55",
+      "bytes": 219830
+    },
+    {
+      "archive_path": "blender-github/commits/d43802855af5840f485a727481a50cee6f5a3ac5/source/blender/editors/sculpt_paint/mesh/sculpt_undo.hh",
+      "repository": "blender-github",
+      "base_commit": "9",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "a8c620e448226f0279307825e8205df976c94ad931c71d60062ba98c873a2f7e",
+      "bytes": 4854
+    },
+    {
+      "archive_path": "blender-github/commits/30ab6337a8ff4ebb0ecce7e346c48ba0c4f92eb9/doc/sculpt_extended/tests/run_perf01_layer_pilot.py",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "doc/sculpt_extended/tests/run_perf01_layer_pilot.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "eca4614f2c840c274c5a95c816ce87c9b6600df9883aa6dc2e770232c841cd75",
+      "bytes": 117676
+    },
+    {
+      "archive_path": "blender-github/commits/30ab6337a8ff4ebb0ecce7e346c48ba0c4f92eb9/source/blender/blenkernel/intern/multires.cc",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "source/blender/blenkernel/intern/multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "093c2a17253e0fc4b0c4c2f69bc20b381a1d9900260bf61a61d11f397db46bdb",
+      "bytes": 1001051
+    },
+    {
+      "archive_path": "blender-github/commits/5ddf7de8d7fe97e42e61d870ccce18ca1e95660a/doc/sculpt_extended/tests/perf01_layer_native.py",
+      "repository": "blender-github",
+      "base_commit": "5",
+      "original_path": "doc/sculpt_extended/tests/perf01_layer_native.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "d67104fbbe42dab9d3505b70498c7d53e0c30dc10fc4eeb2b0c87b5dad7d340e",
+      "bytes": 37697
+    },
+    {
+      "archive_path": "blender-github/commits/5ddf7de8d7fe97e42e61d870ccce18ca1e95660a/doc/sculpt_extended/tests/run_perf01_layer_pilot.py",
+      "repository": "blender-github",
+      "base_commit": "5",
+      "original_path": "doc/sculpt_extended/tests/run_perf01_layer_pilot.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "c194a965ee2a8283550ceb5032fc354171cef483d8d7016e6da3f81582765f55",
+      "bytes": 118170
+    },
+    {
+      "archive_path": "blender-github/commits/5ddf7de8d7fe97e42e61d870ccce18ca1e95660a/source/blender/blenkernel/intern/multires.cc",
+      "repository": "blender-github",
+      "base_commit": "5",
+      "original_path": "source/blender/blenkernel/intern/multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "f020f103e27df61e745f49efeafe7199471b447713c247f2ced4bfd777600df7",
+      "bytes": 1006446
+    },
+    {
+      "archive_path": "blender-github/commits/610e135463828e6733383db51ca69d165ad2b055/doc/sculpt_extended/tests/perf01_layer_native.py",
+      "repository": "blender-github",
+      "base_commit": "2",
+      "original_path": "doc/sculpt_extended/tests/perf01_layer_native.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "6dee5e304c651a9617be16bd001cf40aca17be9a880c934e5dc2cdd53303956f",
+      "bytes": 37822
+    },
+    {
+      "archive_path": "blender-github/commits/610e135463828e6733383db51ca69d165ad2b055/source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "repository": "blender-github",
+      "base_commit": "2",
+      "original_path": "source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "f19c95130fa4fa3f2ce6849c994ab069649f916299842945107f5e0cc292c297",
+      "bytes": 23955
+    },
+    {
+      "archive_path": "blender-github/commits/610e135463828e6733383db51ca69d165ad2b055/source/blender/blenkernel/intern/multires.cc",
+      "repository": "blender-github",
+      "base_commit": "2",
+      "original_path": "source/blender/blenkernel/intern/multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "422f176664ed02774110ef6124e28b01ab99da0d8bb4e767c5c61b7988a21cd0",
+      "bytes": 1018330
+    },
+    {
+      "archive_path": "blender-github/commits/610e135463828e6733383db51ca69d165ad2b055/source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "repository": "blender-github",
+      "base_commit": "2",
+      "original_path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "88b96bbad06055699ed98016a52951b14b412b12cd127529a4151c37eb366ff8",
+      "bytes": 230623
+    },
+    {
+      "archive_path": "blender-github/commits/610e135463828e6733383db51ca69d165ad2b055/source/blender/modifiers/intern/MOD_multires.cc",
+      "repository": "blender-github",
+      "base_commit": "2",
+      "original_path": "source/blender/modifiers/intern/MOD_multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "8348adf95748c23cd7d5b4e0b6c883561a4a94aebd8804fb63066b379f354ae4",
+      "bytes": 105992
+    },
+    {
+      "archive_path": "blender-github/commits/8cc3c5ae2910e2151d7b07fb7d124898b4dc9152/source/blender/blenkernel/intern/subdiv_displacement_multires.cc",
+      "repository": "blender-github",
+      "base_commit": "6",
+      "original_path": "source/blender/blenkernel/intern/subdiv_displacement_multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "792eef9d4e3b9e6add75ad1b88eedc3d5481f68f6618e9bac1c68d738e4e0c97",
+      "bytes": 93560
+    },
+    {
+      "archive_path": "blender-github/commits/f135b5a21f55a4fcd99f57507e6ba7a6b6082225/doc/sculpt_extended/tests/perf01_layer_native.py",
+      "repository": "blender-github",
+      "base_commit": "8",
+      "original_path": "doc/sculpt_extended/tests/perf01_layer_native.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "9aa59fac3782e69baef4d4ac48e340f3fa637cc9d48aab9c84a15f4c6646976d",
+      "bytes": 38978
+    },
+    {
+      "archive_path": "blender-github/commits/f135b5a21f55a4fcd99f57507e6ba7a6b6082225/source/blender/blenkernel/intern/multires.cc",
+      "repository": "blender-github",
+      "base_commit": "8",
+      "original_path": "source/blender/blenkernel/intern/multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "3cae487b845fd4a842d1a89e5d14da1472bc73eaa9a647e9b2a09dcced8f8c0b",
+      "bytes": 1018599
+    },
+    {
+      "archive_path": "blender-github/commits/f135b5a21f55a4fcd99f57507e6ba7a6b6082225/source/blender/modifiers/intern/MOD_multires.cc",
+      "repository": "blender-github",
+      "base_commit": "8",
+      "original_path": "source/blender/modifiers/intern/MOD_multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "ffe2b63f6a3621e12e5525953edda2dc88f3faa7fc69956060e4610389b0af5d",
+      "bytes": 106454
+    },
+    {
+      "archive_path": "blender-github/commits/4e9a7e2e550abad63842aadce889602b4ad9099b/source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "repository": "blender-github",
+      "base_commit": "f",
+      "original_path": "source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "61fc685827514ae1de5e5e2023b1dade0889737ea427284b0d5ad2f1a405e64b",
+      "bytes": 24023
+    },
+    {
+      "archive_path": "blender-github/commits/4e9a7e2e550abad63842aadce889602b4ad9099b/source/blender/blenkernel/intern/multires.cc",
+      "repository": "blender-github",
+      "base_commit": "f",
+      "original_path": "source/blender/blenkernel/intern/multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "1a21e1d47639c03396ec6f22272dee203c9c9e60bbbf1ac79a83eec381a59e0f",
+      "bytes": 1018178
+    },
+    {
+      "archive_path": "blender-github/commits/4e9a7e2e550abad63842aadce889602b4ad9099b/source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "repository": "blender-github",
+      "base_commit": "f",
+      "original_path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "50d4958124fc394e660d2eddd13b2f66dadd5d8d80d89abffafb50f9c39bdd7f",
+      "bytes": 231534
+    },
+    {
+      "archive_path": "blender-github/commits/e102da7004e35c823ca5b7907f1249fe9b8afcec/source/blender/blenkernel/intern/multires.cc",
+      "repository": "blender-github",
+      "base_commit": "4",
+      "original_path": "source/blender/blenkernel/intern/multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "01df827e6a25a8a1359bc8582cc1bc18624901c5f3df765ead55f55c37a2237b",
+      "bytes": 1018110
+    },
+    {
+      "archive_path": "blender-github/commits/e102da7004e35c823ca5b7907f1249fe9b8afcec/source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "repository": "blender-github",
+      "base_commit": "4",
+      "original_path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "31eb54769de7e64d755e60eb8c77cd3609009a7435bec4b12daf384fb479d7a7",
+      "bytes": 231589
+    },
+    {
+      "archive_path": "blender-github/commits/0840995563ba878e95b68d35435c37e8c33f39b3/source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "repository": "blender-github",
+      "base_commit": "1",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "b513dacc3815a959198ca508498a39dd89221ddb4c9ab84d04afd3bd756bfb13",
+      "bytes": 278989
+    },
+    {
+      "archive_path": "blender-github/commits/658686489ad1002f7de0dcac2a823ddce209523f/source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "6fd23f06854748619adaca8f6b3ed17e1d2b9d56db29b518a2c55511eedcc07b",
+      "bytes": 278970
+    },
+    {
+      "archive_path": "blender-github/commits/36904a02c8ade2ef9b7d9dc1e780141ef2865de1/source/blender/blenkernel/intern/multires.cc",
+      "repository": "blender-github",
+      "base_commit": "8",
+      "original_path": "source/blender/blenkernel/intern/multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "c21a2aa181715370b3b0cdc9fad231ba767c84f9da3c3e376d3483cf2aa15152",
+      "bytes": 1018251
+    },
+    {
+      "archive_path": "blender-github/commits/36904a02c8ade2ef9b7d9dc1e780141ef2865de1/source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "repository": "blender-github",
+      "base_commit": "8",
+      "original_path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "084b21edd3280011a17fec5451cc08440b676fbfc09f48f620a9a49bc0eadd5c",
+      "bytes": 231580
+    },
+    {
+      "archive_path": "blender-github/commits/33b4efd3958411dc3d22fcfe71333ca50e928d27/source/blender/makesrna/intern/rna_modifier.cc",
+      "repository": "blender-github",
+      "base_commit": "5",
+      "original_path": "source/blender/makesrna/intern/rna_modifier.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "ed44ff4152fc26f216264525efc56b804ac9d449d3dbfff7b036a8301b2ae0d2",
+      "bytes": 584866
+    },
+    {
+      "archive_path": "blender-github/commits/263a582f18267093a9e091fed576dc3e7a728f63/source/blender/blenkernel/intern/paint.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/blenkernel/intern/paint.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "52136c09350b009693da50ee618b832cb7982a6583fb265ca3390588c2cc0883",
+      "bytes": 106991
+    },
+    {
+      "archive_path": "blender-github/commits/a08bcca586201e4be1f718a02291ff0a25b650f5/source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc",
+      "repository": "blender-github",
+      "base_commit": "6",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "475ed2a84c5e848a7b2a37907387180a231a48bfd71e02ef0ea7df5dd3c912cd",
+      "bytes": 238643
+    },
+    {
+      "archive_path": "blender-github/commits/f575bb6ac9f751a53f49b3ae46424488db028bfa/source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "ad7c5f160dec3c3faaa2fd5ff3f339e821cc0594951d030cd6183ec664ccbf6e",
+      "bytes": 24089
+    },
+    {
+      "archive_path": "blender-github/commits/f575bb6ac9f751a53f49b3ae46424488db028bfa/source/blender/blenkernel/intern/multires.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/blenkernel/intern/multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "d88c9b53c6ad969cd55ee52d93fa7bee6e10fdbc514f8d54df0c1a1472e1aac5",
+      "bytes": 1019508
+    },
+    {
+      "archive_path": "blender-github/commits/f575bb6ac9f751a53f49b3ae46424488db028bfa/source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "784fbbdd55a21bd0c27b3e889a977dc2535b5a67b364cfbaf4445c6a5872901e",
+      "bytes": 232344
+    },
+    {
+      "archive_path": "blender-github/commits/f575bb6ac9f751a53f49b3ae46424488db028bfa/source/blender/blenkernel/intern/paint.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/blenkernel/intern/paint.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "21949dfc3d02a37abf0f6ca50e884d638eeaa52629213aa1fcdf723a2088d157",
+      "bytes": 107053
+    },
+    {
+      "archive_path": "blender-github/commits/f575bb6ac9f751a53f49b3ae46424488db028bfa/source/blender/blenkernel/intern/subdiv_displacement_multires.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/blenkernel/intern/subdiv_displacement_multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "1eef26962001c50b63eadc685b377409470e0e1b3a251b337a633f1f2c8fb5d9",
+      "bytes": 93646
+    },
+    {
+      "archive_path": "blender-github/commits/f575bb6ac9f751a53f49b3ae46424488db028bfa/source/blender/blenkernel/intern/subdiv_mesh.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/blenkernel/intern/subdiv_mesh.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "1b7082f320905b5a6dddab8abe2c2a926cdd5bf6016c866218db369d9bd67614",
+      "bytes": 68533
+    },
+    {
+      "archive_path": "blender-github/commits/f575bb6ac9f751a53f49b3ae46424488db028bfa/source/blender/makesrna/intern/rna_modifier.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/makesrna/intern/rna_modifier.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "9809023ac0cabc092003b6717747e428ddab0ef88ea2016f12fb68bc17bff664",
+      "bytes": 584933
+    },
+    {
+      "archive_path": "blender-github/commits/f575bb6ac9f751a53f49b3ae46424488db028bfa/source/blender/modifiers/intern/MOD_multires.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/modifiers/intern/MOD_multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "fbce0d04bf458253b0dba4ab1721255179dfadbec7f4ea1fa1c6489e7eba204c",
+      "bytes": 107432
+    },
+    {
+      "archive_path": "blender-github/commits/e1d74ada993806766b525038c99c41f09265cb7a/source/blender/blenkernel/intern/multires.cc",
+      "repository": "blender-github",
+      "base_commit": "f",
+      "original_path": "source/blender/blenkernel/intern/multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "d24afaa1e380f7a79c714adfe3176ded2b1c4cd0dec4154c00d6b4bd6d11ffac",
+      "bytes": 1019761
+    },
+    {
+      "archive_path": "blender-github/commits/07e77e5c86e0d00b71292df16951b0e662b932bd/experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_cpu/brush_solver_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "7f329b36ee2f2bd17619f0a077330f6fc479a4ec48617e174e91c4d909451edc",
+      "bytes": 5310
+    },
+    {
+      "archive_path": "blender-github/commits/07e77e5c86e0d00b71292df16951b0e662b932bd/experimental/sculpt_physics_gpu/prototype_warp_smooth.py",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_gpu/prototype_warp_smooth.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "35ae0ae47d5e4465287b5265e71c9ccfde13a976b9acee1b60e471fe6330b043",
+      "bytes": 4244
+    },
+    {
+      "archive_path": "blender-github/commits/07e77e5c86e0d00b71292df16951b0e662b932bd/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "aa40d3fd8df7afa38231364d542df68444737b139162b41604d61470ed6be949",
+      "bytes": 27958
+    },
+    {
+      "archive_path": "blender-github/commits/07e77e5c86e0d00b71292df16951b0e662b932bd/experimental/sculpt_physics_gpu/warp_cuda_backend.hh",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "5ee22c3181d4aefe13de9fb09c37582eb23b655bb194e05b0bf7321e84438c63",
+      "bytes": 241
+    },
+    {
+      "archive_path": "blender-github/commits/07e77e5c86e0d00b71292df16951b0e662b932bd/scripts/startup/bl_ui/properties_paint_common.py",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "scripts/startup/bl_ui/properties_paint_common.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "f957b51867eea43003bacb7fd72a42c6f7b2f6dda4e17c4460c2ac89b9455ae3",
+      "bytes": 78210
+    },
+    {
+      "archive_path": "blender-github/commits/07e77e5c86e0d00b71292df16951b0e662b932bd/scripts/startup/bl_ui/space_view3d_sculpt_extended.py",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "scripts/startup/bl_ui/space_view3d_sculpt_extended.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "5fdbe84ab1f9aec3396ad05976bd89fa6b6a7a342a48526b71a05264a7fb146c",
+      "bytes": 16075
+    },
+    {
+      "archive_path": "blender-github/commits/07e77e5c86e0d00b71292df16951b0e662b932bd/source/blender/editors/sculpt_paint/CMakeLists.txt",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "source/blender/editors/sculpt_paint/CMakeLists.txt",
+      "modification": "local-commit-snapshot",
+      "sha256": "d28806c3314113f8b58f6b930d20df3028e57d28c8aa95ece1e9ef7f3eb3a062",
+      "bytes": 9933
+    },
+    {
+      "archive_path": "blender-github/commits/07e77e5c86e0d00b71292df16951b0e662b932bd/source/blender/editors/sculpt_paint/mesh/sculpt_intern.hh",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_intern.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "1beb50f4aa841112f59524005cddc97cfaf02f3c47e3611d031f3e6a20318955",
+      "bytes": 40637
+    },
+    {
+      "archive_path": "blender-github/commits/07e77e5c86e0d00b71292df16951b0e662b932bd/source/blender/editors/sculpt_paint/mesh/sculpt_layer_delta_smooth_v01.hh",
+      "repository": "blender-github",
+      "base_commit": "e",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_layer_delta_smooth_v01.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "51307b1b6f9888a9f941a76bcf76ff81029d775a709c6d22861095518024d0f2",
+      "bytes": 28384
+    },
+    {
+      "archive_path": "blender-github/commits/a37b7b96608a52edea38ec82503b47838e45c67a/scripts/startup/bl_ui/space_view3d_sculpt_extended.py",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "scripts/startup/bl_ui/space_view3d_sculpt_extended.py",
+      "modification": "local-commit-snapshot",
+      "sha256": "6e1f4e08a093dab27c392969d46052b85790a5df00a34e0ee3c4a2510c759722",
+      "bytes": 16194
+    },
+    {
+      "archive_path": "blender-github/commits/a37b7b96608a52edea38ec82503b47838e45c67a/source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "7ce4edf5dbeedd33d22b3cb7a772eab7024eea32bb145df172e92b38977591b0",
+      "bytes": 24370
+    },
+    {
+      "archive_path": "blender-github/commits/a37b7b96608a52edea38ec82503b47838e45c67a/source/blender/blenkernel/intern/multires.cc",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "source/blender/blenkernel/intern/multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "9924ad9fccb14dae5df20efaed39d51bcf6de05475a52dcbbf0a69b482110310",
+      "bytes": 1018993
+    },
+    {
+      "archive_path": "blender-github/commits/a37b7b96608a52edea38ec82503b47838e45c67a/source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "c354a86f06cc901d276b75d0f00e23fedb31203605e58e31f459c2201561a673",
+      "bytes": 233739
+    },
+    {
+      "archive_path": "blender-github/commits/a37b7b96608a52edea38ec82503b47838e45c67a/source/blender/editors/sculpt_paint/mesh/sculpt_layer_delta_smooth_v01.hh",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_layer_delta_smooth_v01.hh",
+      "modification": "local-commit-snapshot",
+      "sha256": "c7083a2462c1f4644636cfb809ee632585f53aa6ba343cecb7cfa4d7aee84b2f",
+      "bytes": 28698
+    },
+    {
+      "archive_path": "blender-github/commits/a37b7b96608a52edea38ec82503b47838e45c67a/source/blender/makesdna/DNA_modifier_types.h",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "source/blender/makesdna/DNA_modifier_types.h",
+      "modification": "local-commit-snapshot",
+      "sha256": "10d22b1db50c25750dffab83a43f0416a2a295d643c5a69c8e067aece06261fd",
+      "bytes": 115761
+    },
+    {
+      "archive_path": "blender-github/commits/a37b7b96608a52edea38ec82503b47838e45c67a/source/blender/makesrna/intern/rna_modifier.cc",
+      "repository": "blender-github",
+      "base_commit": "0",
+      "original_path": "source/blender/makesrna/intern/rna_modifier.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "0206e888841f0417594ffef1b4fa561b102de182fc5eff8c4cf5103cf61b1be7",
+      "bytes": 585314
+    },
+    {
+      "archive_path": "blender-github/commits/cc86eafe27e6994152b7758ebb55023a8941ed14/experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "repository": "blender-github",
+      "base_commit": "a",
+      "original_path": "experimental/sculpt_physics_gpu/warp_cuda_backend.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "61a49ee4aeb2b437230782d3d0477a05d166483105b5664aea2bf8845ffa33ea",
+      "bytes": 28045
+    },
+    {
+      "archive_path": "blender-github/commits/c6bdde662a68fd55d368dd9f0e2f864fc0251e72/source/blender/blenkernel/intern/multires.cc",
+      "repository": "blender-github",
+      "base_commit": "c",
+      "original_path": "source/blender/blenkernel/intern/multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "2d3f9161987dbe0c1e401cc95791167188184f0dd514b5a16c6a66e77d418b0c",
+      "bytes": 1019092
+    },
+    {
+      "archive_path": "blender-github/commits/c6bdde662a68fd55d368dd9f0e2f864fc0251e72/source/blender/blenkernel/intern/paint.cc",
+      "repository": "blender-github",
+      "base_commit": "c",
+      "original_path": "source/blender/blenkernel/intern/paint.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "ff96fee352c03ab1e8a7985933c1c1905c8fb4985fd20e67f7e1eb4c71d7f3f7",
+      "bytes": 107327
+    },
+    {
+      "archive_path": "blender-github/commits/5d1f704f3103eae6636f8b9745bf9caa8d4c2972/source/blender/editors/sculpt_paint/mesh/paint_hide.cc",
+      "repository": "blender-github",
+      "base_commit": "c",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/paint_hide.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "2cdcfaddff2af3bb3e74f9cd4fd5e01347d22de64c1fe37b1ff530c43510feaf",
+      "bytes": 60058
+    },
+    {
+      "archive_path": "blender-github/commits/5d1f704f3103eae6636f8b9745bf9caa8d4c2972/source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "repository": "blender-github",
+      "base_commit": "c",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "41342d94cbbe051a098ea68bd39f95feea1ae726fa07f970b56a0dbb8b269bd9",
+      "bytes": 279200
+    },
+    {
+      "archive_path": "blender-github/commits/7d76c961f60c9476e5889113e87af35c945e4704/source/blender/blenkernel/intern/paint.cc",
+      "repository": "blender-github",
+      "base_commit": "5",
+      "original_path": "source/blender/blenkernel/intern/paint.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "b82f719af8461db4b1d10984d00b3436f39af465390eae4493fd9a59c0b88577",
+      "bytes": 107482
+    },
+    {
+      "archive_path": "blender-github/commits/0876e1985830b270ed0970ac5bb0ab537342751a/source/blender/blenkernel/intern/paint.cc",
+      "repository": "blender-github",
+      "base_commit": "7",
+      "original_path": "source/blender/blenkernel/intern/paint.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "e524b57edb2fd41cb47aaa2e0e0fd17de9b9de863ff4ae9ea76144e79172bbce",
+      "bytes": 107553
+    },
+    {
+      "archive_path": "blender-github/commits/0876e1985830b270ed0970ac5bb0ab537342751a/source/blender/modifiers/intern/MOD_multires.cc",
+      "repository": "blender-github",
+      "base_commit": "7",
+      "original_path": "source/blender/modifiers/intern/MOD_multires.cc",
+      "modification": "local-commit-snapshot",
+      "sha256": "23373561352ab9d388995019f78221b58f9684cd9a9fc17e20e5b2be16ec5aa4",
+      "bytes": 107779
+    },
+    {
+      "archive_path": "blender-github/stashes/stash-0/source/blender/editors/sculpt_paint/mesh/sculpt_face_set.cc",
+      "repository": "blender-github",
+      "base_commit": "9",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_face_set.cc",
+      "modification": "stash-snapshot",
+      "sha256": "5bcfd55c20522a6d225dfd08de67c2f01f0046ca0de3c91cd86ce9c725c66edf",
+      "bytes": 154081
+    },
+    {
+      "archive_path": "blender-github/stashes/stash-1/source/blender/editors/sculpt_paint/CMakeLists.txt",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/editors/sculpt_paint/CMakeLists.txt",
+      "modification": "stash-snapshot",
+      "sha256": "0949ac33437d203a15c441a6245edb5c83b9b2ff31fb656d72933d32afb2d461",
+      "bytes": 8564
+    },
+    {
+      "archive_path": "blender-github/stashes/stash-1/source/blender/editors/sculpt_paint/mesh/sculpt_smooth.cc",
+      "repository": "blender-github",
+      "base_commit": "b",
+      "original_path": "source/blender/editors/sculpt_paint/mesh/sculpt_smooth.cc",
+      "modification": "stash-snapshot",
+      "sha256": "b1f09b08be0ddf12bdd44d832b7484861ba2679970021920aa2760ab4b0ace90",
+      "bytes": 36489
+    }
+  ]
+}
