@@ -2158,3 +2158,119 @@ Preserve divergent tips pending semantic review. No refs retired.
 ]
 ```
 Merge-base-relative inventories, not semantic equivalence or port approval. Preserve divergent tips. No refs retired.
+
+## CONSOLIDATE04-A — subdivision and layer performance ancestry
+Frozen base: 86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d
+```json
+[
+  {
+    "head": "fix/subdiv-perf03-determinism01",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 491,
+    "merge_base": "2028519a5a505ee78f4cf07ed658bc36d56535ee",
+    "files": []
+  },
+  {
+    "head": "fix/subdiv-perf04-last-writer-v07",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 488,
+    "merge_base": "08eaa08315f537354d833210bdb569ca605e4f9f",
+    "files": []
+  },
+  {
+    "head": "fix/subdiv-perf05-zero-scan-v10",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 480,
+    "merge_base": "548296215fbb05ee55e6bd28c3715f6d0b1fcd70",
+    "files": []
+  },
+  {
+    "head": "fix/subdiv-perf06-convergence",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 474,
+    "merge_base": "5c9b97cb872ee7568a9d8f1bb2e4ec6d6ad4b0d8",
+    "files": []
+  },
+  {
+    "head": "audit/valid03-subdivide-performance",
+    "status": "diverged",
+    "ahead": 6,
+    "behind": 494,
+    "merge_base": "b57ed89c00f281f841ec032f35d12d9032dcc69f",
+    "files": [
+      "doc/sculpt_extended/SUBDIV_PERF03_DETERMINISM01_20261215.md",
+      "doc/sculpt_extended/SUBDIV_PERF03_V06_NATIVE_REVIEW_20261215.md",
+      "doc/sculpt_extended/SUBDIV_PERF04_V07_LAST_WRITER_20261215.md",
+      "doc/sculpt_extended/SUBDIV_PERF05_CANDIDATE_CLOSURE_20261215.md",
+      "doc/sculpt_extended/SUBDIV_PERF05_V08A1_V10_ZERO_SCAN_20261215.md",
+      "doc/sculpt_extended/SUBDIV_PERF05_V08_V12_STRATEGY_20261215.md"
+    ]
+  },
+  {
+    "head": "fix/sub-corr01-bc-preflight",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 333,
+    "merge_base": "28ef5e143feaba111a67edddfe31a4f4127f59a8",
+    "files": [
+      "doc/sculpt_extended/BSE_IDENTITY_REGISTER.md",
+      "doc/sculpt_extended/BSE_OWNERSHIP_CONTRACTS.md",
+      "doc/sculpt_extended/PORT54_ENGINEERING_REGISTER.md",
+      "doc/sculpt_extended/PRODUCTION01_PORT54_HANDOFF.md"
+    ]
+  },
+  {
+    "head": "experiment/r08-global-frame-v01",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 287,
+    "merge_base": "4b14326f83868e89e45b1e94833777fc27ffc470",
+    "files": []
+  },
+  {
+    "head": "experiment/stable01-operational-subdiv",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1111,
+    "merge_base": "636b61b8c2d34b58abf9e2796019817c668c79a7",
+    "files": []
+  },
+  {
+    "head": "experiment/stable01-operational-commit",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1104,
+    "merge_base": "f03f9a3d0d020ba0d28d52ed6f859bd67787bd88",
+    "files": []
+  },
+  {
+    "head": "experiment/stable01-operational-page-retention",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1090,
+    "merge_base": "fd4301f0a9696300646aba670c23e953f978c6cf",
+    "files": []
+  },
+  {
+    "head": "experiment/stable01-operational-pbvh",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1118,
+    "merge_base": "167cc9c859ccd498061e5af3701a10f71482d608",
+    "files": []
+  },
+  {
+    "head": "experiment/stable01-operational-normals",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 1108,
+    "merge_base": "d1add9f8363e138e61349a7fa2d83d6a7865feda",
+    "files": []
+  }
+]
+```
+Ancestry only. Preserve divergent tips and historical checkpoints until dependency and recovery verification.
