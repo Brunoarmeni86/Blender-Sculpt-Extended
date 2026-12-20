@@ -32,3 +32,6 @@ Mirror official Blender build, dependency, packaging and distribution infrastruc
 - GPU backend and architecture matrix follows actual upstream support, not blanket CUDA/OptiX/HIP enablement. Record compile and runtime evidence separately.
 - Audit existing CI, upstream recipes, dependency sizes, runner availability and cost before full builds. No paid runner activation or public release without owner approval. Preserve exact donor and validated BSE algorithms; isolate necessary portability fixes.
 - Current local next step remains RESET01-C02 Windows x64 library metadata recovery; ARM64 local toolchain/dependency preflight is an additional lane. No build, installer, workflow or runtime qualification is claimed by this documentation change.
+
+## RESET01-C03/C03B — PASS (owner terminal evidence)
+Pinned windows_x64 commit 60d6e96b917568278d400a4024c98da0fb777338. Git LFS fsck OK; 1276/1276 materialized, dirty entries 0, free disk 98.1 GiB after checkout. Independent materialized SHA256 verification: expected 1276, verified 1276, missing 0, invalid 0, total bytes 6680558157 (6.222 GiB). RESET01_C03B_SHA256_PASS. C04 SDK compatibility and C05 independent configure pending. Old BlenderDev remains untouched; no release qualification implied.
