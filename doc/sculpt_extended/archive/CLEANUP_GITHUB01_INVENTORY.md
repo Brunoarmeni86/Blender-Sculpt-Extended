@@ -491,3 +491,66 @@ Preserve migration and research refs until porting review. No renames/deletions.
 ]
 ```
 Ancestry only; preserve refs until PR and recovery checks. No deletions.
+
+## G03-B2-B — remaining checkpoints
+```json
+[
+  {
+    "branch": "checkpoint/pre54-strength-validated-20261110",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 3305,
+    "merge_base": "3b4428624b7ee0b0641df9366b02b8710ff74075",
+    "files": 0
+  },
+  {
+    "branch": "checkpoint/sculpt-consolidated-20261017",
+    "status": "diverged",
+    "ahead": 30,
+    "behind": 3543,
+    "merge_base": "cea35a4f31f575c3f1d4a3eb767b11e56707db7b",
+    "files": 149
+  },
+  {
+    "branch": "checkpoint/sculpt-extended-20261015",
+    "status": "diverged",
+    "ahead": 27,
+    "behind": 3543,
+    "merge_base": "cea35a4f31f575c3f1d4a3eb767b11e56707db7b",
+    "files": 95
+  },
+  {
+    "branch": "checkpoint/sculpt-extended-v05-20261021",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 3532,
+    "merge_base": "b63dd98c27ae8d636046cf18cd54b7ed967f9cc8",
+    "files": 0
+  },
+  {
+    "branch": "checkpoint/sculpt-extended-verified-20261020",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 3538,
+    "merge_base": "9a0500b6bb0ce2d943e51000651b19994d82ded0",
+    "files": 0
+  },
+  {
+    "branch": "checkpoint/shareable-ui-20261021",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 3343,
+    "merge_base": "08db801d6a539d0737aa29f6811644d2bb06a6d9",
+    "files": 0
+  },
+  {
+    "branch": "checkpoint/stable-20261027",
+    "status": "behind",
+    "ahead": 0,
+    "behind": 3336,
+    "merge_base": "1eaaa7d9fe8b7514edff6979dabebefa835e5202",
+    "files": 0
+  }
+]
+```
+Ancestry only; preserve refs until PR and recovery checks. No deletions.
