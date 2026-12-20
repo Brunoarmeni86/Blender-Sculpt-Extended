@@ -696,3 +696,59 @@ Preserve experimental work for review; ancestry does not establish feature equiv
 ]
 ```
 Preserve physical brush research separately from initial 5.4 port. Check open PR dependencies and inter-branch ancestry before consolidation. No deletions or renames.
+
+## G03-CONSOLIDATE01 — owner-approved family consolidation
+Target approximately 15–24 active/archive branches, not a hard quota. Preserve exact historical tips with tags, verify remote reachability and LFS recovery, inspect PR/workflow dependencies before retiring refs. Never merge incompatible experimental engines solely for cleanup. Keep BUILD10 frozen and 5.4 migration separate. First family comparisons (base ancestor iff behind=0):
+```json
+[
+  {
+    "base": "experiment/core-perf-ang01a",
+    "head": "experiment/core-perf-ang03",
+    "status": "diverged",
+    "ahead": 11,
+    "behind": 2,
+    "merge_base": "27fad3eb1a93943c3b54594b765b98ba4ec21152"
+  },
+  {
+    "base": "experiment/core-perf-ang02",
+    "head": "experiment/core-perf-ang03",
+    "status": "diverged",
+    "ahead": 11,
+    "behind": 7,
+    "merge_base": "27fad3eb1a93943c3b54594b765b98ba4ec21152"
+  },
+  {
+    "base": "experiment/physics-d11.9-multibrush-integration",
+    "head": "experiment/physics-d11.10-13-artistic-engine",
+    "status": "ahead",
+    "ahead": 97,
+    "behind": 0,
+    "merge_base": "f41be30548ddda09febcbc7d7638f2686a33e24c"
+  },
+  {
+    "base": "experiment/physics-d11.10-13-artistic-engine",
+    "head": "experiment/physics-d12-dedicated-engines",
+    "status": "diverged",
+    "ahead": 57,
+    "behind": 19,
+    "merge_base": "458d0b23870618f332b3f03f8cf04787f0b32a85"
+  },
+  {
+    "base": "experiment/physics-d12-dedicated-engines",
+    "head": "experiment/physics-d13-dedicated-sculpt-engines",
+    "status": "ahead",
+    "ahead": 14,
+    "behind": 0,
+    "merge_base": "6d9e5b57e39ae40537a1cdb4948389b47266eac6"
+  },
+  {
+    "base": "experiment/physics-d13-dedicated-sculpt-engines",
+    "head": "experiment/physics-d15-volumetric-only",
+    "status": "ahead",
+    "ahead": 21,
+    "behind": 0,
+    "merge_base": "f6f0ba6b2abb14e14cb18ab20f778efc406e4b36"
+  }
+]
+```
+No tags, merges, renames or deletions performed yet.
