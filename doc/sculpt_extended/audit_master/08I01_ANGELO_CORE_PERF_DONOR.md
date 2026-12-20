@@ -1,0 +1,8 @@
+# 08I01 — Angelo CORE PERF donor
+BUILD10 86b6f5c8fc13. Historical BSE_OPTIMIZATION_REGISTRY.md b0771699532815b3daa423ec9b2631601bd89ebd section F records ANG01A fe40d8dd0a1d23ec5ee9da1471da0a58e81d1b7c, ANG02 36c61f632a76a4eff5e07aaf863a5a33263bd400, ANG03 4059030c80381b690ee74d0d475645e29faace43; ancestry comparison was against BUILD08, not refreshed here. ANG02 historical synthetic 1000 fixtures modeled 2130941 vs1372 calls, scratch <=65532 bytes; not GPU timing.
+Direct BUILD10 source verification under source/blender/draw/intern/mesh_extractors:
+- extract_mesh_vbo_pos.cc b7c45bad7ce1e20163468e0cb2c9ddd7cccb0a63 lines87–123 scalar segment/vertex uploads.
+- extract_mesh_vbo_lnor.cc 499898be49b0aa616c7d17eb0876b4fb03e1f44e lines290–306 scalar zero normal uploads.
+- extract_mesh_vbo_paint_overlay_flag.cc 06b23428e097015c8852e798573a51417d5b3f73 lines110–126 scalar zero flag uploads.
+- extract_mesh_vbo_edge_fac.cc 893e860ed92cba497c870a59e995657ca1ecd953 lines196–207 per-edge pair upload.
+ANG02 bounded batch paths remain absent in these BUILD10 sites. Scope loose geometry subdivision draw, not ordinary dense closed sculpt PBVH or Multires commit. Not a lost admitted optimization. Defer to selective 5.4 port unless native workload demonstrates material benefit and exact GPU buffer parity. Verify backend offset/size overflow, chunk boundaries, endpoint duplication, empty ranges, GL/Vulkan, GPU timing and peak memory. ANG01A/ANG03 exact source comparison next. PORT54_AUDIT01_DONOR_DELTA.md afa6b3bbe519eb0269e887a63b5dff64bc1bd19f historical donor delta not stock Blender comparison; upstream merge base unresolved. No source changes, tests or license revalidation.
