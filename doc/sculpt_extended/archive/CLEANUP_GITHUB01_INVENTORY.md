@@ -2587,3 +2587,201 @@ Frozen base: 86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d
 ]
 ```
 No refs retired. Divergent tips require semantic and recovery review.
+
+## CONSOLIDATE05-B — historical Undo lineage
+```json
+[
+  {
+    "base": "fix/undo-boundary-state",
+    "head": "fix/undo-mode-boundary-checkpoint",
+    "status": "diverged",
+    "ahead": 3,
+    "behind": 1,
+    "merge_base": "4031e4d3c2c10d99c28f5aba20a6bc94d0b7070b",
+    "files": [
+      "doc/sculpt_extended/edit_mode_undo_checkpoint_status.md",
+      "doc/sculpt_extended/mode_boundary_checkpoint.md",
+      "doc/sculpt_extended/stable_corner_identity.md",
+      "source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "source/blender/blenkernel/intern/multires_layer_corner_identity.hh",
+      "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "source/blender/editors/include/ED_undo.hh",
+      "source/blender/editors/mesh/editmesh_utils.cc",
+      "source/blender/editors/undo/ed_undo.cc",
+      "source/blender/windowmanager/intern/wm_event_system.cc",
+      "tests/python/sculpt_extended_corner_identity_test.py",
+      "tests/python/sculpt_extended_mode_checkpoint_test.py"
+    ]
+  },
+  {
+    "base": "fix/undo-ccg-authority",
+    "head": "fix/undo-mode-boundary-checkpoint",
+    "status": "ahead",
+    "ahead": 3,
+    "behind": 0,
+    "merge_base": "4031e4d3c2c10d99c28f5aba20a6bc94d0b7070b",
+    "files": [
+      "doc/sculpt_extended/edit_mode_undo_checkpoint_status.md",
+      "doc/sculpt_extended/mode_boundary_checkpoint.md",
+      "doc/sculpt_extended/stable_corner_identity.md",
+      "source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "source/blender/blenkernel/intern/multires_layer_corner_identity.hh",
+      "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "source/blender/editors/include/ED_undo.hh",
+      "source/blender/editors/mesh/editmesh_utils.cc",
+      "source/blender/editors/undo/ed_undo.cc",
+      "source/blender/windowmanager/intern/wm_event_system.cc",
+      "tests/python/sculpt_extended_corner_identity_test.py",
+      "tests/python/sculpt_extended_mode_checkpoint_test.py"
+    ]
+  },
+  {
+    "base": "fix/undo-layer-consistency",
+    "head": "fix/undo-mode-boundary-checkpoint",
+    "status": "ahead",
+    "ahead": 4,
+    "behind": 0,
+    "merge_base": "4c7020056c9114fbdb7ff22dd7cf5378594c26df",
+    "files": [
+      "doc/sculpt_extended/edit_mode_undo_checkpoint_status.md",
+      "doc/sculpt_extended/mode_boundary_checkpoint.md",
+      "doc/sculpt_extended/stable_corner_identity.md",
+      "doc/sculpt_extended/undo_ccg_authority.md",
+      "source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "source/blender/blenkernel/intern/multires_layer_corner_identity.hh",
+      "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "source/blender/editors/include/ED_undo.hh",
+      "source/blender/editors/mesh/editmesh_utils.cc",
+      "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "source/blender/editors/undo/ed_undo.cc",
+      "source/blender/windowmanager/intern/wm_event_system.cc",
+      "tests/python/sculpt_extended_ccg_undo_test.py",
+      "tests/python/sculpt_extended_corner_identity_test.py",
+      "tests/python/sculpt_extended_mode_checkpoint_test.py",
+      "tests/python/sculpt_extended_undo_consistency_test.py"
+    ]
+  },
+  {
+    "base": "fix/first-layer-undo-visible-base-bake-20261014",
+    "head": "fix/undo-mode-boundary-checkpoint",
+    "status": "diverged",
+    "ahead": 10,
+    "behind": 5,
+    "merge_base": "83d81b2dfc2af8ba7763d33fce212dbaa9b5dc49",
+    "files": [
+      "doc/sculpt_extended/edit_mode_base_interpolation.md",
+      "doc/sculpt_extended/edit_mode_topology_remap.md",
+      "doc/sculpt_extended/edit_mode_undo_checkpoint_status.md",
+      "doc/sculpt_extended/mode_boundary_checkpoint.md",
+      "doc/sculpt_extended/native_multires_hidden_layers.md",
+      "doc/sculpt_extended/stable_corner_identity.md",
+      "doc/sculpt_extended/undo_ccg_authority.md",
+      "doc/sculpt_extended/undo_layer_consistency_audit.md",
+      "source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "source/blender/blenkernel/CMakeLists.txt",
+      "source/blender/blenkernel/intern/multires.cc",
+      "source/blender/blenkernel/intern/multires_layer_corner_identity.hh",
+      "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "source/blender/blenkernel/intern/multires_sculpt_layers_test.cc",
+      "source/blender/editors/include/ED_undo.hh",
+      "source/blender/editors/mesh/editmesh_utils.cc",
+      "source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+      "source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc",
+      "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "source/blender/editors/undo/ed_undo.cc",
+      "source/blender/windowmanager/intern/wm_event_system.cc",
+      "tests/python/sculpt_extended_ccg_undo_test.py",
+      "tests/python/sculpt_extended_corner_identity_test.py",
+      "tests/python/sculpt_extended_hidden_base_route_test.py",
+      "tests/python/sculpt_extended_mode_checkpoint_test.py",
+      "tests/python/sculpt_extended_multires_layer_remap_test.py",
+      "tests/python/sculpt_extended_undo_compression_order_test.py",
+      "tests/python/sculpt_extended_undo_consistency_test.py"
+    ]
+  },
+  {
+    "base": "fix/edit-mode-stable-corner-ids",
+    "head": "fix/undo-mode-boundary-checkpoint",
+    "status": "ahead",
+    "ahead": 2,
+    "behind": 0,
+    "merge_base": "3db7a1077faa7c9257d141d668273743d8bb2bf6",
+    "files": [
+      "doc/sculpt_extended/edit_mode_undo_checkpoint_status.md",
+      "doc/sculpt_extended/mode_boundary_checkpoint.md",
+      "source/blender/editors/include/ED_undo.hh",
+      "source/blender/editors/undo/ed_undo.cc",
+      "source/blender/windowmanager/intern/wm_event_system.cc",
+      "tests/python/sculpt_extended_mode_checkpoint_test.py"
+    ]
+  },
+  {
+    "base": "fix/edit-mode-base-interpolation",
+    "head": "fix/undo-mode-boundary-checkpoint",
+    "status": "ahead",
+    "ahead": 6,
+    "behind": 0,
+    "merge_base": "9ec2f5c1a3b167eb3070b902ca129e92f2ab5697",
+    "files": [
+      "doc/sculpt_extended/edit_mode_undo_checkpoint_status.md",
+      "doc/sculpt_extended/mode_boundary_checkpoint.md",
+      "doc/sculpt_extended/native_multires_hidden_layers.md",
+      "doc/sculpt_extended/stable_corner_identity.md",
+      "doc/sculpt_extended/undo_ccg_authority.md",
+      "doc/sculpt_extended/undo_layer_consistency_audit.md",
+      "source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "source/blender/blenkernel/intern/multires.cc",
+      "source/blender/blenkernel/intern/multires_layer_corner_identity.hh",
+      "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "source/blender/editors/include/ED_undo.hh",
+      "source/blender/editors/mesh/editmesh_utils.cc",
+      "source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+      "source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc",
+      "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "source/blender/editors/undo/ed_undo.cc",
+      "source/blender/windowmanager/intern/wm_event_system.cc",
+      "tests/python/sculpt_extended_ccg_undo_test.py",
+      "tests/python/sculpt_extended_corner_identity_test.py",
+      "tests/python/sculpt_extended_hidden_base_route_test.py",
+      "tests/python/sculpt_extended_mode_checkpoint_test.py",
+      "tests/python/sculpt_extended_undo_consistency_test.py"
+    ]
+  },
+  {
+    "base": "fix/edit-mode-topology",
+    "head": "fix/undo-mode-boundary-checkpoint",
+    "status": "ahead",
+    "ahead": 8,
+    "behind": 0,
+    "merge_base": "a58023c81c08b743419d5535f91387e50867fd1e",
+    "files": [
+      "doc/sculpt_extended/edit_mode_base_interpolation.md",
+      "doc/sculpt_extended/edit_mode_undo_checkpoint_status.md",
+      "doc/sculpt_extended/mode_boundary_checkpoint.md",
+      "doc/sculpt_extended/native_multires_hidden_layers.md",
+      "doc/sculpt_extended/stable_corner_identity.md",
+      "doc/sculpt_extended/undo_ccg_authority.md",
+      "doc/sculpt_extended/undo_layer_consistency_audit.md",
+      "source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+      "source/blender/blenkernel/intern/multires.cc",
+      "source/blender/blenkernel/intern/multires_layer_corner_identity.hh",
+      "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "source/blender/editors/include/ED_undo.hh",
+      "source/blender/editors/mesh/editmesh_utils.cc",
+      "source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+      "source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc",
+      "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "source/blender/editors/undo/ed_undo.cc",
+      "source/blender/windowmanager/intern/wm_event_system.cc",
+      "tests/python/sculpt_extended_ccg_undo_test.py",
+      "tests/python/sculpt_extended_corner_identity_test.py",
+      "tests/python/sculpt_extended_hidden_base_route_test.py",
+      "tests/python/sculpt_extended_mode_checkpoint_test.py",
+      "tests/python/sculpt_extended_multires_layer_remap_test.py",
+      "tests/python/sculpt_extended_undo_compression_order_test.py",
+      "tests/python/sculpt_extended_undo_consistency_test.py"
+    ]
+  }
+]
+```
+Preserve divergent tips and verify test equivalence and recovery before retiring refs.
