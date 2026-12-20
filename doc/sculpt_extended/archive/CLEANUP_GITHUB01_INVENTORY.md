@@ -554,3 +554,74 @@ Ancestry only; preserve refs until PR and recovery checks. No deletions.
 ]
 ```
 Ancestry only; preserve refs until PR and recovery checks. No deletions.
+
+## G03-B3-A — experiments first batch
+```json
+[
+  {
+    "branch": "experiment/core-perf-ang01a",
+    "status": "diverged",
+    "ahead": 266,
+    "behind": 3048,
+    "merge_base": "1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d",
+    "files": 74
+  },
+  {
+    "branch": "experiment/core-perf-ang02",
+    "status": "diverged",
+    "ahead": 271,
+    "behind": 3048,
+    "merge_base": "1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d",
+    "files": 79
+  },
+  {
+    "branch": "experiment/core-perf-ang03",
+    "status": "diverged",
+    "ahead": 275,
+    "behind": 3048,
+    "merge_base": "1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d",
+    "files": 81
+  },
+  {
+    "branch": "experiment/cycles-extended-performance-v01",
+    "status": "diverged",
+    "ahead": 64,
+    "behind": 3539,
+    "merge_base": "4a43b4387b38c1d05cfe8599a741040ab7ca03f9",
+    "files": 24
+  },
+  {
+    "branch": "experiment/delta-smooth-coarse-v01",
+    "status": "diverged",
+    "ahead": 22,
+    "behind": 3543,
+    "merge_base": "cea35a4f31f575c3f1d4a3eb767b11e56707db7b",
+    "files": 13
+  },
+  {
+    "branch": "experiment/extended-baking-engine-v01",
+    "status": "diverged",
+    "ahead": 62,
+    "behind": 3539,
+    "merge_base": "4a43b4387b38c1d05cfe8599a741040ab7ca03f9",
+    "files": 25
+  },
+  {
+    "branch": "experiment/fulltest01-cumulative",
+    "status": "diverged",
+    "ahead": 52,
+    "behind": 366,
+    "merge_base": "859cc98630e5fc043009345328787f8b1304926f",
+    "files": 13
+  },
+  {
+    "branch": "experiment/guidedquad-standalone-v01",
+    "status": "diverged",
+    "ahead": 73,
+    "behind": 3539,
+    "merge_base": "4a43b4387b38c1d05cfe8599a741040ab7ca03f9",
+    "files": 35
+  }
+]
+```
+Preserve experimental work for review; ancestry does not establish feature equivalence. No deletions or renames.
