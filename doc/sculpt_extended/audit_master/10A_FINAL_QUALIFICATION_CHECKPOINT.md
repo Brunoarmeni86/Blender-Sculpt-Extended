@@ -1,0 +1,13 @@
+# 10A — Final audit checkpoint and qualification sequence (2026-12-20)
+First-pass documentary/source audit 01–09 complete, not exhaustive call-site proof or release certification. Provisional donor stable/opt-stable01 pinned 86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d. Audit branch is documentation only, not donor. User decision: finish audit before port, BUILD11 only verified actionable delta or reproduced blocker remedy.
+## Evidence intake before reruns
+Retrieve local BUILD10 executable SHA256, install path, startup stderr and effective flags, full MATRIX_L5 report (15 configurations), BC2 E01_FIX02 archive, AB02 summary/raw fixture and binary identity, D7C05A/D7C06/D8/D9 archives, VALID02 and structural reports. Historical names are leads, not verified archive contents. Record source/exe/fixture SHA, route receipts, assertions, hardware and raw report. Reuse only matching evidence; otherwise mark historical or incomplete. Never treat 23/23 execution as numeric PASS.
+## Execution order
+Q00 T01/T02 identity and startup; verify four historical RNA errors and 15/17 expected controls, distinguish startup profile from selected route.
+Q01 T05 AB02 restore-only then continuation, raw/compressed, exact channels, redo cursor. Stop affected route on failure.
+Q02 T06 mask independent level/presence, inversion arithmetic vs exact Undo, hidden/color/FaceSet; Q03 T04 commit/strength/visibility, independent surface and persistent oracle, corrected routes restricted.
+Q04 T05/T08 structural MemFile, symmetry/Separate/Extract/remesh and failure injection; Q05 T04/T05/T08 ShapeKey, animation and interactive Draw Transport; Q06 T03/T07 subdivision matched existing matrix and missing cells only; Q07 T07 Mesh A00–04, Grids B00–07, Undo staging and memory; Q08 T08 mixed operations save/reopen and cumulative gates.
+## Gate status
+T01 historical build/install/smoke reported PASS, exact executable hash and RNA errors unresolved; T02 incomplete; T03 partial historical favorable internal comparisons; T04–T06 incomplete with historical failures; T07 partial; T08 incomplete. No current cumulative PASS asserted. 08J dependencies and 09 issues govern scope; do not enable experimental authority to close gates.
+## Decision
+BUILD10 remains provisional and unchanged. Freeze only all required gates PASS and no actionable delta; BUILD11 minimal reviewed change only if qualified benefit or reproducible blocker remedy, rerun affected+cumulative gates; unresolved blocker means neither qualifies. No port implementation before decision. Next Q00 evidence intake, then targeted native tests; no new tests or build launched by this checkpoint.
