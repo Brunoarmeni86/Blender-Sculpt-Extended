@@ -341,3 +341,82 @@ Open PR search snapshot (not a complete dependency audit):
 ]
 
 Behind/identical means ancestry covered by donor; ahead/diverged requires inspection. No deletion authorization follows from ancestry alone. Head SHAs, PR dependencies and remaining branches pending.
+
+## G03-B1 — migration, performance, research
+Preserve migration and research refs until porting review. No renames/deletions.
+```json
+[
+  {
+    "branch": "migration/blender-5.4-alpha",
+    "status": "diverged",
+    "ahead": 46,
+    "behind": 3539,
+    "merge_base": "4a43b4387b38c1d05cfe8599a741040ab7ca03f9",
+    "files": 19
+  },
+  {
+    "branch": "migration/blender-5.4-alpha-release-baseline",
+    "status": "diverged",
+    "ahead": 4,
+    "behind": 3332,
+    "merge_base": "09a16d4b8482200101cb30728881ca4524edf019",
+    "files": 1
+  },
+  {
+    "branch": "migration/54-source-v30b3",
+    "status": "diverged",
+    "ahead": 264,
+    "behind": 3048,
+    "merge_base": "1c2b000a9bc1e97df2e9eff6d221f5bfe0ed883d",
+    "files": 72
+  },
+  {
+    "branch": "perf/commit-subdivide-memory",
+    "status": "diverged",
+    "ahead": 19,
+    "behind": 3545,
+    "merge_base": "83d81b2dfc2af8ba7763d33fce212dbaa9b5dc49",
+    "files": 59
+  },
+  {
+    "branch": "perf/layer-cache-budget-support",
+    "status": "diverged",
+    "ahead": 13,
+    "behind": 3545,
+    "merge_base": "83d81b2dfc2af8ba7763d33fce212dbaa9b5dc49",
+    "files": 43
+  },
+  {
+    "branch": "research/external01-sculpt-engines",
+    "status": "diverged",
+    "ahead": 29,
+    "behind": 1043,
+    "merge_base": "361abc4c6c830cef81088fc4953ddbbe53566430",
+    "files": 28
+  },
+  {
+    "branch": "research/sculpt-layers-bmax-remesh-20261112",
+    "status": "diverged",
+    "ahead": 3,
+    "behind": 3332,
+    "merge_base": "09a16d4b8482200101cb30728881ca4524edf019",
+    "files": 3
+  },
+  {
+    "branch": "research/vme-l9",
+    "status": "diverged",
+    "ahead": 27,
+    "behind": 1941,
+    "merge_base": "b00b86d35040a772a6a92271224c3b89a02b8f91",
+    "files": 58
+  },
+  {
+    "branch": "research/watershed-bse",
+    "status": "diverged",
+    "ahead": 61,
+    "behind": 719,
+    "merge_base": "f52551c7fc3eacd67a0884106f939ee04a2df1d4",
+    "files": 58
+  }
+]
+```
