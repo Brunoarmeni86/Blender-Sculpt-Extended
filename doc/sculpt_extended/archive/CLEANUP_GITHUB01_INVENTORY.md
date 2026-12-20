@@ -823,3 +823,66 @@ No tags, merges, renames or deletions performed yet.
 ]
 ```
 No refs retired; PR and LFS recovery checks pending.
+
+## CONSOLIDATE02-B — V31D10A through V32A
+```json
+[
+  {
+    "base": "experiment/physics-v31d10a-local-guard",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 29,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  },
+  {
+    "base": "experiment/physics-v31d11-hybrid-foundation",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 57,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  },
+  {
+    "base": "experiment/physics-v31d11.6-preview",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 60,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  },
+  {
+    "base": "experiment/physics-v31d11.9-architecture-review",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 62,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  },
+  {
+    "base": "experiment/physics-v31d-average-surface",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "ahead",
+    "ahead": 9,
+    "behind": 0,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  },
+  {
+    "base": "experiment/physics-v32-native-material",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 2,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  },
+  {
+    "base": "experiment/physics-v32a-validation",
+    "head": "experiment/physics-v33-sculpt-integration",
+    "status": "diverged",
+    "ahead": 9,
+    "behind": 5,
+    "merge_base": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+  }
+]
+```
+No refs retired; internal V31 ancestry, PR and LFS recovery checks pending.
