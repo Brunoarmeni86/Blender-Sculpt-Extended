@@ -27,3 +27,21 @@ MOD_multires.cc:110–150 AUDIT14_MODIFIER_COPY reports descriptors, layer_base,
 ### Next M04-B
 Inspect diagnostic gates and fixture mutations; reuse safe existing instrumentation on disposable copies with RNA-FIX01 executable. Record original/evaluated copy count, bytes, lifetimes and phase markers; distinguish cumulative copied bytes from simultaneously live allocations. Measure against M03 baseline. No attribution of the entire 14.63 GiB difference to copies yet. No ownership changes before reader/writer census and regression tests (Undo/Redo, Separate/Join, save/reopen, layer visibility and strength, geometry comparison).
 Owner scope: maximize practical improvements within current architecture on 5.2.3; full virtual geometry/out-of-core redesign deferred. Preserve BUILD10 and exact numerical semantics; no lossy compression. Retain compact reports and original benchmark fixture before removing generated large test copies.
+
+## 2026-12-21 — M04-B01/B02 native evidence and M05 entry
+
+- Diagnostic source b7888e150d49; independent BLENDER_MULTIRES_MEMORY_AUDIT_M04=1; default OFF. Native build run 50806953942 succeeded.
+- Infrastructure workflow FIX02 38d73e09571a; run 50810432470 PASS 4/4. Earlier failures: missing fixture, then fixture level mismatch. Persistent fixture C:/BSE-Release/fixtures/LionSculpt.blend, 1516673515 bytes, SHA256 CBEA55B276005E8CB97E433A3DB38898C3244FB94E2B1C8B7A3D8AAF06FA5E30. Original hash check passed. WildAnimal.005 total L6, initial Sculpt L4, ten layers, nine visible; secondary Sphere L5 one layer. This is a new baseline, not identical to M03 L7.
+
+| Profile | Peak private bytes | Lion payload COPY events | Result |
+|---|---:|---:|---|
+| A05 | 5976309760 | 4 | PASS |
+| B05 | 6013194240 | 5 | PASS |
+| A06 | 5923704832 | 3 | PASS |
+| B06 | 5968232448 | 5 | PASS |
+
+Each Lion COPY inventories 1442761264 bytes, 17 copies total, 24526941488 cumulative bytes (not simultaneous residency). Sphere excluded. FREE_BEFORE is not proof of actual release. Copy flags 2491655; decode against source before attributing exact semantics. Hide phase L5 1.2102 s, L6 3.6473 s. Peaks include restoration to L6. Report C:/BSE-Release/reports/PERF54_M04_B02_50810432470_1. Detailed archive-derived statistics require independent verification before admission; only Actions log evidence admitted here.
+
+### M05-A01/A02 — initial source census, not complete
+
+BLI_implicit_sharing.hh provides ImplicitSharingInfo, add_user, is_mutable, remove_user_and_delete_if_last, ImplicitSharedValue. Candidate reuse, not yet proven compatible. multires_sculpt_layers.cc: copy_layer 5904, directory allocation 5954, deep displacement copy 5962, detached clone 5973, user duplicate 5996, copy_impl 6015, ordinary copy 6134, sparse allocation 6674. Pointer independence checks 3608–3640 require preservation of semantics. Census all direct and indirect writers, frees, ownership transfers, serialization, subdivision, Separate/Join, Undo and concurrent readers before enabling sharing. First candidate restricted to proven eligible evaluated Depsgraph copies, independent directories, page-level detach before mutation, last-owner release, default-off fallback; no .blend format change or lossy representation. Keep deep copies for user duplication, detached Undo and topology operations initially. No functional patch yet. BUILD10 frozen. Validate bitwise geometry, lifetime, Undo/Redo, save/reopen, memory and timings; separate Axis/Residual fixtures required. Owner direction: optimize 5.2.3 experimentally then port to 5.4.
