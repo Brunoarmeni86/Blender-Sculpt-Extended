@@ -199,6 +199,36 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* Regional replacement of completed pages. Validate every destination
+   * before exchanging any owner. Old pages move into the caller's staging
+   * array, allowing allocation-free reverse exchange after a failed refresh.
+   * Caller must exclude readers of this directory throughout publication.
+   * Staging must be independent of this directory. */
+  struct StagedPage {
+    size_t grid;
+    SharedDisplacementPage page;
+  };
+
+  bool exchange_region(std::vector<StagedPage> &staged) noexcept
+  {
+    for (size_t i = 0; i < staged.size(); ++i) {
+      const auto &entry = staged[i];
+      if (entry.grid >= size() || (i && staged[i - 1].grid >= entry.grid)) {
+        return false;
+      }
+      const auto &grid = grids_[entry.grid];
+      if (!matches(grid, owners_[entry.grid]) ||
+          (entry.page.data() && entry.page.size() != grid.totdisp)) {
+        return false;
+      }
+    }
+    for (auto &entry : staged) {
+      owners_[entry.grid].swap(entry.page);
+      mirror(grids_[entry.grid], owners_[entry.grid]);
+    }
+    return true;
+  }
+
   bool replace(const size_t i, SharedDisplacementPage candidate)
   {
     return i < size() && replace_prepared(grids_[i], owners_[i], std::move(candidate));
