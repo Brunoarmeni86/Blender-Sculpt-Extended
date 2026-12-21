@@ -558,6 +558,7 @@ set(SRC
   intern/multires_inline.hh
   intern/multires_shared_page_v00.hh
   intern/multires_resident_directory_v01.hh
+  intern/multires_native_high_owner_v02.hh
   intern/multires_native_layer_exchange.hh
   intern/multires_reshape.hh
   intern/multires_subdivide_flag_policy.hh
@@ -789,6 +790,9 @@ if(WITH_GTESTS)
     intern/multires_customdata_test.cc
     intern/multires_shared_page_v00_test.cc
     intern/multires_resident_directory_v01_test.cc
+    intern/multires_resident_directory_v02_test.cc
+    intern/multires_resident_directory_v02_benchmark.cc
+    intern/multires_native_high_owner_v02_test.cc
     intern/multires_weight_absolute_v01_test.cc
     intern/multires_weight_stable_reference_v01_test.cc
     intern/tracking_test.cc

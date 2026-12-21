@@ -16,22 +16,34 @@ namespace blender::bke::multires_layers {
  * escape the exclusive interval. Never adopt a borrowed or C-style allocation. */
 class SharedDisplacementPage {
   class PageSharingInfo final : public ImplicitSharingInfo {
-    float (*data_)[3];
-
    public:
-    explicit PageSharingInfo(float (*data)[3]) : data_(data) {}
+    float (*data)[3];
+    const int64_t size;
+
+    PageSharingInfo(float (*data)[3], const int64_t size) : data(data), size(size) {}
 
    private:
     void delete_self_with_data() override
     {
-      MEM_delete(data_);
+      delete_data_only();
       delete this;
+    }
+
+    void delete_data_only() override
+    {
+      MEM_delete(data);
+      data = nullptr;
     }
   };
 
-  float (*data_)[3] = nullptr;
-  const ImplicitSharingInfo *info_ = nullptr;
-  int64_t size_ = 0;
+  /* Compact token: the payload address and extent live once in the control block. */
+  const PageSharingInfo *info_ = nullptr;
+
+ public:
+  static constexpr size_t sharing_info_size_for_audit()
+  {
+    return sizeof(PageSharingInfo);
+  }
 
   static bool valid_size(const int64_t size)
   {
@@ -40,6 +52,7 @@ class SharedDisplacementPage {
            size <= std::numeric_limits<int64_t>::max() / int64_t(sizeof(float[3]));
   }
 
+ private:
   static SharedDisplacementPage allocate(const int64_t size, const bool zero)
   {
     SharedDisplacementPage page;
@@ -58,12 +71,16 @@ class SharedDisplacementPage {
   SharedDisplacementPage() = default;
   ~SharedDisplacementPage()
   {
-    implicit_sharing::free_shared_data(&data_, &info_);
+    if (info_) {
+      info_->remove_user_and_delete_if_last();
+    }
   }
 
-  SharedDisplacementPage(const SharedDisplacementPage &other) : size_(other.size_)
+  SharedDisplacementPage(const SharedDisplacementPage &other) noexcept : info_(other.info_)
   {
-    implicit_sharing::copy_shared_pointer(other.data_, other.info_, &data_, &info_);
+    if (info_) {
+      info_->add_user();
+    }
   }
 
   SharedDisplacementPage(SharedDisplacementPage &&other) noexcept
@@ -79,9 +96,7 @@ class SharedDisplacementPage {
 
   void swap(SharedDisplacementPage &other) noexcept
   {
-    std::swap(data_, other.data_);
     std::swap(info_, other.info_);
-    std::swap(size_, other.size_);
   }
 
   /* Only for an exclusively owned MEM_new_array* allocation. On any failure
@@ -89,16 +104,15 @@ class SharedDisplacementPage {
    * Do not use for legacy MDisps until its allocator and transfers are audited. */
   bool adopt(float (*&data)[3], const int64_t size)
   {
-    if (data_ || !data || !valid_size(size) ||
+    if (info_ || !data || !valid_size(size) ||
         MEM_allocN_len(data) < size_t(size) * sizeof(float[3])) {
       return false;
     }
-    auto *info = new (std::nothrow) PageSharingInfo(data);
+    auto *info = new (std::nothrow) PageSharingInfo(data, size);
     if (!info) {
       return false;
     }
-    data_ = std::exchange(data, nullptr);
-    size_ = size;
+    data = nullptr;
     info_ = info;
     return true;
   }
@@ -108,26 +122,33 @@ class SharedDisplacementPage {
     return allocate(size, true);
   }
 
+  /* For a complete overwrite under an exclusive boundary. Every byte must be
+   * initialized before any read or publication to another owner. */
+  static SharedDisplacementPage uninitialized_for_overwrite(const int64_t size)
+  {
+    return allocate(size, false);
+  }
+
   static SharedDisplacementPage copy_of(const float (*source)[3], const int64_t size)
   {
     if (!source) {
       return {};
     }
     auto copy = allocate(size, false);
-    if (copy.data_) {
-      std::memcpy(copy.data_, source, size_t(size) * sizeof(float[3]));
+    if (copy.info_) {
+      std::memcpy(copy.info_->data, source, size_t(size) * sizeof(float[3]));
     }
     return copy;
   }
 
   const float (*data() const)[3]
   {
-    return data_;
+    return info_ ? info_->data : nullptr;
   }
 
   int64_t size() const
   {
-    return size_;
+    return info_ ? info_->size : 0;
   }
 
   bool is_exclusive() const
@@ -135,22 +156,32 @@ class SharedDisplacementPage {
     return info_ && info_->is_mutable();
   }
 
+  /* No allocation on this path. Caller serializes owner acquisition until
+   * the returned pointer is no longer in use. */
+  float (*exclusive_mutable() noexcept)[3]
+  {
+    if (!is_exclusive()) {
+      return nullptr;
+    }
+    info_->tag_ensured_mutable();
+    return info_->data;
+  }
+
   /* Allocate and initialize the replacement before retiring the old reference.
    * A null result on a nonempty page means failure; the old owner is unchanged. */
   float (*ensure_mutable())[3]
   {
-    if (!data_) {
+    if (!info_) {
       return nullptr;
     }
     if (!is_exclusive()) {
-      auto replacement = copy_of(data_, size_);
-      if (!replacement.data_) {
+      auto replacement = copy_of(data(), size());
+      if (!replacement.info_) {
         return nullptr;
       }
       swap(replacement);
     }
-    info_->tag_ensured_mutable();
-    return data_;
+    return exclusive_mutable();
   }
 };
 

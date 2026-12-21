@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
 #include "multires_shared_page_v00.hh"
@@ -15,6 +16,20 @@ namespace blender::bke::multires_layers {
  * class is not a depsgraph barrier, evaluator lease or DNA representation. */
 class ResidentDisplacementDirectory {
  public:
+  enum class WriteMode { Partial, FullOverwrite, Clear };
+  enum class WriteResult { Success, InvalidRequest, AllocationFailure };
+
+  struct GridWrite {
+    size_t grid;
+    WriteMode mode;
+  };
+
+  struct WritableGrid {
+    size_t grid;
+    float (*data)[3];
+    int64_t size;
+  };
+
   struct Edit {
     size_t grid;
     int64_t sample;
@@ -58,6 +73,20 @@ class ResidentDisplacementDirectory {
     std::swap(samples_per_page_, other.samples_per_page_);
   }
 
+  /* Exchange both owners without copying payloads or changing grid metadata.
+   * Directories must have matching page extents; caller owns both write scopes. */
+  bool exchange_page(const size_t grid,
+                     ResidentDisplacementDirectory &other,
+                     const size_t other_grid) noexcept
+  {
+    if (grid >= pages_.size() || other_grid >= other.pages_.size() ||
+        samples_per_page_ != other.samples_per_page_) {
+      return false;
+    }
+    pages_[grid].swap(other.pages_[other_grid]);
+    return true;
+  }
+
   const SharedDisplacementPage &page(const size_t grid) const
   {
     return pages_.at(grid);
@@ -74,8 +103,7 @@ class ResidentDisplacementDirectory {
    * page; an allocated all-zero or signed-zero page is not compacted. */
   bool replace(const size_t grid, const float (*source)[3])
   {
-    if (grid >= pages_.size() || samples_per_page_ <= 0 ||
-        uint64_t(samples_per_page_) > std::numeric_limits<size_t>::max() / sizeof(float[3])) {
+    if (grid >= pages_.size() || !SharedDisplacementPage::valid_size(samples_per_page_)) {
       return false;
     }
     auto &dst = pages_[grid];
@@ -88,7 +116,7 @@ class ResidentDisplacementDirectory {
       return true;
     }
     if (dst.is_exclusive()) {
-      std::memmove(dst.ensure_mutable(), source, bytes);
+      std::memmove(dst.exclusive_mutable(), source, bytes);
       return true;
     }
     auto replacement = SharedDisplacementPage::copy_of(source, samples_per_page_);
@@ -97,6 +125,109 @@ class ResidentDisplacementDirectory {
     }
     dst = std::move(replacement);
     return true;
+  }
+
+  /* M05-V02: prepare once per grid, then run a native-style kernel on the
+   * writable payloads. Sorted unique requests describe the actual write set,
+   * not a post-write dirty journal. A caller must hold the exclusive owner
+   * boundary until the callback has returned, including all worker joins.
+   *
+   * Partial: retain existing samples, or start with zero on an absent page.
+   * FullOverwrite: the callback must initialize EVERY sample, with no reads
+   * of the previous contents. Clear: no callback entry and no allocation.
+   * Unchanged grids must be omitted. All fallible preparation happens before
+   * publishing any page. The kernel is infallible and must not retain pointers,
+   * reenter the directory, allocate fallibly, or acquire new owners.
+   *
+   * Allocate receives read-only old data for partial clones only; mode and
+   * source specify the preparation contract. It must not reenter the directory
+   * and must produce an independent correctly initialized page. */
+  template<typename Allocate, typename Kernel>
+  WriteResult write_region(const std::vector<GridWrite> &requests,
+                           Allocate allocate,
+                           Kernel kernel)
+  {
+    static_assert(std::is_nothrow_invocable_v<Kernel &, const std::vector<WritableGrid> &>,
+                  "M05 publication requires an infallible synchronous kernel");
+    if (!SharedDisplacementPage::valid_size(samples_per_page_)) {
+      return WriteResult::InvalidRequest;
+    }
+    size_t writable_count = 0;
+    for (size_t i = 0; i < requests.size(); ++i) {
+      const auto &request = requests[i];
+      if (request.grid >= pages_.size() || (i && requests[i - 1].grid >= request.grid) ||
+          (request.mode != WriteMode::Partial && request.mode != WriteMode::FullOverwrite &&
+           request.mode != WriteMode::Clear)) {
+        return WriteResult::InvalidRequest;
+      }
+      writable_count += request.mode != WriteMode::Clear;
+    }
+
+    struct Staged {
+      size_t grid;
+      SharedDisplacementPage page;
+    };
+    std::vector<Staged> staged;
+    std::vector<WritableGrid> writable;
+    if (writable_count > writable.max_size()) {
+      return WriteResult::AllocationFailure;
+    }
+    try {
+      writable.reserve(writable_count);
+      for (const auto &request : requests) {
+        const auto &page = pages_[request.grid];
+        if (request.mode == WriteMode::Clear) {
+          continue;
+        }
+        if (!page.is_exclusive()) {
+          const auto *old = request.mode == WriteMode::Partial ? page.data() : nullptr;
+          auto candidate = allocate(old, samples_per_page_, request.mode);
+          if (!candidate.data() || candidate.size() != samples_per_page_ ||
+              !candidate.is_exclusive()) {
+            return WriteResult::AllocationFailure;
+          }
+          staged.push_back({request.grid, std::move(candidate)});
+        }
+        writable.push_back({request.grid, nullptr, samples_per_page_});
+      }
+    }
+    catch (const std::bad_alloc &) {
+      return WriteResult::AllocationFailure;
+    }
+
+    /* No further allocations. No observer may acquire this directory during
+     * publication or execution. Existing immutable owners retain their pages. */
+    for (auto &entry : staged) {
+      pages_[entry.grid].swap(entry.page);
+      entry.page = {};
+    }
+    size_t write_i = 0;
+    for (const auto &request : requests) {
+      if (request.mode == WriteMode::Clear) {
+        pages_[request.grid] = {};
+        continue;
+      }
+      auto *ptr = pages_[request.grid].exclusive_mutable();
+      BLI_assert(ptr);
+      writable[write_i++].data = ptr;
+    }
+    kernel(std::as_const(writable));
+    return WriteResult::Success;
+  }
+
+  template<typename Kernel>
+  WriteResult write_region(const std::vector<GridWrite> &requests, Kernel kernel)
+  {
+    return write_region(
+        requests,
+        [](const float (*old)[3], const int64_t size, const WriteMode mode) {
+          if (mode == WriteMode::FullOverwrite) {
+            return SharedDisplacementPage::uninitialized_for_overwrite(size);
+          }
+          return old ? SharedDisplacementPage::copy_of(old, size) :
+                       SharedDisplacementPage::zeroed(size);
+        },
+        std::move(kernel));
   }
 
   /* Edits must be unique and sorted by (grid, sample). All required shared
@@ -108,7 +239,7 @@ class ResidentDisplacementDirectory {
   template<typename Allocate>
   bool apply(const std::vector<Edit> &edits, Allocate allocate)
   {
-    if (samples_per_page_ <= 0) {
+    if (!SharedDisplacementPage::valid_size(samples_per_page_)) {
       return false;
     }
     for (size_t i = 0; i < edits.size(); ++i) {
@@ -157,7 +288,7 @@ class ResidentDisplacementDirectory {
         const auto &edit = edits[i++];
         if (changes(page, edit)) {
           if (!writable) {
-            writable = page.ensure_mutable();
+            writable = page.exclusive_mutable();
             BLI_assert(writable != nullptr);
           }
           std::memcpy(writable[edit.sample], edit.value, sizeof(float[3]));
