@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include <utility>
+
 #include "DNA_meshdata_types.h"
 #include "multires_shared_page_v00.hh"
 
@@ -13,6 +15,34 @@ namespace blender::bke::multires_layers::resident_high {
  * mutable use. MDisps::disps is a borrowed mirror once a token is present,
  * never an additional owning allocation. Hidden and CD_MDISPS base storage
  * are outside this contract. Do not copy/free managed MDisps as raw owners. */
+/* Legacy exclusive-owner operations. These must never receive a managed
+ * descriptor (its disps pointer is then borrowed). Keeping the raw paths
+ * explicit allows call sites to be migrated before sharing is admitted. */
+inline void legacy_release(MDisps &grid)
+{
+  MEM_delete(grid.disps);
+  grid.disps = nullptr;
+}
+
+inline void legacy_publish_missing(MDisps &grid, float (*&staged)[3])
+{
+  BLI_assert(grid.disps == nullptr);
+  grid.disps = std::exchange(staged, nullptr);
+}
+
+inline void legacy_exchange(MDisps &a, MDisps &b)
+{
+  std::swap(a.disps, b.disps);
+}
+
+/* Remapping transfers both allocations and descriptor metadata. */
+inline void legacy_transfer_descriptor(MDisps &dst, MDisps &src)
+{
+  BLI_assert(&dst != &src && dst.disps == nullptr && dst.hidden == nullptr);
+  dst = src;
+  src = {};
+}
+
 inline bool layout_valid(const MDisps &grid)
 {
   return grid.level > 0 && SharedDisplacementPage::valid_size(grid.totdisp);

@@ -49,6 +49,7 @@
 #include "BKE_multires_corner_orientation.hh"
 #include "BKE_multires_transaction.hh"
 #include "BKE_multires_sparse_owned_exchange.hh"
+#include "multires_native_high_owner_v02.hh"
 #include "multires_native_layer_exchange.hh"
 #include "BKE_multires_domain.hh"
 #include "BKE_sculpt_facesets_quad_edit_v18.hh"
@@ -386,7 +387,7 @@ int64_t compact_legacy_zero_grid(MultiresSculptLayer &layer, const int grid_inde
     }
   }
 
-  MEM_SAFE_DELETE(grid.disps);
+  resident_high::legacy_release(grid);
   Vector<LayerPayloadIndex> &payload_caches = payload_indices();
   payload_caches.remove_if(
       [&](const LayerPayloadIndex &cache) { return cache.layer == &layer; });
@@ -438,7 +439,7 @@ int64_t compact_legacy_zero_payloads(MultiresModifierData &mmd, int *r_compacted
       if (compacted_grids == 0) {
         weight_hot_delta_cache_invalidate();
       }
-      MEM_SAFE_DELETE(layer.disps[grid_index].disps);
+      resident_high::legacy_release(layer.disps[grid_index]);
       compacted_grids++;
       released_bytes += int64_t(area) * int64_t(sizeof(float[3]));
     }
@@ -2670,7 +2671,7 @@ bool resample_all(MultiresModifierData &mmd, const int new_level, const int grid
           }
         }
       }
-      MEM_SAFE_DELETE(old_grid.disps);
+      resident_high::legacy_release(old_grid);
       MEM_SAFE_DELETE(old_grid.hidden);
       old_grid = new_grid;
     }
@@ -2810,7 +2811,7 @@ const char *merge_visible_to_base(MultiresModifierData &mmd, Mesh &mesh,
     }
     else {
       for (int corner = 0; corner < layer->grids_num; corner++) {
-        MEM_SAFE_DELETE(layer->disps[corner].disps);
+        resident_high::legacy_release(layer->disps[corner]);
       }
       MEM_SAFE_DELETE(layer->base_deltas);
       layer->base_verts_num = 0;
@@ -3010,7 +3011,7 @@ static void free_layer(MultiresSculptLayer &layer)
   layer.base_verts_num = 0;
   if (layer.disps != nullptr) {
     for (int i = 0; i < layer.grids_num; i++) {
-      MEM_SAFE_DELETE(layer.disps[i].disps);
+      resident_high::legacy_release(layer.disps[i]);
       MEM_SAFE_DELETE(layer.disps[i].hidden);
     }
     MEM_delete(layer.disps);
@@ -3979,8 +3980,7 @@ static bool remap_surviving_corners_prevalidated(MultiresModifierData &mmd,
       if (old_corner >= 0) {
         /* Transfer ownership, including implicit zero grids, without duplicating high-res
          * payloads. The one-to-one map above ensures each payload is moved only once. */
-        dst = layer.disps[old_corner];
-        layer.disps[old_corner] = {};
+        resident_high::legacy_transfer_descriptor(dst, layer.disps[old_corner]);
       }
     }
     /* free_layer() also frees L0 deltas; those were remapped separately and must survive. */
@@ -5254,7 +5254,7 @@ static bool merge_layers_validated(MultiresModifierData &mmd,
   for (int grid = 0; grid < grids_num; grid++) {
     MDisps &output = destination.disps[grid];
     if (!nonzero_grids[grid]) {
-      MEM_SAFE_DELETE(output.disps);
+      resident_high::legacy_release(output);
       continue;
     }
     contributors.clear();
@@ -5266,7 +5266,7 @@ static bool merge_layers_validated(MultiresModifierData &mmd,
     /* Allocate only after gathering contributors: a formerly null destination
      * must not accidentally become a new input while it is being initialized. */
     if (!output.disps) {
-      output.disps = MEM_new_array_zeroed<float[3]>(area, "merged sparse layer grid");
+      output.disps = MEM_new_array_uninitialized<float[3]>(area, "merged sparse layer grid");
     }
     for (int sample = 0; sample < area; sample++) {
       for (int axis = 0; axis < 3; axis++) {
@@ -5901,10 +5901,12 @@ template<typename T> static T *copy_measured_payload(T *source, uint64_t *bytes,
   return record_copy_allocation(MEM_dupalloc(source), journal);
 }
 
+enum class HighCopyPolicy { Deep, Omit };
+
 static void copy_layer(MultiresSculptLayer &dst,
                        const MultiresSculptLayer &src,
                        uint64_t *payload_bytes = nullptr,
-                       const bool omit_high = false,
+                       const HighCopyPolicy high_policy = HighCopyPolicy::Deep,
                        const bool omit_corrections = false,
                        const Span<bool> retained_corners = {},
                        SeparateCopyJournal *journal = nullptr)
@@ -5958,7 +5960,7 @@ static void copy_layer(MultiresSculptLayer &dst,
     /* In a detached Separate copy, keep the old directory order for the
      * native remap, but materialize only pages routed to this child. */
     const bool retained = retained_corners.is_empty() || retained_corners[i];
-    if (retained && !omit_high && src.disps[i].disps != nullptr) {
+    if (retained && high_policy == HighCopyPolicy::Deep && src.disps[i].disps != nullptr) {
       dst.disps[i].disps = copy_measured_payload(src.disps[i].disps, payload_bytes, journal);
     }
     if (retained && src.disps[i].hidden != nullptr) {
@@ -6071,7 +6073,8 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
   dst.sculpt_layer_uid_high_water = src.sculpt_layer_uid_high_water;
   for (const MultiresSculptLayer &src_layer : src.sculpt_layers) {
     auto *dst_layer = record_copy_allocation(MEM_new<MultiresSculptLayer>("multires sculpt layer copy"), journal);
-    copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr, omit_high, omit_corrections, retained_corners, journal);
+    copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr,
+               omit_high ? HighCopyPolicy::Omit : HighCopyPolicy::Deep, omit_corrections, retained_corners, journal);
     BLI_addtail(&dst.sculpt_layers, dst_layer);
   }
   if (!omit_color_faceset && src.sculpt_color_grids && src.sculpt_color_grids_num > 0) {
@@ -6459,8 +6462,7 @@ try
       std::memcpy(grid.disps, deltas.data() + int64_t(g) * area, size_t(area) * sizeof(float3));
     }
     else {
-      grid.disps = staged_pages[g];
-      staged_pages[g] = nullptr;
+      resident_high::legacy_publish_missing(grid, staged_pages[g]);
     }
   }
   r_used_mask = used_mask;
@@ -6620,8 +6622,7 @@ try
       }
     }
     else {
-      grid.disps = staged_pages[g];
-      staged_pages[g] = nullptr;
+      resident_high::legacy_publish_missing(grid, staged_pages[g]);
     }
   }
   r_used_mask = used_mask;

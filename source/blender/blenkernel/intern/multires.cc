@@ -110,6 +110,7 @@
 #include "BKE_multires_region_transaction.hh"
 #include "BKE_multires_transaction.hh"
 #include "BKE_multires_sparse_owned_exchange.hh"
+#include "multires_native_high_owner_v02.hh"
 #include "multires_native_layer_exchange.hh"
 #include "BKE_multires_immutable_page_store.hh"
 #include "BKE_multires_layer_stage.hh"
@@ -9738,8 +9739,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
     for (const int dirty_i : grids.index_range()) {
       const int g = grids[dirty_i];
       if (replacements[dirty_i]) {
-        layer.disps[g].disps = replacements[dirty_i];
-        replacements[dirty_i] = nullptr;
+        bke::multires_layers::resident_high::legacy_publish_missing(layer.disps[g],
+                                                                   replacements[dirty_i]);
       }
       else {
         Grid *p = destinations[dirty_i];
@@ -19814,7 +19815,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       /* Both buffers are exclusively owned and have identical dimensions.
        * Transfer the validated result; scratch destruction releases the old
        * layer buffer. Keep each grid's hidden bitmap and metadata in place. */
-      std::swap(layer->disps[corner].disps, result[corner].disps);
+      bke::multires_layers::resident_high::legacy_exchange(layer->disps[corner], result[corner]);
     }
     if (dst) {
       for (int corner = 0; corner < mesh->corners_num; corner++) {
@@ -21017,7 +21018,7 @@ static void multires_sculpt_layers_delete_higher(MultiresModifierData &mmd, cons
           hidden = multires_mdisps_downsample_hidden(grid.hidden, grid.level, level);
         }
       }
-      MEM_SAFE_DELETE(grid.disps);
+      bke::multires_layers::resident_high::legacy_release(grid);
       MEM_SAFE_DELETE(grid.hidden);
       grid.disps = disps;
       grid.hidden = hidden;

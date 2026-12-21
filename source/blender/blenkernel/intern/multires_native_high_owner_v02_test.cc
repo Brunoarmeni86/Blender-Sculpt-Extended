@@ -77,4 +77,55 @@ TEST(MultiresNativeHighOwnerV02, ExchangeAndPreparedReplacement)
   EXPECT_EQ(snapshot.data(), p);
 }
 
+TEST(MultiresNativeHighOwnerV02, LegacyPublishAndRelease)
+{
+  unsigned int hidden = 1;
+  MDisps grid{4, 2, nullptr, &hidden};
+  auto *staged = MEM_new_array_zeroed<float[3]>(4, "M05 legacy publish");
+  ASSERT_NE(staged, nullptr);
+  staged[2][1] = 9;
+  const auto *original = staged;
+  high::legacy_publish_missing(grid, staged);
+  EXPECT_EQ(staged, nullptr);
+  EXPECT_EQ(grid.disps, original);
+  EXPECT_EQ(grid.disps[2][1], 9);
+  high::legacy_release(grid);
+  high::legacy_release(grid);
+  EXPECT_EQ(grid.disps, nullptr);
+  EXPECT_EQ(grid.hidden, &hidden);
+  EXPECT_EQ(grid.level, 2);
+}
+
+TEST(MultiresNativeHighOwnerV02, LegacyExchangePreservesMetadata)
+{
+  unsigned int hidden_a = 1, hidden_b = 2;
+  MDisps a{4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 legacy exchange"), &hidden_a};
+  MDisps b{4, 2, nullptr, &hidden_b};
+  ASSERT_NE(a.disps, nullptr);
+  const auto *original = a.disps;
+  high::legacy_exchange(a, b);
+  EXPECT_EQ(a.disps, nullptr);
+  EXPECT_EQ(b.disps, original);
+  EXPECT_EQ(a.hidden, &hidden_a);
+  EXPECT_EQ(b.hidden, &hidden_b);
+  high::legacy_release(b);
+}
+
+TEST(MultiresNativeHighOwnerV02, LegacyRemapTransfersCompleteDescriptor)
+{
+  unsigned int hidden = 5;
+  MDisps src{4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 legacy remap"), &hidden};
+  MDisps dst{4, 2, nullptr, nullptr};
+  ASSERT_NE(src.disps, nullptr);
+  const auto *original = src.disps;
+  high::legacy_transfer_descriptor(dst, src);
+  EXPECT_EQ(dst.disps, original);
+  EXPECT_EQ(dst.hidden, &hidden);
+  EXPECT_EQ(dst.totdisp, 4);
+  EXPECT_EQ(src.disps, nullptr);
+  EXPECT_EQ(src.hidden, nullptr);
+  EXPECT_EQ(src.totdisp, 0);
+  high::legacy_release(dst);
+}
+
 }  // namespace blender::bke::multires_layers::tests
