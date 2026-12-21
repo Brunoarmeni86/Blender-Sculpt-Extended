@@ -164,4 +164,32 @@ TEST(MultiresNativeHighOwnerV02, DirectoryRejectsHiddenBeforePublication)
   EXPECT_EQ(master.data()[0].disps[1][2], 6);
 }
 
+
+TEST(MultiresNativeHighOwnerV02, RegionalExchangeRollback)
+{
+  float values[2][3] = {{1, 2, 3}, {4, 5, 6}};
+  MDisps source[2] = {{2, 1, values, nullptr}, {2, 1, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  auto snapshot = master;
+  auto replacement = SharedDisplacementPage::zeroed(2);
+  ASSERT_NE(replacement.data(), nullptr);
+  const auto *new_data = replacement.data();
+  std::vector<high::NativeHighDirectory::StagedPage> staged;
+  staged.push_back({0, {}});
+  staged.push_back({1, std::move(replacement)});
+  ASSERT_TRUE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps, nullptr);
+  EXPECT_EQ(master.data()[1].disps, new_data);
+  EXPECT_EQ(staged[0].page.data(), snapshot.data()[0].disps);
+  ASSERT_TRUE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps, snapshot.data()[0].disps);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+  EXPECT_EQ(staged[1].page.data(), new_data);
+  staged.push_back({2, {}});
+  EXPECT_FALSE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps, snapshot.data()[0].disps);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+}
+
 }  // namespace blender::bke::multires_layers::tests
