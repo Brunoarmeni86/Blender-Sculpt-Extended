@@ -308,4 +308,29 @@ TEST(MultiresNativeHighOwnerV02, DirectoryReturnRejectsSharedAndInvalidDestinati
   high::legacy_release(destination[1]);
 }
 
+TEST(MultiresNativeHighOwnerV02, LegacyExportPreservesSharedSnapshot)
+{
+  float values[4][3] = {};
+  values[2][1] = 19;
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, nullptr, nullptr}};
+  MDisps destination[2] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  auto snapshot = master;
+  ASSERT_TRUE(master.copy_to_empty_legacy(destination, 2));
+  ASSERT_NE(destination[0].disps, nullptr);
+  EXPECT_NE(destination[0].disps, snapshot.data()[0].disps);
+  EXPECT_EQ(destination[0].disps[2][1], 19);
+  EXPECT_EQ(destination[1].disps, nullptr);
+  destination[0].disps[2][1] = 23;
+  EXPECT_EQ(snapshot.data()[0].disps[2][1], 19);
+  EXPECT_FALSE(master.copy_to_empty_legacy(destination, 2));
+  EXPECT_EQ(destination[0].disps[2][1], 23);
+  high::legacy_release(destination[0]);
+  destination[1].totdisp = 3;
+  EXPECT_FALSE(master.copy_to_empty_legacy(destination, 2));
+  EXPECT_EQ(destination[0].disps, nullptr);
+  EXPECT_EQ(destination[1].disps, nullptr);
+}
+
 }  // namespace blender::bke::multires_layers::tests
