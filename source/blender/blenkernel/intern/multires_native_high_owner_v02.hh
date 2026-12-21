@@ -2,6 +2,7 @@
 #pragma once
 
 #include <utility>
+#include <vector>
 
 #include "DNA_meshdata_types.h"
 #include "multires_shared_page_v00.hh"
@@ -146,5 +147,68 @@ inline bool release(MDisps &grid, SharedDisplacementPage &owner)
 {
   return replace_prepared(grid, owner, SharedDisplacementPage{});
 }
+
+
+/* V04: independently owned native High descriptor snapshot. No hidden or
+ * correction ownership is implied. Never install this directory in a legacy
+ * layer whose destructor deletes raw payloads. Acquisition and writes require
+ * the same external serialization as SharedDisplacementPage. */
+class NativeHighDirectory {
+  std::vector<SharedDisplacementPage> owners_;
+  std::vector<MDisps> grids_;
+
+ public:
+  explicit NativeHighDirectory(const size_t count) : owners_(count), grids_(count) {}
+  NativeHighDirectory(const NativeHighDirectory &) = default;
+  NativeHighDirectory(NativeHighDirectory &&) noexcept = default;
+  NativeHighDirectory &operator=(NativeHighDirectory other) noexcept
+  {
+    owners_.swap(other.owners_);
+    grids_.swap(other.grids_);
+    return *this;
+  }
+
+  size_t size() const { return grids_.size(); }
+  const MDisps *data() const { return grids_.data(); }
+
+  /* Copy legacy bytes, never adopt an allocation of unknown provenance.
+   * Build the entire candidate before exchanging the current directory. */
+  bool initialize_from_legacy(const MDisps *source, const size_t count)
+  {
+    if (count && !source) {
+      return false;
+    }
+    NativeHighDirectory candidate(count);
+    for (size_t i = 0; i < count; ++i) {
+      const MDisps &src = source[i];
+      if (!layout_valid(src) || src.hidden) {
+        return false;
+      }
+      auto &dst = candidate.grids_[i];
+      dst.level = src.level;
+      dst.totdisp = src.totdisp;
+      if (src.disps) {
+        auto page = SharedDisplacementPage::copy_of(src.disps, src.totdisp);
+        if (!page.data() ||
+            !replace_prepared(dst, candidate.owners_[i], std::move(page))) {
+          return false;
+        }
+      }
+    }
+    *this = std::move(candidate);
+    return true;
+  }
+
+  bool replace(const size_t i, SharedDisplacementPage candidate)
+  {
+    return i < size() && replace_prepared(grids_[i], owners_[i], std::move(candidate));
+  }
+
+  /* Pointer valid only within the externally serialized write interval. */
+  float (*prepare_existing_write(const size_t i))[3]
+  {
+    return i < size() ? ensure_mutable(grids_[i], owners_[i]) : nullptr;
+  }
+};
 
 }  // namespace blender::bke::multires_layers::resident_high
