@@ -176,3 +176,25 @@ Source 60e287354340d8b1ffd57c29cbd840b7d99eac40; infrastructure 5c3b5b81be489309
 
 ## M05-C03 native checkpoint (2026-12-21)
 Source 30ceec8c02216408e74a7e69432e2898d8785608; infrastructure da6f8a7827d6d4bb4c6c2548db87f583cb670ab4; run 50866063719 job 157000324171. Native build and 39/39 tests plus scale benchmark PASS; BUILD10 unchanged. Exclusive return and independent legacy export tested. RC2 private evaluator leases now use compact SharedDisplacementPage, with exact owner extent checks. Functional RC2 evaluator execution is not established by these unit tests. At 300000 pages median deep 117.954 ms, share 2.154 ms, regional 1.201 ms, deep release 56.268 ms, shared release 2.375 ms; payload 291600000 versus 2916000 bytes. Synthetic, not live RAM. C04 must qualify actual RC2 evaluator and reader retirement before live master sharing.
+
+
+## 2026-12-21 — Approved scope freeze: finish M05 only
+
+User-approved decision: complete the first memory optimization cycle M05 before opening any further optimization or feature work. M06–M12, additional XPERF work and further porting work are deferred pending explicit review after M05-FINAL. BUILD10 (86b6f5c8fc13) remains frozen.
+
+### Current evidence and next gate
+- C02 native: 36 regular tests plus one scale benchmark passed (source 60e287354340d8b1ffd57c29cbd840b7d99eac40).
+- C03 native: 39 regular tests plus one scale benchmark passed (source 30ceec8c02216408e74a7e69432e2898d8785608). Production sharing is not yet admitted.
+- C04-A candidate 5fdfb3c9515fdd919645cb26fe14d125b2ef54d5: build/install/startup passed; functional campaign failed (infrastructure run 50868706487). Diagnostic run 50872160742: all 11 cells require review; first ordinary cell canonical replay EXACT and hard invariants true, but numeric acceptance false and edited-sample prepublication/preview mismatches. No attribution to M05 established.
+- C02 baseline comparison dispatched, infrastructure run 50872921426; outcome pending. Compare identical criteria without relaxing acceptance. If needed, isolate historical divergence or C03 regression before admission.
+
+### Remaining scope
+1. C04-A: resolve comparative functional gate and demonstrate actual lease-path coverage.
+2. C04-B: persistent High ownership, independent descriptors and lifetime safety.
+3. C04-C: eligible Depsgraph copies share immutable High payload; preserve fallback and other data ownership.
+4. C04-D: regional copy-on-write, all writer/transfer/release routes and atomic publication.
+5. C04-E: Undo/Redo, rollback, continuation and structural operations.
+6. C04-F: native cumulative LionSculpt comparison, actual RAM, timing and numerical equivalence.
+7. M05-FINAL: cumulative build, compatibility and interactive sculpting review; document results and decide whether to stop or authorize further work.
+
+No new features, lossy compression, precision loss, artificial memory caps or persistent blend format changes. Preserve BUILD10 and use C:/BSE-Release for operational files. Require measured RAM/copy benefit, unchanged numerical and functional behavior, legacy file compatibility and no significant interactive regression. Synthetic page benchmarks are not evidence of actual LionSculpt RAM savings. No production admission until cumulative native qualification. No automatic progression to M06–M12.
