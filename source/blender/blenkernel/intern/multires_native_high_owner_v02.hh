@@ -251,6 +251,36 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* Return an exclusively owned detached directory to legacy storage.
+   * All slots must be empty and layout-compatible. Shared pages cannot
+   * escape into raw ownership; reject the whole transaction before mutation. */
+  bool return_exclusive_legacy(MDisps *destination, const size_t count) noexcept
+  {
+    if (count != size() || (count && !destination) ||
+        (destination && destination == grids_.data())) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      const auto &dst = destination[i];
+      const auto &src = grids_[i];
+      if (dst.disps || dst.hidden || dst.level != src.level ||
+          dst.totdisp != src.totdisp || !matches(src, owners_[i]) ||
+          (src.disps && !owners_[i].is_exclusive())) {
+        return false;
+      }
+    }
+    for (size_t i = 0; i < count; ++i) {
+      auto &owner = owners_[i];
+      if (owner.info_) {
+        auto *info = const_cast<SharedDisplacementPage::PageSharingInfo *>(owner.info_);
+        destination[i].disps = std::exchange(info->data, nullptr);
+        owner = {};
+        mirror(grids_[i], owner);
+      }
+    }
+    return true;
+  }
+
   /* Regional replacement of completed pages. Validate every destination
    * before exchanging any owner. Old pages move into the caller's staging
    * array, allowing allocation-free reverse exchange after a failed refresh.
