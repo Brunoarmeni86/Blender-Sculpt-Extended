@@ -192,4 +192,75 @@ TEST(MultiresNativeHighOwnerV02, RegionalExchangeRollback)
   EXPECT_EQ(master.data()[1].disps, nullptr);
 }
 
+TEST(MultiresNativeHighOwnerV02, DirectoryTakeExclusiveWithoutPayloadCopy)
+{
+  MDisps source[3] = {{4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 take"), nullptr},
+                      {4, 2, nullptr, nullptr},
+                      {4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 take"), nullptr}};
+  ASSERT_NE(source[0].disps, nullptr);
+  ASSERT_NE(source[2].disps, nullptr);
+  source[0].disps[1][2] = 7;
+  source[2].disps[0][0] = 11;
+  const auto *a = source[0].disps;
+  const auto *b = source[2].disps;
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.take_exclusive_legacy(source, 3));
+  EXPECT_EQ(source[0].disps, nullptr);
+  EXPECT_EQ(source[2].disps, nullptr);
+  EXPECT_EQ(master.data()[0].disps, a);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+  EXPECT_EQ(master.data()[2].disps, b);
+  auto snapshot = master;
+  auto *write = master.prepare_existing_write(0);
+  ASSERT_NE(write, nullptr);
+  EXPECT_NE(write, a);
+  write[1][2] = 13;
+  EXPECT_EQ(snapshot.data()[0].disps[1][2], 7);
+  EXPECT_EQ(master.data()[2].disps, b);
+  auto moved = std::move(master);
+  EXPECT_EQ(master.size(), 0);
+  EXPECT_EQ(moved.data()[0].disps[1][2], 13);
+}
+
+TEST(MultiresNativeHighOwnerV02, DirectoryTakeRejectsDuplicateAndInvalidExtent)
+{
+  auto *values = MEM_new_array_zeroed<float[3]>(4, "M05 take reject");
+  ASSERT_NE(values, nullptr);
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, values, nullptr}};
+  high::NativeHighDirectory master(0);
+  EXPECT_FALSE(master.take_exclusive_legacy(source, 2));
+  EXPECT_EQ(source[0].disps, values);
+  EXPECT_EQ(source[1].disps, values);
+  source[1].disps = MEM_new_array_zeroed<float[3]>(4, "M05 take extent");
+  ASSERT_NE(source[1].disps, nullptr);
+  const auto *second = source[1].disps;
+  source[1].totdisp = 1000000;
+  EXPECT_FALSE(master.take_exclusive_legacy(source, 2));
+  EXPECT_EQ(master.size(), 0);
+  EXPECT_EQ(source[0].disps, values);
+  EXPECT_EQ(source[1].disps, second);
+  high::legacy_release(source[0]);
+  high::legacy_release(source[1]);
+}
+
+TEST(MultiresNativeHighOwnerV02, RegionalExchangeRejectsDuplicateAndWrongExtent)
+{
+  float values[4][3] = {};
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  const auto *old = master.data()[0].disps;
+  std::vector<high::NativeHighDirectory::StagedPage> staged;
+  staged.push_back({0, {}});
+  staged.push_back({0, {}});
+  EXPECT_FALSE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps, old);
+  staged[1].grid = 1;
+  staged[1].page = SharedDisplacementPage::zeroed(3);
+  ASSERT_NE(staged[1].page.data(), nullptr);
+  EXPECT_FALSE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps, old);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+}
+
 }  // namespace blender::bke::multires_layers::tests

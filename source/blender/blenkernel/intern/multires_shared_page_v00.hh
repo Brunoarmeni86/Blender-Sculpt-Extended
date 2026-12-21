@@ -14,7 +14,10 @@ namespace blender::bke::multires_layers {
 /* M05 resident page owner. Each descriptor must be externally serialized.
  * Separate immutable owners may read concurrently. Mutable addresses must not
  * escape the exclusive interval. Never adopt a borrowed or C-style allocation. */
+namespace resident_high { class NativeHighDirectory; }
+
 class SharedDisplacementPage {
+  friend class resident_high::NativeHighDirectory;
   class PageSharingInfo final : public ImplicitSharingInfo {
    public:
     float (*data)[3];
@@ -65,6 +68,24 @@ class SharedDisplacementPage {
       MEM_delete(data);
     }
     return page;
+  }
+
+  /* Two-phase adoption for a trusted, exclusively owned legacy directory.
+   * During preparation no payload is attached, so failure retires only the
+   * empty control blocks. The friend commits only after every slot is ready. */
+  bool prepare_adoption(const int64_t size)
+  {
+    if (info_ || !valid_size(size)) {
+      return false;
+    }
+    info_ = new (std::nothrow) PageSharingInfo(nullptr, size);
+    return info_ != nullptr;
+  }
+
+  void commit_adoption(float (*&data)[3]) noexcept
+  {
+    BLI_assert(info_ && !info_->data && data);
+    const_cast<PageSharingInfo *>(info_)->data = std::exchange(data, nullptr);
   }
 
  public:

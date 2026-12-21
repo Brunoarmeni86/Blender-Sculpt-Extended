@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include <algorithm>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -160,7 +162,11 @@ class NativeHighDirectory {
  public:
   explicit NativeHighDirectory(const size_t count) : owners_(count), grids_(count) {}
   NativeHighDirectory(const NativeHighDirectory &) = default;
-  NativeHighDirectory(NativeHighDirectory &&) noexcept = default;
+  NativeHighDirectory(NativeHighDirectory &&other) noexcept
+  {
+    owners_.swap(other.owners_);
+    grids_.swap(other.grids_);
+  }
   NativeHighDirectory &operator=(NativeHighDirectory other) noexcept
   {
     owners_.swap(other.owners_);
@@ -193,6 +199,52 @@ class NativeHighDirectory {
             !replace_prepared(dst, candidate.owners_[i], std::move(page))) {
           return false;
         }
+      }
+    }
+    *this = std::move(candidate);
+    return true;
+  }
+
+  /* Consume ONLY a proven exclusive, typed MEM allocation directory. The
+   * caller owns the source descriptors and must exclude all native readers
+   * and writers. On success the source slots become sparse: this is a
+   * destructive transfer, not a way to attach a live legacy master.
+   * No High bytes are copied; all potentially failing work precedes transfer. */
+  bool take_exclusive_legacy(MDisps *source, const size_t count)
+  {
+    if ((count && !source) || (source && source == grids_.data())) {
+      return false;
+    }
+    NativeHighDirectory candidate(count);
+    std::vector<const float (*)[3]> addresses;
+    addresses.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+      const auto &src = source[i];
+      if (!layout_valid(src) || src.hidden) {
+        return false;
+      }
+      candidate.grids_[i].level = src.level;
+      candidate.grids_[i].totdisp = src.totdisp;
+      if (src.disps) {
+        addresses.push_back(src.disps);
+      }
+    }
+    std::sort(addresses.begin(), addresses.end(), std::less<const float (*)[3]>{});
+    if (std::adjacent_find(addresses.begin(), addresses.end()) != addresses.end()) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      const auto &src = source[i];
+      if (src.disps &&
+          (MEM_allocN_len(src.disps) < size_t(src.totdisp) * sizeof(float[3]) ||
+           !candidate.owners_[i].prepare_adoption(src.totdisp))) {
+        return false;
+      }
+    }
+    for (size_t i = 0; i < count; ++i) {
+      if (source[i].disps) {
+        candidate.owners_[i].commit_adoption(source[i].disps);
+        mirror(candidate.grids_[i], candidate.owners_[i]);
       }
     }
     *this = std::move(candidate);

@@ -9623,22 +9623,38 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
       std::fflush(stdout);
     }
 
-    int allocated = 0;
-    for (const int dirty_i : grids.index_range()) {
-      if (destinations[dirty_i]) {
-        continue;
+    /* Full coverage was counted under the exact journal lock and the stage
+     * extent/values were validated above. Use the same writer for new and
+     * existing pages; partial coverage must preserve untouched samples. */
+    static_assert(sizeof(float3) == sizeof(Grid));
+    const auto full_grid = [&](const int dirty_i) {
+      return !use_exact_samples || exact_sample_counts[dirty_i] == area;
+    };
+    const auto store_validated_grid = [&](Grid *p, const int dirty_i) {
+      if (full_grid(dirty_i)) {
+        std::memcpy(p, staged.data() + offset(dirty_i), grid_bytes);
+        return;
       }
-      Grid *p = MEM_new_array_zeroed<Grid>(area, "PERF02 detached layer grid");
-      if (!p) {
-        return failure("perf02_replacement_allocation");
-      }
-      replacements[dirty_i] = p;
-      ++allocated;
       const int g = grids[dirty_i];
       bke::multires_layers::exact_stage_slice_store(
           area, offset(dirty_i), compact_staging,
           [&](int i) { return selected(g, i); },
           [&](int i, uint64_t src) { copy_v3_v3(p[i], staged[int64_t(src)]); });
+    };
+    int allocated = 0;
+    for (const int dirty_i : grids.index_range()) {
+      if (destinations[dirty_i]) {
+        continue;
+      }
+      Grid *p = full_grid(dirty_i) ?
+                    MEM_new_array_uninitialized<Grid>(area, "PERF02 detached layer grid") :
+                    MEM_new_array_zeroed<Grid>(area, "PERF02 detached layer grid");
+      if (!p) {
+        return failure("perf02_replacement_allocation");
+      }
+      replacements[dirty_i] = p;
+      ++allocated;
+      store_validated_grid(p, dirty_i);
     }
     for (const int dirty_i : grids.index_range()) {
       const MDisps &dst = layer.disps[grids[dirty_i]];
@@ -9743,11 +9759,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                                                                    replacements[dirty_i]);
       }
       else {
-        Grid *p = destinations[dirty_i];
-        bke::multires_layers::exact_stage_slice_store(
-            area, offset(dirty_i), compact_staging,
-            [&](int i) { return selected(g, i); },
-            [&](int i, uint64_t src) { copy_v3_v3(p[i], staged[int64_t(src)]); });
+        store_validated_grid(destinations[dirty_i], dirty_i);
       }
     }
     perf02_plan.mark_published();
