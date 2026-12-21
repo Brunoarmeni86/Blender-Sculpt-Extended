@@ -128,4 +128,40 @@ TEST(MultiresNativeHighOwnerV02, LegacyRemapTransfersCompleteDescriptor)
   high::legacy_release(dst);
 }
 
+
+TEST(MultiresNativeHighOwnerV02, DirectorySnapshotAndDetach)
+{
+  float values[2][3] = {{1, 2, 3}, {4, 5, 6}};
+  MDisps source[2] = {{2, 1, values, nullptr}, {2, 1, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  auto snapshot = master;
+  EXPECT_NE(master.data(), snapshot.data());
+  EXPECT_NE(master.data()[0].disps, values);
+  EXPECT_EQ(master.data()[0].disps, snapshot.data()[0].disps);
+  auto *write = master.prepare_existing_write(0);
+  ASSERT_NE(write, nullptr);
+  write[0][0] = 9;
+  EXPECT_EQ(snapshot.data()[0].disps[0][0], 1);
+  EXPECT_EQ(master.data()[0].disps[0][0], 9);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+  EXPECT_EQ(master.prepare_existing_write(1), nullptr);
+  ASSERT_TRUE(master.replace(0, {}));
+  EXPECT_EQ(snapshot.data()[0].disps[1][2], 6);
+}
+
+TEST(MultiresNativeHighOwnerV02, DirectoryRejectsHiddenBeforePublication)
+{
+  float values[2][3] = {{1, 2, 3}, {4, 5, 6}};
+  unsigned int hidden = 1;
+  MDisps source{2, 1, values, nullptr};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(&source, 1));
+  const auto *old = master.data()[0].disps;
+  source.hidden = &hidden;
+  EXPECT_FALSE(master.initialize_from_legacy(&source, 1));
+  EXPECT_EQ(master.data()[0].disps, old);
+  EXPECT_EQ(master.data()[0].disps[1][2], 6);
+}
+
 }  // namespace blender::bke::multires_layers::tests
