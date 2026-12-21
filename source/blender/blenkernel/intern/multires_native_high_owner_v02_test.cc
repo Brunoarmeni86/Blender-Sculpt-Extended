@@ -263,4 +263,49 @@ TEST(MultiresNativeHighOwnerV02, RegionalExchangeRejectsDuplicateAndWrongExtent)
   EXPECT_EQ(master.data()[1].disps, nullptr);
 }
 
+TEST(MultiresNativeHighOwnerV02, DirectoryExclusiveRoundTrip)
+{
+  MDisps source[2] = {{4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 return"), nullptr},
+                      {4, 2, nullptr, nullptr}};
+  ASSERT_NE(source[0].disps, nullptr);
+  source[0].disps[2][1] = 17;
+  const auto *original = source[0].disps;
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.take_exclusive_legacy(source, 2));
+  ASSERT_TRUE(master.return_exclusive_legacy(source, 2));
+  EXPECT_EQ(source[0].disps, original);
+  EXPECT_EQ(source[0].disps[2][1], 17);
+  EXPECT_EQ(source[1].disps, nullptr);
+  EXPECT_EQ(master.data()[0].disps, nullptr);
+  high::legacy_release(source[0]);
+}
+
+TEST(MultiresNativeHighOwnerV02, DirectoryReturnRejectsSharedAndInvalidDestination)
+{
+  float values[4][3] = {};
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, values, nullptr}};
+  MDisps destination[2] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  const auto *first = master.data()[0].disps;
+  const auto *second = master.data()[1].disps;
+  {
+    auto snapshot = master;
+    EXPECT_FALSE(master.return_exclusive_legacy(destination, 2));
+    EXPECT_EQ(snapshot.data()[0].disps, first);
+  }
+  destination[1].totdisp = 3;
+  EXPECT_FALSE(master.return_exclusive_legacy(destination, 2));
+  EXPECT_EQ(destination[0].disps, nullptr);
+  EXPECT_EQ(destination[1].disps, nullptr);
+  EXPECT_EQ(master.data()[0].disps, first);
+  EXPECT_EQ(master.data()[1].disps, second);
+  destination[1].totdisp = 4;
+  ASSERT_TRUE(master.return_exclusive_legacy(destination, 2));
+  EXPECT_EQ(destination[0].disps, first);
+  EXPECT_EQ(destination[1].disps, second);
+  high::legacy_release(destination[0]);
+  high::legacy_release(destination[1]);
+}
+
 }  // namespace blender::bke::multires_layers::tests
