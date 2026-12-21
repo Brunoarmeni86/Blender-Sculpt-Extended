@@ -42,6 +42,7 @@
 #include "BKE_subdiv_eval.hh"
 
 #include "MEM_guardedalloc.h"
+#include "multires_shared_page_v00.hh"
 
 namespace blender::bke::subdiv {
 
@@ -60,7 +61,7 @@ struct RC2CageRelease {
 struct RC2HighPageLease {
   int uid=0, corner=0, level=0, samples=0;
   MDisps *slot=nullptr;
-  std::shared_ptr<void> owner;
+  multires_layers::SharedDisplacementPage owner;
   bool shared=false;
 };
 struct RC2LayerSnapshotRelease {
@@ -70,11 +71,11 @@ struct RC2LayerSnapshotRelease {
   void operator()(MultiresModifierData *mmd) noexcept
   {
     /* Unlink exclusively private directory slots before normal DNA
-     * destruction. The shared_ptr retains the typed allocation until
+     * destruction. The compact owner retains the typed allocation until
      * the final reader leaves. Never call ordinary free on an alias. */
     for (auto &page:pages) {
       if (page.slot) {
-        BLI_assert(page.slot->disps==page.owner.get());
+        BLI_assert(page.slot->disps==page.owner.data());
         page.slot->disps=nullptr;
         page.slot=nullptr;
       }
@@ -116,7 +117,7 @@ static bool rc2_prepare_high_leases(const MultiresModifierData &src,
   if (previous && previous->leased) {
     old.reserve(previous->pages.size());
     for (const auto &p:previous->pages) {
-      if (!p.slot || !p.owner || p.slot->disps!=p.owner.get() || p.uid<0 ||
+      if (!p.slot || !p.owner.data() || p.slot->disps!=p.owner.data() || p.uid<0 ||
           p.corner<=0)
         return rc2_high_refuse("prepare","prior_slot",p.uid,p.corner,p.level,p.samples);
       /* UID zero is NOT a persistent identity. In the lean fixture only,
@@ -160,24 +161,24 @@ static bool rc2_prepare_high_leases(const MultiresModifierData &src,
       const auto found=layer.sculpt_uid>0?old.find(key):old.end();
       if (found!=old.end()) {
         const auto &p=*found->second;
-        if (p.owner.get()==native.disps)
+        if (p.owner.data()==native.disps)
           return rc2_high_refuse("prepare","master_alias",layer.sculpt_uid,corner,native.level,native.totdisp);
         if (p.level==next.level && p.samples==next.samples &&
-            MEM_allocN_len(p.owner.get())>=bytes &&
-            std::memcmp(p.owner.get(),native.disps,bytes)==0) {
+            MEM_allocN_len(p.owner.data())>=bytes &&
+            std::memcmp(p.owner.data(),native.disps,bytes)==0) {
           next.owner=p.owner;
           next.shared=true;
         }
       }
-      if (!next.owner && layer.sculpt_uid==0 && legacy_content) {
+      if (!next.owner.data() && layer.sculpt_uid==0 && legacy_content) {
         const auto range=legacy.equal_range(corner);
         for (auto it=range.first;it!=range.second;++it) {
           const auto &p=*it->second;
-          if (p.owner.get()==native.disps)
+          if (p.owner.data()==native.disps)
             return rc2_high_refuse("prepare","legacy_master_alias",0,corner,native.level,native.totdisp);
           if (p.level==next.level && p.samples==next.samples &&
-              MEM_allocN_len(p.owner.get())>=bytes &&
-              std::memcmp(p.owner.get(),native.disps,bytes)==0) {
+              MEM_allocN_len(p.owner.data())>=bytes &&
+              std::memcmp(p.owner.data(),native.disps,bytes)==0) {
             next.owner=p.owner;
             next.shared=true;
             ++out.stats.legacy_shared_pages;
@@ -186,13 +187,10 @@ static bool rc2_prepare_high_leases(const MultiresModifierData &src,
           }
         }
       }
-      if (!next.owner) {
-        auto *copy=MEM_dupalloc(native.disps);
-        if (!copy)
+      if (!next.owner.data()) {
+        next.owner=multires_layers::SharedDisplacementPage::copy_of(native.disps, native.totdisp);
+        if (!next.owner.data())
           return rc2_high_refuse("prepare","allocation",layer.sculpt_uid,corner,native.level,native.totdisp);
-        next.owner=std::shared_ptr<void>(copy,[](void *p) {
-          MEM_delete(static_cast<float (*)[3]>(p));
-        });
       }
       if (next.shared) {++out.stats.shared_pages;out.stats.shared_bytes+=bytes;}
       else {++out.stats.copied_pages;out.stats.copied_bytes+=bytes;}
@@ -228,10 +226,10 @@ static bool rc2_install_high_leases(MultiresModifierData &dst,
       auto &lease=owner.pages[page++];
       if (lease.uid!=layer.sculpt_uid || lease.corner!=src.sculpt_corner_ids[g] ||
           lease.level!=slot.level || lease.samples!=slot.totdisp ||
-          !lease.owner || lease.slot || lease.owner.get()==native.disps)
+          !lease.owner.data() || lease.slot || lease.owner.data()==native.disps)
         return rc2_high_refuse("install","lease_descriptor",layer.sculpt_uid,src.sculpt_corner_ids[g],slot.level,slot.totdisp);
       lease.slot=&slot;
-      slot.disps=static_cast<float (*)[3]>(lease.owner.get());
+      slot.disps=const_cast<float (*)[3]>(lease.owner.data());
     }
   }
   if (it!=src.sculpt_layers.end() || page!=owner.pages.size())
@@ -1325,9 +1323,9 @@ bool displacement_owned_high_stats_rc2(const Subdiv &subdiv,MultiresOwnedHighSta
   if (!owner.leased) return false;
   uint64_t count=0;
   for (const auto &page:owner.pages) {
-    if (!page.owner || !page.slot || page.slot->disps!=page.owner.get() ||
+    if (!page.owner.data() || !page.slot || page.slot->disps!=page.owner.data() ||
         page.slot->totdisp!=page.samples || page.slot->level!=page.level ||
-        MEM_allocN_len(page.owner.get())<size_t(page.samples)*sizeof(float[3])) return false;
+        MEM_allocN_len(page.owner.data())<size_t(page.samples)*sizeof(float[3])) return false;
     ++count;
   }
   if (count!=owner.stats.copied_pages+owner.stats.shared_pages ||
