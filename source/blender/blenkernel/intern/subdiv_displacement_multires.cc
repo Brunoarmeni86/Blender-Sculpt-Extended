@@ -164,7 +164,7 @@ static bool rc2_prepare_high_leases(const MultiresModifierData &src,
         if (p.owner.data()==native.disps)
           return rc2_high_refuse("prepare","master_alias",layer.sculpt_uid,corner,native.level,native.totdisp);
         if (p.level==next.level && p.samples==next.samples &&
-            MEM_allocN_len(p.owner.data())>=bytes &&
+            p.owner.size()==next.samples &&
             std::memcmp(p.owner.data(),native.disps,bytes)==0) {
           next.owner=p.owner;
           next.shared=true;
@@ -177,7 +177,7 @@ static bool rc2_prepare_high_leases(const MultiresModifierData &src,
           if (p.owner.data()==native.disps)
             return rc2_high_refuse("prepare","legacy_master_alias",0,corner,native.level,native.totdisp);
           if (p.level==next.level && p.samples==next.samples &&
-              MEM_allocN_len(p.owner.data())>=bytes &&
+              p.owner.size()==next.samples &&
               std::memcmp(p.owner.data(),native.disps,bytes)==0) {
             next.owner=p.owner;
             next.shared=true;
@@ -226,7 +226,8 @@ static bool rc2_install_high_leases(MultiresModifierData &dst,
       auto &lease=owner.pages[page++];
       if (lease.uid!=layer.sculpt_uid || lease.corner!=src.sculpt_corner_ids[g] ||
           lease.level!=slot.level || lease.samples!=slot.totdisp ||
-          !lease.owner.data() || lease.slot || lease.owner.data()==native.disps)
+          !lease.owner.data() || lease.owner.size()!=slot.totdisp || lease.slot ||
+          lease.owner.data()==native.disps)
         return rc2_high_refuse("install","lease_descriptor",layer.sculpt_uid,src.sculpt_corner_ids[g],slot.level,slot.totdisp);
       lease.slot=&slot;
       slot.disps=const_cast<float (*)[3]>(lease.owner.data());
@@ -1325,7 +1326,7 @@ bool displacement_owned_high_stats_rc2(const Subdiv &subdiv,MultiresOwnedHighSta
   for (const auto &page:owner.pages) {
     if (!page.owner.data() || !page.slot || page.slot->disps!=page.owner.data() ||
         page.slot->totdisp!=page.samples || page.slot->level!=page.level ||
-        MEM_allocN_len(page.owner.data())<size_t(page.samples)*sizeof(float[3])) return false;
+        page.owner.size()!=page.samples) return false;
     ++count;
   }
   if (count!=owner.stats.copied_pages+owner.stats.shared_pages ||
