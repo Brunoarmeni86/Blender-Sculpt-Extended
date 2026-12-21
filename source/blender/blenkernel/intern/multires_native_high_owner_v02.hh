@@ -281,6 +281,29 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* Prepare a legacy-owned copy for consumers that cannot retain a managed
+   * directory. Stage every allocation before publishing any destination.
+   * Unlike return_exclusive_legacy this preserves all existing snapshots. */
+  bool copy_to_empty_legacy(MDisps *destination, const size_t count) const
+  {
+    if (count != size() || (count && !destination)) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      const auto &dst = destination[i];
+      const auto &src = grids_[i];
+      if (dst.disps || dst.hidden || dst.level != src.level ||
+          dst.totdisp != src.totdisp || !matches(src, owners_[i])) {
+        return false;
+      }
+    }
+    NativeHighDirectory candidate(0);
+    if (!candidate.initialize_from_legacy(grids_.data(), count)) {
+      return false;
+    }
+    return candidate.return_exclusive_legacy(destination, count);
+  }
+
   /* Regional replacement of completed pages. Validate every destination
    * before exchanging any owner. Old pages move into the caller's staging
    * array, allowing allocation-free reverse exchange after a failed refresh.
