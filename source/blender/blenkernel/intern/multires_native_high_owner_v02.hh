@@ -537,6 +537,43 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* Obtain a writable staged page, including previously sparse grids.
+   * The live directory remains untouched until checked publication.
+   * Callers must finish all writes before publishing and must not retain
+   * the returned pointer beyond the transaction's staging interval. */
+  float (*prepare_staged_write(RegionalWrite &transaction, const size_t grid))[3]
+  {
+    if (!transaction.prepared || transaction.directory != this ||
+        transaction.directory_size != size() ||
+        transaction.directory_identity != identity_ ||
+        transaction.expected.size() != transaction.staged.size() || grid >= size()) {
+      return nullptr;
+    }
+    const auto it = std::lower_bound(
+        transaction.expected.begin(), transaction.expected.end(), grid,
+        [](const RegionalWrite::ExpectedPage &entry, const size_t index) {
+          return entry.grid < index;
+        });
+    if (it == transaction.expected.end() || it->grid != grid ||
+        it->page.data() != owners_[grid].data() || it->level != grids_[grid].level ||
+        it->samples != grids_[grid].totdisp) {
+      return nullptr;
+    }
+    auto &entry = transaction.staged[size_t(it - transaction.expected.begin())];
+    if (entry.grid != grid ||
+        (entry.page.data() && entry.page.size() != it->samples)) {
+      return nullptr;
+    }
+    if (!entry.page.data()) {
+      auto candidate = SharedDisplacementPage::zeroed(it->samples);
+      if (!candidate.data()) {
+        return nullptr;
+      }
+      entry.page.swap(candidate);
+    }
+    return entry.page.ensure_mutable();
+  }
+
   /* Exchange only if every pinned binding still matches. Consume the
    * expectation on success; staged retains the previous owners for rollback.
    * In-place writes and topology changes require external exclusion. */
