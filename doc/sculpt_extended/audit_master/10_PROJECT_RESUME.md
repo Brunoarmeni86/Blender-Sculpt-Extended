@@ -59,3 +59,6 @@ Verified live stable/opt-stable01 head 5e7786afbefce8b603fec7cc57ae5bb3e4c1264a 
 
 ## Expanded preservation evidence — 2026-12-22
 19A–H ownership, viewport, GPU, core, DNA/RNA and Undo; 20A–B Sculpt/topology/animation/data; 20C–D Cycles core native source differences; 20E_CROSS_SUBSYSTEM_PRESERVATION.md dependency order and qualification limits. Cycles design-only experiment does not imply donor core is unmodified. Native evidence and full ancestry remain open.
+
+## Handover checkpoint 21
+Read 21_AUDIT_HANDOVER_CLOSURE.md before resuming. Documentary baseline consolidated; full technical audit and native qualification remain open.
