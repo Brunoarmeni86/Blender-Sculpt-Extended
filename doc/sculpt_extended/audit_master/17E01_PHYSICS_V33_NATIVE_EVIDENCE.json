@@ -1,0 +1,34 @@
+{
+  "head": "326a7984068616046dd8c4e1677bb9dd6a7c795e",
+  "scope": "commit file evidence; no execution verified",
+  "commits": [
+    {
+      "sha": "aa38c608a6a6018c3cccd7558760729220eb4ef1",
+      "message": "build(physics): register V33 native footprint regression tests",
+      "files": [
+        "experimental/sculpt_physics_cpu/CMakeLists.txt"
+      ]
+    },
+    {
+      "sha": "835fda8d8bf47b65137891acb7273a080597ea5f",
+      "message": "test(physics): V33 footprint depth, masks, disconnected sheets and substeps",
+      "files": [
+        "experimental/sculpt_physics_cpu/test_sculpt_footprint_v33.cc"
+      ]
+    },
+    {
+      "sha": "a9fce6b26604879ae07deca42ac6a31411e4d237",
+      "message": "fix(physics): retain local contact validation at V33 editor writeback",
+      "files": [
+        "source/blender/editors/sculpt_paint/mesh/brushes/physics_brush_v15.hh"
+      ]
+    },
+    {
+      "sha": "c19076889472ec7856b42c52611c3490f52b129a",
+      "message": "fix(physics): local balanced V33 safety for non-adaptive surface actions",
+      "files": [
+        "experimental/sculpt_physics_cpu/clay_surface_solver.hh"
+      ]
+    }
+  ]
+}
