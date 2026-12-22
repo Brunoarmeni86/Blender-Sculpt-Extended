@@ -52,3 +52,7 @@ Verified live stable/opt-stable01 head 5e7786afbefce8b603fec7cc57ae5bb3e4c1264a 
 
 ## 2026-12-22 — Developer handover extension
 [10B latest evidence](10B_LATEST_EVIDENCE_RECONCILIATION.md): M05 C04 47 native unit tests + scale benchmark PASS, HIGH AB both INCOMPLETE; no production admission. [11 port continuity](11_PORT54_CONTINUITY.md) records live refs and M05-only scope freeze. [12 onboarding](12_DEVELOPER_ONBOARDING.md), [13 build/CI](13_BUILD_CI_REPRODUCIBILITY.md), [14 source navigation](14_SOURCE_NAVIGATION_AND_EXTENSION.md), [15 license/provenance](15_LICENSE_AND_PROVENANCE.md), [16 independent validation](16_INDEPENDENT_HANDOVER_VALIDATION.md) provide initial handover procedures and explicit gaps, not completed independent validation. Next: recover HIGH AB local reports, complete M05 under existing scope, full diff/call-site and license census, clean independent build and onboarding. No source edits, workflow changes or release certification.
+
+
+## Full fork scope
+[17 — Full fork coverage](17_FULL_FORK_COVERAGE.md) expands the audit to all modified subsystems, including Cycles/rendering and historical experiments. Census pending; M05 implementation freeze remains unchanged.
