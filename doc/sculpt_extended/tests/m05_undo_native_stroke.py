@@ -100,7 +100,11 @@ def run():
             raise RuntimeError("REC activation failed")
         if not bpy.ops.sculpt.brush_stroke.poll():
             raise RuntimeError("native stroke poll failed after setup")
-        print("M05_SETUP_READY", md.sculpt_layer_active, md.sculpt_layer_recording, flush=True)
+        index = md.active_sculpt_layer_index
+        layer = md.sculpt_layers[index]
+        if layer.name != "skin layer" or not layer.visible:
+            raise RuntimeError("unexpected active layer: " + layer.name)
+        print("M05_SETUP_READY", index, layer.name, md.sculpt_layer_recording, flush=True)
         if bpy.ops.ed.undo_push(message="M05 baseline") != {"FINISHED"}:
             raise RuntimeError("baseline undo push failed")
     yield 1.0
