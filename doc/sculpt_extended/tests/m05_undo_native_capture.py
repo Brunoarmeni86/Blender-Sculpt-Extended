@@ -9,14 +9,14 @@ from perf_ab02_native_surface import compare
 
 def capture(directory, label):
     actual = bpy.app.build_hash.decode()
-    expected = "a6f43b95710f19003cd545d01cf5e937cde70e5f"
+    expected = "512f910fb2e9bc5cf5f0817e3fd4cd6104e30d56"
     print(f"M05_BUILD_ID actual={actual!r} expected={expected}", flush=True)
     if len(actual) < 12 or not expected.startswith(actual):
         raise RuntimeError(f"unexpected build: actual={actual!r}, expected={expected}")
     # Blender may expose a 12-character revision; independently pin executable bytes.
     with open(bpy.app.binary_path, "rb") as binary:
         digest = hashlib.file_digest(binary, "sha256").hexdigest().upper()
-    if digest != "DF8D5D16A9AC56A4340BFE773E43191BFD9A2D72A1110F3B60CAD143A5B3B475":
+    if digest != "A7F8166364DDD73044AC51EDD607BB876A9A8AB70704B04EDD72ED5164B4E600":
         raise RuntimeError(f"unexpected executable SHA256: {digest}")
     if os.environ.get("BLENDER_MULTIRES_SURFACE_AUDIT03") != "1":
         raise RuntimeError("AUDIT03 disabled")
