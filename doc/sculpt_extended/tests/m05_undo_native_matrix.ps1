@@ -6,7 +6,7 @@ param(
  [string]$Blender = 'C:\BSE-Release\install_windows_x64_m05_undo_50978778448_1\blender.exe'
 )
 $ErrorActionPreference = 'Stop'
-$expected = 'DF8D5D16A9AC56A4340BFE773E43191BFD9A2D72A1110F3B60CAD143A5B3B475'
+$expected = 'A7F8166364DDD73044AC51EDD607BB876A9A8AB70704B04EDD72ED5164B4E600'
 if ((Get-FileHash -LiteralPath $Blender -Algorithm SHA256).Hash -ne $expected) { throw 'Candidate hash mismatch' }
 $Fixture = (Resolve-Path -LiteralPath $Fixture).Path
 if (Get-Process blender -ErrorAction SilentlyContinue) { throw 'Close Blender before running' }
@@ -80,6 +80,10 @@ foreach ($storage in $StorageModes) {
   }
   ConvertTo-Json -InputObject @($phaseStats) -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $out 'phase_memory.json')
   $log = Get-Content -Raw -LiteralPath (Join-Path $out 'stdout.log')
+  $allocLines = @($log -split '\r?\n' | Where-Object { $_ -match '\[M05_(ALLOC|POSITION_ALLOC|WORKER_CAPACITY)\]' })
+  $allocLines | Set-Content -LiteralPath (Join-Path $out 'allocation_trace.txt')
+  $allocLines | ForEach-Object { Write-Host "MEM02 $id $_" }
+  if (-not ($allocLines -match '\[M05_ALLOC\] phase=prepared')) { throw "Missing MEM02 layer trace: $id" }
   $raw = 0; $decode = 0
   foreach ($m in [regex]::Matches($log,'direct_raw_nodes=(\d+) direct_decode_nodes=(\d+)')) { $raw += [long]$m.Groups[1].Value; $decode += [long]$m.Groups[2].Value }
   $rawExpected = $storage -eq 'NATIVE' -and $lane -in @('B','D')
