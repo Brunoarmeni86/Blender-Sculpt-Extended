@@ -1,6 +1,6 @@
 param(
  [Parameter(Mandatory=$true)][string]$Fixture,
- [ValidateSet('RAW','AUTO')][string[]]$StorageModes = @('RAW','AUTO'),
+ [ValidateSet('RAW','AUTO','NATIVE')][string[]]$StorageModes = @('RAW','AUTO','NATIVE'),
  [ValidateSet('A','B','C','D')][string[]]$Lanes = @('A','B','C','D'),
  [string]$Root = 'C:\BSE-Release',
  [string]$Blender = 'C:\BSE-Release\install_windows_x64_m05_undo_50978778448_1\blender.exe'
@@ -27,10 +27,23 @@ foreach ($storage in $StorageModes) {
   $env:BLENDER_MULTIRES_UNDO_RAW_DIRECT = [string][int]($lane -in @('B','D'))
   $env:BLENDER_MULTIRES_UNDO_DECODE_DIRECT = [string][int]($lane -in @('C','D'))
   if ($storage -eq 'RAW') { $env:BLENDER_SCULPT_UNDO_FORCE_RAW_V01 = '1' } else { Remove-Item Env:BLENDER_SCULPT_UNDO_FORCE_RAW_V01 -ErrorAction SilentlyContinue }
+  Remove-Item Env:BLENDER_SCULPT_UNDO_FAIL_COMPRESS_NODE -ErrorAction SilentlyContinue
+  if ($storage -eq 'NATIVE') { $env:BLENDER_SCULPT_UNDO_FAIL_COMPRESS_NODE = '0' }
   Write-Host "Automatic pilot lane $id"
   $p = Start-Process -FilePath $Blender -ArgumentList @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $driver + '"')) -RedirectStandardOutput (Join-Path $out 'stdout.log') -RedirectStandardError (Join-Path $out 'stderr.log') -PassThru
   $null = $p.Handle
-  if (!$p.WaitForExit(600000)) { Stop-Process -Id $p.Id; throw "Timeout $id" }
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $peakPrivate = 0L; $peakWorking = 0L; $minFree = [long]::MaxValue
+  $memory = Join-Path $out "memory.csv"
+  "elapsed_ms,private_bytes,working_set_bytes,peak_working_set_bytes,free_ram_bytes" | Set-Content $memory
+  while (!$p.WaitForExit(250)) {
+    if ($watch.Elapsed.TotalSeconds -gt 1200) { Stop-Process -Id $p.Id; throw "Timeout $id" }
+    $p.Refresh()
+    $private = $p.PrivateMemorySize64; $working = $p.WorkingSet64; $peak = $p.PeakWorkingSet64
+    $free = [long](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1024
+    $peakPrivate = [Math]::Max($peakPrivate,$private); $peakWorking = [Math]::Max($peakWorking,$peak); $minFree = [Math]::Min($minFree,$free)
+    "$($watch.ElapsedMilliseconds),$private,$working,$peak,$free" | Add-Content $memory
+  }
   $p.WaitForExit()
   $exitCode = $p.ExitCode
   $receipt = Join-Path $out 'summary.json'
@@ -45,14 +58,14 @@ foreach ($storage in $StorageModes) {
   $log = Get-Content -Raw -LiteralPath (Join-Path $out 'stdout.log')
   $raw = 0; $decode = 0
   foreach ($m in [regex]::Matches($log,'direct_raw_nodes=(\d+) direct_decode_nodes=(\d+)')) { $raw += [long]$m.Groups[1].Value; $decode += [long]$m.Groups[2].Value }
-  $rawExpected = $lane -in @('B','D')
-  $decodeExpected = $storage -eq 'AUTO' -and $lane -in @('C','D')
+  $rawExpected = $storage -eq 'NATIVE' -and $lane -in @('B','D')
+  $decodeExpected = $lane -in @('C','D')
   Write-Host "M05_PROCESS lane=$id exit=$exitCode raw=$raw decode=$decode"
   $coverage = (($rawExpected -and $raw -gt 0) -or (!$rawExpected -and $raw -eq 0)) -and (($decodeExpected -and $decode -gt 0) -or (!$decodeExpected -and $decode -eq 0))
   $verdict = if (($null -eq $exitCode -or $exitCode -ne 0) -or $s.geometry -ne 'PASS') { 'FAIL' } elseif (!$coverage) { 'COVERAGE_INCOMPLETE' } else { 'REVIEW_REQUIRED' }
   if (($null -eq $exitCode -or $exitCode -ne 0) -or $s.geometry -ne 'PASS') { Write-Warning "Geometry or process failure: $id" }
-  if ($storage -eq 'RAW' -and $lane -in @('B','D') -and $raw -eq 0) { Write-Warning "RAW direct path not exercised: $id" }
-  $results += [pscustomobject]@{lane=$id;exit=$exitCode;geometry=$s.geometry;status=$s.status;raw_nodes=$raw;decode_nodes=$decode;direct_coverage=$coverage;verdict=$verdict;undo_seconds=$s.undo_seconds;redo_seconds=$s.redo_seconds}
+  if ($storage -eq 'NATIVE' -and $lane -in @('B','D') -and $raw -eq 0) { Write-Warning "RAW direct path not exercised: $id" }
+  $results += [pscustomobject]@{lane=$id;exit=$exitCode;peak_private_bytes_sampled=$peakPrivate;peak_working_set_bytes=$peakWorking;min_free_ram_bytes=$minFree;geometry=$s.geometry;status=$s.status;raw_nodes=$raw;decode_nodes=$decode;direct_coverage=$coverage;verdict=$verdict;undo_seconds=$s.undo_seconds;redo_seconds=$s.redo_seconds}
   ConvertTo-Json -InputObject @($results) -Depth 6 | Set-Content -Encoding UTF8 (Join-Path $report 'matrix.json')
  }
 }
