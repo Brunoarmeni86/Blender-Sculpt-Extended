@@ -16,3 +16,6 @@ Inventory all refs and exact upstream bases, full rename-aware diffs, commit his
 
 ## Gates
 Documentation-only scope expansion. BUILD10 protected; M05-only implementation freeze unchanged. No new optimization, port implementation, flag promotion or release certification. Independent build and handover remain NOT RUN. Next: full ref/diff census and Cycles historical recovery, then remaining lanes; publish evidence and unresolved gaps.
+
+## Recovered evidence
+[17A Cycles](17A_CYCLES_RENDER_PERFORMANCE_AUDIT.md), [17A01 baking/mapping](17A01_BAKING_MAPPING_MICROGEOMETRY.md), [17H01 historical refs](17H01_HISTORICAL_BRANCH_DISCOVERY.md). Partial census; no implementation or release admission.
