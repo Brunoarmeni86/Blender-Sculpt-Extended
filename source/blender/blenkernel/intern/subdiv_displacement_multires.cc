@@ -72,7 +72,7 @@ struct RC2LayerSnapshotRelease {
   /* Built before publication; teardown never allocates or dereferences
    * cached descriptor addresses. The private layer directory must remain
    * structurally valid throughout its lifetime. */
-  std::vector<const float (*)[3]> retained_addresses;
+  multires_layers::RetainedHighAddressIndex retained_addresses;
 
   void unlink_private_high(MultiresModifierData &mmd) noexcept
   {
@@ -82,13 +82,7 @@ struct RC2LayerSnapshotRelease {
       }
       for (int i = 0; i < layer.grids_num; ++i) {
         auto &slot = layer.disps[i];
-        if (slot.disps &&
-            std::binary_search(retained_addresses.begin(),
-                               retained_addresses.end(),
-                               static_cast<const float (*)[3]>(slot.disps),
-                               std::less<const float (*)[3]>{})) {
-          slot.disps = nullptr;
-        }
+        retained_addresses.unlink(slot.disps);
       }
     }
     for (auto &page : pages) {
@@ -260,14 +254,9 @@ static bool rc2_install_high_leases(MultiresModifierData &dst,
 
   owner.retained_addresses.reserve(owner.pages.size());
   for (const auto &lease : owner.pages) {
-    owner.retained_addresses.push_back(lease.owner.data());
+    owner.retained_addresses.add(lease.owner);
   }
-  std::sort(owner.retained_addresses.begin(),
-            owner.retained_addresses.end(),
-            std::less<const float (*)[3]>{});
-  owner.retained_addresses.erase(
-      std::unique(owner.retained_addresses.begin(), owner.retained_addresses.end()),
-      owner.retained_addresses.end());
+  owner.retained_addresses.finalize();
 
   /* All descriptor and lease checks succeeded. No allocations or fallible
    * operations remain in this publication pass. The destination is private
