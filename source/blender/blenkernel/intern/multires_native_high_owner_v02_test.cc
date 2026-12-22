@@ -390,4 +390,46 @@ TEST(MultiresNativeHighOwnerV02, RegionalPrepareRejectsInvalidWithoutMutation)
   EXPECT_EQ(master.data()[0].disps, original);
 }
 
+TEST(MultiresNativeHighOwnerV02, CheckedRegionalWriteRejectsStaleBinding)
+{
+  float values[4][3] = {};
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, values, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  high::NativeHighDirectory::RegionalWrite transaction;
+  ASSERT_TRUE(master.prepare_checked_region_write({0, 1}, transaction));
+  const auto *first = master.data()[0].disps;
+  auto *write = master.prepare_existing_write(1);
+  ASSERT_NE(write, nullptr);
+  write[0][0] = 17;
+  EXPECT_FALSE(master.publish_checked_region_write(transaction));
+  EXPECT_EQ(master.data()[0].disps, first);
+  EXPECT_EQ(master.data()[1].disps, write);
+  EXPECT_EQ(master.data()[1].disps[0][0], 17);
+  EXPECT_EQ(transaction.expected.size(), 2);
+}
+
+TEST(MultiresNativeHighOwnerV02, CheckedRegionalWritePublishOnceAndRollback)
+{
+  float values[4][3] = {};
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  high::NativeHighDirectory::RegionalWrite transaction;
+  ASSERT_TRUE(master.prepare_checked_region_write({0, 1}, transaction));
+  const auto *original = master.data()[0].disps;
+  auto *write = transaction.staged[0].page.ensure_mutable();
+  ASSERT_NE(write, nullptr);
+  write[0][0] = 23;
+  ASSERT_TRUE(master.publish_checked_region_write(transaction));
+  EXPECT_EQ(master.data()[0].disps[0][0], 23);
+  EXPECT_EQ(transaction.staged[0].page.data(), original);
+  EXPECT_TRUE(transaction.expected.empty());
+  EXPECT_FALSE(master.publish_checked_region_write(transaction));
+  EXPECT_EQ(master.data()[0].disps[0][0], 23);
+  ASSERT_TRUE(master.exchange_region(transaction.staged));
+  EXPECT_EQ(master.data()[0].disps, original);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+}
+
 }  // namespace blender::bke::multires_layers::tests
