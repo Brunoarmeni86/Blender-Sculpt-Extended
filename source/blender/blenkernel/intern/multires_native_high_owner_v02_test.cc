@@ -579,4 +579,33 @@ TEST(MultiresNativeHighOwnerV02, PrivateReaderRecoveryRejectsForeignPointerAtomi
   EXPECT_EQ(destination[1].disps, nullptr);
 }
 
+TEST(MultiresNativeHighOwnerV02, HighOnlyTransferPreservesHidden)
+{
+  unsigned int hidden = 7;
+  MDisps source{4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 High transfer"), &hidden};
+  auto *original = source.disps;
+  ASSERT_NE(original, nullptr);
+  original[1][2] = 19;
+  high::NativeHighDirectory owner(0);
+  EXPECT_FALSE(owner.take_exclusive_legacy(&source, 1));
+  ASSERT_TRUE(owner.take_exclusive_high(&source, 1, true));
+  EXPECT_EQ(source.disps, nullptr);
+  EXPECT_EQ(source.hidden, &hidden);
+  EXPECT_EQ(owner.data()[0].disps, original);
+  EXPECT_EQ(owner.data()[0].hidden, nullptr);
+  {
+    auto snapshot = owner;
+    EXPECT_FALSE(owner.return_exclusive_high(&source, 1, true));
+    EXPECT_EQ(source.disps, nullptr);
+    EXPECT_EQ(snapshot.data()[0].disps, original);
+  }
+  EXPECT_FALSE(owner.return_exclusive_legacy(&source, 1));
+  ASSERT_TRUE(owner.return_exclusive_high(&source, 1, true));
+  EXPECT_EQ(source.disps, original);
+  EXPECT_EQ(source.hidden, &hidden);
+  EXPECT_EQ(source.disps[1][2], 19);
+  EXPECT_EQ(owner.data()[0].disps, nullptr);
+  high::legacy_release(source);
+}
+
 }  // namespace blender::bke::multires_layers::tests
