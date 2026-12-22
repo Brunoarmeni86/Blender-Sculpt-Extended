@@ -1,0 +1,654 @@
+{
+  "date": "2026-12-22",
+  "scope": "REST branch enumeration, not tags or deleted refs; non-atomic snapshot",
+  "branches": [
+    {
+      "name": "archive/pre54-local-experiments",
+      "sha": "c01ff48e8f68c978dd4f094b0cd114fe0d2d0915"
+    },
+    {
+      "name": "archive/spike-transport-v02-20261019",
+      "sha": "709796bde6b15a641868b157052703dd87b8645d"
+    },
+    {
+      "name": "audit/bc2-v06-determinism",
+      "sha": "214c5309662183509d9e6a558fc8b60462fdbfab"
+    },
+    {
+      "name": "audit/bc2-w03-e2-runner",
+      "sha": "5a683fb390d49a36b4613c16ea017d501b203926"
+    },
+    {
+      "name": "audit/full-bse-publication-f2-f4",
+      "sha": "9cb538916151f50f1bc98ca985ce2c40664fb042"
+    },
+    {
+      "name": "audit/master-bse-continuity",
+      "sha": "c20caaa4dd2b6fdbdcf6ca570a6858dbe610c266"
+    },
+    {
+      "name": "audit/port54-00",
+      "sha": "e61d6c339600d6521d11f52f16836949c9072365"
+    },
+    {
+      "name": "audit/stable01-rc2-native-preflight",
+      "sha": "bdf703980f1daa74bf60f75bd2438320e1debae4"
+    },
+    {
+      "name": "audit/t153-audit03-fix03",
+      "sha": "754be2ae384e50028b792bcda9f65bd8311f4d88"
+    },
+    {
+      "name": "audit/t1534-t1537-fix02",
+      "sha": "7f7c30cd220326e5e094b813dd35d8190c460856"
+    },
+    {
+      "name": "audit/t1539-d3-fix01-smooth",
+      "sha": "28e62e29a8f83e86c7dddcdffc6215137a44d282"
+    },
+    {
+      "name": "audit/t1539-d4-batch",
+      "sha": "fcefe6e9248b022fb34de28e0f41e7858dc1e0f0"
+    },
+    {
+      "name": "audit/t1539-recovery-screening",
+      "sha": "6398ac6662bf12a5a6c0bf5a0883ad984cbee6fe"
+    },
+    {
+      "name": "audit/t1539-sparse-prewrite",
+      "sha": "8a19469f253d39d1ca43314f11cf9fb6b6da4a03"
+    },
+    {
+      "name": "audit/valid03-subdivide-performance",
+      "sha": "5fe1c74fba92b5ef439f0bfb7ef6d7bd73532d1d"
+    },
+    {
+      "name": "bake/sampling-quality",
+      "sha": "3b054bfa95fb1cd3361bd444f507f346a49c2c64"
+    },
+    {
+      "name": "build/linux-5.2.3-20261023",
+      "sha": "515903bdf0751c1714e9405d76753745e226d9b0"
+    },
+    {
+      "name": "build/linux-integrated-20261030",
+      "sha": "1d91e965ea6c83cd4f0c5fef6119c099f7d9500e"
+    },
+    {
+      "name": "build/linux-rocky8-gpu-20261023",
+      "sha": "f4ea62a7f0ab6fb0c605a8b26dbfc0f9a02996af"
+    },
+    {
+      "name": "checkpoint/abs01-d7-validation",
+      "sha": "f999dfee3775b1ec55f726e701bca93a57472383"
+    },
+    {
+      "name": "checkpoint/adaptive-commit-foundation-20261102",
+      "sha": "09a16d4b8482200101cb30728881ca4524edf019"
+    },
+    {
+      "name": "checkpoint/bake-uv-coverage-native-pass-20261012",
+      "sha": "18931a2ce7417a6fb038fbab8ce6d9dc7b5eb28a"
+    },
+    {
+      "name": "checkpoint/draw-transport-freeze-20261018",
+      "sha": "cecaf5666c1cbf2ecaefb9487a27907ded15410a"
+    },
+    {
+      "name": "checkpoint/edit-mode-no-corruption-20261012",
+      "sha": "3db7a1077faa7c9257d141d668273743d8bb2bf6"
+    },
+    {
+      "name": "checkpoint/edit-mode-windows-pass-20261011",
+      "sha": "a58023c81c08b743419d5535f91387e50867fd1e"
+    },
+    {
+      "name": "checkpoint/optimized-20261028",
+      "sha": "233b1a2da926d9200da5321674e54038875813b1"
+    },
+    {
+      "name": "checkpoint/pre54-sculpt-gpu-20261111",
+      "sha": "50a305d734470d5ad4b630f96643ae8e3f9c0640"
+    },
+    {
+      "name": "checkpoint/pre54-strength-validated-20261110",
+      "sha": "3b4428624b7ee0b0641df9366b02b8710ff74075"
+    },
+    {
+      "name": "checkpoint/sculpt-consolidated-20261017",
+      "sha": "f776b3e8fad685e8f9b6f946c6710c00e618e365"
+    },
+    {
+      "name": "checkpoint/sculpt-extended-20261015",
+      "sha": "01194d089eb5b324b125d0ef6ebaf877dd13f326"
+    },
+    {
+      "name": "checkpoint/sculpt-extended-v05-20261021",
+      "sha": "b63dd98c27ae8d636046cf18cd54b7ed967f9cc8"
+    },
+    {
+      "name": "checkpoint/sculpt-extended-verified-20261020",
+      "sha": "9a0500b6bb0ce2d943e51000651b19994d82ded0"
+    },
+    {
+      "name": "checkpoint/shareable-ui-20261021",
+      "sha": "08db801d6a539d0737aa29f6811644d2bb06a6d9"
+    },
+    {
+      "name": "checkpoint/stable-20261027",
+      "sha": "1eaaa7d9fe8b7514edff6979dabebefa835e5202"
+    },
+    {
+      "name": "experiment/core-perf-ang01a",
+      "sha": "fe40d8dd0a1d23ec5ee9da1471da0a58e81d1b7c"
+    },
+    {
+      "name": "experiment/core-perf-ang02",
+      "sha": "36c61f632a76a4eff5e07aaf863a5a33263bd400"
+    },
+    {
+      "name": "experiment/core-perf-ang03",
+      "sha": "4059030c80381b690ee74d0d475645e29faace43"
+    },
+    {
+      "name": "experiment/cycles-extended-performance-v01",
+      "sha": "f07c5fb7db513bec65de2aba11159aa415107dc4"
+    },
+    {
+      "name": "experiment/delta-smooth-coarse-v01",
+      "sha": "1d5f69b0e66ed5e0bf3d18b25dfd25e4bca455f2"
+    },
+    {
+      "name": "experiment/extended-baking-engine-v01",
+      "sha": "5dbcabad15ae4b2a79257db44420a71d4ecd8854"
+    },
+    {
+      "name": "experiment/fulltest01-cumulative",
+      "sha": "6273c89dd5499791df622b796fcfda3d25a2af42"
+    },
+    {
+      "name": "experiment/guidedquad-standalone-v01",
+      "sha": "3bbf05f1ab08e0c3afd0b07b406be959f8fc4294"
+    },
+    {
+      "name": "experiment/native-physics-assisted-brushes-20261118",
+      "sha": "1eb9702558e6160ba63d235c3d943a83a17bb700"
+    },
+    {
+      "name": "experiment/perf54-memory-m04",
+      "sha": "b2d21c0e2cba371fd9c1694ba4a8bee31c0636cf"
+    },
+    {
+      "name": "experiment/physics-brushes-warp-multires-granular-20261122",
+      "sha": "7927fc179ea5c746ddc45394681c0051943b7676"
+    },
+    {
+      "name": "experiment/physics-d11.9-multibrush-integration",
+      "sha": "f41be30548ddda09febcbc7d7638f2686a33e24c"
+    },
+    {
+      "name": "experiment/physics-d11.10-13-artistic-engine",
+      "sha": "90b71af19c2f6af68347ff27f2aa1388c2bdc732"
+    },
+    {
+      "name": "experiment/physics-d12-dedicated-engines",
+      "sha": "6d9e5b57e39ae40537a1cdb4948389b47266eac6"
+    },
+    {
+      "name": "experiment/physics-d13-dedicated-sculpt-engines",
+      "sha": "f6f0ba6b2abb14e14cb18ab20f778efc406e4b36"
+    },
+    {
+      "name": "experiment/physics-d15-volumetric-only",
+      "sha": "37dda44daa6ca332690407f0c4c0237543329d56"
+    },
+    {
+      "name": "experiment/physics-v16-dense-symmetry-cuda",
+      "sha": "0718a7232fe22ecf98428d6fa53254a5e7a70648"
+    },
+    {
+      "name": "experiment/physics-v26-continuous-stroke",
+      "sha": "52ddcafba5d42dbf47025cfb7009b04bee178d54"
+    },
+    {
+      "name": "experiment/physics-v27-stroke-engine",
+      "sha": "3d873b8d668ae50c15224eaa8a57eb6bee1f988d"
+    },
+    {
+      "name": "experiment/physics-v31d4-contact-reach",
+      "sha": "ea26ebccdee1c5a1efa34ad0f9fbbc073eb2d26a"
+    },
+    {
+      "name": "experiment/physics-v31d5-continuous-stroke",
+      "sha": "0fd2f6dd55758ad27efcd7c89b97da4d8bd84773"
+    },
+    {
+      "name": "experiment/physics-v31d6-continuous-transport",
+      "sha": "abb3149b4896e51290bb33cfd5c77cceafcc5f57"
+    },
+    {
+      "name": "experiment/physics-v31d7-multichart-contact",
+      "sha": "64d0ab7ad2d00930d01068df79f77e6d011848a9"
+    },
+    {
+      "name": "experiment/physics-v31d8-thin-support",
+      "sha": "fefcf088ac73dcfd5af95825df8da294d8bc2395"
+    },
+    {
+      "name": "experiment/physics-v31d9-coverage-diagnostic",
+      "sha": "71cb6479f7815acf1b3fed1c8c95dcef16447817"
+    },
+    {
+      "name": "experiment/physics-v31d10a-local-guard",
+      "sha": "48ada4c1cc30d3f1b30abc372b965a0baeb5f3f5"
+    },
+    {
+      "name": "experiment/physics-v31d11-hybrid-foundation",
+      "sha": "8e0e8a1d7f8eb0d73a8d752e1712d7caf3f1d95e"
+    },
+    {
+      "name": "experiment/physics-v31d11.6-preview",
+      "sha": "4f5b6a7eb555d864f291ff21e6e1b351e3100c5b"
+    },
+    {
+      "name": "experiment/physics-v31d11.9-architecture-review",
+      "sha": "5a5916f4dd84f1271292c8ed81b30281432cb09c"
+    },
+    {
+      "name": "experiment/physics-v31d-average-surface",
+      "sha": "6b8b6a05cc30678d72628bf8a11edf99d35ce9cc"
+    },
+    {
+      "name": "experiment/physics-v32-native-material",
+      "sha": "29ad9eba8df28fb216e0efd0f263945bc3cbdbd4"
+    },
+    {
+      "name": "experiment/physics-v32a-validation",
+      "sha": "cdce59bacce53423ab8868ef31e9563bf2feab14"
+    },
+    {
+      "name": "experiment/physics-v33-sculpt-integration",
+      "sha": "326a7984068616046dd8c4e1677bb9dd6a7c795e"
+    },
+    {
+      "name": "experiment/polypaint-compute-performance-v01",
+      "sha": "7f7c30cd220326e5e094b813dd35d8190c460856"
+    },
+    {
+      "name": "experiment/r08-global-frame-v01",
+      "sha": "4b14326f83868e89e45b1e94833777fc27ffc470"
+    },
+    {
+      "name": "experiment/sculpt-compute-performance-v01",
+      "sha": "55d549ff7bad3358642d1fce291ec0f3e84cb465"
+    },
+    {
+      "name": "experiment/sculpt-physics-native-grab-v12-20261119",
+      "sha": "2a8af87e6effc30084d56e0d0d28ba4fa118c494"
+    },
+    {
+      "name": "experiment/sculpt-sparse-blocks-20261021",
+      "sha": "021af81e9c053ec98cbc202ae8db21b9eddccfae"
+    },
+    {
+      "name": "experiment/sep14-final-qualification",
+      "sha": "03ce7e25d9f0ad0155e4cc629f0f624da85fabd2"
+    },
+    {
+      "name": "experiment/stable01-operational-assignment",
+      "sha": "5486c55140112b21aed448f2ba487157594681ce"
+    },
+    {
+      "name": "experiment/stable01-operational-commit",
+      "sha": "f03f9a3d0d020ba0d28d52ed6f859bd67787bd88"
+    },
+    {
+      "name": "experiment/stable01-operational-normals",
+      "sha": "d1add9f8363e138e61349a7fa2d83d6a7865feda"
+    },
+    {
+      "name": "experiment/stable01-operational-page-retention",
+      "sha": "fd4301f0a9696300646aba670c23e953f978c6cf"
+    },
+    {
+      "name": "experiment/stable01-operational-pbvh",
+      "sha": "167cc9c859ccd498061e5af3701a10f71482d608"
+    },
+    {
+      "name": "experiment/stable01-operational-persistence",
+      "sha": "b0b39f56c96f48c02729242db46d668c003b189f"
+    },
+    {
+      "name": "experiment/stable01-operational-subdiv",
+      "sha": "636b61b8c2d34b58abf9e2796019817c668c79a7"
+    },
+    {
+      "name": "experiment/stable01-operational-tangent-sparse",
+      "sha": "7d4bfda3f48ca38524dc17bb8f5aa76140b69cd8"
+    },
+    {
+      "name": "experiment/stable01-operational-word-clear",
+      "sha": "550099169ae36c4dc3b168372db40a60fe6304d4"
+    },
+    {
+      "name": "experiment/stable01-public-qualification",
+      "sha": "3a80baef7cc0fcf4123f010daa52f82c7aea3dce"
+    },
+    {
+      "name": "experiment/stable01-regional-domain",
+      "sha": "1051f2ed7576cc6787436714b6c19d5bfa19c2e5"
+    },
+    {
+      "name": "experiment/stable01-smooth-classic-recovery",
+      "sha": "f2e03bf23fa6ceaa1769ddb21e083c3b71e9dc37"
+    },
+    {
+      "name": "experiment/surface-mapping-displacement-v01",
+      "sha": "fc5b7b560d7ef8fad86c4170a599f2b9a0d25d0e"
+    },
+    {
+      "name": "experiment/t1533c-shadow-diagnostics",
+      "sha": "6184d3398963f6ed57219543a1dac865e77ae98b"
+    },
+    {
+      "name": "experiment/t1534-t1537-fix01",
+      "sha": "3479ff5b963f404130dc3f67d7586a0ffbdcfdb2"
+    },
+    {
+      "name": "experiment/t1534-t1537-transaction",
+      "sha": "aa2ed8c966738248c007d30d9124ff6916ef42bd"
+    },
+    {
+      "name": "experiment/xperf-s300-extreme",
+      "sha": "ff485d6fc555464dc001ba6de6895f940e00da96"
+    },
+    {
+      "name": "experiment/xperf-virtual-sculpt-core",
+      "sha": "1b46a787e07b57b22c3aed24f4a6368a3c7a9181"
+    },
+    {
+      "name": "feature/anchored-geodesic-v3",
+      "sha": "0324b9b513bfc21935ac5b4cee9fa38b0dd742e6"
+    },
+    {
+      "name": "feature/anchored-normal-guided-v2",
+      "sha": "c4f811b48ecc35f7ed6e06f9a6b6d20c8ba5325e"
+    },
+    {
+      "name": "feature/anchored-surface-diagnostics-v41",
+      "sha": "fbd61f468e86b84ffb49220851f65161bbd170a2"
+    },
+    {
+      "name": "feature/anchored-surface-options-v53",
+      "sha": "f410621aa92f85af80511cad40a996b276cc0c57"
+    },
+    {
+      "name": "feature/anchored-surface-projection-v1",
+      "sha": "acce4f1d1117a7e40d3ac7c4bcaccbfee07fc378"
+    },
+    {
+      "name": "feature/anchored-surface-projection-v5",
+      "sha": "7320b6b5c8dde92074a66e5bc27e63500d77177c"
+    },
+    {
+      "name": "feature/anchored-surface-projection-v51",
+      "sha": "4dc642d17499ee4403945564c37a4850015d7acf"
+    },
+    {
+      "name": "feature/anchored-surface-projection-v52",
+      "sha": "56565e6dd50c66dc3eb0ee5f7191c13f5cbf4bc9"
+    },
+    {
+      "name": "feature/anchored-surface-transport-v4",
+      "sha": "0abe66b8ab9b866d28da35412b56d576690e89ed"
+    },
+    {
+      "name": "feature/native-multires-hidden-layers",
+      "sha": "84d4368c101d948811be9c9b0eef69caeaf131c4"
+    },
+    {
+      "name": "feature/pre54-symmetry-remesh-fixes-v01",
+      "sha": "f35df76e0772f98af2608ebd6b2a9ecad59010d7"
+    },
+    {
+      "name": "feature/sculpt-isolated-smooth-v01",
+      "sha": "7b54ef82790a08cf8083303aea39038bcb6b4fba"
+    },
+    {
+      "name": "feature/sculpt-polypaint-undo-20261014",
+      "sha": "cea35a4f31f575c3f1d4a3eb767b11e56707db7b"
+    },
+    {
+      "name": "feature/texture-paint-surface-draw-v01",
+      "sha": "b5758813eaf820749c99ccaebe07073dea00d96f"
+    },
+    {
+      "name": "feature/zbrush-multires-layer-export-v01",
+      "sha": "ee766c74199d43d1cf290a272d5992015e4e6719"
+    },
+    {
+      "name": "fix/build10-rna-defaults",
+      "sha": "f31c49406887e183cd534bbc4db211cbd1bdc2b4"
+    },
+    {
+      "name": "fix/edit-mode-base-interpolation",
+      "sha": "9ec2f5c1a3b167eb3070b902ca129e92f2ab5697"
+    },
+    {
+      "name": "fix/edit-mode-stable-corner-ids",
+      "sha": "3db7a1077faa7c9257d141d668273743d8bb2bf6"
+    },
+    {
+      "name": "fix/edit-mode-topology",
+      "sha": "a58023c81c08b743419d5535f91387e50867fd1e"
+    },
+    {
+      "name": "fix/first-layer-undo-visible-base-bake-20261014",
+      "sha": "3f94fe3642f58e6060c88fd7da2848729917e7a9"
+    },
+    {
+      "name": "fix/layer-aware-ccg-writeback-v01",
+      "sha": "4dc393119703753a67afd50dbd8f5a31acc16ca9"
+    },
+    {
+      "name": "fix/merge-visible-base-precise-errors-v01",
+      "sha": "7b54ef82790a08cf8083303aea39038bcb6b4fba"
+    },
+    {
+      "name": "fix/preserve-other-layers-smooth-contract-v01",
+      "sha": "dc81830fc7cc16039acc5a28ca4ba125672efa65"
+    },
+    {
+      "name": "fix/sculpt-exit-perf09c",
+      "sha": "d19b0e343616d5cfba7a7151af5983964af1548f"
+    },
+    {
+      "name": "fix/stable01-clean-protected-repair",
+      "sha": "78843a803fdeaddb81bf40a9f6030ca6a6d6391c"
+    },
+    {
+      "name": "fix/stable01-clean-staged-equivalence",
+      "sha": "361abc4c6c830cef81088fc4953ddbbe53566430"
+    },
+    {
+      "name": "fix/sub-corr01-bc-preflight",
+      "sha": "cfc184f1df255f436af2e3bcde490dd35d1dac19"
+    },
+    {
+      "name": "fix/subdiv-perf03-determinism01",
+      "sha": "2028519a5a505ee78f4cf07ed658bc36d56535ee"
+    },
+    {
+      "name": "fix/subdiv-perf04-last-writer-v07",
+      "sha": "08eaa08315f537354d833210bdb569ca605e4f9f"
+    },
+    {
+      "name": "fix/subdiv-perf05-zero-scan-v10",
+      "sha": "548296215fbb05ee55e6bd28c3715f6d0b1fcd70"
+    },
+    {
+      "name": "fix/subdiv-perf06-convergence",
+      "sha": "5c9b97cb872ee7568a9d8f1bb2e4ec6d6ad4b0d8"
+    },
+    {
+      "name": "fix/sym01-native-allocator-ownership",
+      "sha": "df3fe3538adbf1c1d972521d5aea5b3c5e138024"
+    },
+    {
+      "name": "fix/symfinal02-production-admission",
+      "sha": "de0da9f36a8a68a067a609e984de1f025a1113c6"
+    },
+    {
+      "name": "fix/undo-boundary-state",
+      "sha": "72f44b11c2a987272da98ed03b47b84c9eda9cc7"
+    },
+    {
+      "name": "fix/undo-ccg-authority",
+      "sha": "4031e4d3c2c10d99c28f5aba20a6bc94d0b7070b"
+    },
+    {
+      "name": "fix/undo-layer-consistency",
+      "sha": "4c7020056c9114fbdb7ff22dd7cf5378594c26df"
+    },
+    {
+      "name": "fix/undo-meta01-a08-candidate",
+      "sha": "b047856ba911d9fdad8fdf7db2d8df8efc969d0a"
+    },
+    {
+      "name": "fix/undo-mode-boundary-checkpoint",
+      "sha": "f087159fad16e25dbaa029bc6916c16442eaaf63"
+    },
+    {
+      "name": "integration/full-bse-convergence",
+      "sha": "c01c89a05e89f1b3d3b3c726ba72df0d23c9af42"
+    },
+    {
+      "name": "integration/sculpt-extended-multires-polypaint-v15",
+      "sha": "8e65ede16fad8832ea462c4968e9a7f23fb2f350"
+    },
+    {
+      "name": "integration/sep09e1-detached-copy",
+      "sha": "98bc42b43ffdf7f99052ff175a7dbe9fbf5df889"
+    },
+    {
+      "name": "integration/sep09e2-high-subset",
+      "sha": "fa00a713fc798e246a3b6362050ac1ca9dc5720b"
+    },
+    {
+      "name": "integration/sep09ef-ownership-audit",
+      "sha": "a9412de74c63a234016ac4abc811f2f864e344df"
+    },
+    {
+      "name": "integration/sep09g3-copy-provenance",
+      "sha": "585adaf6f4b6056b1d837d82a100256c8ea8d8de"
+    },
+    {
+      "name": "integration/sep09g4-remap-ownership",
+      "sha": "ae78ed9d5ed0494c478adacb147a8a8724c7b2ac"
+    },
+    {
+      "name": "integration/sep09g5-solver-transaction",
+      "sha": "5d788d8b5b0ea7d52c98241c3b1e4b9695424a75"
+    },
+    {
+      "name": "integration/sep09g-detached-sync",
+      "sha": "7ac7466439f3f0da384bf87ae69043387e4b8ec9"
+    },
+    {
+      "name": "integration/sep09h-native-subset",
+      "sha": "b7b7461f632ee84270e2e74b735c1fdb20c6c34e"
+    },
+    {
+      "name": "integration/sep10a-native-flush",
+      "sha": "d7fde00f2db2ab0a0d66e9ffb061af953adafa85"
+    },
+    {
+      "name": "integration/sep10b-identity-flush",
+      "sha": "f08699240852820fd279ffce24f331ed9649ee2a"
+    },
+    {
+      "name": "integration/sep10cd-native-transfer",
+      "sha": "aac3865d36b4581c6a81784dc8b7d6c68e381b12"
+    },
+    {
+      "name": "integration/sep10d2-isolated-main",
+      "sha": "08521867d3b3b3d22e1d11d36de6b58c92deb6f9"
+    },
+    {
+      "name": "integration/xpbd-v12-polypaint-20261119",
+      "sha": "bf43760c5ea417163484b0188675195c2ae5b311"
+    },
+    {
+      "name": "main",
+      "sha": "39ab83c5a01bc2b065090d57b424a3f81be2ac4f"
+    },
+    {
+      "name": "migration/blender-5.4-alpha",
+      "sha": "e92c1207f4a3dfd49e1b397915401acff05e0923"
+    },
+    {
+      "name": "migration/blender-5.4-alpha-release-baseline",
+      "sha": "03f1ea00dab3d4926d1477d8183491906418083f"
+    },
+    {
+      "name": "migration/54-source-v30b3",
+      "sha": "27fad3eb1a93943c3b54594b765b98ba4ec21152"
+    },
+    {
+      "name": "perf/commit-subdivide-memory",
+      "sha": "63807a1a58ee61b796464162e39d8456ce92e1d4"
+    },
+    {
+      "name": "perf/layer-cache-budget-support",
+      "sha": "a41f84d1ca0994b515c72a30dc4258a3317a4123"
+    },
+    {
+      "name": "release/sculpt-extended-native-20261020",
+      "sha": "c63df2da13eda23ffabe7db32027a87321b47ff1"
+    },
+    {
+      "name": "release-upload/linux-20261023",
+      "sha": "d068a74117165a037a2d5c97263575a18d913708"
+    },
+    {
+      "name": "release-upload/multires-linux-20261024",
+      "sha": "53e04ae5e7a4fe01d3937e779b1343bb9aee4667"
+    },
+    {
+      "name": "release-upload/rocky-20261024",
+      "sha": "06575a6afebcc1809ffb98debf5f6b70801f1239"
+    },
+    {
+      "name": "research/external01-sculpt-engines",
+      "sha": "5f57786f3b3c5b4ae0122eaf89d4688a1b055055"
+    },
+    {
+      "name": "research/sculpt-layers-bmax-remesh-20261112",
+      "sha": "d0c2c8cf0f4c61943b5c0461e27304cbc16c0fac"
+    },
+    {
+      "name": "research/vme-l9",
+      "sha": "1f422e8548adfeef288ae2fc42215d4bc2a7c457"
+    },
+    {
+      "name": "research/watershed-bse",
+      "sha": "69e6eed715ad855edb4525f23da41b807cea690e"
+    },
+    {
+      "name": "stable/opt-stable01",
+      "sha": "457f66a2fb996a96ea356126eebe8ca76c48f20a"
+    },
+    {
+      "name": "stable/stable01-next",
+      "sha": "61f75664c6f5a0e493cdeabbb27dc3dc2771c34d"
+    },
+    {
+      "name": "stable/stable01",
+      "sha": "e5dd279c41d2d2f93c95365754392c7e75179b95"
+    },
+    {
+      "name": "ui/conform-two-paths",
+      "sha": "c19653ab7aa0505eafd4b8ba9136d1e4ce057a67"
+    }
+  ]
+}
