@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include <algorithm>
+#include <functional>
+#include <vector>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -203,6 +206,35 @@ class SharedDisplacementPage {
       swap(replacement);
     }
     return exclusive_mutable();
+  }
+};
+
+/* Non-owning index; retained page tokens must outlive every lookup. */
+class RetainedHighAddressIndex {
+  using Address = const float (*)[3];
+  std::vector<Address> addresses_;
+
+ public:
+  void reserve(size_t count) { addresses_.reserve(count); }
+  void add(const SharedDisplacementPage &page)
+  {
+    if (page.data()) {
+      addresses_.push_back(page.data());
+    }
+  }
+  void finalize()
+  {
+    std::sort(addresses_.begin(), addresses_.end(), std::less<Address>{});
+    addresses_.erase(std::unique(addresses_.begin(), addresses_.end()), addresses_.end());
+  }
+  bool unlink(float (*&slot)[3]) const noexcept
+  {
+    if (slot && std::binary_search(addresses_.begin(), addresses_.end(),
+                                   static_cast<Address>(slot), std::less<Address>{})) {
+      slot = nullptr;
+      return true;
+    }
+    return false;
   }
 };
 
