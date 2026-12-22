@@ -1,0 +1,344 @@
+{
+  "refs": {
+    "donor": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "migration": "e92c1207f4a3dfd49e1b397915401acff05e0923",
+    "m05": "2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb"
+  },
+  "scope": "literal marker census and blob identity; no compatibility or runtime certification",
+  "probes": [
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "donor": {
+        "blob": "3092910019aa8589a04523196090bedb8b2af02f",
+        "lines": 7190,
+        "flags": [
+          "BLENDER_SCULPT_LAYER_UNDO_METADATA",
+          "BLENDER_SCULPT_LAYER_UNDO_FRAME",
+          "BLENDER_SCULPT_LAYER_UNDO_CCG",
+          "BLENDER_SCULPT_LAYER_UNDO_PERSISTENT_V3",
+          "BLENDER_SCULPT_UNDO_FORCE_RAW_V01",
+          "BLENDER_SCULPT_UNDO_COMPRESSION_PROFILE",
+          "BLENDER_SCULPT_UNDO_FAIL_COMPRESS_NODE",
+          "BLENDER_SCULPT_UNDO_STAGE_SERIAL",
+          "BLENDER_SCULPT_UNDO_REJECT_POSITION_STAGE",
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_MULTIRES_FACESETS_VISIBILITY_UNDO_T09",
+          "BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE",
+          "BLENDER_SCULPT_UNDO_REJECT_LAYER_REFRESH",
+          "BLENDER_SCULPT_LAYER_UNDO_LOWER_NATIVE",
+          "BLENDER_SCULPT_REDO_ENTRY_AUDIT_V01",
+          "BLENDER_SCULPT_REDO_GRID_AUDIT_V01",
+          "BLENDER_SCULPT_LAYER_UNDO_FAST_STANDARD",
+          "BLENDER_SCULPT_LAYER_UNDO_SAME_FRAME",
+          "BLENDER_SCULPT_WEIGHT_ABSOLUTE_V01",
+          "BLENDER_SCULPT_UNDO_REJECT_MASK_STAGE_AUDIT17",
+          "BLENDER_MULTIRES_FACESETS_VISIBILITY_V02",
+          "BLENDER_MULTIRES_MASK_PUBLISH_SYNC_AUDIT17",
+          "BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS",
+          "BLENDER_SCULPT_POLYPAINT_LOCAL_REDRAW_V3",
+          "BLENDER_SCULPT_UNDO_SPARSE_PAYLOAD_PERF04",
+          "BLENDER_SCULPT_POLYPAINT_UNDO_COPY_V3",
+          "BLENDER_MULTIRES_FACESETS_COMPACT_UNDO_V17",
+          "BLENDER_SCULPT_OPEN_FILE_ANCHOR",
+          "BLENDER_SCULPT_FIRST_STROKE_ANCHOR",
+          "BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01",
+          "BLENDER_SCULPT_LAYER_UNDO_TRACE",
+          "BLENDER_SCULPT_UNDO_BOUNDARY_METADATA",
+          "BLENDER_SCULPT_UNDO_MEMORY_AUDIT"
+        ],
+        "markers": {
+          "layer_uid": 10,
+          "sculpt_layers": 45,
+          "multires_master_writes": 3,
+          "correction_stage": 1,
+          "MemFile": 1,
+          "memfile": 24,
+          "layer_commit": 0,
+          "polypaint": 13,
+          "face_sets": 46,
+          "multires": 153
+        }
+      },
+      "migration": {
+        "blob": "d65384fbcf0a9f82a0b7ce63e549ddae03b8a59a",
+        "lines": 4275,
+        "flags": [
+          "BLENDER_SCULPT_LAYER_UNDO_METADATA",
+          "BLENDER_SCULPT_LAYER_UNDO_FRAME",
+          "BLENDER_SCULPT_LAYER_UNDO_CCG",
+          "BLENDER_SCULPT_LAYER_UNDO_PERSISTENT_V3",
+          "BLENDER_SCULPT_UNDO_COMPRESSION_PROFILE",
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_SCULPT_LAYER_UNDO_LOWER_NATIVE",
+          "BLENDER_SCULPT_LAYER_UNDO_FAST_STANDARD",
+          "BLENDER_SCULPT_LAYER_UNDO_SAME_FRAME",
+          "BLENDER_SCULPT_POLYPAINT_LOCAL_REDRAW_V3",
+          "BLENDER_SCULPT_POLYPAINT_UNDO_COPY_V3",
+          "BLENDER_SCULPT_FIRST_STROKE_ANCHOR",
+          "BLENDER_SCULPT_LAYER_UNDO_TRACE",
+          "BLENDER_SCULPT_UNDO_BOUNDARY_METADATA"
+        ],
+        "markers": {
+          "layer_uid": 0,
+          "sculpt_layers": 22,
+          "multires_master_writes": 0,
+          "correction_stage": 0,
+          "MemFile": 0,
+          "memfile": 17,
+          "layer_commit": 0,
+          "polypaint": 9,
+          "face_sets": 30,
+          "multires": 96
+        }
+      },
+      "m05": {
+        "blob": "3092910019aa8589a04523196090bedb8b2af02f",
+        "lines": 7190,
+        "flags": [
+          "BLENDER_SCULPT_LAYER_UNDO_METADATA",
+          "BLENDER_SCULPT_LAYER_UNDO_FRAME",
+          "BLENDER_SCULPT_LAYER_UNDO_CCG",
+          "BLENDER_SCULPT_LAYER_UNDO_PERSISTENT_V3",
+          "BLENDER_SCULPT_UNDO_FORCE_RAW_V01",
+          "BLENDER_SCULPT_UNDO_COMPRESSION_PROFILE",
+          "BLENDER_SCULPT_UNDO_FAIL_COMPRESS_NODE",
+          "BLENDER_SCULPT_UNDO_STAGE_SERIAL",
+          "BLENDER_SCULPT_UNDO_REJECT_POSITION_STAGE",
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_MULTIRES_FACESETS_VISIBILITY_UNDO_T09",
+          "BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE",
+          "BLENDER_SCULPT_UNDO_REJECT_LAYER_REFRESH",
+          "BLENDER_SCULPT_LAYER_UNDO_LOWER_NATIVE",
+          "BLENDER_SCULPT_REDO_ENTRY_AUDIT_V01",
+          "BLENDER_SCULPT_REDO_GRID_AUDIT_V01",
+          "BLENDER_SCULPT_LAYER_UNDO_FAST_STANDARD",
+          "BLENDER_SCULPT_LAYER_UNDO_SAME_FRAME",
+          "BLENDER_SCULPT_WEIGHT_ABSOLUTE_V01",
+          "BLENDER_SCULPT_UNDO_REJECT_MASK_STAGE_AUDIT17",
+          "BLENDER_MULTIRES_FACESETS_VISIBILITY_V02",
+          "BLENDER_MULTIRES_MASK_PUBLISH_SYNC_AUDIT17",
+          "BLENDER_SCULPT_POLYPAINT_V04_DIAGNOSTICS",
+          "BLENDER_SCULPT_POLYPAINT_LOCAL_REDRAW_V3",
+          "BLENDER_SCULPT_UNDO_SPARSE_PAYLOAD_PERF04",
+          "BLENDER_SCULPT_POLYPAINT_UNDO_COPY_V3",
+          "BLENDER_MULTIRES_FACESETS_COMPACT_UNDO_V17",
+          "BLENDER_SCULPT_OPEN_FILE_ANCHOR",
+          "BLENDER_SCULPT_FIRST_STROKE_ANCHOR",
+          "BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01",
+          "BLENDER_SCULPT_LAYER_UNDO_TRACE",
+          "BLENDER_SCULPT_UNDO_BOUNDARY_METADATA",
+          "BLENDER_SCULPT_UNDO_MEMORY_AUDIT"
+        ],
+        "markers": {
+          "layer_uid": 10,
+          "sculpt_layers": 45,
+          "multires_master_writes": 3,
+          "correction_stage": 1,
+          "MemFile": 1,
+          "memfile": 24,
+          "layer_commit": 0,
+          "polypaint": 13,
+          "face_sets": 46,
+          "multires": 153
+        }
+      }
+    },
+    {
+      "path": "source/blender/blenloader/intern/versioning_500.cc",
+      "donor": {
+        "blob": "0344d1d2263b3327b94e3723d72ace45bfa81bd0",
+        "lines": 4551,
+        "flags": [
+          "BLENDER_EEVEE_NEXT",
+          "BLENDER_EEVEE"
+        ],
+        "markers": {
+          "layer_uid": 0,
+          "sculpt_layers": 0,
+          "multires_master_writes": 0,
+          "correction_stage": 0,
+          "MemFile": 0,
+          "memfile": 0,
+          "layer_commit": 0,
+          "polypaint": 0,
+          "face_sets": 0,
+          "multires": 0
+        }
+      },
+      "migration": {
+        "blob": "b523087a13256b5d211b80d9985ad27420110a49",
+        "lines": 4533,
+        "flags": [
+          "BLENDER_EEVEE_NEXT",
+          "BLENDER_EEVEE"
+        ],
+        "markers": {
+          "layer_uid": 0,
+          "sculpt_layers": 0,
+          "multires_master_writes": 0,
+          "correction_stage": 0,
+          "MemFile": 0,
+          "memfile": 0,
+          "layer_commit": 0,
+          "polypaint": 0,
+          "face_sets": 0,
+          "multires": 0
+        }
+      },
+      "m05": {
+        "blob": "0344d1d2263b3327b94e3723d72ace45bfa81bd0",
+        "lines": 4551,
+        "flags": [
+          "BLENDER_EEVEE_NEXT",
+          "BLENDER_EEVEE"
+        ],
+        "markers": {
+          "layer_uid": 0,
+          "sculpt_layers": 0,
+          "multires_master_writes": 0,
+          "correction_stage": 0,
+          "MemFile": 0,
+          "memfile": 0,
+          "layer_commit": 0,
+          "polypaint": 0,
+          "face_sets": 0,
+          "multires": 0
+        }
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/intern/undo_system.cc",
+      "donor": {
+        "blob": "7e8ecef0c0dc8a1321986cfd6610c5333f72d6c0",
+        "lines": 1240,
+        "flags": [
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01"
+        ],
+        "markers": {
+          "layer_uid": 0,
+          "sculpt_layers": 0,
+          "multires_master_writes": 0,
+          "correction_stage": 0,
+          "MemFile": 4,
+          "memfile": 30,
+          "layer_commit": 0,
+          "polypaint": 0,
+          "face_sets": 0,
+          "multires": 0
+        }
+      },
+      "migration": {
+        "blob": "f5967fea2684b44553fc373a95ba0c1e080a2648",
+        "lines": 1093,
+        "flags": [
+          "BLENDER_LAYER_RESP_TRACE"
+        ],
+        "markers": {
+          "layer_uid": 0,
+          "sculpt_layers": 0,
+          "multires_master_writes": 0,
+          "correction_stage": 0,
+          "MemFile": 2,
+          "memfile": 26,
+          "layer_commit": 0,
+          "polypaint": 0,
+          "face_sets": 0,
+          "multires": 0
+        }
+      },
+      "m05": {
+        "blob": "7e8ecef0c0dc8a1321986cfd6610c5333f72d6c0",
+        "lines": 1240,
+        "flags": [
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01"
+        ],
+        "markers": {
+          "layer_uid": 0,
+          "sculpt_layers": 0,
+          "multires_master_writes": 0,
+          "correction_stage": 0,
+          "MemFile": 4,
+          "memfile": 30,
+          "layer_commit": 0,
+          "polypaint": 0,
+          "face_sets": 0,
+          "multires": 0
+        }
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/intern/blendfile.cc",
+      "donor": {
+        "blob": "d2eb290b0648a1cd028541b69097f0cd80734e39",
+        "lines": 2359,
+        "flags": [
+          "BLENDER_STARTUP_FILE",
+          "BLENDER_USERPREF_FILE",
+          "BLENDER_FILE_VERSION",
+          "BLENDER_FILE_SUBVERSION",
+          "BLENDER_USER_CONFIG"
+        ],
+        "markers": {
+          "layer_uid": 0,
+          "sculpt_layers": 0,
+          "multires_master_writes": 0,
+          "correction_stage": 0,
+          "MemFile": 1,
+          "memfile": 6,
+          "layer_commit": 0,
+          "polypaint": 0,
+          "face_sets": 0,
+          "multires": 0
+        }
+      },
+      "migration": {
+        "blob": "380de64b40e04cb92be7f2dedf173f9da9507120",
+        "lines": 2350,
+        "flags": [
+          "BLENDER_STARTUP_FILE",
+          "BLENDER_USERPREF_FILE",
+          "BLENDER_FILE_VERSION",
+          "BLENDER_FILE_SUBVERSION",
+          "BLENDER_USER_CONFIG"
+        ],
+        "markers": {
+          "layer_uid": 0,
+          "sculpt_layers": 0,
+          "multires_master_writes": 0,
+          "correction_stage": 0,
+          "MemFile": 1,
+          "memfile": 6,
+          "layer_commit": 0,
+          "polypaint": 0,
+          "face_sets": 0,
+          "multires": 0
+        }
+      },
+      "m05": {
+        "blob": "d2eb290b0648a1cd028541b69097f0cd80734e39",
+        "lines": 2359,
+        "flags": [
+          "BLENDER_STARTUP_FILE",
+          "BLENDER_USERPREF_FILE",
+          "BLENDER_FILE_VERSION",
+          "BLENDER_FILE_SUBVERSION",
+          "BLENDER_USER_CONFIG"
+        ],
+        "markers": {
+          "layer_uid": 0,
+          "sculpt_layers": 0,
+          "multires_master_writes": 0,
+          "correction_stage": 0,
+          "MemFile": 1,
+          "memfile": 6,
+          "layer_commit": 0,
+          "polypaint": 0,
+          "face_sets": 0,
+          "multires": 0
+        }
+      }
+    }
+  ]
+}
