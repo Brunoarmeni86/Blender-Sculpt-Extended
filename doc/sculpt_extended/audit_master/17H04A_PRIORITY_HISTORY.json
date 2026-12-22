@@ -1,0 +1,213 @@
+{
+  "scope": "five recent commits per pinned branch; not full ancestry",
+  "branches": [
+    {
+      "name": "checkpoint/adaptive-commit-foundation-20261102",
+      "sha": "09a16d4b8482200101cb30728881ca4524edf019",
+      "commits": [
+        {
+          "sha": "09a16d4b8482200101cb30728881ca4524edf019",
+          "message": "Stabilize Multires pose and shared sculpt transforms"
+        },
+        {
+          "sha": "cd3fd97ad016532a7b1a9d85c1a1469d03ce8333",
+          "message": "Add adaptive Multires pose falloff trial"
+        },
+        {
+          "sha": "bda4dcbf0e99266b9d47fc1dbd0adbe66d19adc2",
+          "message": "Optimize Sculpt layer memory and commit refresh"
+        },
+        {
+          "sha": "0f84326cb2e0403203e9ee72887e28a227501b95",
+          "message": "Optimize Multires layer commits and shared sculpt transforms"
+        },
+        {
+          "sha": "1eaaa7d9fe8b7514edff6979dabebefa835e5202",
+          "message": "Complete Multires mask preservation context"
+        }
+      ]
+    },
+    {
+      "name": "experiment/core-perf-ang01a",
+      "sha": "fe40d8dd0a1d23ec5ee9da1471da0a58e81d1b7c",
+      "commits": [
+        {
+          "sha": "fe40d8dd0a1d23ec5ee9da1471da0a58e81d1b7c",
+          "message": "test(core-perf): preserve ANG01A boolean parent-count reference"
+        },
+        {
+          "sha": "89883e2a18fd3d919115c98a1009380592f2020f",
+          "message": "perf(depsgraph): ANG01A test update tag before visibility in parent preparation\n\nSelective adaptation of Angelo 2.5 commit 9fba39a672123dfaf88a2727daa9ff0c36ec8714, deg_eval.cc (GPL-2.0-or-later). Preserve unconditional counter resets and original relation traversal. Native qualification pending."
+        },
+        {
+          "sha": "27fad3eb1a93943c3b54594b765b98ba4ec21152",
+          "message": "docs: consolidate 5.4 porting inventory and preservation gates"
+        },
+        {
+          "sha": "f7642219eb7db125f245d2a136f45e6e8421ebe6",
+          "message": "build: add non-destructive pinned upstream fetch and migration inventory"
+        },
+        {
+          "sha": "f3b9d1e7405984aae9bda0f1f1f30287f9f98751",
+          "message": "docs: pin Blender 5.4 upstream and preserve V30B3 migration inventory"
+        }
+      ]
+    },
+    {
+      "name": "experiment/core-perf-ang02",
+      "sha": "36c61f632a76a4eff5e07aaf863a5a33263bd400",
+      "commits": [
+        {
+          "sha": "36c61f632a76a4eff5e07aaf863a5a33263bd400",
+          "message": "docs(core-perf): qualify ANG02 source scope and ANG03 reservation boundaries"
+        },
+        {
+          "sha": "827d559752a9f1fd3ec808e52a69e30a1209544a",
+          "message": "test(core-perf): ANG02 loose endpoint mapping and bounded upload reference"
+        },
+        {
+          "sha": "ca7a950e56d0ecca8abfb4bed0615ff0ae878c57",
+          "message": "perf(draw): ANG02 bounded upload for extract_mesh_vbo_edge_fac.cc\n\nAdapt Angelo 2.5.0 (GPL-2.0-or-later); preserve legacy route if range admission fails. Native qualification pending."
+        },
+        {
+          "sha": "3961fe92c8f973a7e0865761cc0874eb5c1cc214",
+          "message": "perf(draw): ANG02 bounded upload for extract_mesh_vbo_paint_overlay_flag.cc\n\nAdapt Angelo 2.5.0 (GPL-2.0-or-later); preserve legacy route if range admission fails. Native qualification pending."
+        },
+        {
+          "sha": "4343311b03029c89b27890bab82bcad298b0260f",
+          "message": "perf(draw): ANG02 bounded upload for extract_mesh_vbo_lnor.cc\n\nAdapt Angelo 2.5.0 (GPL-2.0-or-later); preserve legacy route if range admission fails. Native qualification pending."
+        }
+      ]
+    },
+    {
+      "name": "experiment/core-perf-ang03",
+      "sha": "4059030c80381b690ee74d0d475645e29faace43",
+      "commits": [
+        {
+          "sha": "4059030c80381b690ee74d0d475645e29faace43",
+          "message": "docs(core-perf): record ANG03B native adapters and exact-byte qualification"
+        },
+        {
+          "sha": "3afca449a6d7a00ddc847ee8bf630dae744f79b7",
+          "message": "test(core-perf): ANG03B exact uint64 byte boundary and overflow regressions"
+        },
+        {
+          "sha": "63024d55500d2010dc9d77c709879ae021f48af8",
+          "message": "build(core-perf): list ANG03 native budget header"
+        },
+        {
+          "sha": "942ef4c8510512e3002d4f08546829bb89c9dec6",
+          "message": "research(core-perf): ANG03B connect native mesh and memory telemetry adapters without gating remesh"
+        },
+        {
+          "sha": "fa69e3c81df75cd54f10e8aa9d42b020234e2091",
+          "message": "research(core-perf): ANG03B query physical and Windows process commit headroom"
+        }
+      ]
+    },
+    {
+      "name": "experiment/delta-smooth-coarse-v01",
+      "sha": "1d5f69b0e66ed5e0bf3d18b25dfd25e4bca455f2",
+      "commits": [
+        {
+          "sha": "1d5f69b0e66ed5e0bf3d18b25dfd25e4bca455f2",
+          "message": "Experiment: allow isolated layer Smooth reads below max sculpt level"
+        },
+        {
+          "sha": "7b54ef82790a08cf8083303aea39038bcb6b4fba",
+          "message": "Allow empty AnimData container in Merge Visible to Base while retaining checks for actual animation"
+        },
+        {
+          "sha": "5bee545a50a96be9a2c3946f6406260c7df3c2c6",
+          "message": "Identify linked mesh, multi-user mesh, shape keys, and external Multires storage separately"
+        },
+        {
+          "sha": "20cf437e3435e10e4ff0165c12fb1d912597f82d",
+          "message": "Report exact Merge Visible to Base precondition without removing safety guards"
+        },
+        {
+          "sha": "fd92e9ec6bf5c14464b268e07ac8cfc759e23272",
+          "message": "Make isolated Smooth experimental source includes explicit and ordered"
+        }
+      ]
+    },
+    {
+      "name": "experiment/extended-baking-engine-v01",
+      "sha": "5dbcabad15ae4b2a79257db44420a71d4ecd8854",
+      "commits": [
+        {
+          "sha": "5dbcabad15ae4b2a79257db44420a71d4ecd8854",
+          "message": "EB01: add profile log parser and repeatable benchmark instructions"
+        },
+        {
+          "sha": "ef06b36830b8bd163a029d2102aa01f09b138e89",
+          "message": "EB01: opt-in coarse Multires bake stage timings"
+        },
+        {
+          "sha": "cbb2b6fe16e9596794d6938c55b550bf953fcf84",
+          "message": "EB00: document fork audit, shared bake architecture and validation gates"
+        },
+        {
+          "sha": "cd1ecee302c1ef85113a524fab46802d88bfe372",
+          "message": "docs: link physics-assisted sculpting and Multires extraction roadmap"
+        },
+        {
+          "sha": "6e7b3adbe74b4feeb3cba7dc1febe3ea9fe7e4b7",
+          "message": "docs: design native physics engine, assisted brushes, and Multires Mask Extract"
+        }
+      ]
+    },
+    {
+      "name": "experiment/guidedquad-standalone-v01",
+      "sha": "3bbf05f1ab08e0c3afd0b07b406be959f8fc4294",
+      "commits": [
+        {
+          "sha": "3bbf05f1ab08e0c3afd0b07b406be959f8fc4294",
+          "message": "GuidedQuad V0.1: add tests/square_facesets.txt"
+        },
+        {
+          "sha": "daa7626048a1a291955ed6905c5cb77006397ed2",
+          "message": "GuidedQuad V0.1: add tests/square_scalar.txt"
+        },
+        {
+          "sha": "77426970374270027cf6c51932d8502cde060510",
+          "message": "GuidedQuad V0.1: add tests/square.obj"
+        },
+        {
+          "sha": "2dfe88a43b37f507c96e7b8c186256b92994b5df",
+          "message": "GuidedQuad V0.1: add blender/README.md"
+        },
+        {
+          "sha": "5cef01b590b11c53e957726e891e0552d9343456",
+          "message": "GuidedQuad V0.1: add .gitignore"
+        }
+      ]
+    },
+    {
+      "name": "experiment/physics-v32a-validation",
+      "sha": "cdce59bacce53423ab8868ef31e9563bf2feab14",
+      "commits": [
+        {
+          "sha": "cdce59bacce53423ab8868ef31e9563bf2feab14",
+          "message": "build(physics): register V32 material regression tests with CTest"
+        },
+        {
+          "sha": "57e634699346f6de4c315b7716d8857e366aa8da",
+          "message": "test(physics): add V32 material gain and conservative transport regressions"
+        },
+        {
+          "sha": "732cbd81213591e527fbb3031c434966cee3866e",
+          "message": "fix(physics): validate V32 transport inputs and positive projected budget"
+        },
+        {
+          "sha": "29ad9eba8df28fb216e0efd0f263945bc3cbdbd4",
+          "message": "feat(physics): V32 31 native-first brush recipes, stock fallback, backend acceptance gates"
+        },
+        {
+          "sha": "f0447d293ff86654982b06b62ea0f12fb5e0a10c",
+          "message": "feat(physics): V32 native Clay material response and optional local transport + XPBD"
+        }
+      ]
+    }
+  ]
+}
