@@ -1,5 +1,7 @@
 param(
  [Parameter(Mandatory=$true)][string]$Fixture,
+ [ValidateSet('RAW','AUTO')][string[]]$StorageModes = @('RAW','AUTO'),
+ [ValidateSet('A','B','C','D')][string[]]$Lanes = @('A','B','C','D'),
  [string]$Root = 'C:\BSE-Release',
  [string]$Blender = 'C:\BSE-Release\install_windows_x64_m05_undo_50978778448_1\blender.exe'
 )
@@ -12,8 +14,8 @@ $report = Join-Path $Root ('reports\M05_UNDO_MATRIX_' + [DateTime]::UtcNow.ToStr
 New-Item -ItemType Directory -Path $report | Out-Null
 $driver = Join-Path $PSScriptRoot 'm05_undo_native_stroke.py'
 $results = @()
-foreach ($storage in @('RAW','AUTO')) {
- foreach ($lane in @('A','B','C','D')) {
+foreach ($storage in $StorageModes) {
+ foreach ($lane in $Lanes) {
   $id = "$storage-$lane"
   $out = Join-Path $report $id
   New-Item -ItemType Directory -Path $out | Out-Null
@@ -35,6 +37,8 @@ foreach ($storage in @('RAW','AUTO')) {
   $raw = 0; $decode = 0
   foreach ($m in [regex]::Matches($log,'direct_raw_nodes=(\d+) direct_decode_nodes=(\d+)')) { $raw += [long]$m.Groups[1].Value; $decode += [long]$m.Groups[2].Value }
   $coverage = ($raw -gt 0) -or ($decode -gt 0)
+  if ($p.ExitCode -ne 0 -or $s.geometry -ne 'PASS') { Write-Warning "Geometry or process failure: $id" }
+  if ($storage -eq 'RAW' -and $lane -in @('B','D') -and $raw -eq 0) { Write-Warning "RAW direct path not exercised: $id" }
   $results += [pscustomobject]@{lane=$id;exit=$p.ExitCode;geometry=$s.geometry;status=$s.status;raw_nodes=$raw;decode_nodes=$decode;direct_coverage=$coverage;undo_seconds=$s.undo_seconds;redo_seconds=$s.redo_seconds}
   ConvertTo-Json -InputObject @($results) -Depth 6 | Set-Content -Encoding UTF8 (Join-Path $report 'matrix.json')
  }
