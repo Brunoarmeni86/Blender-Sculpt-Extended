@@ -244,3 +244,36 @@ Source `3fb7a16d5db8e7bb76a123acc05ffcf32eca991f`; infrastructure `5733ec616ade4
 ## Deferred BAKEMASTER01 recovery — user approved 2026-12-22
 
 Finish M05 first; do not start baking implementation or porting now. Preserve and recover existing work rather than rewrite. Verified existing branches: experiment/extended-baking-engine-v01 (3 ahead/33 behind main at inspection), experiment/cycles-extended-performance-v01 (5/33), experiment/xperf-s300-extreme (2067/92), experiment/xperf-virtual-sculpt-core. Inspect integration/full-bse-convergence and audit/master-bse-continuity as well. Historical leads (not verified native evidence): EB01 profiler, image memory, parallel normalization, HQ 4x4, conservative UV, tangent accuracy, CCG/OpenSubdiv reuse, up to eight maps sharing geometry, CP00–CP16, MG00–MG09, MD00–MD13, Q0–Q11. Recover exact commits, binaries, logs and distinguish concurrent map execution from shared preparation. Native multipass build not yet established. Target high-density mesh baking, tile/UDIM streaming, independent map buffers, BVH reuse, CPU/CUDA/OptiX, 1–100M polygon benchmarks and 2K–8K textures; no precision loss. B01 inventory; B02 multipass; B03 Multires; B04 Cycles; B05 microgeometry/displacement; B06 XPERF; B07 build evidence; B08 reconcile BUILD10/M05; B09 benchmark; B10 5.4 port preparation. Deferred until M05 review.
+
+
+### M05 C04 cumulative native run 6 — 2026-12-22
+
+- Source `fa788f1ca138f44a6543bee1d1d316d1574bf84b`; infrastructure `ff1f22c8cdc1a17fac4bffa05c933843dd17c6de`; [run 50973971263](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/50973971263), job 157365917035.
+- Native Windows VS2022 BuildTools incremental blender_test build PASS, 58/58 regular tests, 1/1 scale benchmark PASS, BUILD10 hash unchanged twice. Tests include LegacyCopyPreservesExtentAndHidden and LegacyCopyRegistrationFailureDoesNotPublish.
+- At 300000 pages of 81 samples median deep 114.476 ms, share 2.072 ms, regional 1.167 ms, deep release 61.243 ms, shared release 2.286 ms; copied payload 291600000 versus 2916000 bytes, synthetic only.
+- Runner BRUNO-BSE-01; source C:/BSE-Release/source; build C:/BSE-Release/build_windows_x64_release_gpu; test executable bin/tests/Release/blender_test.exe; report C:/BSE-Release/reports/M05_C04_CUMULATIVE_50973971263_1.txt. Completed 2026-12-22 04:41 UTC. No new Blender installation or runtime qualification from this test run; frozen BUILD10 installation C:/BSE-Release/install_windows_x64_release_gpu, embedded source 86b6f5c8fc13.
+
+### M05 C04-E — direct regional Undo staging (source candidate, default off)
+
+User asked for a single B–E implementation block through Undo before compiling with Instant. This increment changes the actual persistent layer Undo route, independently of live High sharing. Branch [experiment/perf54-memory-m04](https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/tree/experiment/perf54-memory-m04). Candidate code commits `3cf761547f814b36cbf1db33a6239a0ce0bad469`, `4057ece335908b1cf47f7d4b18a34c8bf786875d`; standalone mock test `8aef16882347f1cb82b825f5de02b3f1ee927f09`. No new full native build, install or embedded hash for these commits.
+
+- `BLENDER_MULTIRES_UNDO_RAW_DIRECT=1`: raw Undo borrows its already-owned immutable incoming allocation only until publication; directly prepares outgoing raw redo array. Avoids raw input copy to lane scratch, copy to stage, and outgoing scratch-to-redo copy. Existing finite/sparse validation stays. Pre-refresh current bytes are in raw redo, not recomputed; independent outgoing offsets ensure the old presence layout is restored exactly on rejection. No extra sample-level swapping for raw retained allocated pages. Structural Undo remains deep.
+- `BLENDER_MULTIRES_UNDO_DECODE_DIRECT=1`: decode compressed incoming into final per-node staging rather than decode-to-scratch then copy-to-stage. Existing compression and rollback exchange are retained. The lane budget is intentionally conservative and unchanged. Actual vector capacity and process peak must be measured, not inferred.
+- Both flags remain independently OFF by default; `BLENDER_LAYER_RESP_TRACE=1` reports direct_raw_nodes and direct_decode_nodes for A/B attribution. Test both separately and together. Rejected staging, paired CCG refusal, rejected refresh, rebinding, sparse absent vs allocated-zero, packed/unpacked, signed zero, and actual compressed/RAW storage all require real native tests.
+- Standalone source-extraction harness `doc/sculpt_extended/tests/m05_undo_direct_mock.cc`: compiles the actual scoped function against mocked Blender APIs, not real Blender, allocator, ZSTD, threading or CCG. 1536 combinations (raw/compressed-mock, packed/unpacked, OFF/ON, all three-page incoming/outgoing presence masks, success/staging refusal/refresh refusal), with successful exchanges reversed and exact float bytes/presence checked. GCC C++20 AddressSanitizer/UBSan PASS, with leak sanitizer disabled because ptrace environment does not support it; explicit tracked mock allocations empty after all cases. Reproduce in a temporary directory, extracting the function by exact markers:
+  ```sh
+  tmp=$(mktemp -d)
+  python3 - "$tmp" <<'PY'
+  from pathlib import Path
+  import sys
+  s = Path("source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc").read_text()
+  a = s.index("static bool sculpt_layer_undo_persistent_payload_swap(")
+  b = s.index("static bool sculpt_layer_undo_persistent_frame_matches", a)
+  Path(sys.argv[1], "undo_function.inc").write_text(s[a:b])
+  PY
+  g++ -std=c++20 -O1 -g -fsanitize=address,undefined -I"$tmp" doc/sculpt_extended/tests/m05_undo_direct_mock.cc -o "$tmp/undo_mock"
+  ASAN_OPTIONS=detect_leaks=0 "$tmp/undo_mock"
+  ```
+  This is source-level algorithm qualification only, not a Linux Blender build.
+- B/C/D/E are **not closed**. No live master ownership attached; evaluated Depsgraph copies still deep, and live regional writers remain exclusive legacy owners. Do not equate independent Undo optimization with COW admission. The native storage decision still requires a runtime attachment independent of ModifierData::runtime, valid across persistence, structural ownership transfers and GPU/CCG retirement. No persistent DNA change, virtualization, global raw-pointer authority or loss of data. Do not activate shared master pages until all mutation and release paths are covered. C04-A legacy fixture remains deferred, C04-F LionSculpt and M05-FINAL remain pending.
+- Next: native incremental full Blender build (not only blender_test) and functional A/B including actual RAW and ZSTD nodes, paired CCG, refresh failure, continuation stroke, save/reopen, real peak private bytes, copied traffic, median/p95. Keep BUILD10 intact and record candidate executable/hash separately. Finish persistent owner integration before claiming completion of B–E; no automatic M06–M12 or baking work.
