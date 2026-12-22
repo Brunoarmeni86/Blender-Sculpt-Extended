@@ -432,4 +432,32 @@ TEST(MultiresNativeHighOwnerV02, CheckedRegionalWritePublishOnceAndRollback)
   EXPECT_EQ(master.data()[1].disps, nullptr);
 }
 
+TEST(MultiresNativeHighOwnerV02, CheckedRegionalWriteRejectsForeignDirectoryAndLayout)
+{
+  MDisps source{4, 2, nullptr, nullptr};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(&source, 1));
+  auto other = master;
+  high::NativeHighDirectory::RegionalWrite transaction;
+  ASSERT_TRUE(master.prepare_checked_region_write({0}, transaction));
+  EXPECT_FALSE(other.publish_checked_region_write(transaction));
+  source.totdisp = 9;
+  source.level = 3;
+  ASSERT_TRUE(master.initialize_from_legacy(&source, 1));
+  EXPECT_FALSE(master.publish_checked_region_write(transaction));
+  EXPECT_EQ(master.data()[0].totdisp, 9);
+  EXPECT_EQ(master.data()[0].disps, nullptr);
+  EXPECT_TRUE(transaction.prepared);
+}
+
+TEST(MultiresNativeHighOwnerV02, CheckedEmptyRegionalWriteIsConsumed)
+{
+  high::NativeHighDirectory master(0);
+  high::NativeHighDirectory::RegionalWrite transaction;
+  EXPECT_FALSE(master.publish_checked_region_write(transaction));
+  ASSERT_TRUE(master.prepare_checked_region_write({}, transaction));
+  ASSERT_TRUE(master.publish_checked_region_write(transaction));
+  EXPECT_FALSE(master.publish_checked_region_write(transaction));
+}
+
 }  // namespace blender::bke::multires_layers::tests
