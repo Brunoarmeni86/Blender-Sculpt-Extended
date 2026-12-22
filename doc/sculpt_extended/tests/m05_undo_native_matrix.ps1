@@ -35,16 +35,19 @@ foreach ($storage in $StorageModes) {
   $watch = [Diagnostics.Stopwatch]::StartNew()
   $peakPrivate = 0L; $peakWorking = 0L; $minFree = [long]::MaxValue
   $memory = Join-Path $out "memory.csv"
-  "elapsed_ms,private_bytes,working_set_bytes,peak_working_set_bytes,free_ram_bytes" | Set-Content $memory
-  while (!$p.WaitForExit(250)) {
+  "epoch_ms,elapsed_ms,private_bytes,working_set_bytes,peak_working_set_bytes,free_ram_bytes" | Set-Content $memory
+  $freeWatch = [Diagnostics.Stopwatch]::StartNew()
+  $free = [long](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1024
+  while (!$p.WaitForExit(50)) {
     if ($watch.Elapsed.TotalSeconds -gt 1200) { Stop-Process -Id $p.Id; throw "Timeout $id" }
     $p.Refresh()
     $private = $p.PrivateMemorySize64; $working = $p.WorkingSet64; $peak = $p.PeakWorkingSet64
-    $free = [long](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1024
+    if ($freeWatch.ElapsedMilliseconds -ge 1000) { $free = [long](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1024; $freeWatch.Restart() }
     $peakPrivate = [Math]::Max($peakPrivate,$private); $peakWorking = [Math]::Max($peakWorking,$peak); $minFree = [Math]::Min($minFree,$free)
-    "$($watch.ElapsedMilliseconds),$private,$working,$peak,$free" | Add-Content $memory
+    "$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()),$($watch.ElapsedMilliseconds),$private,$working,$peak,$free" | Add-Content $memory
   }
   $p.WaitForExit()
+  Write-Host "M05_MEMORY lane=$id private=$peakPrivate working=$peakWorking free=$minFree"
   $exitCode = $p.ExitCode
   $receipt = Join-Path $out 'summary.json'
   if (!(Test-Path $receipt)) { throw "Missing receipt $id" }
@@ -65,7 +68,7 @@ foreach ($storage in $StorageModes) {
   $verdict = if (($null -eq $exitCode -or $exitCode -ne 0) -or $s.geometry -ne 'PASS') { 'FAIL' } elseif (!$coverage) { 'COVERAGE_INCOMPLETE' } else { 'REVIEW_REQUIRED' }
   if (($null -eq $exitCode -or $exitCode -ne 0) -or $s.geometry -ne 'PASS') { Write-Warning "Geometry or process failure: $id" }
   if ($storage -eq 'NATIVE' -and $lane -in @('B','D') -and $raw -eq 0) { Write-Warning "RAW direct path not exercised: $id" }
-  $results += [pscustomobject]@{lane=$id;exit=$exitCode;peak_private_bytes_sampled=$peakPrivate;peak_working_set_bytes=$peakWorking;min_free_ram_bytes=$minFree;geometry=$s.geometry;status=$s.status;raw_nodes=$raw;decode_nodes=$decode;direct_coverage=$coverage;verdict=$verdict;undo_seconds=$s.undo_seconds;redo_seconds=$s.redo_seconds}
+  $results += [pscustomobject]@{lane=$id;exit=$exitCode;peak_private_bytes_sampled=$peakPrivate;peak_working_set_bytes=$peakWorking;min_free_ram_bytes=$minFree;geometry=$s.geometry;status=$s.status;raw_nodes=$raw;decode_nodes=$decode;direct_coverage=$coverage;verdict=$verdict;stroke_seconds=$s.stroke_seconds;undo_seconds=$s.undo_seconds;redo_seconds=$s.redo_seconds}
   ConvertTo-Json -InputObject @($results) -Depth 6 | Set-Content -Encoding UTF8 (Join-Path $report 'matrix.json')
  }
 }
