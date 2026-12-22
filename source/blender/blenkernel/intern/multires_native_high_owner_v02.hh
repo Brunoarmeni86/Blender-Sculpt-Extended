@@ -2,6 +2,8 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <functional>
 #include <exception>
 #include <utility>
@@ -159,19 +161,30 @@ inline bool release(MDisps &grid, SharedDisplacementPage &owner)
 class NativeHighDirectory {
   std::vector<SharedDisplacementPage> owners_;
   std::vector<MDisps> grids_;
+  static uint64_t next_identity() noexcept
+  {
+    static std::atomic<uint64_t> counter{1};
+    return counter.fetch_add(1, std::memory_order_relaxed);
+  }
+  uint64_t identity_ = next_identity();
 
  public:
   explicit NativeHighDirectory(const size_t count) : owners_(count), grids_(count) {}
-  NativeHighDirectory(const NativeHighDirectory &) = default;
+  NativeHighDirectory(const NativeHighDirectory &other)
+      : owners_(other.owners_), grids_(other.grids_)
+  {
+  }
   NativeHighDirectory(NativeHighDirectory &&other) noexcept
   {
     owners_.swap(other.owners_);
     grids_.swap(other.grids_);
+    other.identity_ = next_identity();
   }
   NativeHighDirectory &operator=(NativeHighDirectory other) noexcept
   {
     owners_.swap(other.owners_);
     grids_.swap(other.grids_);
+    identity_ = next_identity();
     return *this;
   }
 
@@ -437,6 +450,7 @@ class NativeHighDirectory {
     std::vector<StagedPage> staged;
     const NativeHighDirectory *directory = nullptr;
     size_t directory_size = 0;
+    uint64_t directory_identity = 0;
     bool prepared = false;
   };
 
@@ -449,6 +463,7 @@ class NativeHighDirectory {
     }
     candidate.directory = this;
     candidate.directory_size = size();
+    candidate.directory_identity = identity_;
     candidate.prepared = true;
     candidate.expected.reserve(indices.size());
     for (const size_t index : indices) {
@@ -466,6 +481,7 @@ class NativeHighDirectory {
   {
     if (!transaction.prepared || transaction.directory != this ||
         transaction.directory_size != size() ||
+        transaction.directory_identity != identity_ ||
         transaction.expected.size() != transaction.staged.size()) {
       return false;
     }
