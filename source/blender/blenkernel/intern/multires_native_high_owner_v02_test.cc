@@ -538,4 +538,45 @@ TEST(MultiresNativeHighOwnerV02, CheckedWriteRejectsMoveAndRestore)
   ASSERT_TRUE(owner.publish_checked_region_write(transaction));
 }
 
+TEST(MultiresNativeHighOwnerV02, PrivateReaderRecoversMetadataDrift)
+{
+  float values[4][3] = {};
+  unsigned int hidden = 3;
+  MDisps source{4, 2, values, nullptr};
+  MDisps destination{4, 2, nullptr, &hidden};
+  high::NativeHighDirectory owner(0);
+  ASSERT_TRUE(owner.initialize_from_legacy(&source, 1));
+  high::PrivateHighReaderBinding binding;
+  ASSERT_TRUE(binding.bind(owner, &destination, 1));
+  destination.level = 3;
+  destination.totdisp = 9;
+  ASSERT_TRUE(binding.reset());
+  EXPECT_EQ(destination.disps, nullptr);
+  EXPECT_EQ(destination.hidden, &hidden);
+  EXPECT_EQ(destination.level, 3);
+  EXPECT_EQ(destination.totdisp, 9);
+  EXPECT_NE(owner.data()[0].disps, nullptr);
+}
+
+TEST(MultiresNativeHighOwnerV02, PrivateReaderRecoveryRejectsForeignPointerAtomically)
+{
+  float values[4][3] = {};
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, values, nullptr}};
+  MDisps destination[2] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr}};
+  high::NativeHighDirectory owner(0);
+  ASSERT_TRUE(owner.initialize_from_legacy(source, 2));
+  ASSERT_TRUE(owner.bind_private_reader(destination, 2));
+  auto *first = destination[0].disps;
+  auto *second = destination[1].disps;
+  destination[1].disps = values;
+  EXPECT_FALSE(owner.recover_private_reader(destination, 2));
+  EXPECT_EQ(destination[0].disps, first);
+  EXPECT_EQ(destination[1].disps, values);
+  destination[1].disps = second;
+  destination[0].disps = nullptr;
+  ASSERT_TRUE(owner.recover_private_reader(destination, 2));
+  EXPECT_EQ(destination[0].disps, nullptr);
+  EXPECT_EQ(destination[1].disps, nullptr);
+}
+
 }  // namespace blender::bke::multires_layers::tests
