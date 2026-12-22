@@ -56,3 +56,6 @@ Verified live stable/opt-stable01 head 5e7786afbefce8b603fec7cc57ae5bb3e4c1264a 
 
 ## Full fork scope
 [17 — Full fork coverage](17_FULL_FORK_COVERAGE.md) expands the audit to all modified subsystems, including Cycles/rendering and historical experiments. Census pending; M05 implementation freeze remains unchanged.
+
+## Expanded preservation evidence — 2026-12-22
+19A–H ownership, viewport, GPU, core, DNA/RNA and Undo; 20A–B Sculpt/topology/animation/data; 20C–D Cycles core native source differences; 20E_CROSS_SUBSYSTEM_PRESERVATION.md dependency order and qualification limits. Cycles design-only experiment does not imply donor core is unmodified. Native evidence and full ancestry remain open.
