@@ -1,0 +1,148 @@
+{
+  "refs": {
+    "donor": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "migration": "e92c1207f4a3dfd49e1b397915401acff05e0923"
+  },
+  "scope": "literal flags and blob identity; missing path not proof missing feature",
+  "probes": [
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt.cc",
+      "donor": {
+        "blob": "5d672be424cfcd7ef5e6f4ac78930e5ac02f12e5",
+        "lines": 11896,
+        "flags": [
+          "BLENDER_ANCHOR_DIAGNOSTICS",
+          "BLENDER_SCULPT_SYMMETRY_REFERENCE_V01",
+          "BLENDER_SCULPT_DETERMINISTIC_AREA_AUDIT03",
+          "BLENDER_MULTIRES_FACESETS_SWEEP_V18",
+          "BLENDER_ANCHOR_PROJECTION_V5",
+          "BLENDER_ANCHOR_PROJECTION_V52",
+          "BLENDER_SCULPT_STROKE_PROFILE_LOG",
+          "BLENDER_MULTIRES_NATIVE_BASE_BOUNDARY_AUDIT_T12",
+          "BLENDER_FACESETS_BRUSH_V05",
+          "BLENDER_MULTIRES_FACESETS_ID_FLUSH_V18",
+          "BLENDER_SCULPT_POLYPAINT_CPU",
+          "BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE",
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_SCULPT_DRAW_TRANSPORT_V01",
+          "BLENDER_SCULPT_INFLUENCE_AUDIT03",
+          "BLENDER_SCULPT_V3_DEEP_PROBE"
+        ]
+      },
+      "migration": {
+        "blob": "f964bece26cf458e2892be6f7d3676b03a295d22",
+        "lines": 10593,
+        "flags": [
+          "BLENDER_ANCHOR_DIAGNOSTICS",
+          "BLENDER_ANCHOR_PROJECTION_V5",
+          "BLENDER_ANCHOR_PROJECTION_V52",
+          "BLENDER_SCULPT_POLYPAINT_CPU",
+          "BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE",
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_SCULPT_V3_DEEP_PROBE"
+        ]
+      }
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_mask.cc",
+      "donor": {
+        "error": "NOT_FOUND: Error code: NOT_FOUND; Error: GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+      },
+      "migration": {
+        "error": "NOT_FOUND: Error code: NOT_FOUND; Error: GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+      }
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_face_set.cc",
+      "donor": {
+        "blob": "cba13ee2857cc4d78af7bc2a6e41ebd71fa632f3",
+        "lines": 4795,
+        "flags": [
+          "BLENDER_FACESETS_TOOLS_RC10",
+          "BLENDER_MULTIRES_FACESETS_VISIBILITY_V02",
+          "BLENDER_FACESETS_VISIBILITY_RC2",
+          "BLENDER_MULTIRES_FACESETS_CELL_PICK_T10",
+          "BLENDER_MULTIRES_FACESETS_EDIT_V17",
+          "BLENDER_MULTIRES_FACESETS_COARSE_EDIT_T09",
+          "BLENDER_MULTIRES_FACESETS_SAFE_WRITES_V18",
+          "BLENDER_FACESETS_GESTURES_RC5",
+          "BLENDER_MULTIRES_FACESETS_GESTURES_V03",
+          "BLENDER_FACESETS_AUDIT_V01"
+        ]
+      },
+      "migration": {
+        "blob": "fa7f536c1b349290a55cac02e91b5319a37bb8b1",
+        "lines": 2182,
+        "flags": []
+      }
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_paint_color.cc",
+      "donor": {
+        "blob": "fa373cca938cc94523af366a473f83ea52d24332",
+        "lines": 1434,
+        "flags": [
+          "BLENDER_SCULPT_POLYPAINT_CPU",
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_SCULPT_POLYPAINT_PREPARED_V2",
+          "BLENDER_SCULPT_POLYPAINT_PARALLEL_V3",
+          "BLENDER_SCULPT_POLYPAINT_UNDO_COPY_V3",
+          "BLENDER_SCULPT_POLYPAINT_LOCAL_REDRAW_V3"
+        ]
+      },
+      "migration": {
+        "blob": "85c95510f92409fad9f37740877f31206977a35b",
+        "lines": 1408,
+        "flags": [
+          "BLENDER_SCULPT_POLYPAINT_CPU",
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_SCULPT_POLYPAINT_PREPARED_V2",
+          "BLENDER_SCULPT_POLYPAINT_PARALLEL_V3",
+          "BLENDER_SCULPT_POLYPAINT_UNDO_COPY_V3",
+          "BLENDER_SCULPT_POLYPAINT_LOCAL_REDRAW_V3"
+        ]
+      }
+    },
+    {
+      "path": "source/blender/editors/object/object_modifier.cc",
+      "donor": {
+        "blob": "b6ad160b928fae57883ed7ba686cb9771468200f",
+        "lines": 4150,
+        "flags": []
+      },
+      "migration": {
+        "blob": "f5ece9f913da3f1480579981d303f490c7df01d9",
+        "lines": 4090,
+        "flags": []
+      }
+    },
+    {
+      "path": "source/blender/editors/object/object_remesh.cc",
+      "donor": {
+        "blob": "f3e7d732b5a0962aca4741d8a74b57720f5cc64b",
+        "lines": 1285,
+        "flags": []
+      },
+      "migration": {
+        "blob": "2b43a03abf913f628cd7fe1c473371cac7a049ae",
+        "lines": 1248,
+        "flags": []
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/intern/subdiv.cc",
+      "donor": {
+        "blob": "60ba7ba1886d54362f363a1f2c1dde355c7b5c67",
+        "lines": 469,
+        "flags": [
+          "BLENDER_SCULPT_COMMIT_GLOBAL_GEOMETRY_SHADOW_V02"
+        ]
+      },
+      "migration": {
+        "blob": "585ee79d3ff08f1842ced58c3a48b395d9541ad4",
+        "lines": 242,
+        "flags": []
+      }
+    }
+  ]
+}
