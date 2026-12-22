@@ -58,7 +58,7 @@ def stroke():
             missing = allowed - {"rna_type"} - set(sample)
             if missing:
                 raise RuntimeError("incomplete stroke sample: " + str(sorted(missing)))
-        result = bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", stroke=samples, mode="NORMAL", override_location=True)
+        result = bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=samples, mode="NORMAL", override_location=True)
         if result != {"FINISHED"}:
             raise RuntimeError("native stroke refused: "+str(result))
 
