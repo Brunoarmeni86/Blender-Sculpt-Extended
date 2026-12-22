@@ -74,13 +74,26 @@ struct RC2LayerSnapshotRelease {
      * pointers that are actually backed by our retained owners. A replaced
      * pointer is not ours to clear: preserve it for ordinary destruction. */
     for (auto &page:pages) {
-      if (page.slot) {
-        BLI_assert(page.slot->disps==page.owner.data());
-        if (page.slot->disps==page.owner.data()) {
-          page.slot->disps=nullptr;
-        }
-        page.slot=nullptr;
+      if (!page.slot) {
+        continue;
       }
+      /* A private reader may already have unlinked its slot. If a slot
+       * instead mirrors another retained page, it is still borrowed,
+       * never an allocation that the legacy destructor may free. */
+      if (page.slot->disps == page.owner.data()) {
+        page.slot->disps = nullptr;
+      }
+      else if (page.slot->disps) {
+        const auto *replacement = page.slot->disps;
+        for (const auto &retained : pages) {
+          if (replacement == retained.owner.data()) {
+            page.slot->disps = nullptr;
+            break;
+          }
+        }
+        BLI_assert_msg(false, "RC2 private High binding changed");
+      }
+      page.slot = nullptr;
     }
   }
 
