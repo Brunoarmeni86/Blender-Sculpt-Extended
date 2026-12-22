@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <new>
 #include "testing/testing.h"
 #include "multires_native_high_owner_v02.hh"
 
@@ -637,6 +638,49 @@ TEST(MultiresNativeHighOwnerV02, CheckedWriteRejectsInterveningManagedWrite)
   write[0][0] = 17;
   EXPECT_FALSE(owner.publish_checked_region_write(transaction));
   EXPECT_EQ(owner.data()[0].disps[0][0], 17);
+}
+
+TEST(MultiresNativeHighOwnerV02, LegacyCopyPreservesExtentAndHidden)
+{
+  unsigned int hidden = 7;
+  MDisps source{4, 2, nullptr, nullptr};
+  MDisps dest{4, 2, nullptr, &hidden};
+  high::legacy_allocate_missing(source, 8, true, "M05 legacy extent");
+  ASSERT_NE(source.disps, nullptr);
+  source.disps[7][2] = 9.0f;
+  uint64_t bytes = 0;
+  bool registered = false;
+  high::legacy_copy_high(dest, source, &bytes, [&](float (*p)[3]) {
+    EXPECT_EQ(dest.disps, nullptr);
+    registered = true;
+    return p;
+  });
+  ASSERT_NE(dest.disps, nullptr);
+  EXPECT_TRUE(registered);
+  EXPECT_NE(dest.disps, source.disps);
+  EXPECT_EQ(bytes, MEM_allocN_len(source.disps));
+  EXPECT_EQ(MEM_allocN_len(dest.disps), MEM_allocN_len(source.disps));
+  EXPECT_EQ(std::memcmp(dest.disps, source.disps, bytes), 0);
+  EXPECT_EQ(dest.hidden, &hidden);
+  high::legacy_release(source);
+  EXPECT_EQ(dest.disps[7][2], 9.0f);
+  high::legacy_release(dest);
+}
+
+TEST(MultiresNativeHighOwnerV02, LegacyCopyRegistrationFailureDoesNotPublish)
+{
+  MDisps source{4, 2, nullptr, nullptr};
+  MDisps dest{4, 2, nullptr, nullptr};
+  high::legacy_allocate_missing(source, 4, true, "M05 legacy rollback");
+  ASSERT_NE(source.disps, nullptr);
+  auto *original = source.disps;
+  EXPECT_THROW(high::legacy_copy_high(dest, source, nullptr, [](float (*p)[3]) -> float (*)[3] {
+    MEM_delete(p);
+    throw std::bad_alloc();
+  }), std::bad_alloc);
+  EXPECT_EQ(dest.disps, nullptr);
+  EXPECT_EQ(source.disps, original);
+  high::legacy_release(source);
 }
 
 }  // namespace blender::bke::multires_layers::tests
