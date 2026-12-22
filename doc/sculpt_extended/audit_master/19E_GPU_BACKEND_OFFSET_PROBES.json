@@ -1,0 +1,106 @@
+{
+  "refs": {
+    "donor": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "migration": "e92c1207f4a3dfd49e1b397915401acff05e0923"
+  },
+  "scope": "unique-line probe not ordered diff; no runtime qualification",
+  "probes": [
+    {
+      "path": "source/blender/gpu/GPU_vertex_buffer.hh",
+      "donor": {
+        "blob": "007bc03e811de022dae3b510197e935b726b08ee",
+        "lines": 366
+      },
+      "migration": {
+        "blob": "be8fe0880a4a8432710b4bf0974f3b815dd5fb8f",
+        "lines": 363
+      },
+      "unique_lines": [
+        [
+          {
+            "line": 352,
+            "l": "/** Full-width tracked vertex-buffer bytes. Not physical VRAM residency."
+          },
+          {
+            "line": 353,
+            "l": " * Same synchronization contract as the legacy metric. */"
+          },
+          {
+            "line": 354,
+            "l": "size_t GPU_vertbuf_get_memory_usage_size();"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "path": "source/blender/gpu/opengl/gl_vertex_buffer.cc",
+      "donor": {
+        "blob": "d4f7920fa02503320052b7da2fdffc833cb15ebf",
+        "lines": 149
+      },
+      "migration": {
+        "blob": "323664aa65d9fc61638cdd883a5c638de12e7954",
+        "lines": 146
+      },
+      "unique_lines": [
+        [
+          {
+            "line": 49,
+            "l": "    vbo_size_ = 0;"
+          },
+          {
+            "line": 71,
+            "l": "    /* Account for replacement storage rather than accumulating every upload. */"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "path": "source/blender/gpu/opengl/gl_index_buffer.cc",
+      "donor": {
+        "blob": "a400434e7d9a42413008b301599b731befb815b1",
+        "lines": 106
+      },
+      "migration": {
+        "blob": "a400434e7d9a42413008b301599b731befb815b1",
+        "lines": 106
+      },
+      "unique_lines": [
+        [],
+        []
+      ]
+    },
+    {
+      "path": "source/blender/gpu/vulkan/vk_vertex_buffer.cc",
+      "donor": {
+        "blob": "3e2c0326d7a8560a292dc8c451c8da51d55c04ac",
+        "lines": 224
+      },
+      "migration": {
+        "blob": "3e2c0326d7a8560a292dc8c451c8da51d55c04ac",
+        "lines": 224
+      },
+      "unique_lines": [
+        [],
+        []
+      ]
+    },
+    {
+      "path": "source/blender/gpu/vulkan/vk_index_buffer.cc",
+      "donor": {
+        "blob": "d1762c4aa5ad4315d1c0cfdeef04111a8b468fd5",
+        "lines": 134
+      },
+      "migration": {
+        "blob": "d1762c4aa5ad4315d1c0cfdeef04111a8b468fd5",
+        "lines": 134
+      },
+      "unique_lines": [
+        [],
+        []
+      ]
+    }
+  ]
+}
