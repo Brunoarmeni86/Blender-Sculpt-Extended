@@ -218,3 +218,8 @@ Status: source changes only, not native-qualified. Expected regular test count 4
 Source 2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb; infrastructure e53ae8f76db95d145bb4f703f0256d47be4e98e8; run 50950619742, job 157288799957. Native blender_test build and 47/47 regular tests (23 NativeHighOwner, 8 ResidentV02, 10 ResidentV01, 6 SharedPage) plus 1/1 scale benchmark passed. BUILD10 hash unchanged including final check. Report C:/BSE-Release/reports/M05_C04_CUMULATIVE_50950619742_1.txt.
 
 300000 pages, 81 samples/page, median of three: deep 116.124 ms, share 2.579 ms, regional 1.220 ms, deep release 56.703 ms, shared release 2.363 ms. Logical copied payload 291600000 versus 2916000 bytes for 1% region. Synthetic benchmark only, not process RAM or production qualification. GO for further C04-B integration; no admission of master sharing, no C04-A certification. Resolve guard termination and topology identity before production use.
+
+
+### M05 C04 cumulative native qualification 02 — 2026-12-22
+
+Source `3fb7a16d5db8e7bb76a123acc05ffcf32eca991f`; infrastructure `5733ec616ade44510b2ebc569d5863239ae2fd87`; run [50956698646](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/50956698646), job 157309047397: native build PASS, 52/52 regular tests, 1/1 scale benchmark, BUILD10 SHA256 unchanged. Median at 300000 pages of 81 samples: deep 122.684 ms, shared 2.727 ms, regional 1.243 ms; copied payload 291600000 versus 2916000 bytes. Synthetic benchmark, not process RAM or production sculpt qualification. High-only transfer and reader recovery tests pass. Persistent master ownership, writer exclusion, Depsgraph and Undo integration remain open; C04-A fixture deferred, C04-F LionSculpt pending. No production admission.
