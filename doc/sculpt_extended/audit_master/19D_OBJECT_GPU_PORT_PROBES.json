@@ -1,0 +1,74 @@
+{
+  "refs": {
+    "donor": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "migration": "e92c1207f4a3dfd49e1b397915401acff05e0923"
+  },
+  "scope": "blob and flag census, not complete semantic diff",
+  "probes": [
+    {
+      "path": "source/blender/draw/intern/draw_cache_impl_mesh.cc",
+      "donor": {
+        "blob": "cf1f9161488a2d32b2ba0bc2adfd58cc412bc5a4",
+        "lines": 1762,
+        "flags": []
+      },
+      "migration": {
+        "blob": "cf1f9161488a2d32b2ba0bc2adfd58cc412bc5a4",
+        "lines": 1762,
+        "flags": []
+      }
+    },
+    {
+      "path": "source/blender/draw/intern/draw_cache_extract_mesh.cc",
+      "donor": {
+        "blob": "45bb23d19f501b2f6b9dd11cdd371863900c6afc",
+        "lines": 525,
+        "flags": []
+      },
+      "migration": {
+        "blob": "45bb23d19f501b2f6b9dd11cdd371863900c6afc",
+        "lines": 525,
+        "flags": []
+      }
+    },
+    {
+      "path": "source/blender/draw/intern/draw_manager.cc",
+      "donor": {
+        "blob": "d7261d461e29f6139481ce467cc99f854f2fefab",
+        "lines": 422,
+        "flags": []
+      },
+      "migration": {
+        "blob": "d7261d461e29f6139481ce467cc99f854f2fefab",
+        "lines": 422,
+        "flags": []
+      }
+    },
+    {
+      "path": "source/blender/gpu/intern/gpu_vertex_buffer.cc",
+      "donor": {
+        "blob": "657f4685724c302e0469dfc26ba68aa1e4c8a406",
+        "lines": 328,
+        "flags": []
+      },
+      "migration": {
+        "blob": "1147c4203ad79ae1730c5186a89646f88bcdebdb",
+        "lines": 323,
+        "flags": []
+      }
+    },
+    {
+      "path": "source/blender/gpu/intern/gpu_index_buffer.cc",
+      "donor": {
+        "blob": "59eaaf6c116354e831730cf78a7dffa452043517",
+        "lines": 548,
+        "flags": []
+      },
+      "migration": {
+        "blob": "59eaaf6c116354e831730cf78a7dffa452043517",
+        "lines": 548,
+        "flags": []
+      }
+    }
+  ]
+}
