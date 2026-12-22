@@ -365,6 +365,52 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* Pin the expected pages until publication. Comparing the retained owners'
+   * addresses avoids pointer reuse after replacement. This is a stale-binding
+   * check, not a synchronization primitive: callers must still serialize
+   * preparation, publication and any in-place writes. */
+  struct RegionalWrite {
+    std::vector<StagedPage> expected;
+    std::vector<StagedPage> staged;
+  };
+
+  bool prepare_checked_region_write(const std::vector<size_t> &indices,
+                                    RegionalWrite &transaction) const
+  {
+    RegionalWrite candidate;
+    if (!prepare_region_write(indices, candidate.staged)) {
+      return false;
+    }
+    candidate.expected.reserve(indices.size());
+    for (const size_t index : indices) {
+      candidate.expected.push_back({index, owners_[index]});
+    }
+    transaction = std::move(candidate);
+    return true;
+  }
+
+  /* Exchange only if every pinned binding still matches. Consume the
+   * expectation on success; staged retains the previous owners for rollback.
+   * In-place writes and topology changes require external exclusion. */
+  bool publish_checked_region_write(RegionalWrite &transaction) noexcept
+  {
+    if (transaction.expected.size() != transaction.staged.size()) {
+      return false;
+    }
+    for (size_t i = 0; i < transaction.expected.size(); ++i) {
+      const auto &entry = transaction.expected[i];
+      if (entry.grid >= size() || entry.grid != transaction.staged[i].grid ||
+          entry.page.data() != owners_[entry.grid].data()) {
+        return false;
+      }
+    }
+    if (!exchange_region(transaction.staged)) {
+      return false;
+    }
+    transaction.expected.clear();
+    return true;
+  }
+
   bool replace(const size_t i, SharedDisplacementPage candidate)
   {
     return i < size() && replace_prepared(grids_[i], owners_[i], std::move(candidate));
