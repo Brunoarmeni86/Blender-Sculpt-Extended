@@ -68,18 +68,25 @@ struct RC2LayerSnapshotRelease {
   std::vector<RC2HighPageLease> pages;
   MultiresOwnedHighStatsRC2 stats;
   bool leased=false;
-  void operator()(MultiresModifierData *mmd) noexcept
+  void unlink_private_high() noexcept
   {
-    /* Unlink exclusively private directory slots before normal DNA
-     * destruction. The compact owner retains the typed allocation until
-     * the final reader leaves. Never call ordinary free on an alias. */
+    /* The private descriptor stack is still alive here. Unlink only
+     * pointers that are actually backed by our retained owners. A replaced
+     * pointer is not ours to clear: preserve it for ordinary destruction. */
     for (auto &page:pages) {
       if (page.slot) {
         BLI_assert(page.slot->disps==page.owner.data());
-        page.slot->disps=nullptr;
+        if (page.slot->disps==page.owner.data()) {
+          page.slot->disps=nullptr;
+        }
         page.slot=nullptr;
       }
     }
+  }
+
+  void operator()(MultiresModifierData *mmd) noexcept
+  {
+    unlink_private_high();
     multires_layers::clear(*mmd);
     MEM_delete(mmd);
     pages.clear();
