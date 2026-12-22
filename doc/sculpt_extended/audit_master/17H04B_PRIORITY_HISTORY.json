@@ -1,0 +1,291 @@
+{
+  "scope": "five recent commits per pinned branch; not full ancestry",
+  "branches": [
+    {
+      "name": "experiment/physics-v33-sculpt-integration",
+      "sha": "326a7984068616046dd8c4e1677bb9dd6a7c795e",
+      "commits": [
+        {
+          "sha": "326a7984068616046dd8c4e1677bb9dd6a7c795e",
+          "message": "docs(physics): document V33 opt-in, validation gates and GPU/volumetric follow-up"
+        },
+        {
+          "sha": "aa38c608a6a6018c3cccd7558760729220eb4ef1",
+          "message": "build(physics): register V33 native footprint regression tests"
+        },
+        {
+          "sha": "835fda8d8bf47b65137891acb7273a080597ea5f",
+          "message": "test(physics): V33 footprint depth, masks, disconnected sheets and substeps"
+        },
+        {
+          "sha": "a9fce6b26604879ae07deca42ac6a31411e4d237",
+          "message": "fix(physics): retain local contact validation at V33 editor writeback"
+        },
+        {
+          "sha": "c19076889472ec7856b42c52611c3490f52b129a",
+          "message": "fix(physics): local balanced V33 safety for non-adaptive surface actions"
+        }
+      ]
+    },
+    {
+      "name": "experiment/polypaint-compute-performance-v01",
+      "sha": "7f7c30cd220326e5e094b813dd35d8190c460856",
+      "commits": [
+        {
+          "sha": "7f7c30cd220326e5e094b813dd35d8190c460856",
+          "message": "AUDIT02 confirm 72 native dabs, document independent test modules and remaining native gaps"
+        },
+        {
+          "sha": "70e370270ae54f75df9943c489cb9fea23b8fa9f",
+          "message": "FIX02 correlate each committed region with independent exact coverage scan"
+        },
+        {
+          "sha": "d83136a4b6a494406907ee8bc25296c00b074c66",
+          "message": "FIX02 preserve failed-attempt native evidence and optional original history controls"
+        },
+        {
+          "sha": "3b31c16066d7ea446a290d8a6409618a88391f07",
+          "message": "FIX02 optional paired original J09B history replay without blocking other modules"
+        },
+        {
+          "sha": "696f4ed3b55bc71e376494ce7bce72255c758295",
+          "message": "FIX02 separate protection footprint farther and optional exact J09B replay profile"
+        }
+      ]
+    },
+    {
+      "name": "experiment/r08-global-frame-v01",
+      "sha": "4b14326f83868e89e45b1e94833777fc27ffc470",
+      "commits": [
+        {
+          "sha": "4b14326f83868e89e45b1e94833777fc27ffc470",
+          "message": "UNDO-META01-A06-A07: account detached payload allocations and move staged active names"
+        },
+        {
+          "sha": "18f5f29cdb10d4bf4820275154bc40c6a0de5636",
+          "message": "UNDO-META01-A01-A03: restore names and active layer, propagate metadata rejection"
+        },
+        {
+          "sha": "144f396de67d90eb7c420a1cb13245703201cf4e",
+          "message": "UNDO-META01-A11: propagate rejected delete group restore"
+        },
+        {
+          "sha": "d7dc24fd5b15033a49c6238b1d14f9b876f9e5c0",
+          "message": "UNDO-META01-A10: distinguish rejected merge restore from absent payload"
+        },
+        {
+          "sha": "8975e4cdaf4302c2535d67f48f878376e7c1f268",
+          "message": "UNDO-META01-FIX04: compare explicit Python undo with original GUI workload"
+        }
+      ]
+    },
+    {
+      "name": "experiment/sculpt-compute-performance-v01",
+      "sha": "55d549ff7bad3358642d1fce291ec0f3e84cb465",
+      "commits": [
+        {
+          "sha": "55d549ff7bad3358642d1fce291ec0f3e84cb465",
+          "message": "docs: record SCP benchmark results, native compile blocker and optimization priorities"
+        },
+        {
+          "sha": "7ebcba7eb822d407188e9729d5c4932847a13388",
+          "message": "ci: select GCC 14 for native SCP compilation"
+        },
+        {
+          "sha": "b1d2c404a667fa565bd58367027cc64b3c7f5cd3",
+          "message": "ci: attempt native Blender sculpt compilation on Linux"
+        },
+        {
+          "sha": "55ab86fb13bd60ec2e8bed19f2f230edd4f8f7b8",
+          "message": "sculpt: opt-in native CCG interior averaging fast path preserving neighbor order"
+        },
+        {
+          "sha": "559e22a87f441aa1034715d25378da02a5efa07f",
+          "message": "docs: record SCP correctness and native integration blockers"
+        }
+      ]
+    },
+    {
+      "name": "experiment/surface-mapping-displacement-v01",
+      "sha": "fc5b7b560d7ef8fad86c4170a599f2b9a0d25d0e",
+      "commits": [
+        {
+          "sha": "fc5b7b560d7ef8fad86c4170a599f2b9a0d25d0e",
+          "message": "SM00: audit existing displacement paths and define shared mapping architecture"
+        },
+        {
+          "sha": "cd1ecee302c1ef85113a524fab46802d88bfe372",
+          "message": "docs: link physics-assisted sculpting and Multires extraction roadmap"
+        },
+        {
+          "sha": "6e7b3adbe74b4feeb3cba7dc1febe3ea9fe7e4b7",
+          "message": "docs: design native physics engine, assisted brushes, and Multires Mask Extract"
+        },
+        {
+          "sha": "18f86f4ca88e353e0c8d72a51230d5b009eea098",
+          "message": "docs(research): update technology radar to 107 cross-domain repositories"
+        },
+        {
+          "sha": "cea173a3b4216e3c38ca917d697acf7ad98e1985",
+          "message": "docs(research): synchronize technology radar JSON wave 5"
+        }
+      ]
+    },
+    {
+      "name": "experiment/xperf-s300-extreme",
+      "sha": "ff485d6fc555464dc001ba6de6895f940e00da96",
+      "commits": [
+        {
+          "sha": "ff485d6fc555464dc001ba6de6895f940e00da96",
+          "message": "docs(xperf): record STABLE01 and EXTREME convergence for topology, baking and S250"
+        },
+        {
+          "sha": "d8d94caaf727de3d5f13da8366179163d9a1fe60",
+          "message": "XPERF: audit convergence and reuse existing PERF06 page/transaction infrastructure"
+        },
+        {
+          "sha": "5cd751794024b7b38904f970e8d30601760a362b",
+          "message": "XPERF: record exact band and tile tests, native diagnostics and cache gates"
+        },
+        {
+          "sha": "753c1afea8664484ca22fcb9f8fdfd7412451a19",
+          "message": "XP02-N3B: native sampled tile parity against dense and scalar normal references"
+        },
+        {
+          "sha": "2ec16257c3c1fa91330a88e431ae975016157f90",
+          "message": "XP02-N3B: bounded tile reconstruction parity tests"
+        }
+      ]
+    },
+    {
+      "name": "experiment/xperf-virtual-sculpt-core",
+      "sha": "1b46a787e07b57b22c3aed24f4a6368a3c7a9181",
+      "commits": [
+        {
+          "sha": "1b46a787e07b57b22c3aed24f4a6368a3c7a9181",
+          "message": "docs(extreme): link UPB and Watershed convergence reference"
+        },
+        {
+          "sha": "4982132b3082481d04ecbc0b453d4b9defd6ff02",
+          "message": "docs(extreme): link S250 convergence and baking priorities"
+        },
+        {
+          "sha": "826d21843bd48ad7ba7ffa18f8359015c6cee214",
+          "message": "XPERF-EXTREME: isolate virtual sculpt engine and define Blender compatibility boundaries"
+        },
+        {
+          "sha": "b83dad2164346b8a52a2588b729ffefcecb11d42",
+          "message": "XPERF: document normal reconstruction tests, history dependence and retained-band design"
+        },
+        {
+          "sha": "a7eab65c68eb999e838c8e424365a923a8f62bcb",
+          "message": "XP02-N2b: separate post-stitch strict interior and boundary-band diagnostics"
+        }
+      ]
+    },
+    {
+      "name": "feature/anchored-surface-options-v53",
+      "sha": "f410621aa92f85af80511cad40a996b276cc0c57",
+      "commits": [
+        {
+          "sha": "f410621aa92f85af80511cad40a996b276cc0c57",
+          "message": "Anchor V5.3: optional projection selector and Windows diagnostics summary"
+        },
+        {
+          "sha": "56565e6dd50c66dc3eb0ee5f7191c13f5cbf4bc9",
+          "message": "Sculpt: refine Anchored V5.2 source centering and interior-cell quality\n\nFit a local continuous CCG source, attach up to four transported control seeds, pin/recenter the root stencil and interpolate radial residuals to remove the artificial positive center distance. Probe coarse-cell interiors for missed folds and add resize coarsening hysteresis. Reject remote source fits and preserve V5.1 as a process-level comparison mode.\n\nInclude quiet Windows patch autodetection and incremental alternatives from V4 through V5.1. Validation: extracted C++ kernels with mocked Blender APIs, new center/fractional-source/interior-fold/hysteresis cases under ASan/UBSan, and four patch checks. Full Blender/MSVC, PowerShell execution, visual quality and real Multires performance remain pending."
+        },
+        {
+          "sha": "4dc642d17499ee4403945564c37a4850015d7acf",
+          "message": "Sculpt: harden Anchored V5 cache and add V5.1 sampling optimizations\n\nGroup sparse controls into occupancy-checked 8x8 blocks, precompute lattice shifts and metric weights, stop discarded coarse attempts early, and skip metric solves on near-regular maps. Validate finite inputs and CCG storage/layout before cache reuse. Suppress repeated large allocation attempts after an actual allocation failure until the next stroke.\n\nValidation: extracted C++ kernel cases, ASan/UBSan with leak checks unavailable, three incremental patch checks, and a synthetic sampler microbenchmark with identical output checksum. The small sampling gain does not establish a Blender performance improvement. Full Blender/MSVC and real Multires validation remain pending."
+        },
+        {
+          "sha": "7320b6b5c8dde92074a66e5bc27e63500d77177c",
+          "message": "Sculpt: implement sparse Anchored Surface Projection V5 and remove sample caps\n\nAdd CCG-aligned adaptive control lattice, high-resolution edge metric integration, canonical seam controls, guarded local stress relaxation and direct sparse UV interpolation. Support mirror/radial/tile frames with handedness and per-pass caches, and reuse maps during rotation/resize. Keep prior projections as fallbacks and remove the 100k/300k visited limits.\n\nInclude incremental Windows patches from V4 or V4.1 and VS2022 build launcher. Validation: extracted C++ kernels with mocked Blender APIs, ASan/UBSan (leak checks unavailable), and patch checks. Full Blender/MSVC build and real Multires visual/performance validation remain pending."
+        },
+        {
+          "sha": "fbd61f468e86b84ffb49220851f65161bbd170a2",
+          "message": "Sculpt: add opt-in Anchored V4 projection diagnostics and Windows kit\n\nCount actual V1-V4 texture paths and cache fallback/rebuild causes. Record local Dijkstra timings and add optional final CCG seam/tangent audits without changing projection math. Include incremental VS2022 patch kit and V5 local parameterization design.\n\nValidation: patch checks and extracted C++17 kernel differential checks with mocked Blender APIs. Full Blender/MSVC build and real Multires visual validation remain pending."
+        }
+      ]
+    },
+    {
+      "name": "feature/pre54-symmetry-remesh-fixes-v01",
+      "sha": "f35df76e0772f98af2608ebd6b2a9ecad59010d7",
+      "commits": [
+        {
+          "sha": "f35df76e0772f98af2608ebd6b2a9ecad59010d7",
+          "message": "docs(roadmap): track Roll Brush native C++ port, NanoMesh bridge and 5.4 gates"
+        },
+        {
+          "sha": "3b4428624b7ee0b0641df9366b02b8710ff74075",
+          "message": "Document validated Strength checkpoint"
+        },
+        {
+          "sha": "77fdeba1fb822462b534be7af6594b70254b8764",
+          "message": "Fix remaining Sculpt Layer strength rebakes"
+        },
+        {
+          "sha": "0530afd0bd1293f4a5e6fa8787692fac2fe4a41d",
+          "message": "Translate Sculpt Extended tools to English"
+        },
+        {
+          "sha": "3f8d070f12b5561f67245b364da5257401f57a9a",
+          "message": "Speed up sculpt layer organization"
+        }
+      ]
+    },
+    {
+      "name": "feature/texture-paint-surface-draw-v01",
+      "sha": "b5758813eaf820749c99ccaebe07073dea00d96f",
+      "commits": [
+        {
+          "sha": "b5758813eaf820749c99ccaebe07073dea00d96f",
+          "message": "docs: link NanoMesh design and full ZBrush feature backlog in README"
+        },
+        {
+          "sha": "1fd2db8db0df78771ca3709c81e1b3afb112c32e",
+          "message": "docs: consolidate ZBrush portability, brush presets, polygroups and Nanomesh backlog"
+        },
+        {
+          "sha": "f8419aac090c01fc4b1b9196184ec1a5b664c0fa",
+          "message": "docs: design NanoMesh Sculpt Layer with multires VDM Hybrid and mask brushes"
+        },
+        {
+          "sha": "2d689d9707547fa1ae568494c506d675d5eb6602",
+          "message": "docs: document 4 Nov Sculpt Extended release, full feature guide and usage"
+        },
+        {
+          "sha": "464e72a8aeb949b28f76de62a578bab40c4a73fa",
+          "message": "docs: cross-link comparative SculptForge/ZBrush/forum research to priority roadmap"
+        }
+      ]
+    },
+    {
+      "name": "feature/zbrush-multires-layer-export-v01",
+      "sha": "ee766c74199d43d1cf290a272d5992015e4e6719",
+      "commits": [
+        {
+          "sha": "ee766c74199d43d1cf290a272d5992015e4e6719",
+          "message": "docs(zbrush): add Codex native adapter TODO and current prototype limits"
+        },
+        {
+          "sha": "d764333d8862da97ec88097146c27f7dd276a361",
+          "message": "test(zbrush): cover OBJ layer bundle integrity, metadata and failure cases"
+        },
+        {
+          "sha": "690e0dc13d903cdfcc76f14f6f06fc297da098ff",
+          "message": "feat(zbrush): add deterministic OBJ layer-bundle core with topology and additivity validation"
+        },
+        {
+          "sha": "8eaa04490e3a8ddbcc495d59a774823d6c8c8ff0",
+          "message": "test(zbrush): verify layer OBJ bundle, topology, composition and safe writes"
+        },
+        {
+          "sha": "12f638b2accd1f2c05dd2153186b1ca0f26a2ec2",
+          "message": "feat(zbrush): add deterministic OBJ layer bundle writer with topology checks"
+        }
+      ]
+    }
+  ]
+}
