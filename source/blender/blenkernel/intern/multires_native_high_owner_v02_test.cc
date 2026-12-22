@@ -608,4 +608,35 @@ TEST(MultiresNativeHighOwnerV02, HighOnlyTransferPreservesHidden)
   high::legacy_release(source);
 }
 
+TEST(MultiresNativeHighOwnerV02, CheckedWriteRejectsSparseExchangeABA)
+{
+  MDisps source{4, 2, nullptr, nullptr};
+  high::NativeHighDirectory owner(0);
+  ASSERT_TRUE(owner.initialize_from_legacy(&source, 1));
+  high::NativeHighDirectory::RegionalWrite transaction;
+  ASSERT_TRUE(owner.prepare_checked_region_write({0}, transaction));
+  std::vector<high::NativeHighDirectory::StagedPage> staged;
+  staged.push_back({0, SharedDisplacementPage::zeroed(4)});
+  ASSERT_NE(staged[0].page.data(), nullptr);
+  ASSERT_TRUE(owner.exchange_region(staged));
+  ASSERT_TRUE(owner.exchange_region(staged));
+  EXPECT_EQ(owner.data()[0].disps, nullptr);
+  EXPECT_FALSE(owner.publish_checked_region_write(transaction));
+}
+
+TEST(MultiresNativeHighOwnerV02, CheckedWriteRejectsInterveningManagedWrite)
+{
+  float values[4][3] = {};
+  MDisps source{4, 2, values, nullptr};
+  high::NativeHighDirectory owner(0);
+  ASSERT_TRUE(owner.initialize_from_legacy(&source, 1));
+  high::NativeHighDirectory::RegionalWrite transaction;
+  ASSERT_TRUE(owner.prepare_checked_region_write({0}, transaction));
+  auto *write = owner.prepare_existing_write(0);
+  ASSERT_NE(write, nullptr);
+  write[0][0] = 17;
+  EXPECT_FALSE(owner.publish_checked_region_write(transaction));
+  EXPECT_EQ(owner.data()[0].disps[0][0], 17);
+}
+
 }  // namespace blender::bke::multires_layers::tests
