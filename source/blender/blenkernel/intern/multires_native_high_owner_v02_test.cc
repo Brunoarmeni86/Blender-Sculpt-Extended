@@ -762,4 +762,60 @@ TEST(MultiresNativeHighOwnerV02, OrdinaryCopyReusesOnlyRetiredExclusiveDestinati
   clear(src);
 }
 
+TEST(MultiresNativeHighOwnerV02, DetachedOwnerTransfersExclusiveAndPreservesHidden)
+{
+  unsigned int hidden = 7;
+  MDisps source{4, 2, MEM_new_array_zeroed<float[3]>(4, "H05 exclusive"), &hidden};
+  auto *original = source.disps;
+  ASSERT_NE(original, nullptr);
+  original[1][2] = 19;
+  high::DetachedHighOwner owner;
+  ASSERT_TRUE(owner.adopt(&source, 1));
+  EXPECT_EQ(source.disps, nullptr);
+  EXPECT_EQ(source.hidden, &hidden);
+  EXPECT_EQ(owner.directory().data()[0].disps, original);
+  EXPECT_FALSE(owner.adopt(&source, 1));
+  ASSERT_TRUE(owner.materialize());
+  EXPECT_EQ(source.disps, original);
+  EXPECT_EQ(source.disps[1][2], 19);
+  EXPECT_EQ(source.hidden, &hidden);
+  EXPECT_TRUE(owner.materialize());
+  high::legacy_release(source);
+}
+
+TEST(MultiresNativeHighOwnerV02, DetachedOwnerMaterializesSharedSnapshot)
+{
+  MDisps source{4, 2, MEM_new_array_zeroed<float[3]>(6, "H05 shared"), nullptr};
+  ASSERT_NE(source.disps, nullptr);
+  source.disps[0][0] = 11;
+  source.disps[5][2] = 31;
+  high::DetachedHighOwner owner;
+  ASSERT_TRUE(owner.adopt(&source, 1));
+  auto snapshot = owner.directory();
+  source.totdisp = 9;
+  EXPECT_FALSE(owner.materialize());
+  EXPECT_EQ(source.disps, nullptr);
+  source.totdisp = 4;
+  ASSERT_TRUE(owner.materialize());
+  ASSERT_NE(source.disps, nullptr);
+  EXPECT_NE(source.disps, snapshot.data()[0].disps);
+  EXPECT_EQ(source.disps[5][2], 31);
+  source.disps[0][0] = 23;
+  EXPECT_EQ(snapshot.data()[0].disps[0][0], 11);
+  high::legacy_release(source);
+}
+
+TEST(MultiresNativeHighOwnerV02, DetachedOwnerRejectsDuplicateAddresses)
+{
+  auto *raw = MEM_new_array_zeroed<float[3]>(4, "H05 duplicate");
+  ASSERT_NE(raw, nullptr);
+  MDisps source[2] = {{4, 2, raw, nullptr}, {4, 2, raw, nullptr}};
+  high::DetachedHighOwner owner;
+  EXPECT_FALSE(owner.adopt(source, 2));
+  EXPECT_EQ(source[0].disps, raw);
+  EXPECT_EQ(source[1].disps, raw);
+  source[1].disps = nullptr;
+  high::legacy_release(source[0]);
+}
+
 }  // namespace blender::bke::multires_layers::tests
