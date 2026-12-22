@@ -333,4 +333,61 @@ TEST(MultiresNativeHighOwnerV02, LegacyExportPreservesSharedSnapshot)
   EXPECT_EQ(destination[1].disps, nullptr);
 }
 
+TEST(MultiresNativeHighOwnerV02, RegionalPreparePublishAndRollback)
+{
+  float values[4][3] = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}, {10, 11, 12}};
+  MDisps source[3] = {{4, 2, values, nullptr},
+                      {4, 2, nullptr, nullptr},
+                      {4, 2, values, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 3));
+  auto snapshot = master;
+  std::vector<high::NativeHighDirectory::StagedPage> staged;
+  ASSERT_TRUE(master.prepare_region_write({0, 1}, staged));
+  ASSERT_EQ(staged.size(), 2);
+  EXPECT_EQ(staged[0].grid, 0);
+  EXPECT_EQ(staged[1].grid, 1);
+  EXPECT_EQ(staged[1].page.data(), nullptr);
+  EXPECT_NE(staged[0].page.data(), snapshot.data()[0].disps);
+  EXPECT_EQ(master.data()[0].disps, snapshot.data()[0].disps);
+  auto *write = staged[0].page.ensure_mutable();
+  ASSERT_NE(write, nullptr);
+  for (int i = 0; i < 4; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      EXPECT_EQ(write[i][j], values[i][j]);
+    }
+  }
+  write[2][1] = 42;
+  ASSERT_TRUE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps[2][1], 42);
+  EXPECT_EQ(snapshot.data()[0].disps[2][1], 8);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+  EXPECT_EQ(master.data()[2].disps, snapshot.data()[2].disps);
+  ASSERT_TRUE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps, snapshot.data()[0].disps);
+  EXPECT_EQ(staged[0].page.data()[2][1], 42);
+}
+
+TEST(MultiresNativeHighOwnerV02, RegionalPrepareRejectsInvalidWithoutMutation)
+{
+  float values[4][3] = {};
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  std::vector<high::NativeHighDirectory::StagedPage> staged;
+  ASSERT_TRUE(master.prepare_region_write({0}, staged));
+  const auto *old = staged[0].page.data();
+  const auto *original = master.data()[0].disps;
+  EXPECT_FALSE(master.prepare_region_write({0, 0}, staged));
+  EXPECT_FALSE(master.prepare_region_write({1, 0}, staged));
+  EXPECT_FALSE(master.prepare_region_write({0, 2}, staged));
+  ASSERT_EQ(staged.size(), 1);
+  EXPECT_EQ(staged[0].page.data(), old);
+  EXPECT_EQ(master.data()[0].disps, original);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+  ASSERT_TRUE(master.prepare_region_write({}, staged));
+  EXPECT_TRUE(staged.empty());
+  EXPECT_EQ(master.data()[0].disps, original);
+}
+
 }  // namespace blender::bke::multires_layers::tests
