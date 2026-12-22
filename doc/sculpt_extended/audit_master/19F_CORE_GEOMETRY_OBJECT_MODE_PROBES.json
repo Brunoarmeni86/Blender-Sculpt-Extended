@@ -1,0 +1,206 @@
+{
+  "refs": {
+    "donor": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "migration": "e92c1207f4a3dfd49e1b397915401acff05e0923"
+  },
+  "scope": "bounded unique-line comparison; not complete diff or native performance proof",
+  "probes": [
+    {
+      "path": "source/blender/blenkernel/intern/mesh_normals.cc",
+      "donor": {
+        "blob": "13a694aa581da9b9a7b93912de7a466eed61fb12",
+        "lines": 1802,
+        "flags": []
+      },
+      "migration": {
+        "blob": "13a694aa581da9b9a7b93912de7a466eed61fb12",
+        "lines": 1802,
+        "flags": []
+      },
+      "unique_lines": [
+        [],
+        []
+      ]
+    },
+    {
+      "path": "source/blender/blenkernel/intern/mesh_runtime.cc",
+      "donor": {
+        "blob": "4c58de357b5d09a2417a0486e4fb0798d09869f2",
+        "lines": 463,
+        "flags": []
+      },
+      "migration": {
+        "blob": "c3a9ea1fdf93b1eae4e3866ebdb31ffb08f57225",
+        "lines": 459,
+        "flags": []
+      },
+      "unique_lines": [
+        [
+          {
+            "line": 303,
+            "l": "  mesh->runtime->multires_master_writes.before_layout_change();"
+          },
+          {
+            "line": 324,
+            "l": "  mesh->runtime->used_material_indices.tag_dirty();"
+          },
+          {
+            "line": 333,
+            "l": "  this->runtime->multires_master_writes.before_layout_change();"
+          },
+          {
+            "line": 428,
+            "l": "  this->runtime->used_material_indices.tag_dirty();"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "path": "source/blender/blenkernel/intern/mesh_evaluate.cc",
+      "donor": {
+        "blob": "a23319695ee83b514e35b727d8bdb580eda71e7b",
+        "lines": 778,
+        "flags": []
+      },
+      "migration": {
+        "blob": "a23319695ee83b514e35b727d8bdb580eda71e7b",
+        "lines": 778,
+        "flags": []
+      },
+      "unique_lines": [
+        [],
+        []
+      ]
+    },
+    {
+      "path": "source/blender/depsgraph/intern/eval/deg_eval.cc",
+      "donor": {
+        "blob": "13c091e73df2efc6942bdf83a625ec4e8d7a0977",
+        "lines": 538,
+        "flags": []
+      },
+      "migration": {
+        "blob": "163dfe9b3fe29725827201198fdb566c45dcfeb1",
+        "lines": 519,
+        "flags": []
+      },
+      "unique_lines": [
+        [
+          {
+            "line": 13,
+            "l": "#include <cstdio>"
+          },
+          {
+            "line": 438,
+            "l": "  const auto provenance = graph->sculpt_publication_trace.observe(graph->update_count);"
+          },
+          {
+            "line": 439,
+            "l": "  if (provenance.root.serial) {"
+          },
+          {
+            "line": 440,
+            "l": "    std::printf(\"[AUDIT12_GRAPH_PUBLICATION] graph=%llu relations=%llu batch=%llu \""
+          },
+          {
+            "line": 441,
+            "l": "                \"serial=%llu owner=%u source=%u member=%u target_bits=%u \""
+          },
+          {
+            "line": 442,
+            "l": "                \"attempts=%llu mixed=%d external=%d single_root=%d \""
+          },
+          {
+            "line": 443,
+            "l": "                \"active=%d viewport=%d authority=0\\n\","
+          },
+          {
+            "line": 444,
+            "l": "                static_cast<unsigned long long>(provenance.graph),"
+          },
+          {
+            "line": 445,
+            "l": "                static_cast<unsigned long long>(provenance.relations),"
+          },
+          {
+            "line": 446,
+            "l": "                static_cast<unsigned long long>(provenance.batch),"
+          },
+          {
+            "line": 447,
+            "l": "                static_cast<unsigned long long>(provenance.root.serial),"
+          },
+          {
+            "line": 448,
+            "l": "                unsigned(provenance.root.owner),unsigned(provenance.root.source),"
+          },
+          {
+            "line": 449,
+            "l": "                unsigned(provenance.root.member),unsigned(provenance.root.target_bits),"
+          },
+          {
+            "line": 450,
+            "l": "                static_cast<unsigned long long>(provenance.entry_attempts),"
+          },
+          {
+            "line": 451,
+            "l": "                int(provenance.mixed), int(provenance.external), int(provenance.single_root()),"
+          },
+          {
+            "line": 452,
+            "l": "                int(graph->is_active), int(graph->mode == DAG_EVAL_VIEWPORT));"
+          },
+          {
+            "line": 453,
+            "l": "    std::fflush(stdout);"
+          },
+          {
+            "line": 527,
+            "l": "  graph->sculpt_publication_trace.finish_evaluation();"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "path": "source/blender/draw/intern/draw_cache_extract_mesh_render_data.cc",
+      "donor": {
+        "blob": "6ec997e1d96dfb720b51431921e63bc26242ea3d",
+        "lines": 585,
+        "flags": []
+      },
+      "migration": {
+        "blob": "345ba7fbd3a0a567980b6919fffafd86421faabc",
+        "lines": 584,
+        "flags": []
+      },
+      "unique_lines": [
+        [
+          {
+            "line": 419,
+            "l": "  mr.facesets_source_object = &object;"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "path": "source/blender/blenkernel/intern/mesh_remesh_voxel.cc",
+      "donor": {
+        "blob": "c7ce1b6aa1e4bb82f7a4b1e33d4aa2f103d40bf5",
+        "lines": 754,
+        "flags": []
+      },
+      "migration": {
+        "blob": "c7ce1b6aa1e4bb82f7a4b1e33d4aa2f103d40bf5",
+        "lines": 754,
+        "flags": []
+      },
+      "unique_lines": [
+        [],
+        []
+      ]
+    }
+  ]
+}
