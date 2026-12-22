@@ -435,6 +435,9 @@ class NativeHighDirectory {
       owners_[entry.grid].swap(entry.page);
       mirror(grids_[entry.grid], owners_[entry.grid]);
     }
+    if (!staged.empty()) {
+      identity_ = next_identity();
+    }
     return true;
   }
 
@@ -538,13 +541,21 @@ class NativeHighDirectory {
 
   bool replace(const size_t i, SharedDisplacementPage candidate)
   {
-    return i < size() && replace_prepared(grids_[i], owners_[i], std::move(candidate));
+    if (i >= size() || !replace_prepared(grids_[i], owners_[i], std::move(candidate))) {
+      return false;
+    }
+    identity_ = next_identity();
+    return true;
   }
 
   /* Pointer valid only within the externally serialized write interval. */
   float (*prepare_existing_write(const size_t i))[3]
   {
-    return i < size() ? ensure_mutable(grids_[i], owners_[i]) : nullptr;
+    auto *data = i < size() ? ensure_mutable(grids_[i], owners_[i]) : nullptr;
+    if (data) {
+      identity_ = next_identity();
+    }
+    return data;
   }
 };
 
