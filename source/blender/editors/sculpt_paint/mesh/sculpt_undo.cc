@@ -3036,6 +3036,42 @@ try
   if (!prepare_undo_nodes_bounded(staged.size(), largest_bytes, touched_bytes, "LAYER", prepare_node)) {
     return false;
   }
+  /* Observational accounting only: logical bytes owned by this transaction.
+   * Borrowed raw input is reported separately, never counted as new storage.
+   * Excludes vector spare capacity, allocator overhead and worker scratch. */
+  const char *alloc_trace = std::getenv("BLENDER_MULTIRES_UNDO_ALLOC_TRACE");
+  if (alloc_trace && std::strcmp(alloc_trace, "1") == 0) {
+    size_t incoming = 0, decoded = 0, raw_redo = 0, compressed_redo = 0;
+    size_t missing = 0, borrowed = 0, metadata = 0;
+    for (const int i : staged.index_range()) {
+      const StagedNode &stage = staged[i];
+      incoming = undo_memory_add(incoming, stage.incoming.as_span().size_in_bytes());
+      decoded = undo_memory_add(decoded, stage.decoded.as_span().size_in_bytes());
+      raw_redo = undo_memory_add(raw_redo, stage.raw_redo.as_span().size_in_bytes());
+      compressed_redo = undo_memory_add(compressed_redo,
+                                        stage.compressed_redo.as_span().size_in_bytes());
+      if (stage.raw_direct) {
+        borrowed = undo_memory_add(borrowed,
+            undo_data.raw_node(i)->sculpt_layer_disps.as_span().size_in_bytes());
+      }
+      for (const auto *page : stage.missing) {
+        if (page) { missing = undo_memory_add(missing, MEM_allocN_len(page)); }
+      }
+      metadata = undo_memory_add(metadata, stage.grids.as_span().size_in_bytes());
+      metadata = undo_memory_add(metadata, stage.incoming_offsets.as_span().size_in_bytes());
+      metadata = undo_memory_add(metadata, stage.outgoing_offsets.as_span().size_in_bytes());
+      metadata = undo_memory_add(metadata, stage.missing.as_span().size_in_bytes());
+      metadata = undo_memory_add(metadata, stage.retired.as_span().size_in_bytes());
+      metadata = undo_memory_add(metadata, stage.published.as_span().size_in_bytes());
+      metadata = undo_memory_add(metadata, stage.redo_presence.as_span().size_in_bytes());
+    }
+    std::printf("[M05_ALLOC] phase=prepared incoming=%zu decoded=%zu raw_redo=%zu "
+                "compressed_redo=%zu missing=%zu borrowed=%zu metadata_partial=%zu "
+                "touched=%zu packed=%d\\n",
+                incoming, decoded, raw_redo, compressed_redo, missing, borrowed, metadata,
+                touched_bytes, int(undo_data.sculpt_layer_packed));
+    std::fflush(stdout);
+  }
   const char *reject = std::getenv("BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE");
   if (reject && reject[0] == '1' && reject[1] == '\0') { return false; }
 
