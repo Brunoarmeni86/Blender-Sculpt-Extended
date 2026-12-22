@@ -1626,6 +1626,25 @@ struct GridPositionExchange {
       std::printf("[UNDO_POSITION_STAGE] lanes=%d touched_bytes=%zu scratch_per_lane=%zu\n",
                   lanes, touched_bytes, scratch_per_lane);
     }
+    const char *alloc_trace = std::getenv("BLENDER_MULTIRES_UNDO_ALLOC_TRACE");
+    if (alloc_trace && std::strcmp(alloc_trace, "1") == 0) {
+      size_t incoming = 0, alternate = 0, borrowed = 0, indices = 0;
+      for (const int i : staged.index_range()) {
+        const StagedNode &stage = staged[i];
+        incoming = undo_memory_add(incoming, stage.incoming.as_span().size_in_bytes());
+        alternate = undo_memory_add(alternate, stage.alternate.as_span().size_in_bytes());
+        indices = undo_memory_add(indices, stage.grids.as_span().size_in_bytes());
+        if (const Node *raw = undo_data.raw_node(i)) {
+          const Span<float3> values = raw->orig_position.is_empty() ?
+                                          raw->position.as_span() : raw->orig_position.as_span();
+          borrowed = undo_memory_add(borrowed, values.size_in_bytes());
+        }
+      }
+      std::printf("[M05_POSITION_ALLOC] phase=prepared incoming=%zu alternate=%zu "
+                  "borrowed=%zu indices=%zu touched=%zu lanes=%d scratch_estimate_per_lane=%zu\n",
+                  incoming, alternate, borrowed, indices, touched_bytes, lanes, scratch_per_lane);
+      std::fflush(stdout);
+    }
     const char *reject = std::getenv("BLENDER_SCULPT_UNDO_REJECT_POSITION_STAGE");
     if (reject && reject[0] == '1' && reject[1] == '\0') { return false; }
     bound_positions = const_cast<float3 *>(positions.data());
@@ -3067,7 +3086,7 @@ try
     }
     std::printf("[M05_ALLOC] phase=prepared incoming=%zu decoded=%zu raw_redo=%zu "
                 "compressed_redo=%zu missing=%zu borrowed=%zu metadata_partial=%zu "
-                "touched=%zu packed=%d\\n",
+                "touched=%zu packed=%d\n",
                 incoming, decoded, raw_redo, compressed_redo, missing, borrowed, metadata,
                 touched_bytes, int(undo_data.sculpt_layer_packed));
     std::fflush(stdout);
