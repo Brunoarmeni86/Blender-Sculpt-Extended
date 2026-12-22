@@ -370,8 +370,17 @@ class NativeHighDirectory {
    * check, not a synchronization primitive: callers must still serialize
    * preparation, publication and any in-place writes. */
   struct RegionalWrite {
-    std::vector<StagedPage> expected;
+    struct ExpectedPage {
+      size_t grid;
+      SharedDisplacementPage page;
+      int level;
+      int samples;
+    };
+    std::vector<ExpectedPage> expected;
     std::vector<StagedPage> staged;
+    const NativeHighDirectory *directory = nullptr;
+    size_t directory_size = 0;
+    bool prepared = false;
   };
 
   bool prepare_checked_region_write(const std::vector<size_t> &indices,
@@ -381,9 +390,13 @@ class NativeHighDirectory {
     if (!prepare_region_write(indices, candidate.staged)) {
       return false;
     }
+    candidate.directory = this;
+    candidate.directory_size = size();
+    candidate.prepared = true;
     candidate.expected.reserve(indices.size());
     for (const size_t index : indices) {
-      candidate.expected.push_back({index, owners_[index]});
+      candidate.expected.push_back(
+          {index, owners_[index], grids_[index].level, grids_[index].totdisp});
     }
     transaction = std::move(candidate);
     return true;
@@ -394,13 +407,17 @@ class NativeHighDirectory {
    * In-place writes and topology changes require external exclusion. */
   bool publish_checked_region_write(RegionalWrite &transaction) noexcept
   {
-    if (transaction.expected.size() != transaction.staged.size()) {
+    if (!transaction.prepared || transaction.directory != this ||
+        transaction.directory_size != size() ||
+        transaction.expected.size() != transaction.staged.size()) {
       return false;
     }
     for (size_t i = 0; i < transaction.expected.size(); ++i) {
       const auto &entry = transaction.expected[i];
       if (entry.grid >= size() || entry.grid != transaction.staged[i].grid ||
-          entry.page.data() != owners_[entry.grid].data()) {
+          entry.page.data() != owners_[entry.grid].data() ||
+          entry.level != grids_[entry.grid].level ||
+          entry.samples != grids_[entry.grid].totdisp) {
         return false;
       }
     }
@@ -408,6 +425,7 @@ class NativeHighDirectory {
       return false;
     }
     transaction.expected.clear();
+    transaction.prepared = false;
     return true;
   }
 
