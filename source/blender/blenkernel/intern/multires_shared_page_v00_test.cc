@@ -119,4 +119,49 @@ TEST(MultiresSharedPageV00, RepeatedDetachAndRelease)
   EXPECT_EQ(baseline.ensure_mutable(), original);
 }
 
+TEST(MultiresSharedPageV00, RetainedIndexUnlinksAliases)
+{
+  auto a = SharedDisplacementPage::zeroed(4);
+  auto b = SharedDisplacementPage::zeroed(4);
+  ASSERT_NE(a.data(), nullptr);
+  ASSERT_NE(b.data(), nullptr);
+  a.ensure_mutable()[0][0] = 3.0f;
+  auto retained = a;
+  RetainedHighAddressIndex index;
+  index.reserve(3);
+  index.add(a);
+  index.add(b);
+  index.add(retained);
+  index.finalize();
+  float (*slots[4])[3] = {const_cast<float (*)[3]>(b.data()), nullptr,
+                         const_cast<float (*)[3]>(a.data()),
+                         const_cast<float (*)[3]>(a.data())};
+  EXPECT_TRUE(index.unlink(slots[0]));
+  EXPECT_FALSE(index.unlink(slots[1]));
+  EXPECT_TRUE(index.unlink(slots[2]));
+  EXPECT_TRUE(index.unlink(slots[3]));
+  for (auto *slot : slots) {
+    EXPECT_EQ(slot, nullptr);
+  }
+  a = {};
+  EXPECT_EQ(retained.data()[0][0], 3.0f);
+}
+
+TEST(MultiresSharedPageV00, RetainedIndexPreservesForeignAndEmpty)
+{
+  auto page = SharedDisplacementPage::zeroed(4);
+  ASSERT_NE(page.data(), nullptr);
+  float foreign[4][3] = {};
+  auto *slot = foreign;
+  RetainedHighAddressIndex index;
+  index.add({});
+  index.finalize();
+  EXPECT_FALSE(index.unlink(slot));
+  index.add(page);
+  index.finalize();
+  EXPECT_FALSE(index.unlink(slot));
+  EXPECT_EQ(slot, foreign);
+  EXPECT_EQ(page.data()[0][0], 0.0f);
+}
+
 }  // namespace blender::bke::multires_layers::tests
