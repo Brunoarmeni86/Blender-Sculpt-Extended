@@ -223,3 +223,12 @@ Source 2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb; infrastructure e53ae8f76db95d14
 ### M05 C04 cumulative native qualification 02 — 2026-12-22
 
 Source `3fb7a16d5db8e7bb76a123acc05ffcf32eca991f`; infrastructure `5733ec616ade44510b2ebc569d5863239ae2fd87`; run [50956698646](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/50956698646), job 157309047397: native build PASS, 52/52 regular tests, 1/1 scale benchmark, BUILD10 SHA256 unchanged. Median at 300000 pages of 81 samples: deep 122.684 ms, shared 2.727 ms, regional 1.243 ms; copied payload 291600000 versus 2916000 bytes. Synthetic benchmark, not process RAM or production sculpt qualification. High-only transfer and reader recovery tests pass. Persistent master ownership, writer exclusion, Depsgraph and Undo integration remain open; C04-A fixture deferred, C04-F LionSculpt pending. No production admission.
+
+
+### M05 C04 cumulative runs 3 and 4 — 2026-12-22
+
+- Run 50964109364: source b8eeb00d9ff7677b7d9ad4992a8cb749ab1bf3fb; 54/54 native tests and scale benchmark PASS, including sparse ABA and intervening managed write rejection.
+- Run 50967439860: source fae5c9d39056a83b98e67c023f1fc7156ad3e8ab; 54/54 and scale PASS; BUILD10 unchanged in both runs.
+- Run 4 median at 300000 pages: deep 123.883 ms, shared 2.316 ms, regional 1.279 ms. Synthetic only.
+- RC2 private teardown now preindexes retained addresses before publication, scans current descriptors without allocation, including sparse slots. Foreign pointer provenance and structural lifetime remain prerequisites. Cumulative tests do not establish direct RC2 teardown coverage.
+- Next gate: direct RC2 lifecycle tests (normal, sparse alias, cross alias, failed installation), then production master ownership, depsgraph, regional writer and Undo integration. C04-A remains deferred; C04-B–F and FINAL remain open. No scope expansion or BUILD10 changes.
