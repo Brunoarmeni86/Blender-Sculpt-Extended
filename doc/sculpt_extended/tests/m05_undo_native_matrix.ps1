@@ -29,8 +29,9 @@ foreach ($storage in $StorageModes) {
   if ($storage -eq 'RAW') { $env:BLENDER_SCULPT_UNDO_FORCE_RAW_V01 = '1' } else { Remove-Item Env:BLENDER_SCULPT_UNDO_FORCE_RAW_V01 -ErrorAction SilentlyContinue }
   Write-Host "Automatic pilot lane $id"
   $p = Start-Process -FilePath $Blender -ArgumentList @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $driver + '"')) -RedirectStandardOutput (Join-Path $out 'stdout.log') -RedirectStandardError (Join-Path $out 'stderr.log') -PassThru
+  $null = $p.Handle
   if (!$p.WaitForExit(600000)) { Stop-Process -Id $p.Id; throw "Timeout $id" }
-  $p.Refresh()
+  $p.WaitForExit()
   $exitCode = $p.ExitCode
   $receipt = Join-Path $out 'summary.json'
   if (!(Test-Path $receipt)) { throw "Missing receipt $id" }
@@ -45,7 +46,8 @@ foreach ($storage in $StorageModes) {
   $raw = 0; $decode = 0
   foreach ($m in [regex]::Matches($log,'direct_raw_nodes=(\d+) direct_decode_nodes=(\d+)')) { $raw += [long]$m.Groups[1].Value; $decode += [long]$m.Groups[2].Value }
   $rawExpected = $lane -in @('B','D')
-  $decodeExpected = $lane -in @('C','D')
+  $decodeExpected = $storage -eq 'AUTO' -and $lane -in @('C','D')
+  Write-Host "M05_PROCESS lane=$id exit=$exitCode raw=$raw decode=$decode"
   $coverage = (($rawExpected -and $raw -gt 0) -or (!$rawExpected -and $raw -eq 0)) -and (($decodeExpected -and $decode -gt 0) -or (!$decodeExpected -and $decode -eq 0))
   $verdict = if (($null -eq $exitCode -or $exitCode -ne 0) -or $s.geometry -ne 'PASS') { 'FAIL' } elseif (!$coverage) { 'COVERAGE_INCOMPLETE' } else { 'REVIEW_REQUIRED' }
   if (($null -eq $exitCode -or $exitCode -ne 0) -or $s.geometry -ne 'PASS') { Write-Warning "Geometry or process failure: $id" }
