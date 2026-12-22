@@ -118,7 +118,11 @@ static bool rc2_prepare_high_leases(const MultiresModifierData &src,
     old.reserve(previous->pages.size());
     for (const auto &p:previous->pages) {
       if (!p.slot || !p.owner.data() || p.slot->disps!=p.owner.data() || p.uid<0 ||
-          p.corner<=0)
+          p.corner<=0 || p.level<1 || p.level>9 || p.samples<=0 ||
+          p.slot->level!=p.level || p.slot->totdisp!=p.samples ||
+          p.owner.size()!=p.samples ||
+          uint64_t(p.samples)!=uint64_t(grid_size_from_level(p.level))*
+                                  uint64_t(grid_size_from_level(p.level)))
         return rc2_high_refuse("prepare","prior_slot",p.uid,p.corner,p.level,p.samples);
       /* UID zero is NOT a persistent identity. In the lean fixture only,
        * allow content interning among earlier private zero-UID leases at
