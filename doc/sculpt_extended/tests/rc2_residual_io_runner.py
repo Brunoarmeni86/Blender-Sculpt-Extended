@@ -1011,6 +1011,7 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
                 if not shared_high:
                     raise ValueError("High interning requires shared private reader")
                 env["BSE_RC2_HIGH_INTERN"]="1"
+                env["BSE_RC2_HIGH_LAYER_OWNER"]="1"
             if regional_interim:
                 env["BSE_RC2_REGIONAL_INTERIM_WITNESS"]="1"
             if corrected_batch:
@@ -1048,6 +1049,15 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
                     raise ValueError("Invalid High interning counters")
                 row["high_intern"] = [dict(pages=p, bytes=b, newly_copied_bytes=c)
                                       for p,b,c in rows]
+                owner_pattern = re.compile(r"^\[HIGH_COW01_LAYER_OWNER\] layers=(\d+) pages=(\d+) authority=0$")
+                owner_lines = [owner_pattern.fullmatch(line) for line in lines
+                               if line.startswith("[HIGH_COW01_LAYER_OWNER]")]
+                if len(owner_lines) != len(observed) or not all(owner_lines):
+                    raise ValueError("Missing or malformed layer owner receipts")
+                owner_rows = [tuple(map(int, match.groups())) for match in owner_lines]
+                if any(layers <= 0 or pages <= 0 for layers, pages in owner_rows):
+                    raise ValueError("Empty private layer owner")
+                row["high_layer_owner"] = [dict(layers=l, pages=p) for l,p in owner_rows]
             batch_rows=validate_corrected_batch_shadow(lines,receipt["samples"],corrected_batch)
             if corrected_batch:
                 row["corrected_batch"]=batch_rows
@@ -1443,8 +1453,15 @@ def run_residual_io(exe, source, fixture, fixture_sha, root, high_intern_only=Fa
                         if left["copied_"+key]+left["shared_"+key] != right["copied_"+key]+right["shared_"+key]:
                             raise RuntimeError("High interning logical inventory mismatch")
                 rows = y["high_intern"]
+                owner_rows = y["high_layer_owner"]
+                if len(owner_rows) != len(q["shared_high"]) or any(
+                    owner["pages"] != high["copied_pages"] + high["shared_pages"]
+                    for owner, high in zip(owner_rows, q["shared_high"])
+                ):
+                    raise RuntimeError("Private layer owner logical page inventory mismatch")
                 total += sum(row["bytes"] for row in rows)
-                report["high_intern"][case] = dict(off=p["shared_high"], on=q["shared_high"], intern=rows)
+                report["high_intern"][case] = dict(off=p["shared_high"], on=q["shared_high"], intern=rows,
+                                                   layer_owner=y["high_layer_owner"])
             report["high_intern_summed_avoided_copy_bytes"] = total
             report["high_intern_scope"] = "BOUNDED_PRIVATE_READER_NOT_PROCESS_MEMORY"
             report["high_intern_benefit"] = "OBSERVED" if total else "NO_GAIN_OBSERVED"

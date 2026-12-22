@@ -818,4 +818,116 @@ TEST(MultiresNativeHighOwnerV02, DetachedOwnerRejectsDuplicateAddresses)
   high::legacy_release(source[0]);
 }
 
+TEST(MultiresNativeHighOwnerV02, SharedDetachPreservesFullAllocation)
+{
+  MDisps grid{4, 2, MEM_new_array_zeroed<float[3]>(6, "H05 capacity"), nullptr};
+  ASSERT_NE(grid.disps, nullptr);
+  grid.disps[5][1] = 37.0f;
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.take_exclusive_legacy(&grid, 1));
+  auto snapshot = master;
+  auto *writable = master.prepare_existing_write(0);
+  ASSERT_NE(writable, nullptr);
+  EXPECT_NE(writable, snapshot.data()[0].disps);
+  EXPECT_EQ(MEM_allocN_len(writable), MEM_allocN_len(snapshot.data()[0].disps));
+  EXPECT_EQ(writable[5][1], 37.0f);
+  writable[5][1] = 51.0f;
+  EXPECT_EQ(snapshot.data()[0].disps[5][1], 37.0f);
+  ASSERT_TRUE(master.return_exclusive_legacy(&grid, 1));
+  EXPECT_EQ(grid.disps[5][1], 51.0f);
+  high::legacy_release(grid);
+}
+
+TEST(MultiresNativeHighOwnerV02, DetachedLayersShareThenPublishRegionalCopy)
+{
+  unsigned int hidden = 3;
+  MDisps master_slots[2] = {{4, 2, MEM_new_array_zeroed<float[3]>(6, "H05 region"), &hidden},
+                           {4, 2, nullptr, nullptr}};
+  ASSERT_NE(master_slots[0].disps, nullptr);
+  master_slots[0].disps[5][2] = 19.0f;
+  MDisps copy_slots[2] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr}};
+  high::DetachedHighOwner master, evaluated;
+  ASSERT_TRUE(master.adopt(master_slots, 2));
+  ASSERT_TRUE(evaluated.share_from(master, copy_slots, 2));
+  const auto *old = master.directory().data()[0].disps;
+  EXPECT_EQ(old, evaluated.directory().data()[0].disps);
+  EXPECT_EQ(master_slots[0].disps, nullptr);
+  EXPECT_EQ(copy_slots[0].disps, nullptr);
+  high::DetachedHighOwner::RegionalWrite tx;
+  ASSERT_TRUE(master.prepare_region({0, 1}, tx));
+  auto *changed = master.staged_write(tx, 0);
+  auto *sparse = master.staged_write(tx, 1);
+  ASSERT_NE(changed, nullptr);
+  ASSERT_NE(sparse, nullptr);
+  EXPECT_EQ(changed[5][2], 19.0f);
+  changed[5][2] = 23.0f;
+  sparse[0][0] = 11.0f;
+  master_slots[0].totdisp = 5;
+  EXPECT_FALSE(master.publish_region(tx));
+  EXPECT_EQ(master.directory().data()[0].disps, old);
+  master_slots[0].totdisp = 4;
+  ASSERT_TRUE(master.publish_region(tx));
+  EXPECT_FALSE(master.publish_region(tx));
+  EXPECT_EQ(evaluated.directory().data()[0].disps[5][2], 19.0f);
+  EXPECT_EQ(evaluated.directory().data()[1].disps, nullptr);
+  ASSERT_TRUE(master.materialize());
+  ASSERT_TRUE(evaluated.materialize());
+  EXPECT_NE(master_slots[0].disps, copy_slots[0].disps);
+  EXPECT_EQ(master_slots[0].disps[5][2], 23.0f);
+  EXPECT_EQ(copy_slots[0].disps[5][2], 19.0f);
+  EXPECT_EQ(master_slots[1].disps[0][0], 11.0f);
+  EXPECT_EQ(copy_slots[1].disps, nullptr);
+  EXPECT_EQ(master_slots[0].hidden, &hidden);
+  high::legacy_release(master_slots[0]);
+  high::legacy_release(master_slots[1]);
+  high::legacy_release(copy_slots[0]);
+}
+
+TEST(MultiresNativeHighOwnerV02, LayerReaderRetainsTokensAcrossSourceRetirement)
+{
+  MDisps layout[3] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr},
+                      {4, 2, nullptr, nullptr}};
+  high::PrivateHighReaderBinding binding;
+  const float (*address)[3] = nullptr;
+  {
+    std::vector<SharedDisplacementPage> tokens(3);
+    tokens[0] = SharedDisplacementPage::zeroed(4);
+    ASSERT_NE(tokens[0].data(), nullptr);
+    tokens[0].exclusive_mutable()[1][2] = 59.0f;
+    tokens[1] = tokens[0];
+    address = tokens[0].data();
+    high::NativeHighDirectory owner(0);
+    ASSERT_TRUE(owner.retain_high_snapshot(layout, 3, tokens));
+    ASSERT_TRUE(binding.bind_owned(std::move(owner), layout, 3));
+  }
+  EXPECT_EQ(layout[0].disps, address);
+  EXPECT_EQ(layout[1].disps, address);
+  EXPECT_EQ(layout[2].disps, nullptr);
+  EXPECT_EQ(layout[0].disps[1][2], 59.0f);
+  ASSERT_TRUE(binding.reset());
+  EXPECT_EQ(layout[0].disps, nullptr);
+  EXPECT_EQ(layout[1].disps, nullptr);
+  EXPECT_TRUE(binding.reset());
+}
+
+TEST(MultiresNativeHighOwnerV02, LayerReaderRefusesMismatchedTokenBeforeBinding)
+{
+  MDisps layout[2] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr}};
+  std::vector<SharedDisplacementPage> tokens(2);
+  tokens[0] = SharedDisplacementPage::zeroed(4);
+  tokens[1] = SharedDisplacementPage::zeroed(5);
+  high::NativeHighDirectory owner(0);
+  EXPECT_FALSE(owner.retain_high_snapshot(layout, 2, tokens));
+  EXPECT_EQ(owner.size(), 0);
+  EXPECT_EQ(layout[0].disps, nullptr);
+  EXPECT_EQ(layout[1].disps, nullptr);
+  tokens[1] = {};
+  ASSERT_TRUE(owner.retain_high_snapshot(layout, 2, tokens));
+  high::PrivateHighReaderBinding binding;
+  layout[1].level = 3;
+  EXPECT_FALSE(binding.bind_owned(std::move(owner), layout, 2));
+  EXPECT_EQ(layout[0].disps, nullptr);
+  EXPECT_EQ(owner.size(), 2);
+}
+
 }  // namespace blender::bke::multires_layers::tests

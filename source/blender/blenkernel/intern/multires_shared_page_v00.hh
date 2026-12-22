@@ -165,6 +165,23 @@ class SharedDisplacementPage {
     return copy;
   }
 
+  /* For known typed MEM allocations: preserve trailing capacity as well as
+   * logical samples. General copy_of also accepts external buffers and must
+   * not query their allocator metadata. */
+  static SharedDisplacementPage copy_allocation(const float (*source)[3], const int64_t size)
+  {
+    SharedDisplacementPage copy;
+    if (!source || !valid_size(size) ||
+        MEM_allocN_len(source) < size_t(size) * sizeof(float[3])) {
+      return copy;
+    }
+    auto *raw = static_cast<float (*)[3]>(MEM_dupalloc(source));
+    if (raw && !copy.adopt(raw, size)) {
+      MEM_delete(raw);
+    }
+    return copy;
+  }
+
   const float (*data() const)[3]
   {
     return info_ ? info_->data : nullptr;
@@ -199,7 +216,7 @@ class SharedDisplacementPage {
       return nullptr;
     }
     if (!is_exclusive()) {
-      auto replacement = copy_of(data(), size());
+      auto replacement = copy_allocation(data(), size());
       if (!replacement.info_) {
         return nullptr;
       }

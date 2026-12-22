@@ -256,6 +256,31 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* Retain an immutable token per native descriptor without copying bytes.
+   * The layout must be private and empty; hidden remains separately owned.
+   * Reject the entire candidate before publication on a mismatch. */
+  bool retain_high_snapshot(const MDisps *layout,
+                            const size_t count,
+                            const std::vector<SharedDisplacementPage> &pages)
+  {
+    if ((count && !layout) || pages.size() != count) {
+      return false;
+    }
+    NativeHighDirectory candidate(count);
+    for (size_t i = 0; i < count; ++i) {
+      if (layout[i].disps || !layout_valid(layout[i]) ||
+          (pages[i].data() && pages[i].size() != layout[i].totdisp)) {
+        return false;
+      }
+      candidate.grids_[i].level = layout[i].level;
+      candidate.grids_[i].totdisp = layout[i].totdisp;
+      candidate.owners_[i] = pages[i];
+      mirror(candidate.grids_[i], candidate.owners_[i]);
+    }
+    *this = std::move(candidate);
+    return true;
+  }
+
   /* Consume ONLY a proven exclusive, typed MEM allocation directory. The
    * caller owns the source descriptors and must exclude all native readers
    * and writers. On success the source slots become sparse: this is a
@@ -472,9 +497,17 @@ class NativeHighDirectory {
         return false;
       }
     }
-    NativeHighDirectory candidate(0);
-    if (!candidate.initialize_from_legacy(grids_.data(), count)) {
-      return false;
+    NativeHighDirectory candidate(count);
+    for (size_t i = 0; i < count; ++i) {
+      candidate.grids_[i].level = grids_[i].level;
+      candidate.grids_[i].totdisp = grids_[i].totdisp;
+      if (grids_[i].disps) {
+        auto page = SharedDisplacementPage::copy_allocation(grids_[i].disps, grids_[i].totdisp);
+        if (!page.data() ||
+            !replace_prepared(candidate.grids_[i], candidate.owners_[i], std::move(page))) {
+          return false;
+        }
+      }
     }
     return candidate.return_exclusive_legacy(destination, count);
   }
@@ -532,7 +565,7 @@ class NativeHighDirectory {
       const auto &grid = grids_[index];
       SharedDisplacementPage page;
       if (grid.disps) {
-        page = SharedDisplacementPage::copy_of(grid.disps, grid.totdisp);
+        page = SharedDisplacementPage::copy_allocation(grid.disps, grid.totdisp);
         if (!page.data()) {
           return false;
         }
@@ -676,6 +709,20 @@ class DetachedHighOwner {
   MDisps *grids_ = nullptr;
   size_t count_ = 0;
 
+  bool layout_matches() const noexcept
+  {
+    if (!grids_ || count_ != directory_.size()) {
+      return false;
+    }
+    for (size_t i = 0; i < count_; ++i) {
+      if (grids_[i].disps || grids_[i].level != directory_.data()[i].level ||
+          grids_[i].totdisp != directory_.data()[i].totdisp) {
+        return false;
+      }
+    }
+    return true;
+  }
+
  public:
   DetachedHighOwner() = default;
   DetachedHighOwner(const DetachedHighOwner &) = delete;
@@ -695,6 +742,44 @@ class DetachedHighOwner {
   }
 
   const NativeHighDirectory &directory() const { return directory_; }
+
+  /* Bind a second detached layer to the same immutable High. Both native
+   * descriptor arrays remain sparse until an explicit legacy handoff. */
+  bool share_from(const DetachedHighOwner &source, MDisps *grids, const size_t count)
+  {
+    if (grids_ || !grids || !count || !source.grids_ || this == &source ||
+        grids == source.grids_ || count != source.count_ || !source.layout_matches()) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      if (grids[i].disps || grids[i].level != source.directory_.data()[i].level ||
+          grids[i].totdisp != source.directory_.data()[i].totdisp) {
+        return false;
+      }
+    }
+    NativeHighDirectory candidate(source.directory_);
+    directory_ = std::move(candidate);
+    grids_ = grids;
+    count_ = count;
+    return true;
+  }
+
+  /* Writable pages are never exposed through the sparse legacy descriptors.
+   * Staging/publishing is tied to this owner and the unchanged native layout.
+   * Readers retain old tokens; publication does not mutate their bytes. */
+  using RegionalWrite = NativeHighDirectory::RegionalWrite;
+  bool prepare_region(const std::vector<size_t> &indices, RegionalWrite &transaction) const
+  {
+    return layout_matches() && directory_.prepare_checked_region_write(indices, transaction);
+  }
+  float (*staged_write(RegionalWrite &transaction, const size_t index))[3]
+  {
+    return layout_matches() ? directory_.prepare_staged_write(transaction, index) : nullptr;
+  }
+  bool publish_region(RegionalWrite &transaction) noexcept
+  {
+    return layout_matches() && directory_.publish_checked_region_write(transaction);
+  }
 
   /* Restore independent legacy ownership before handing descriptors back. */
   bool materialize()
@@ -734,7 +819,15 @@ class PrivateHighReaderBinding {
       return false;
     }
     NativeHighDirectory candidate(source);
-    if (!candidate.bind_private_reader(destination, count)) {
+    return bind_owned(std::move(candidate), destination, count);
+  }
+
+  /* Consume a prepared token directory rather than taking another copy of
+   * its control blocks. The guard owns the attached private reader lifetime. */
+  bool bind_owned(NativeHighDirectory &&candidate, MDisps *destination, size_t count)
+  {
+    if (destination_ || !destination || !count ||
+        !candidate.bind_private_reader(destination, count)) {
       return false;
     }
     retained_ = std::move(candidate);

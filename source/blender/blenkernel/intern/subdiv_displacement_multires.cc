@@ -45,6 +45,7 @@
 #include "MEM_guardedalloc.h"
 #include "multires_shared_page_v00.hh"
 #include "multires_high_snapshot_intern.hh"
+#include "multires_native_high_owner_v02.hh"
 
 namespace blender::bke::subdiv {
 
@@ -75,6 +76,11 @@ struct RC2LayerSnapshotRelease {
    * cached descriptor addresses. The private layer directory must remain
    * structurally valid throughout its lifetime. */
   multires_layers::RetainedHighAddressIndex retained_addresses;
+  /* H05: one explicit owner per private layer, retained by the evaluator,
+   * never a registry keyed by a master address. Keep the legacy lease
+   * index for previous-generation matching and rollback cleanup. */
+  std::vector<std::unique_ptr<multires_layers::resident_high::PrivateHighReaderBinding>>
+      layer_readers;
 
   void unlink_private_high(MultiresModifierData &mmd) noexcept
   {
@@ -94,6 +100,8 @@ struct RC2LayerSnapshotRelease {
 
   void operator()(MultiresModifierData *mmd) noexcept
   {
+    /* Bindings must die while their native descriptor arrays still exist. */
+    layer_readers.clear();
     unlink_private_high(*mmd);
     multires_layers::clear(*mmd);
     MEM_delete(mmd);
@@ -289,9 +297,47 @@ static bool rc2_install_high_leases(MultiresModifierData &dst,
   }
   owner.retained_addresses.finalize();
 
-  /* All descriptor and lease checks succeeded. No allocations or fallible
-   * operations remain in this publication pass. The destination is private
-   * and must remain excluded from readers until the caller publishes it. */
+  /* Optional H05 per-layer binding, still exclusively a private evaluator
+   * route. Do not attach this owner to ordinary CoE or persistent DNA.
+   * If preparation fails, the evaluator deleter unlinks every installed
+   * private binding before clearing any native descriptor. */
+  const char *layer_owner_env = std::getenv("BSE_RC2_HIGH_LAYER_OWNER");
+  const bool layer_owner = layer_owner_env && std::strcmp(layer_owner_env, "1") == 0;
+  if (layer_owner) {
+    namespace high = multires_layers::resident_high;
+    owner.layer_readers.reserve(dst.sculpt_layers.count());
+    it = src.sculpt_layers.begin();
+    page = 0;
+    for (auto &layer : dst.sculpt_layers) {
+      const auto &from = *it;
+      ++it;
+      if (!layer.disps) {
+        continue;
+      }
+      std::vector<multires_layers::SharedDisplacementPage> tokens(layer.grids_num);
+      for (int g = 0; g < layer.grids_num; ++g) {
+        if (from.disps[g].disps) {
+          tokens[g] = owner.pages[page++].owner;
+        }
+      }
+      high::NativeHighDirectory directory(0);
+      if (!directory.retain_high_snapshot(layer.disps, layer.grids_num, tokens)) {
+        return rc2_high_refuse("install", "layer_owner_layout", layer.sculpt_uid);
+      }
+      auto binding = std::make_unique<high::PrivateHighReaderBinding>();
+      if (!binding->bind_owned(std::move(directory), layer.disps, layer.grids_num)) {
+        return rc2_high_refuse("install", "layer_owner_bind", layer.sculpt_uid);
+      }
+      owner.layer_readers.push_back(std::move(binding));
+    }
+    BLI_assert(page == owner.pages.size());
+    std::printf("[HIGH_COW01_LAYER_OWNER] layers=%zu pages=%zu authority=0\n",
+                owner.layer_readers.size(), owner.pages.size());
+    std::fflush(stdout);
+  }
+
+  /* All descriptor and lease checks succeeded. The destination remains
+   * private and must stay excluded from readers until caller publication. */
   it=src.sculpt_layers.begin();
   page=0;
   for (auto &layer:dst.sculpt_layers) {
@@ -302,7 +348,12 @@ static bool rc2_install_high_leases(MultiresModifierData &dst,
       if (!from.disps[g].disps) continue;
       auto &lease=owner.pages[page++];
       lease.slot=&layer.disps[g];
-      lease.slot->disps=const_cast<float (*)[3]>(lease.owner.data());
+      if (layer_owner) {
+        BLI_assert(lease.slot->disps == lease.owner.data());
+      }
+      else {
+        lease.slot->disps=const_cast<float (*)[3]>(lease.owner.data());
+      }
     }
   }
   BLI_assert(page==owner.pages.size());
