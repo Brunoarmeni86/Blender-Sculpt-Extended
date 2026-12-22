@@ -30,20 +30,29 @@ foreach ($storage in $StorageModes) {
   Write-Host "Automatic pilot lane $id"
   $p = Start-Process -FilePath $Blender -ArgumentList @('--factory-startup', ('"' + $Fixture + '"'), '--python-exit-code','1','--python', ('"' + $driver + '"')) -RedirectStandardOutput (Join-Path $out 'stdout.log') -RedirectStandardError (Join-Path $out 'stderr.log') -PassThru
   if (!$p.WaitForExit(600000)) { Stop-Process -Id $p.Id; throw "Timeout $id" }
+  $p.Refresh()
+  $exitCode = $p.ExitCode
   $receipt = Join-Path $out 'summary.json'
   if (!(Test-Path $receipt)) { throw "Missing receipt $id" }
   $s = Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json
+  Write-Host "=== $id receipt ==="
+  Get-Content -LiteralPath $receipt -Raw | Write-Host
+  foreach ($logName in @('stderr.log','stdout.log')) {
+    Write-Host "=== $id/$logName ==="
+    Get-Content -LiteralPath (Join-Path $out $logName) -Tail 100 | Write-Host
+  }
   $log = Get-Content -Raw -LiteralPath (Join-Path $out 'stdout.log')
   $raw = 0; $decode = 0
   foreach ($m in [regex]::Matches($log,'direct_raw_nodes=(\d+) direct_decode_nodes=(\d+)')) { $raw += [long]$m.Groups[1].Value; $decode += [long]$m.Groups[2].Value }
   $rawExpected = $lane -in @('B','D')
   $decodeExpected = $lane -in @('C','D')
   $coverage = (($rawExpected -and $raw -gt 0) -or (!$rawExpected -and $raw -eq 0)) -and (($decodeExpected -and $decode -gt 0) -or (!$decodeExpected -and $decode -eq 0))
-  $verdict = if ($p.ExitCode -ne 0 -or $s.geometry -ne 'PASS') { 'FAIL' } elseif (!$coverage) { 'COVERAGE_INCOMPLETE' } else { 'REVIEW_REQUIRED' }
-  if ($p.ExitCode -ne 0 -or $s.geometry -ne 'PASS') { Write-Warning "Geometry or process failure: $id" }
+  $verdict = if (($null -eq $exitCode -or $exitCode -ne 0) -or $s.geometry -ne 'PASS') { 'FAIL' } elseif (!$coverage) { 'COVERAGE_INCOMPLETE' } else { 'REVIEW_REQUIRED' }
+  if (($null -eq $exitCode -or $exitCode -ne 0) -or $s.geometry -ne 'PASS') { Write-Warning "Geometry or process failure: $id" }
   if ($storage -eq 'RAW' -and $lane -in @('B','D') -and $raw -eq 0) { Write-Warning "RAW direct path not exercised: $id" }
-  $results += [pscustomobject]@{lane=$id;exit=$p.ExitCode;geometry=$s.geometry;status=$s.status;raw_nodes=$raw;decode_nodes=$decode;direct_coverage=$coverage;verdict=$verdict;undo_seconds=$s.undo_seconds;redo_seconds=$s.redo_seconds}
+  $results += [pscustomobject]@{lane=$id;exit=$exitCode;geometry=$s.geometry;status=$s.status;raw_nodes=$raw;decode_nodes=$decode;direct_coverage=$coverage;verdict=$verdict;undo_seconds=$s.undo_seconds;redo_seconds=$s.redo_seconds}
   ConvertTo-Json -InputObject @($results) -Depth 6 | Set-Content -Encoding UTF8 (Join-Path $report 'matrix.json')
  }
 }
 Write-Host "M05_MATRIX_REVIEW_REQUIRED $report"
+if (@($results | Where-Object { $_.verdict -ne 'REVIEW_REQUIRED' }).Count -gt 0) { throw "M05 pilot failed or coverage incomplete: $report" }
