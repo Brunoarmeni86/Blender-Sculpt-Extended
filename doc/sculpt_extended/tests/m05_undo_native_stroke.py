@@ -54,7 +54,7 @@ def stroke():
         if not {"mouse", "pressure", "is_start"}.issubset(allowed):
             raise RuntimeError("required native stroke sample RNA missing")
         samples = [{k: v for k, v in sample.items() if k in allowed} for sample in samples]
-        result = bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", stroke=samples, mode="NORMAL")
+        result = bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", stroke=samples, mode="NORMAL", override_location=True)
         if result != {"FINISHED"}:
             raise RuntimeError("native stroke refused: "+str(result))
 
@@ -69,6 +69,40 @@ def run():
             assert bpy.ops.object.mode_set(mode="SCULPT") == {"FINISHED"}
         elif obj.mode != "SCULPT":
             raise RuntimeError("unexpected mode")
+    yield 1.0
+    report["phase"] = "brush_setup"
+    for attempt in range(30):
+        with view():
+            brush = bpy.context.tool_settings.sculpt.brush
+            if brush is not None and brush.sculpt_brush_type == "DRAW":
+                break
+            try:
+                result = bpy.ops.brush.asset_activate(
+                    asset_library_type="ESSENTIALS",
+                    relative_asset_identifier="brushes/essentials_brushes-mesh_sculpt.blend/Brush/Draw")
+                print("M05_DRAW_ACTIVATE", attempt, result, flush=True)
+            except RuntimeError as exc:
+                print("M05_DRAW_RETRY", attempt, str(exc), flush=True)
+        yield 1.0
+    else:
+        raise RuntimeError("Draw asset activation timed out")
+    report["phase"] = "recording_setup"
+    with view():
+        obj = bpy.context.object
+        md, = [m for m in obj.modifiers if m.type == "MULTIRES"]
+        md.sculpt_layer_recording = True
+        brush = bpy.context.tool_settings.sculpt.brush
+        brush.strength = 0.1
+    yield 1.0
+    with view():
+        md, = [m for m in bpy.context.object.modifiers if m.type == "MULTIRES"]
+        if not md.sculpt_layer_recording:
+            raise RuntimeError("REC activation failed")
+        if not bpy.ops.sculpt.brush_stroke.poll():
+            raise RuntimeError("native stroke poll failed after setup")
+        print("M05_SETUP_READY", md.sculpt_layer_active, md.sculpt_layer_recording, flush=True)
+        if bpy.ops.ed.undo_push(message="M05 baseline") != {"FINISHED"}:
+            raise RuntimeError("baseline undo push failed")
     yield 1.0
     report["phase"] = "S0_baseline"
     a = capture(OUT, "S0_baseline")
