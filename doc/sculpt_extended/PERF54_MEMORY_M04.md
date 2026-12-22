@@ -395,3 +395,26 @@ Reviewed candidate cf64d0dfe09a597ed5176801e2f1529146b8b2c8: paint.cc already re
 - Twelve stages planned: five memory roundtrips (13 samples), L5 native stroke/Undo/Redo/reopen, seven representative symmetry lanes, ten synthetic layer/group operations, ordinary Separate L2 and corrected private Separate L3. Reports under C:\BSE-Release\reports\FINAL_QUAL_L5_<run>_<attempt>.
 - Coverage gaps: native Shape Key and Draw Transport, L5 Strength/Commit and independent subdivision qualification, full OPMATRIX and corrected Separate live publication. Historical layer 9 persistent Undo/Redo grids_hash discrepancy remains open; geometry evidence is not full payload certification. L6 evidence historical only. PowerShell runtime and selected script contracts pending native execution. Memory trend requires review, not automatic leak verdict. Execution success does not imply release admission.
 - Next: inspect job logs and qualification.json, verify stage receipts and protection checks, review memory growth and numerical results, correct harness failures separately from product regressions. Preserve BUILD10; decide candidate admission only after review. No new dispatch or production changes in this documentation checkpoint.
+
+
+### Development continuity — cumulative test ledger (2026-12-22)
+
+| Campaign / run | Verified result | Scope / limitation |
+|---|---|---|
+| MEM03 fixtures 51096103518 | PASS | L3/L4/L5 native reduction and reopen; original protected |
+| MEM03B 51098620527 | PASS | 24 performance runs; no RAW/decode admission |
+| MEM04A 51102170515 | PASS | 400 strokes, 412 memory samples; no leak attribution |
+| MEM04B 51104078005 | PASS | 160 transitions, 172 samples; geometry not measured |
+| FINAL-IDLE 51111022337 | FAIL | Build and 58 regular tests passed; exact mode roundtrip gate failed |
+| FINAL-REVIEW 51120466148 | FAIL | Independent stroke exactness gate; within-lane Undo/Redo/reopen passed |
+| FINAL-DETERMINISM 51124935411 | Execution PASS | 16 processes; independent strokes not bitwise; controls and within-lane history exact |
+| FINAL-SCALE 51131206846 | Execution PASS | 24 processes L5/L6; memory benefit not established; idle release remains OFF |
+| FAST-L4 51153571756 | PASS | Offline comparison; cross-flag deviations within observed independent-stroke variability |
+| PAYLOAD-L4 51155694213 | FAIL 11/23 | Layer 9 grids_hash history mismatch, both OFF and ON |
+| FIELD-L4 51156143287 | FAIL 11/23 | Same field isolated; cause not proven |
+| FINAL-QUAL-PREFLIGHT 51159498013 | PASS | 134 paths inventoried; not functional certification |
+| FINAL-QUAL-L5 51162118837 | IN_PROGRESS | Job 158009867852 setup PASS; native receipts pending |
+
+Development decision: freeze production changes pending cumulative qualification. BUILD10 86b6f5c8fc13 remains protected. Candidate cf64d0dfe09a597ed5176801e2f1529146b8b2c8, executable SHA256 E5FBC7262D33EEDD58F4E7528E2D1A451165610AB9CF9851D2AB294D29F1DC33. No automatic release admission. Preserve admitted optimizations; do not promote experimental idle release, direct RAW/decode or High sharing. After reviewing FINAL-QUAL-L5 receipts, close remaining release gates or isolate reproducible blockers before deciding BUILD10 versus minimal successor. Then prioritize 5.4 port, Angelo viewport/Object Mode and remesher, XPERF normals N01–N12, EXTREME/Thalia evaluation, later BAKEMASTER01/Cycles and physical brushes. These are roadmap items, not completed implementations.
+
+Test evidence is indexed by run ID in Brunoarmeni86/BSE-Build-Infrastructure; raw local reports remain on C:\BSE-Release. This ledger is not a raw-log archive. No native results for the current run are asserted. No workflow dispatch, cancellation, build or source change performed for this checkpoint.
