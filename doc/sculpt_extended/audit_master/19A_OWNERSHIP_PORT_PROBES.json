@@ -1,0 +1,122 @@
+{
+  "refs": {
+    "donor": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "migration": "e92c1207f4a3dfd49e1b397915401acff05e0923"
+  },
+  "scope": "literal source probes only; equivalent renamed implementation not excluded",
+  "probes": [
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "donor": {
+        "blob": "c15b61fe966e0753743f2e39607c07a642f9ccc5",
+        "lines": 7340,
+        "markers": {
+          "SeparateAllocationLedger": true,
+          "SeparateCopyJournal": true,
+          "payload_index_invalidate": true,
+          "assign_new_layer_uid": true,
+          "new_from_retained_cpu_topology_s02": false,
+          "correction_stage_present": true,
+          "tag_positions_changed": true,
+          "BLENDER_MULTIRES_SEPARATE_REMAP_FAIL_AFTER": true
+        }
+      },
+      "migration": {
+        "blob": "85459d83e4d2063d54a65c84e41400f8043218f0",
+        "lines": 4128,
+        "markers": {
+          "SeparateAllocationLedger": false,
+          "SeparateCopyJournal": false,
+          "payload_index_invalidate": true,
+          "assign_new_layer_uid": false,
+          "new_from_retained_cpu_topology_s02": false,
+          "correction_stage_present": false,
+          "tag_positions_changed": true,
+          "BLENDER_MULTIRES_SEPARATE_REMAP_FAIL_AFTER": false
+        }
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "donor": {
+        "blob": "5a54d900b08208c2a680d5a273b06c880210dfe4",
+        "lines": 21414,
+        "markers": {
+          "SeparateAllocationLedger": false,
+          "SeparateCopyJournal": false,
+          "payload_index_invalidate": true,
+          "assign_new_layer_uid": false,
+          "new_from_retained_cpu_topology_s02": true,
+          "correction_stage_present": true,
+          "tag_positions_changed": true,
+          "BLENDER_MULTIRES_SEPARATE_REMAP_FAIL_AFTER": false
+        }
+      },
+      "migration": {
+        "blob": "a189fe959281db9faad131578e6d36e82c98caef",
+        "lines": 3086,
+        "markers": {
+          "SeparateAllocationLedger": false,
+          "SeparateCopyJournal": false,
+          "payload_index_invalidate": true,
+          "assign_new_layer_uid": false,
+          "new_from_retained_cpu_topology_s02": false,
+          "correction_stage_present": false,
+          "tag_positions_changed": true,
+          "BLENDER_MULTIRES_SEPARATE_REMAP_FAIL_AFTER": false
+        }
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/BKE_multires_separate_correction_plan.hh",
+      "donor": {
+        "blob": "12b3eae06be797ff1c03a4950492a1745aa1cfe7",
+        "lines": 401,
+        "markers": {
+          "SeparateAllocationLedger": true,
+          "SeparateCopyJournal": false,
+          "payload_index_invalidate": false,
+          "assign_new_layer_uid": false,
+          "new_from_retained_cpu_topology_s02": false,
+          "correction_stage_present": false,
+          "tag_positions_changed": false,
+          "BLENDER_MULTIRES_SEPARATE_REMAP_FAIL_AFTER": false
+        }
+      },
+      "migration": {
+        "error": "NOT_FOUND: Error code: NOT_FOUND; Error: GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_reshape.cc",
+      "donor": {
+        "blob": "61ba14b0d5e6a70810a424b38e67358ee691a2b1",
+        "lines": 6486,
+        "markers": {
+          "SeparateAllocationLedger": true,
+          "SeparateCopyJournal": false,
+          "payload_index_invalidate": false,
+          "assign_new_layer_uid": false,
+          "new_from_retained_cpu_topology_s02": false,
+          "correction_stage_present": true,
+          "tag_positions_changed": true,
+          "BLENDER_MULTIRES_SEPARATE_REMAP_FAIL_AFTER": false
+        }
+      },
+      "migration": {
+        "blob": "8cf37f261ea8181cb26a5ec8c8288aee63658ecb",
+        "lines": 1210,
+        "markers": {
+          "SeparateAllocationLedger": false,
+          "SeparateCopyJournal": false,
+          "payload_index_invalidate": false,
+          "assign_new_layer_uid": false,
+          "new_from_retained_cpu_topology_s02": false,
+          "correction_stage_present": false,
+          "tag_positions_changed": true,
+          "BLENDER_MULTIRES_SEPARATE_REMAP_FAIL_AFTER": false
+        }
+      }
+    }
+  ]
+}
