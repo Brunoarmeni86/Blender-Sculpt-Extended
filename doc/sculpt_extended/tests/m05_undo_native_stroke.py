@@ -21,6 +21,11 @@ def view():
 def exact(d):
     return all(d[k] for k in ("xyz_bitwise","mask_bitwise","visibility_bitwise"))
 
+def phase(name):
+    report["phase"] = name
+    with (OUT / "phases.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({"phase": name, "epoch_ns": time.time_ns()}) + "\n")
+
 def stroke():
     with view():
         from bpy_extras.view3d_utils import location_3d_to_region_2d
@@ -39,12 +44,17 @@ def stroke():
             raise RuntimeError("fixture center not visible")
         print(f"M05_STROKE_CONTEXT object={obj.name!r} brush={brush.name!r} viewport={region.width}x{region.height} center={tuple(point)}", flush=True)
         samples = []
-        for i in range(12):
-            x, y = float(point.x - 24 + i * 4), float(point.y)
+        wide = os.environ.get("BSE_M05_WIDE") == "1"
+        count = 80 if wide else 12
+        radius = 120.0 if wide else 35.0
+        brush.size = int(radius)
+        for i in range(count):
+            x = float(point.x + (-160 + i * 4 if wide else -24 + i * 4))
+            y = float(point.y + (30 * __import__("math").sin(i * 0.12) if wide else 0))
             if not (0 <= x < region.width and 0 <= y < region.height):
                 raise RuntimeError("stroke outside viewport")
             samples.append(dict(name="", mouse=(x,y), mouse_event=(x,y),
-                                location=(0,0,0), pressure=1.0, size=35.0,
+                                location=(0,0,0), pressure=1.0, size=radius,
                                 time=i*0.02, is_start=i==0, x_tilt=0.0, y_tilt=0.0))
         props = bpy.ops.sculpt.brush_stroke.get_rna_type().properties
         print("M05_STROKE_RNA", list(props.keys()), flush=True)
@@ -124,8 +134,11 @@ def run():
     yield 1.0
     report["phase"] = "S0_baseline"
     a = capture(OUT, "S0_baseline")
-    report["phase"] = "first_stroke"
+    phase("first_stroke")
+    started = time.perf_counter()
     stroke()
+    report["stroke_seconds"] = time.perf_counter() - started
+    phase("first_stroke_end")
     yield 1.0
     report["phase"] = "S1_stroke"
     b = capture(OUT, "S1_stroke")
@@ -133,10 +146,12 @@ def run():
     report["comparisons"]["stroke"] = d
     if d["max_euclidean_delta"] <= 1e-5 or not d["mask_bitwise"] or not d["visibility_bitwise"]:
         raise RuntimeError("stroke signal absent or unrelated channel changed")
+    phase("undo_begin")
     started = time.perf_counter()
     with view():
         assert bpy.ops.ed.undo() == {"FINISHED"}
     report["undo_seconds"] = time.perf_counter() - started
+    phase("undo_end")
     yield 1.0
     report["phase"] = "S2_undo"
     c = capture(OUT, "S2_undo")
@@ -144,10 +159,12 @@ def run():
     report["comparisons"]["undo"] = d
     if not exact(d):
         raise RuntimeError("Undo not bitwise exact")
+    phase("redo_begin")
     started = time.perf_counter()
     with view():
         assert bpy.ops.ed.redo() == {"FINISHED"}
     report["redo_seconds"] = time.perf_counter() - started
+    phase("redo_end")
     yield 1.0
     report["phase"] = "S3_redo"
     e = capture(OUT, "S3_redo")
