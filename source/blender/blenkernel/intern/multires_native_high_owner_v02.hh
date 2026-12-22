@@ -334,6 +334,37 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* Stage independent copies of existing pages for a regional write.
+   * The caller must serialize this operation and subsequent publication
+   * against changes to the directory. Sparse pages remain sparse.
+   * On failure neither the directory nor the caller's staging is changed. */
+  bool prepare_region_write(const std::vector<size_t> &indices,
+                            std::vector<StagedPage> &staged) const
+  {
+    for (size_t i = 0; i < indices.size(); ++i) {
+      const size_t index = indices[i];
+      if (index >= size() || (i && indices[i - 1] >= index) ||
+          !matches(grids_[index], owners_[index])) {
+        return false;
+      }
+    }
+    std::vector<StagedPage> candidate;
+    candidate.reserve(indices.size());
+    for (const size_t index : indices) {
+      const auto &grid = grids_[index];
+      SharedDisplacementPage page;
+      if (grid.disps) {
+        page = SharedDisplacementPage::copy_of(grid.disps, grid.totdisp);
+        if (!page.data()) {
+          return false;
+        }
+      }
+      candidate.push_back({index, std::move(page)});
+    }
+    staged.swap(candidate);
+    return true;
+  }
+
   bool replace(const size_t i, SharedDisplacementPage candidate)
   {
     return i < size() && replace_prepared(grids_[i], owners_[i], std::move(candidate));
