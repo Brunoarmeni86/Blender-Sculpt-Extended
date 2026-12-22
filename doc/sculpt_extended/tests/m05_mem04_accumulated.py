@@ -7,7 +7,10 @@ class PMC(ctypes.Structure):
 def memory(label):
     p = PMC(); p.cb = ctypes.sizeof(p)
     k = ctypes.windll.kernel32; k.GetCurrentProcess.restype = wintypes.HANDLE
-    if not ctypes.windll.psapi.GetProcessMemoryInfo(k.GetCurrentProcess(), ctypes.byref(p), p.cb):
+    get_info = ctypes.windll.psapi.GetProcessMemoryInfo
+    get_info.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+    get_info.restype = wintypes.BOOL
+    if not get_info(k.GetCurrentProcess(), ctypes.byref(p), p.cb):
         raise ctypes.WinError()
     row = dict(label=label, private_bytes=p.private, working_bytes=p.ws, epoch_ns=time.time_ns())
     with (OUT / "retained.jsonl").open("a", encoding="utf-8") as f: f.write(json.dumps(row)+"\n")
