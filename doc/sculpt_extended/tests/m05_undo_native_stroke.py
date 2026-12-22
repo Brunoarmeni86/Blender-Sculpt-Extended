@@ -1,4 +1,4 @@
-"""Interactive M05 Run 7 stroke fixture. One Draw stroke, then external acknowledgement."""
+"""M05 AUTO01 pilot: native operator replay in GUI context."""
 import bpy
 import json
 import os
@@ -21,10 +21,35 @@ def view():
 def exact(d):
     return all(d[k] for k in ("xyz_bitwise","mask_bitwise","visibility_bitwise"))
 
+def stroke():
+    with view():
+        from bpy_extras.view3d_utils import location_3d_to_region_2d
+        from mathutils import Vector
+        obj = bpy.context.object
+        region = bpy.context.region
+        rv = bpy.context.region_data
+        brush = bpy.context.tool_settings.sculpt.brush
+        if brush is None or brush.sculpt_brush_type != "DRAW":
+            raise RuntimeError("fixture requires active Draw brush")
+        if not bpy.ops.sculpt.brush_stroke.poll():
+            raise RuntimeError("native brush poll failed")
+        center = obj.matrix_world @ (sum((Vector(v) for v in obj.bound_box), Vector()) / 8)
+        point = location_3d_to_region_2d(region, rv, center)
+        if point is None:
+            raise RuntimeError("fixture center not visible")
+        samples = []
+        for i in range(12):
+            x, y = float(point.x - 24 + i * 4), float(point.y)
+            if not (0 <= x < region.width and 0 <= y < region.height):
+                raise RuntimeError("stroke outside viewport")
+            samples.append(dict(name="", mouse=(x,y), mouse_event=(x,y),
+                                location=(0,0,0), pressure=1.0, size=35.0,
+                                time=i*0.02, is_start=i==0))
+        result = bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", stroke=samples, mode="NORMAL")
+        if result != {"FINISHED"}:
+            raise RuntimeError("native stroke refused: "+str(result))
+
 def run():
-    ack = OUT / "STROKE_DONE"
-    if ack.exists():
-        raise RuntimeError("stale acknowledgement")
     bpy.context.preferences.use_preferences_save = False
     bpy.context.preferences.edit.use_global_undo = True
     obj = bpy.context.object
@@ -37,16 +62,8 @@ def run():
             raise RuntimeError("unexpected mode")
     yield 1.0
     a = capture(OUT, "S0_baseline")
-    (OUT / "INSTRUCTIONS.txt").write_text(
-        "Draw exactly one geometry stroke on the active layer. Release mouse. "
-        "Create empty STROKE_DONE file in this directory from PowerShell. "
-        "Do not change tools, layers, mode or history afterwards.\n", encoding="utf-8")
-    print("M05_STROKE_READY", str(OUT), flush=True)
-    deadline = time.monotonic()+180
-    while not ack.exists():
-        if time.monotonic() > deadline:
-            raise TimeoutError("stroke acknowledgement missing")
-        yield 0.5
+    stroke()
+    yield 1.0
     b = capture(OUT, "S1_stroke")
     d = compare_states(a,b)
     report["comparisons"]["stroke"] = d
@@ -72,9 +89,16 @@ def run():
     report["comparisons"]["redo"] = d
     if not exact(d):
         raise RuntimeError("Redo not bitwise exact")
+    stroke()
+    yield 1.0
+    f = capture(OUT, "S4_continuation")
+    d = compare_states(e,f)
+    report["comparisons"]["continuation"] = d
+    if d["max_euclidean_delta"] <= 1e-5 or not d["mask_bitwise"] or not d["visibility_bitwise"]:
+        raise RuntimeError("continuation signal absent or unrelated channel changed")
     report.update(status="REVIEW_REQUIRED", geometry="PASS",
                   admission="NOT_CERTIFIED",
-                  reason="native log must confirm exactly one stroke publication and commit route")
+                  reason="native log must confirm two stroke publications and commit routes")
 
 steps = run()
 def tick():
