@@ -71,8 +71,17 @@ def prepare():
     obj = active()
     m = modifier(obj)
     before = layer_state(m)
-    check(len(before) >= 1 and all(uid == 0 and n == 0 for _, uid, n in before),
-          "legacy fixture has zero UID and no staging")
+    if os.environ.get("BSE_RC2_HIGH_INTERN_FIXTURE") == "1":
+        # High qualification accepts an already identified, uncorrected fixture.
+        # Keep the historical zero-UID migration oracle strict in all other lanes.
+        positive = [uid for _, uid, _ in before if uid > 0]
+        report["input_layers"] = before
+        check(len(before) >= 1 and all(uid >= 0 and n == 0 for _, uid, n in before)
+              and len(positive) == len(set(positive)),
+              "High fixture has unique positive or legacy zero UIDs and no staging")
+    else:
+        check(len(before) >= 1 and all(uid == 0 and n == 0 for _, uid, n in before),
+              "legacy fixture has zero UID and no staging")
     if obj.mode != "OBJECT":
         finish(bpy.ops.object.mode_set(mode="OBJECT"), "object mode")
     obj.name = SOURCE
@@ -82,7 +91,8 @@ def prepare():
     obj = active()
     m = modifier(obj)
     uid = m.sculpt_layers[m.active_sculpt_layer_index].sculpt_uid
-    check(uid > 0 and len(m.sculpt_layers) == len(before) + 1, "duplicate gets fresh UID")
+    check(uid > 0 and uid not in [old_uid for _, old_uid, _ in before] and
+          len(m.sculpt_layers) == len(before) + 1, "duplicate gets fresh UID")
     m.sculpt_layers[m.active_sculpt_layer_index].name = LAYER
     check(m.sculpt_layers[LAYER].sculpt_uid == uid, "rename retains UID")
     layer_op("multires_layer_add")
