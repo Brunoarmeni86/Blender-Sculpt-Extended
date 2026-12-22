@@ -45,7 +45,7 @@ def stroke():
                 raise RuntimeError("stroke outside viewport")
             samples.append(dict(name="", mouse=(x,y), mouse_event=(x,y),
                                 location=(0,0,0), pressure=1.0, size=35.0,
-                                time=i*0.02, is_start=i==0))
+                                time=i*0.02, is_start=i==0, x_tilt=0.0, y_tilt=0.0))
         props = bpy.ops.sculpt.brush_stroke.get_rna_type().properties
         print("M05_STROKE_RNA", list(props.keys()), flush=True)
         stroke_props = props["stroke"].fixed_type.properties
@@ -54,6 +54,10 @@ def stroke():
         if not {"mouse", "pressure", "is_start"}.issubset(allowed):
             raise RuntimeError("required native stroke sample RNA missing")
         samples = [{k: v for k, v in sample.items() if k in allowed} for sample in samples]
+        for sample in samples:
+            missing = allowed - {"rna_type"} - set(sample)
+            if missing:
+                raise RuntimeError("incomplete stroke sample: " + str(sorted(missing)))
         result = bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", stroke=samples, mode="NORMAL", override_location=True)
         if result != {"FINISHED"}:
             raise RuntimeError("native stroke refused: "+str(result))
