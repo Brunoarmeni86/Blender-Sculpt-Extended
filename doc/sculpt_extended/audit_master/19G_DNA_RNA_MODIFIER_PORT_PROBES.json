@@ -1,0 +1,214 @@
+{
+  "refs": {
+    "donor": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "migration": "e92c1207f4a3dfd49e1b397915401acff05e0923",
+    "m05": "2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb"
+  },
+  "scope": "literal marker counts and blob identity; not schema compatibility certification",
+  "probes": [
+    {
+      "path": "source/blender/makesdna/DNA_modifier_types.h",
+      "donor": {
+        "blob": "fc6f2512354833474f3c9592181c02bd2ad4f5e7",
+        "lines": 3681,
+        "markers": {
+          "sculpt_layers": 1,
+          "layer_uid": 2,
+          "sculpt_layer_uid": 2,
+          "multires_master_writes": 0,
+          "correction_stage_present": 0,
+          "sculpt_shrinkwrap": 14,
+          "sculpt_publication_trace": 0,
+          "base_deltas": 1,
+          "sculpt_texture_mapping": 0,
+          "draw_transport": 0
+        }
+      },
+      "migration": {
+        "blob": "d48ce45caf0c7c563d92ee877f5d1fafddfa54c4",
+        "lines": 3637,
+        "markers": {
+          "sculpt_layers": 1,
+          "layer_uid": 0,
+          "sculpt_layer_uid": 0,
+          "multires_master_writes": 0,
+          "correction_stage_present": 0,
+          "sculpt_shrinkwrap": 14,
+          "sculpt_publication_trace": 0,
+          "base_deltas": 1,
+          "sculpt_texture_mapping": 0,
+          "draw_transport": 0
+        }
+      },
+      "m05": {
+        "blob": "fc6f2512354833474f3c9592181c02bd2ad4f5e7",
+        "lines": 3681,
+        "markers": {
+          "sculpt_layers": 1,
+          "layer_uid": 2,
+          "sculpt_layer_uid": 2,
+          "multires_master_writes": 0,
+          "correction_stage_present": 0,
+          "sculpt_shrinkwrap": 14,
+          "sculpt_publication_trace": 0,
+          "base_deltas": 1,
+          "sculpt_texture_mapping": 0,
+          "draw_transport": 0
+        }
+      }
+    },
+    {
+      "path": "source/blender/modifiers/intern/MOD_multires.cc",
+      "donor": {
+        "blob": "ea7e002482a93fea34ff4c97bb57304f3afd69f2",
+        "lines": 3361,
+        "markers": {
+          "sculpt_layers": 26,
+          "layer_uid": 2,
+          "sculpt_layer_uid": 0,
+          "multires_master_writes": 0,
+          "correction_stage_present": 15,
+          "sculpt_shrinkwrap": 32,
+          "sculpt_publication_trace": 0,
+          "base_deltas": 20,
+          "sculpt_texture_mapping": 0,
+          "draw_transport": 0
+        }
+      },
+      "migration": {
+        "blob": "966628659efae7d2aeade10d5b03140e22c2a3af",
+        "lines": 1280,
+        "markers": {
+          "sculpt_layers": 10,
+          "layer_uid": 0,
+          "sculpt_layer_uid": 0,
+          "multires_master_writes": 0,
+          "correction_stage_present": 0,
+          "sculpt_shrinkwrap": 28,
+          "sculpt_publication_trace": 0,
+          "base_deltas": 10,
+          "sculpt_texture_mapping": 0,
+          "draw_transport": 0
+        }
+      },
+      "m05": {
+        "blob": "dba5a42baa65fe817610d7de6343a58aa0125286",
+        "lines": 3423,
+        "markers": {
+          "sculpt_layers": 27,
+          "layer_uid": 2,
+          "sculpt_layer_uid": 0,
+          "multires_master_writes": 0,
+          "correction_stage_present": 15,
+          "sculpt_shrinkwrap": 32,
+          "sculpt_publication_trace": 0,
+          "base_deltas": 21,
+          "sculpt_texture_mapping": 0,
+          "draw_transport": 0
+        }
+      }
+    },
+    {
+      "path": "source/blender/makesrna/intern/rna_modifier.cc",
+      "donor": {
+        "blob": "5f7e79c721f87e9fdfbc0d5df477f9b7d8beed3c",
+        "lines": 13847,
+        "markers": {
+          "sculpt_layers": 16,
+          "layer_uid": 8,
+          "sculpt_layer_uid": 0,
+          "multires_master_writes": 0,
+          "correction_stage_present": 0,
+          "sculpt_shrinkwrap": 46,
+          "sculpt_publication_trace": 0,
+          "base_deltas": 2,
+          "sculpt_texture_mapping": 0,
+          "draw_transport": 0
+        }
+      },
+      "migration": {
+        "blob": "13234e1956a69ffdcaf0c2baa36d5878ad0c1b3d",
+        "lines": 12725,
+        "markers": {
+          "sculpt_layers": 11,
+          "layer_uid": 0,
+          "sculpt_layer_uid": 0,
+          "multires_master_writes": 0,
+          "correction_stage_present": 0,
+          "sculpt_shrinkwrap": 46,
+          "sculpt_publication_trace": 0,
+          "base_deltas": 2,
+          "sculpt_texture_mapping": 0,
+          "draw_transport": 0
+        }
+      },
+      "m05": {
+        "blob": "5f7e79c721f87e9fdfbc0d5df477f9b7d8beed3c",
+        "lines": 13847,
+        "markers": {
+          "sculpt_layers": 16,
+          "layer_uid": 8,
+          "sculpt_layer_uid": 0,
+          "multires_master_writes": 0,
+          "correction_stage_present": 0,
+          "sculpt_shrinkwrap": 46,
+          "sculpt_publication_trace": 0,
+          "base_deltas": 2,
+          "sculpt_texture_mapping": 0,
+          "draw_transport": 0
+        }
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/BKE_mesh_runtime.hh",
+      "donor": {
+        "blob": "e503cec0ba8bee003016c8a4834b33c339862b8f",
+        "lines": 89,
+        "markers": {
+          "sculpt_layers": 0,
+          "layer_uid": 0,
+          "sculpt_layer_uid": 0,
+          "multires_master_writes": 0,
+          "correction_stage_present": 0,
+          "sculpt_shrinkwrap": 0,
+          "sculpt_publication_trace": 0,
+          "base_deltas": 0,
+          "sculpt_texture_mapping": 0,
+          "draw_transport": 0
+        }
+      },
+      "migration": {
+        "blob": "e503cec0ba8bee003016c8a4834b33c339862b8f",
+        "lines": 89,
+        "markers": {
+          "sculpt_layers": 0,
+          "layer_uid": 0,
+          "sculpt_layer_uid": 0,
+          "multires_master_writes": 0,
+          "correction_stage_present": 0,
+          "sculpt_shrinkwrap": 0,
+          "sculpt_publication_trace": 0,
+          "base_deltas": 0,
+          "sculpt_texture_mapping": 0,
+          "draw_transport": 0
+        }
+      },
+      "m05": {
+        "blob": "e503cec0ba8bee003016c8a4834b33c339862b8f",
+        "lines": 89,
+        "markers": {
+          "sculpt_layers": 0,
+          "layer_uid": 0,
+          "sculpt_layer_uid": 0,
+          "multires_master_writes": 0,
+          "correction_stage_present": 0,
+          "sculpt_shrinkwrap": 0,
+          "sculpt_publication_trace": 0,
+          "base_deltas": 0,
+          "sculpt_texture_mapping": 0,
+          "draw_transport": 0
+        }
+      }
+    }
+  ]
+}
