@@ -198,3 +198,16 @@ User-approved decision: complete the first memory optimization cycle M05 before 
 7. M05-FINAL: cumulative build, compatibility and interactive sculpting review; document results and decide whether to stop or authorize further work.
 
 No new features, lossy compression, precision loss, artificial memory caps or persistent blend format changes. Preserve BUILD10 and use C:/BSE-Release for operational files. Require measured RAM/copy benefit, unchanged numerical and functional behavior, legacy file compatibility and no significant interactive regression. Synthetic page benchmarks are not evidence of actual LionSculpt RAM savings. No production admission until cumulative native qualification. No automatic progression to M06–M12.
+
+
+## M05 C04 — Regional transactions and private reader checkpoint (2026-12-22)
+
+Source checkpoint: `dfd9be190ca54ba84ad41fb28cdf1302933fe259`.
+
+- Regional staging and checked publication: 44a2f442f474, 3ebf6d4ba832, bfafdfd27474, fcb15f6c500c, 4bc449fdf619, 49adf67e456a.
+- RC2 private lease validation and two-pass installation: 6bfe9e0215bc, c82087fb601f.
+- High-only snapshot and borrowed-buffer contract: 6abbfa0b77ff, e980ee06f8a2.
+- Private descriptor binding, scoped retention and tests: fb56ad5d11f3, 74746a484762, 9525cceea8b0.
+- RC2 unlink lifecycle: dfd9be190ca5.
+
+Status: source changes only, not native-qualified. Expected regular test count 47 (39 previously qualified at C03, eight new), plus existing scale benchmark. Prior qualification does not certify the current HEAD. Private reader binding is not integrated into the master or Depsgraph. No measured LionSculpt RAM improvement. C04-A legacy fixture lane deferred by user; not PASS. C04-B through E remain incomplete. Before enabling production sharing, resolve topology generation, descriptor lifetime, writer exclusion, replacement-pointer provenance, and recoverable teardown (the experimental scoped guard currently terminates on invalid unbinding). Validate native compile and tests before further integration. BUILD10 must remain untouched. M06–M12 and porting remain outside the approved scope.
