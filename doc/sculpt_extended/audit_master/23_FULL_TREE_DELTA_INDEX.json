@@ -1,0 +1,240 @@
+{
+  "refs": [
+    "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "e92c1207f4a3dfd49e1b397915401acff05e0923"
+  ],
+  "files": [
+    21660,
+    20445
+  ],
+  "counts": [
+    {
+      "group": ".github",
+      "donor_only": 17,
+      "migration_only": 7,
+      "changed": 0
+    },
+    {
+      "group": "AGENTS.md",
+      "donor_only": 1,
+      "migration_only": 0,
+      "changed": 0
+    },
+    {
+      "group": "BUILD10_OPT_STABLE_REGISTER.md",
+      "donor_only": 1,
+      "migration_only": 0,
+      "changed": 0
+    },
+    {
+      "group": "BUILD10_OPT_STABLE_VALIDATION_PLAN.md",
+      "donor_only": 1,
+      "migration_only": 0,
+      "changed": 0
+    },
+    {
+      "group": "README.md",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 1
+    },
+    {
+      "group": "build_files",
+      "donor_only": 1,
+      "migration_only": 0,
+      "changed": 2
+    },
+    {
+      "group": "doc",
+      "donor_only": 714,
+      "migration_only": 10,
+      "changed": 1
+    },
+    {
+      "group": "docs",
+      "donor_only": 8,
+      "migration_only": 0,
+      "changed": 0
+    },
+    {
+      "group": "experimental",
+      "donor_only": 121,
+      "migration_only": 0,
+      "changed": 0
+    },
+    {
+      "group": "intern",
+      "donor_only": 1,
+      "migration_only": 0,
+      "changed": 43
+    },
+    {
+      "group": "release",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 3
+    },
+    {
+      "group": "scripts",
+      "donor_only": 25,
+      "migration_only": 1,
+      "changed": 28
+    },
+    {
+      "group": "source/blender/animrig",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 2
+    },
+    {
+      "group": "source/blender/asset_system",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 2
+    },
+    {
+      "group": "source/blender/blendthumb",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 1
+    },
+    {
+      "group": "source/blender/blenkernel",
+      "donor_only": 110,
+      "migration_only": 0,
+      "changed": 82
+    },
+    {
+      "group": "source/blender/blenlib",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 9
+    },
+    {
+      "group": "source/blender/blenloader",
+      "donor_only": 1,
+      "migration_only": 0,
+      "changed": 10
+    },
+    {
+      "group": "source/blender/compositor",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 4
+    },
+    {
+      "group": "source/blender/depsgraph",
+      "donor_only": 1,
+      "migration_only": 0,
+      "changed": 11
+    },
+    {
+      "group": "source/blender/draw",
+      "donor_only": 4,
+      "migration_only": 0,
+      "changed": 14
+    },
+    {
+      "group": "source/blender/editors",
+      "donor_only": 35,
+      "migration_only": 0,
+      "changed": 115
+    },
+    {
+      "group": "source/blender/freestyle",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 2
+    },
+    {
+      "group": "source/blender/geometry",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 1
+    },
+    {
+      "group": "source/blender/gpu",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 5
+    },
+    {
+      "group": "source/blender/imbuf",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 8
+    },
+    {
+      "group": "source/blender/io",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 3
+    },
+    {
+      "group": "source/blender/makesdna",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 9
+    },
+    {
+      "group": "source/blender/makesrna",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 14
+    },
+    {
+      "group": "source/blender/modifiers",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 3
+    },
+    {
+      "group": "source/blender/nodes",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 5
+    },
+    {
+      "group": "source/blender/python",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 5
+    },
+    {
+      "group": "source/blender/render",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 2
+    },
+    {
+      "group": "source/blender/sequencer",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 4
+    },
+    {
+      "group": "source/blender/windowmanager",
+      "donor_only": 0,
+      "migration_only": 0,
+      "changed": 8
+    },
+    {
+      "group": "source",
+      "donor_only": 1,
+      "migration_only": 0,
+      "changed": 2
+    },
+    {
+      "group": "tests",
+      "donor_only": 102,
+      "migration_only": 0,
+      "changed": 13
+    },
+    {
+      "group": "tools",
+      "donor_only": 89,
+      "migration_only": 0,
+      "changed": 0
+    }
+  ]
+}
