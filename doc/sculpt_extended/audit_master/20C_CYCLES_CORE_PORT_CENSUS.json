@@ -1,0 +1,86 @@
+{
+  "refs": {
+    "donor": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "migration": "e92c1207f4a3dfd49e1b397915401acff05e0923"
+  },
+  "scope": "selected file identity only, not full Cycles tree or upstream comparison",
+  "probes": [
+    {
+      "path": "intern/cycles/blender/mesh.cpp",
+      "donor": {
+        "blob": "1aac91b0d1a2def58dbbef5851a14f85311290e3",
+        "lines": 1158
+      },
+      "migration": {
+        "blob": "3b76da05403aa4b76e5615ef3198d499e177b276",
+        "lines": 1154
+      }
+    },
+    {
+      "path": "intern/cycles/blender/sync.cpp",
+      "donor": {
+        "blob": "5e513d1005c99991396c5240f92c0098ad2bf0f6",
+        "lines": 1238
+      },
+      "migration": {
+        "blob": "4560ba9d37f48ba6ba4c87f635cf908b95917c9e",
+        "lines": 1232
+      }
+    },
+    {
+      "path": "intern/cycles/scene/geometry.cpp",
+      "donor": {
+        "blob": "8b9b0eadb8b987e9681a55c0a0dcf3e6740b1001",
+        "lines": 1299
+      },
+      "migration": {
+        "blob": "1fe20811ee4ee69e02fc078f19a637cbbad04f91",
+        "lines": 1288
+      }
+    },
+    {
+      "path": "intern/cycles/scene/mesh.cpp",
+      "donor": {
+        "blob": "243a597101cf6de63a0a7ba0b5a9298a88db80a0",
+        "lines": 931
+      },
+      "migration": {
+        "blob": "243a597101cf6de63a0a7ba0b5a9298a88db80a0",
+        "lines": 931
+      }
+    },
+    {
+      "path": "intern/cycles/scene/bake.cpp",
+      "donor": {
+        "blob": "ce55623dbd76deb3a0746cab0657137ab5c0cb7c",
+        "lines": 108
+      },
+      "migration": {
+        "blob": "dc380c7de2cecbe7e690d7a3755612961f3faffc",
+        "lines": 105
+      }
+    },
+    {
+      "path": "intern/cycles/device/device.cpp",
+      "donor": {
+        "blob": "8c92d3ed27ec6c6889108353dbf1434edebceeee",
+        "lines": 897
+      },
+      "migration": {
+        "blob": "ccc9481d8e2e19c73523e925bdffe4f97d11c298",
+        "lines": 897
+      }
+    },
+    {
+      "path": "intern/cycles/bvh/bvh.cpp",
+      "donor": {
+        "blob": "12466f5703fc8c78ca7c27d58f772e2b340e33de",
+        "lines": 151
+      },
+      "migration": {
+        "blob": "12466f5703fc8c78ca7c27d58f772e2b340e33de",
+        "lines": 151
+      }
+    }
+  ]
+}
