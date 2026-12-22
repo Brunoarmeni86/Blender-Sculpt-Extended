@@ -218,6 +218,33 @@ static void copy_data(const ModifierData *md_src, ModifierData *md_dst, const in
    * deep-copying the actual layer storage. */
   dst->sculpt_layers.clear_no_delete();
   bke::multires_layers::copy(*dst, *src);
+  /* HIGH-COW01 H02: measure actual High duplication on evaluated copies.
+   * Observation only: no pointer aliasing, ownership change or allocation. */
+  static const bool high_copy_probe = [] {
+    const char *value = std::getenv("BLENDER_MULTIRES_HIGH_COPY_PROBE_H01");
+    return value && std::strcmp(value, "1") == 0;
+  }();
+  if (high_copy_probe) {
+    uint64_t bytes = 0, pages = 0;
+    for (const MultiresSculptLayer &layer : dst->sculpt_layers) {
+      if (!layer.disps || layer.grids_num <= 0 ||
+          size_t(layer.grids_num) > MEM_allocN_len(layer.disps) / sizeof(MDisps)) {
+        continue;
+      }
+      for (int i = 0; i < layer.grids_num; ++i) {
+        if (layer.disps[i].disps) {
+          bytes += MEM_allocN_len(layer.disps[i].disps);
+          ++pages;
+        }
+      }
+    }
+    std::printf("[HIGH_COW01_COPY] coe=%d source=%p destination=%p pages=%llu bytes=%llu time=%.9f\n",
+                int(bool(flag & LIB_ID_COPY_SET_COPIED_ON_WRITE)),
+                static_cast<const void *>(src), static_cast<const void *>(dst),
+                static_cast<unsigned long long>(pages),
+                static_cast<unsigned long long>(bytes), BLI_time_now_seconds());
+    std::fflush(stdout);
+  }
   if (memory_audit_m04_enabled()) {
     memory_audit_m04(*dst, "COPY", flag);
   }
