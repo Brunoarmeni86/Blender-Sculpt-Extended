@@ -237,6 +237,12 @@ class NativeHighDirectory {
    * No High bytes are copied; all potentially failing work precedes transfer. */
   bool take_exclusive_legacy(MDisps *source, const size_t count)
   {
+    return take_exclusive_high(source, count, false);
+  }
+
+  /* Detached High-only transfer; Hidden stays in the source descriptors. */
+  bool take_exclusive_high(MDisps *source, const size_t count, const bool separate_hidden)
+  {
     if ((count && !source) || (source && source == grids_.data())) {
       return false;
     }
@@ -245,7 +251,7 @@ class NativeHighDirectory {
     addresses.reserve(count);
     for (size_t i = 0; i < count; ++i) {
       const auto &src = source[i];
-      if (!layout_valid(src) || src.hidden) {
+      if (!layout_valid(src) || (src.hidden && !separate_hidden)) {
         return false;
       }
       candidate.grids_[i].level = src.level;
@@ -281,6 +287,13 @@ class NativeHighDirectory {
    * escape into raw ownership; reject the whole transaction before mutation. */
   bool return_exclusive_legacy(MDisps *destination, const size_t count) noexcept
   {
+    return return_exclusive_high(destination, count, false);
+  }
+
+  bool return_exclusive_high(MDisps *destination,
+                             const size_t count,
+                             const bool separate_hidden) noexcept
+  {
     if (count != size() || (count && !destination) ||
         (destination && destination == grids_.data())) {
       return false;
@@ -288,7 +301,7 @@ class NativeHighDirectory {
     for (size_t i = 0; i < count; ++i) {
       const auto &dst = destination[i];
       const auto &src = grids_[i];
-      if (dst.disps || dst.hidden || dst.level != src.level ||
+      if (dst.disps || (dst.hidden && !separate_hidden) || dst.level != src.level ||
           dst.totdisp != src.totdisp || !matches(src, owners_[i]) ||
           (src.disps && !owners_[i].is_exclusive())) {
         return false;
