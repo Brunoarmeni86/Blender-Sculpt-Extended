@@ -1,0 +1,162 @@
+{
+  "refs": {
+    "donor": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "migration": "e92c1207f4a3dfd49e1b397915401acff05e0923",
+    "m05": "2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb"
+  },
+  "scope": "literal markers and blob identity only; not semantic equivalence or native validation",
+  "probes": [
+    {
+      "path": "source/blender/blenkernel/intern/pbvh.cc",
+      "donor": {
+        "blob": "2c7105c2d1e8543bb927c08eba6096d532378031",
+        "lines": 3312,
+        "markers": [
+          "BLENDER_MULTIRES_PBVH_GROUP_FACTOR",
+          "BLENDER_MULTIRES_PBVH_GRID_BUDGET_STABLE01",
+          "BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_S300",
+          "BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_VERIFY_S300",
+          "BLENDER_SHAPEKEY_PBVH_INDEX",
+          "BLENDER_LAYER_RESP_TRACE",
+          "bounds_dirty_",
+          "normals_dirty_",
+          "channel_revisions_",
+          "visibility_dirty_",
+          "BLENDER_SCULPT_V3_DEEP_PROBE",
+          "is_dirty",
+          "sculpt_dirty_position_grids_mutex",
+          "sculpt_dirty_position_grid_flags",
+          "sculpt_dirty_position_sample_flags",
+          "sculpt_dirty_position_grids",
+          "BLENDER_SCULPT_REDO_NORMALS_ONLY_B5"
+        ]
+      },
+      "migration": {
+        "blob": "8b770b69f6a8386e4becf2afb2bf60419f747bd7",
+        "lines": 2757,
+        "markers": [
+          "bounds_dirty_",
+          "normals_dirty_",
+          "visibility_dirty_",
+          "BLENDER_SCULPT_V3_DEEP_PROBE",
+          "is_dirty"
+        ]
+      },
+      "m05": {
+        "blob": "2c7105c2d1e8543bb927c08eba6096d532378031",
+        "lines": 3312,
+        "markers": [
+          "BLENDER_MULTIRES_PBVH_GROUP_FACTOR",
+          "BLENDER_MULTIRES_PBVH_GRID_BUDGET_STABLE01",
+          "BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_S300",
+          "BLENDER_MULTIRES_PBVH_REUSE_FACE_BOUNDS_VERIFY_S300",
+          "BLENDER_SHAPEKEY_PBVH_INDEX",
+          "BLENDER_LAYER_RESP_TRACE",
+          "bounds_dirty_",
+          "normals_dirty_",
+          "channel_revisions_",
+          "visibility_dirty_",
+          "BLENDER_SCULPT_V3_DEEP_PROBE",
+          "is_dirty",
+          "sculpt_dirty_position_grids_mutex",
+          "sculpt_dirty_position_grid_flags",
+          "sculpt_dirty_position_sample_flags",
+          "sculpt_dirty_position_grids",
+          "BLENDER_SCULPT_REDO_NORMALS_ONLY_B5"
+        ]
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/BKE_pbvh.hh",
+      "donor": {
+        "error": "NOT_FOUND: Error code: NOT_FOUND; Error: GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+      },
+      "migration": {
+        "error": "NOT_FOUND: Error code: NOT_FOUND; Error: GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+      },
+      "m05": {
+        "error": "NOT_FOUND: Error code: NOT_FOUND; Error: GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+      }
+    },
+    {
+      "path": "source/blender/draw/intern/draw_pbvh.cc",
+      "donor": {
+        "blob": "b1cf4a7afe5ccdf5caf6506347a93ff44a2e6e6d",
+        "lines": 3771,
+        "markers": [
+          "BLENDER_MULTIRES_GEOMETRY_BUFFER",
+          "tag_dirty",
+          "layout_dirty",
+          "positions_dirty",
+          "normals_dirty",
+          "indices_dirty",
+          "grid_layout_dirty_",
+          "BLENDER_MULTIRES_XPERF_DRAW_HYBRID_VERIFY",
+          "BLENDER_MULTIRES_XPERF_DRAW_BORROWED_VERIFY",
+          "BLENDER_MULTIRES_FACESETS_QUAD_LAYOUT_T09",
+          "BLENDER_MULTIRES_FACESETS_QUAD_LAYOUT_MAX_VERTS",
+          "BLENDER_FACESETS_QUAD_DISPLAY_V06C",
+          "BLENDER_FACESETS_DISPLAY_V05",
+          "BLENDER_FACESETS_BRUSH_V05",
+          "BLENDER_MULTIRES_XPERF_DRAW_NORMAL_VERIFY",
+          "BLENDER_MULTIRES_DRAW_CHUNKED_S300",
+          "BLENDER_MULTIRES_FACESETS_QUAD_PREVIEW_V18",
+          "BLENDER_SCULPT_POLYPAINT_L0_TRACE",
+          "BLENDER_SCULPT_V3_DEEP_PROBE",
+          "BLENDER_FACESETS_AUDIT_V01",
+          "BLENDER_MULTIRES_SHARED_INDEX_V01",
+          "BLENDER_SCULPT_V4_COMPACT",
+          "BLENDER_SCULPT_V4_COMPACT_HALO",
+          "BLENDER_SCULPT_V4_COMPACT_TRACE",
+          "BLENDER_SCULPT_V4_COMPACT_AVOID_DUPLICATE",
+          "BLENDER_MULTIRES_DRAW_LEDGER_S300"
+        ]
+      },
+      "migration": {
+        "blob": "837e16a8aec2d9eefc74227b5a265c5facfac5f3",
+        "lines": 2684,
+        "markers": [
+          "tag_dirty",
+          "layout_dirty",
+          "positions_dirty",
+          "normals_dirty",
+          "indices_dirty",
+          "BLENDER_SCULPT_V3_DEEP_PROBE",
+          "BLENDER_SCULPT_V4_COMPACT"
+        ]
+      },
+      "m05": {
+        "blob": "b1cf4a7afe5ccdf5caf6506347a93ff44a2e6e6d",
+        "lines": 3771,
+        "markers": [
+          "BLENDER_MULTIRES_GEOMETRY_BUFFER",
+          "tag_dirty",
+          "layout_dirty",
+          "positions_dirty",
+          "normals_dirty",
+          "indices_dirty",
+          "grid_layout_dirty_",
+          "BLENDER_MULTIRES_XPERF_DRAW_HYBRID_VERIFY",
+          "BLENDER_MULTIRES_XPERF_DRAW_BORROWED_VERIFY",
+          "BLENDER_MULTIRES_FACESETS_QUAD_LAYOUT_T09",
+          "BLENDER_MULTIRES_FACESETS_QUAD_LAYOUT_MAX_VERTS",
+          "BLENDER_FACESETS_QUAD_DISPLAY_V06C",
+          "BLENDER_FACESETS_DISPLAY_V05",
+          "BLENDER_FACESETS_BRUSH_V05",
+          "BLENDER_MULTIRES_XPERF_DRAW_NORMAL_VERIFY",
+          "BLENDER_MULTIRES_DRAW_CHUNKED_S300",
+          "BLENDER_MULTIRES_FACESETS_QUAD_PREVIEW_V18",
+          "BLENDER_SCULPT_POLYPAINT_L0_TRACE",
+          "BLENDER_SCULPT_V3_DEEP_PROBE",
+          "BLENDER_FACESETS_AUDIT_V01",
+          "BLENDER_MULTIRES_SHARED_INDEX_V01",
+          "BLENDER_SCULPT_V4_COMPACT",
+          "BLENDER_SCULPT_V4_COMPACT_HALO",
+          "BLENDER_SCULPT_V4_COMPACT_TRACE",
+          "BLENDER_SCULPT_V4_COMPACT_AVOID_DUPLICATE",
+          "BLENDER_MULTIRES_DRAW_LEDGER_S300"
+        ]
+      }
+    }
+  ]
+}
