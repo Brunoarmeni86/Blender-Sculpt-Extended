@@ -292,6 +292,51 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* Bind a private legacy descriptor array to this retained directory.
+   * The caller must keep this owner alive and unchanged until unbinding.
+   * No writer or legacy destructor may access borrowed High as owned data.
+   * Hidden remains independently owned by the destination. */
+  bool bind_private_reader(MDisps *destination, const size_t count) const noexcept
+  {
+    if (count != size() || (count && !destination) ||
+        (destination && destination == grids_.data())) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      const auto &dst = destination[i];
+      const auto &src = grids_[i];
+      if (dst.disps || dst.level != src.level || dst.totdisp != src.totdisp ||
+          !matches(src, owners_[i])) {
+        return false;
+      }
+    }
+    for (size_t i = 0; i < count; ++i) {
+      mirror(destination[i], owners_[i]);
+    }
+    return true;
+  }
+
+  /* Unlink all borrowed pointers before ordinary descriptor destruction.
+   * Refuse a changed binding without modifying any destination slot. */
+  bool unbind_private_reader(MDisps *destination, const size_t count) const noexcept
+  {
+    if (count != size() || (count && !destination) ||
+        (destination && destination == grids_.data())) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      if (!matches(destination[i], owners_[i]) ||
+          destination[i].level != grids_[i].level ||
+          destination[i].totdisp != grids_[i].totdisp) {
+        return false;
+      }
+    }
+    for (size_t i = 0; i < count; ++i) {
+      destination[i].disps = nullptr;
+    }
+    return true;
+  }
+
   /* Prepare a legacy-owned copy for consumers that cannot retain a managed
    * directory. Stage every allocation before publishing any destination.
    * Unlike return_exclusive_legacy this preserves all existing snapshots. */
