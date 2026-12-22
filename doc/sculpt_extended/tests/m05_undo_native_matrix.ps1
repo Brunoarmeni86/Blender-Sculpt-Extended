@@ -58,6 +58,27 @@ foreach ($storage in $StorageModes) {
     Write-Host "=== $id/$logName ==="
     Get-Content -LiteralPath (Join-Path $out $logName) -Tail 100 | Write-Host
   }
+  $phaseFile = Join-Path $out 'phases.jsonl'
+  $markers = @(Get-Content -LiteralPath $phaseFile | ForEach-Object { $_ | ConvertFrom-Json })
+  $rows = @(Import-Csv -LiteralPath $memory)
+  $phaseStats = @()
+  foreach ($pair in @(@('first_stroke','first_stroke_end'),@('undo_begin','undo_end'),@('redo_begin','redo_end'))) {
+    $begin = @($markers | Where-Object phase -eq $pair[0])
+    $end = @($markers | Where-Object phase -eq $pair[1])
+    if ($begin.Count -ne 1 -or $end.Count -ne 1) { continue }
+    $lo = [double]$begin[0].epoch_ns / 1000000
+    $hi = [double]$end[0].epoch_ns / 1000000
+    $before = @($rows | Where-Object { [double]$_.epoch_ms -le $lo } | Select-Object -Last 1)
+    $inside = @($rows | Where-Object { [double]$_.epoch_ms -ge $lo -and [double]$_.epoch_ms -le $hi })
+    $after = @($rows | Where-Object { [double]$_.epoch_ms -ge $hi } | Select-Object -First 1)
+    $base = if ($before.Count) { [long]$before[0].private_bytes } else { $null }
+    $peakPhase = if ($inside.Count) { ($inside | ForEach-Object { [long]$_.private_bytes } | Measure-Object -Maximum).Maximum } else { $null }
+    $delta = if ($null -ne $base -and $null -ne $peakPhase) { $peakPhase - $base } else { $null }
+    $stat = [ordered]@{lane=$id;phase=$pair[0];duration_ms=($hi-$lo);samples=$inside.Count;baseline_private_bytes=$base;sampled_peak_private_bytes=$peakPhase;delta_private_bytes=$delta;after_private_bytes=$(if ($after.Count) { [long]$after[0].private_bytes } else { $null })}
+    $phaseStats += [pscustomobject]$stat
+    Write-Host ("M05_PHASE_MEMORY " + ($stat | ConvertTo-Json -Compress))
+  }
+  ConvertTo-Json -InputObject @($phaseStats) -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $out 'phase_memory.json')
   $log = Get-Content -Raw -LiteralPath (Join-Path $out 'stdout.log')
   $raw = 0; $decode = 0
   foreach ($m in [regex]::Matches($log,'direct_raw_nodes=(\d+) direct_decode_nodes=(\d+)')) { $raw += [long]$m.Groups[1].Value; $decode += [long]$m.Groups[2].Value }
