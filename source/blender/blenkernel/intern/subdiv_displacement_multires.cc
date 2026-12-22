@@ -68,38 +68,42 @@ struct RC2LayerSnapshotRelease {
   std::vector<RC2HighPageLease> pages;
   MultiresOwnedHighStatsRC2 stats;
   bool leased=false;
-  void unlink_private_high() noexcept
+  void unlink_private_high(MultiresModifierData &mmd) noexcept
   {
-    /* The private descriptor stack is still alive here. Unlink only
-     * pointers that are actually backed by our retained owners. A replaced
-     * pointer is not ours to clear: preserve it for ordinary destruction. */
-    for (auto &page:pages) {
-      if (!page.slot) {
-        continue;
-      }
-      /* A private reader may already have unlinked its slot. If a slot
-       * instead mirrors another retained page, it is still borrowed,
-       * never an allocation that the legacy destructor may free. */
-      if (page.slot->disps == page.owner.data()) {
+    /* Normal teardown is linear in the number of descriptors. A changed
+     * binding requires a conservative scan of retained owners, including
+     * slots that were sparse when the snapshot was installed. */
+    for (auto &page : pages) {
+      if (page.slot && page.slot->disps == page.owner.data()) {
         page.slot->disps = nullptr;
       }
-      else if (page.slot->disps) {
-        const auto *replacement = page.slot->disps;
-        for (const auto &retained : pages) {
-          if (replacement == retained.owner.data()) {
-            page.slot->disps = nullptr;
+      page.slot = nullptr;
+    }
+    if (!leased) {
+      return;
+    }
+    for (auto &layer : mmd.sculpt_layers) {
+      if (!layer.disps) {
+        continue;
+      }
+      for (int i = 0; i < layer.grids_num; ++i) {
+        auto &slot = layer.disps[i];
+        if (!slot.disps) {
+          continue;
+        }
+        for (const auto &page : pages) {
+          if (slot.disps == page.owner.data()) {
+            slot.disps = nullptr;
             break;
           }
         }
-        BLI_assert_msg(false, "RC2 private High binding changed");
       }
-      page.slot = nullptr;
     }
   }
 
   void operator()(MultiresModifierData *mmd) noexcept
   {
-    unlink_private_high();
+    unlink_private_high(*mmd);
     multires_layers::clear(*mmd);
     MEM_delete(mmd);
     pages.clear();
