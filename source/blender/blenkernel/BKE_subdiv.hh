@@ -448,6 +448,7 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
 struct MultiresOwnedHighStatsRC2 {
   uint64_t copied_pages=0, shared_pages=0, copied_bytes=0, shared_bytes=0;
   uint64_t legacy_shared_pages=0, legacy_shared_bytes=0, omitted_companion_bytes=0;
+  uint64_t interned_pages=0, interned_bytes=0;  /* Included in shared counts. */
 };
 /** Inspect only the bounded private reader lease; no master write authority. */
 bool displacement_owned_high_stats_rc2(const Subdiv &subdiv, MultiresOwnedHighStatsRC2 &result);

@@ -44,6 +44,7 @@
 
 #include "MEM_guardedalloc.h"
 #include "multires_shared_page_v00.hh"
+#include "multires_high_snapshot_intern.hh"
 
 namespace blender::bke::subdiv {
 
@@ -64,6 +65,7 @@ struct RC2HighPageLease {
   MDisps *slot=nullptr;
   multires_layers::SharedDisplacementPage owner;
   bool shared=false;
+  bool interned=false;
 };
 struct RC2LayerSnapshotRelease {
   std::vector<RC2HighPageLease> pages;
@@ -122,6 +124,9 @@ static bool rc2_prepare_high_leases(const MultiresModifierData &src,
                                    RC2LayerSnapshotRelease &out,
                                    const bool legacy_content)
 {
+  const char *intern_env = std::getenv("BSE_RC2_HIGH_INTERN");
+  const bool intern = intern_env && std::strcmp(intern_env, "1") == 0;
+  multires_layers::resident_high::HighSnapshotInternIndex intern_index;
   if (!src.sculpt_corner_ids || src.sculpt_corner_ids_num<=0 ||
       MEM_allocN_len(src.sculpt_corner_ids)<size_t(src.sculpt_corner_ids_num)*sizeof(int))
     return rc2_high_refuse("prepare","corner_extent");
@@ -204,6 +209,28 @@ static bool rc2_prepare_high_leases(const MultiresModifierData &src,
           }
         }
       }
+      /* Only immutable private pages participate. No original/CoE DNA pointer
+       * enters the index. Cross-layer/corner interning preserves each descriptor
+       * and its metadata; byte equality is verified even for hash collisions.
+       * Previous-generation matches retain their historical accounting. */
+      uint64_t fingerprint = 0;
+      std::optional<size_t> interned_page;
+      if (intern) {
+        fingerprint = intern_index.fingerprint(native.disps, size_t(bytes));
+        interned_page = intern_index.find(fingerprint, native.disps, size_t(bytes));
+        if (!next.owner.data() && interned_page) {
+          const auto &prior_page = out.pages[*interned_page];
+          if (prior_page.level != next.level || prior_page.samples != next.samples ||
+              !prior_page.owner.data() || prior_page.owner.data() == native.disps)
+            return rc2_high_refuse("prepare","intern_descriptor",next.uid,next.corner,
+                                   next.level,next.samples);
+          next.owner = prior_page.owner;
+          next.shared = true;
+          next.interned = true;
+          ++out.stats.interned_pages;
+          out.stats.interned_bytes += bytes;
+        }
+      }
       if (!next.owner.data()) {
         next.owner=multires_layers::SharedDisplacementPage::copy_of(native.disps, native.totdisp);
         if (!next.owner.data())
@@ -212,6 +239,10 @@ static bool rc2_prepare_high_leases(const MultiresModifierData &src,
       if (next.shared) {++out.stats.shared_pages;out.stats.shared_bytes+=bytes;}
       else {++out.stats.copied_pages;out.stats.copied_bytes+=bytes;}
       out.pages.push_back(std::move(next));
+      if (intern && !interned_page) {
+        intern_index.remember(fingerprint, out.pages.back().owner.data(), size_t(bytes),
+                              out.pages.size() - 1);
+      }
     }
   }
   out.leased=true;
@@ -1313,6 +1344,13 @@ bool displacement_attach_owned_corrected_rc2(Subdiv &subdiv,
       std::printf("[STABLE01_RC2_HIGH_INSTALLED] copied=%llu shared=%llu authority=0\n",
                   static_cast<unsigned long long>(owner.stats.copied_pages),
                   static_cast<unsigned long long>(owner.stats.shared_pages));
+      if (owner.stats.interned_pages || (std::getenv("BSE_RC2_HIGH_INTERN") &&
+          std::strcmp(std::getenv("BSE_RC2_HIGH_INTERN"), "1") == 0)) {
+        std::printf("[HIGH_COW01_PRIVATE_INTERN] pages=%llu bytes=%llu newly_copied_bytes=%llu authority=0\n",
+                    static_cast<unsigned long long>(owner.stats.interned_pages),
+                    static_cast<unsigned long long>(owner.stats.interned_bytes),
+                    static_cast<unsigned long long>(owner.stats.copied_bytes));
+      }
       std::fflush(stdout);
     }
     else {
@@ -1372,13 +1410,25 @@ bool displacement_owned_high_stats_rc2(const Subdiv &subdiv,MultiresOwnedHighSta
   if (count!=owner.stats.copied_pages+owner.stats.shared_pages ||
       owner.stats.legacy_shared_pages>owner.stats.shared_pages ||
       owner.stats.legacy_shared_bytes>owner.stats.shared_bytes) return false;
-  uint64_t legacy_pages=0,legacy_bytes=0;
-  for (const auto &page:owner.pages) if (page.uid==0 && page.shared) {
-    ++legacy_pages;
-    legacy_bytes+=uint64_t(page.samples)*sizeof(float[3]);
+  uint64_t legacy_pages=0,legacy_bytes=0,interned_pages=0,interned_bytes=0;
+  for (const auto &page:owner.pages) {
+    const uint64_t bytes=uint64_t(page.samples)*sizeof(float[3]);
+    if (page.interned) {
+      if (!page.shared) return false;
+      ++interned_pages;
+      interned_bytes+=bytes;
+    }
+    else if (page.uid==0 && page.shared) {
+      ++legacy_pages;
+      legacy_bytes+=bytes;
+    }
   }
   if (legacy_pages!=owner.stats.legacy_shared_pages ||
-      legacy_bytes!=owner.stats.legacy_shared_bytes) return false;
+      legacy_bytes!=owner.stats.legacy_shared_bytes ||
+      interned_pages!=owner.stats.interned_pages ||
+      interned_bytes!=owner.stats.interned_bytes ||
+      legacy_pages+interned_pages>owner.stats.shared_pages ||
+      legacy_bytes+interned_bytes>owner.stats.shared_bytes) return false;
   result=owner.stats;
   return true;
 }

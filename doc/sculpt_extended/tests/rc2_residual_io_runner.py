@@ -976,7 +976,7 @@ def validate_s08_shadow(lines, expected_samples, requested):
     return result
 
 
-def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False, lean_reader=False, regional_interim=False, corrected_batch=False, s08_shadow=False):
+def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False, lean_reader=False, regional_interim=False, corrected_batch=False, s08_shadow=False, high_intern=False):
     root.mkdir(exist_ok=False)
     report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,shared_high=shared_high,lean_reader=lean_reader,regional_interim=regional_interim,corrected_batch=corrected_batch,s08_shadow=s08_shadow,cases={})
     source_sha=digest(fixture)
@@ -1007,6 +1007,10 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
                 env["BSE_RC2_SHARED_HIGH"]="1"
             if lean_reader:
                 env["BSE_RC2_LEAN_READER"]="1"
+            if high_intern:
+                if not shared_high:
+                    raise ValueError("High interning requires shared private reader")
+                env["BSE_RC2_HIGH_INTERN"]="1"
             if regional_interim:
                 env["BSE_RC2_REGIONAL_INTERIM_WITNESS"]="1"
             if corrected_batch:
@@ -1032,6 +1036,18 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
                 raise ValueError("Live candidate differs from reversible baseline")
             row["publication"]=validate_live_publication(lines,case,evidence,receipt,keep_reverse,shared_high,True,lean_reader,regional_interim)
             row["rebuild_cost"]=validate_rebuild_cost(lines,row["publication"]["transitions"])
+            if high_intern:
+                pattern = re.compile(r"^\[HIGH_COW01_PRIVATE_INTERN\] pages=(\d+) bytes=(\d+) newly_copied_bytes=(\d+) authority=0$")
+                observed = [pattern.fullmatch(line) for line in lines
+                            if line.startswith("[HIGH_COW01_PRIVATE_INTERN]")]
+                if not observed or not all(observed):
+                    raise ValueError("Missing or malformed High interning evidence")
+                rows = [tuple(map(int, match.groups())) for match in observed]
+                if any((pages == 0) != (size == 0) or size < pages * 12 or
+                       size % 12 or copied % 12 for pages, size, copied in rows):
+                    raise ValueError("Invalid High interning counters")
+                row["high_intern"] = [dict(pages=p, bytes=b, newly_copied_bytes=c)
+                                      for p,b,c in rows]
             batch_rows=validate_corrected_batch_shadow(lines,receipt["samples"],corrected_batch)
             if corrected_batch:
                 row["corrected_batch"]=batch_rows
@@ -1291,7 +1307,7 @@ def run_q09_materialized(exe, script, prepared, root, clean):
     return report["result"]=="PASS"
 
 
-def run_residual_io(exe, source, fixture, fixture_sha, root):
+def run_residual_io(exe, source, fixture, fixture_sha, root, high_intern_only=False):
     root.mkdir(exist_ok=False)
     report = {"result": "INCOMPLETE", "fixture_sha256": fixture_sha, "phases": {}}
     script = source / "doc/sculpt_extended/tests/rc2_residual_io_native.py"
@@ -1396,6 +1412,44 @@ def run_residual_io(exe, source, fixture, fixture_sha, root):
         report["q09_pending"] = "MATCH_PRIVATE" if run_q09_pending(
             exe, script, root/"q09/q09_published.blend", root/"q09_pending", clean, pending_uid) else "FAIL"
         report["q09_brush_stroke"] = "NOT_EXERCISED"
+        if high_intern_only:
+            if report["q09_pending"] != "MATCH_PRIVATE":
+                raise RuntimeError("High interning pending baseline failed")
+            off = root/"high_intern_off"
+            on = root/"high_intern_on"
+            shared_fixture = root/"q09/q09_published.blend"
+            for target, enabled in ((off, False), (on, True)):
+                if not run_q09_live_publish_lane(
+                    exe, script, shared_fixture, root/"q09_pending", target,
+                    clean, pilot, keep_reverse=True, shared_high=True,
+                    lean_reader=True, high_intern=enabled):
+                    raise RuntimeError("High interning lane failed: " + target.name)
+            a = json.loads((off/"live_review.json").read_bytes())
+            b = json.loads((on/"live_review.json").read_bytes())
+            report["high_intern"] = {}
+            total = 0
+            for case in ("0","1","3","4"):
+                x, y = a["cases"][case], b["cases"][case]
+                p, q = x["publication"], y["publication"]
+                if ((off/case/"carry.rc2").read_bytes() != (on/case/"carry.rc2").read_bytes() or
+                    p["samples"] != q["samples"] or p["pages"] != q["pages"]):
+                    raise RuntimeError("High interning cross-lane carry/extent mismatch")
+                if len(p["shared_high"]) != 2 or len(q["shared_high"]) != 2:
+                    raise RuntimeError("High interning requires two exact rebinds")
+                for left, right in zip(p["shared_high"], q["shared_high"]):
+                    for key in ("pages", "bytes"):
+                        if left["copied_"+key]+left["shared_"+key] != right["copied_"+key]+right["shared_"+key]:
+                            raise RuntimeError("High interning logical inventory mismatch")
+                rows = y["high_intern"]
+                total += sum(row["bytes"] for row in rows)
+                report["high_intern"][case] = dict(off=p["shared_high"], on=q["shared_high"], intern=rows)
+            report["high_intern_summed_avoided_copy_bytes"] = total
+            report["high_intern_scope"] = "BOUNDED_PRIVATE_READER_NOT_PROCESS_MEMORY"
+            report["high_intern_benefit"] = "OBSERVED" if total else "NO_GAIN_OBSERVED"
+            if digest(fixture) != fixture_sha:
+                raise RuntimeError("Input fixture was modified")
+            report["result"] = "PASS"
+            return True
         if report["q09_pending"] == "MATCH_PRIVATE":
             report["q09_carry_import"] = "PASS" if run_q09_carry_import(
                 exe,script,root/"q09/q09_published.blend",root/"q09_pending",
