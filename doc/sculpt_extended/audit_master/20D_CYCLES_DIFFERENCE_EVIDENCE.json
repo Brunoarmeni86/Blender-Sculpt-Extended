@@ -1,0 +1,201 @@
+{
+  "refs": [
+    "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "e92c1207f4a3dfd49e1b397915401acff05e0923"
+  ],
+  "scope": "unique-line comparison not ordered diff or attribution to BSE",
+  "probes": [
+    {
+      "path": "intern/cycles/blender/mesh.cpp",
+      "unique": [
+        [
+          {
+            "line": 495,
+            "l": "  /* counter was initialized to zero by its constructor. */"
+          },
+          {
+            "line": 528,
+            "l": "  /* These dense arrays have no readers in the blur phase. Retire them"
+          },
+          {
+            "line": 529,
+            "l": "   * before allocating/materializing the pointiness output attribute. */"
+          },
+          {
+            "line": 530,
+            "l": "  vert_normal.free_memory();"
+          },
+          {
+            "line": 531,
+            "l": "  edge_accum.free_memory();"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "path": "intern/cycles/blender/sync.cpp",
+      "unique": [
+        [
+          {
+            "line": 103,
+            "l": "  if (b_bake_target == &b_object) {"
+          },
+          {
+            "line": 107,
+            "l": "  /* A target change is a sync dependency even if the frame and evaluated"
+          },
+          {
+            "line": 108,
+            "l": "   * scene are otherwise unchanged. Object sync publishes is_bake_target;"
+          },
+          {
+            "line": 109,
+            "l": "   * the bake manager then consumes the final object and primitive offsets. */"
+          },
+          {
+            "line": 110,
+            "l": "  tag_update();"
+          },
+          {
+            "line": 111,
+            "l": "  scene->bake_manager->tag_update();"
+          },
+          {
+            "line": 346,
+            "l": "  sync_objects_and_motion(b_render, b_depsgraph, b_screen, b_v3d, b_rv3d, width, height);"
+          }
+        ],
+        [
+          {
+            "line": 304,
+            "l": "                            void **python_thread_state,"
+          },
+          {
+            "line": 339,
+            "l": "  sync_objects_and_motion("
+          },
+          {
+            "line": 340,
+            "l": "      b_render, b_depsgraph, b_screen, b_v3d, b_rv3d, width, height, python_thread_state);"
+          }
+        ]
+      ]
+    },
+    {
+      "path": "intern/cycles/scene/geometry.cpp",
+      "unique": [
+        [
+          {
+            "line": 1088,
+            "l": "    /* Count before submitting any work. The previous worker captured a"
+          },
+          {
+            "line": 1089,
+            "l": "     * reference to num_bvh while the submitting thread incremented it."
+          },
+          {
+            "line": 1090,
+            "l": "     * TaskPool::push may execute immediately, so that was a data race. */"
+          },
+          {
+            "line": 1093,
+            "l": "      if ((geom->is_modified() || geom->need_update_bvh_for_offset) &&"
+          },
+          {
+            "line": 1094,
+            "l": "          geom->need_build_bvh(bvh_layout))"
+          },
+          {
+            "line": 1096,
+            "l": "        num_bvh++;"
+          },
+          {
+            "line": 1104,
+            "l": "        const size_t index = i;"
+          },
+          {
+            "line": 1109,
+            "l": "        /* compute_bvh expects a zero-based index. Both progress values"
+          },
+          {
+            "line": 1110,
+            "l": "         * are immutable copies; bounds-only work still runs as before. */"
+          },
+          {
+            "line": 1111,
+            "l": "        bvh_task_pool_.push([geom, device, dscene, scene, &progress, index, num_bvh] {"
+          },
+          {
+            "line": 1112,
+            "l": "          geom->compute_bvh(device, dscene, &scene->params, &progress, index, num_bvh);"
+          }
+        ],
+        [
+          {
+            "line": 1096,
+            "l": "          num_bvh++;"
+          },
+          {
+            "line": 1099,
+            "l": "        /* Note the use of #bvh_task_pool_, see its definition for details. */"
+          },
+          {
+            "line": 1100,
+            "l": "        bvh_task_pool_.push([geom, device, dscene, scene, &progress, i, &num_bvh] {"
+          },
+          {
+            "line": 1101,
+            "l": "          geom->compute_bvh(device, dscene, &scene->params, &progress, i, num_bvh);"
+          }
+        ]
+      ]
+    },
+    {
+      "path": "intern/cycles/scene/bake.cpp",
+      "unique": [
+        [
+          {
+            "line": 58,
+            "l": "  /* During baking, other managers may change the final object index or"
+          },
+          {
+            "line": 59,
+            "l": "   * primitive offset even when BakeManager itself was not tagged. Refresh"
+          },
+          {
+            "line": 60,
+            "l": "   * these small kernel fields whenever a scene device update is underway. */"
+          },
+          {
+            "line": 61,
+            "l": "  if (!need_update() && !use_baking_) {"
+          }
+        ],
+        [
+          {
+            "line": 58,
+            "l": "  if (!need_update()) {"
+          }
+        ]
+      ]
+    },
+    {
+      "path": "intern/cycles/device/device.cpp",
+      "unique": [
+        [
+          {
+            "line": 481,
+            "l": "    info.has_mnee_ &= device.has_mnee_;"
+          }
+        ],
+        [
+          {
+            "line": 481,
+            "l": "    info.has_mnee_ &= device.has_mnee();"
+          }
+        ]
+      ]
+    }
+  ]
+}
