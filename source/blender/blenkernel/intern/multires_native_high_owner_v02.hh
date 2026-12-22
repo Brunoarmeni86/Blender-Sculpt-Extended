@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <exception>
 #include <utility>
 #include <vector>
 
@@ -494,6 +495,59 @@ class NativeHighDirectory {
   float (*prepare_existing_write(const size_t i))[3]
   {
     return i < size() ? ensure_mutable(grids_[i], owners_[i]) : nullptr;
+  }
+};
+
+/* Scoped binding for a private descriptor array. The descriptor storage
+ * must outlive this guard. The retained directory is independent of the
+ * source directory and cannot be mutated through this guard. */
+class PrivateHighReaderBinding {
+  NativeHighDirectory retained_{0};
+  MDisps *destination_ = nullptr;
+  size_t count_ = 0;
+
+ public:
+  PrivateHighReaderBinding() = default;
+  PrivateHighReaderBinding(const PrivateHighReaderBinding &) = delete;
+  PrivateHighReaderBinding &operator=(const PrivateHighReaderBinding &) = delete;
+
+  bool bind(const NativeHighDirectory &source, MDisps *destination, size_t count)
+  {
+    if (destination_ || !destination || !count) {
+      return false;
+    }
+    NativeHighDirectory candidate(source);
+    if (!candidate.bind_private_reader(destination, count)) {
+      return false;
+    }
+    retained_ = std::move(candidate);
+    destination_ = destination;
+    count_ = count;
+    return true;
+  }
+
+  /* Call before freeing the private legacy descriptor array. */
+  bool reset() noexcept
+  {
+    if (!destination_) {
+      return true;
+    }
+    if (!retained_.unbind_private_reader(destination_, count_)) {
+      return false;
+    }
+    destination_ = nullptr;
+    count_ = 0;
+    retained_ = NativeHighDirectory(0);
+    return true;
+  }
+
+  ~PrivateHighReaderBinding()
+  {
+    /* A changed binding violates the private-reader lifetime contract.
+     * Do not release retained pages while raw aliases may still exist. */
+    if (!reset()) {
+      std::terminate();
+    }
   }
 };
 
