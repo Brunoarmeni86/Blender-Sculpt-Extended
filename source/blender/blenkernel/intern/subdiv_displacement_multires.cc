@@ -229,12 +229,29 @@ static bool rc2_install_high_leases(MultiresModifierData &dst,
           !lease.owner.data() || lease.owner.size()!=slot.totdisp || lease.slot ||
           lease.owner.data()==native.disps)
         return rc2_high_refuse("install","lease_descriptor",layer.sculpt_uid,src.sculpt_corner_ids[g],slot.level,slot.totdisp);
-      lease.slot=&slot;
-      slot.disps=const_cast<float (*)[3]>(lease.owner.data());
+      /* Validate the entire binding before installing any borrowed pointer. */
     }
   }
   if (it!=src.sculpt_layers.end() || page!=owner.pages.size())
     return rc2_high_refuse("install","final_count");
+
+  /* All descriptor and lease checks succeeded. No allocations or fallible
+   * operations remain in this publication pass. The destination is private
+   * and must remain excluded from readers until the caller publishes it. */
+  it=src.sculpt_layers.begin();
+  page=0;
+  for (auto &layer:dst.sculpt_layers) {
+    const auto &from=*it;
+    ++it;
+    if (!layer.disps) continue;
+    for (int g=0;g<layer.grids_num;++g) {
+      if (!from.disps[g].disps) continue;
+      auto &lease=owner.pages[page++];
+      lease.slot=&layer.disps[g];
+      lease.slot->disps=const_cast<float (*)[3]>(lease.owner.data());
+    }
+  }
+  BLI_assert(page==owner.pages.size());
   return true;
 }
 
