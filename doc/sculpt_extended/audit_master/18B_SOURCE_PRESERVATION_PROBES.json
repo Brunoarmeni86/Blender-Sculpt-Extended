@@ -1,0 +1,128 @@
+{
+  "refs": {
+    "build10": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "migration54": "e92c1207f4a3dfd49e1b397915401acff05e0923"
+  },
+  "scope": "file presence and literal markers only; absence of marker not proof of missing equivalent code",
+  "probes": [
+    {
+      "path": "source/blender/depsgraph/intern/eval/deg_eval.cc",
+      "build10": {
+        "blob": "13c091e73df2efc6942bdf83a625ec4e8d7a0977",
+        "lines": 538,
+        "markers": []
+      },
+      "migration54": {
+        "blob": "163dfe9b3fe29725827201198fdb566c45dcfeb1",
+        "lines": 519,
+        "markers": []
+      }
+    },
+    {
+      "path": "source/blender/draw/intern/mesh_extractors/extract_mesh_vbo_edge_fac.cc",
+      "build10": {
+        "blob": "893e860ed92cba497c870a59e995657ca1ecd953",
+        "lines": 213,
+        "markers": []
+      },
+      "migration54": {
+        "blob": "893e860ed92cba497c870a59e995657ca1ecd953",
+        "lines": 213,
+        "markers": []
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/intern/mesh_remesh_voxel.cc",
+      "build10": {
+        "blob": "c7ce1b6aa1e4bb82f7a4b1e33d4aa2f103d40bf5",
+        "lines": 754,
+        "markers": []
+      },
+      "migration54": {
+        "blob": "c7ce1b6aa1e4bb82f7a4b1e33d4aa2f103d40bf5",
+        "lines": 754,
+        "markers": []
+      }
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_smooth.cc",
+      "build10": {
+        "blob": "6b8dee27f7baafbbdc9ecf4ae6584e039416353b",
+        "lines": 867,
+        "markers": []
+      },
+      "migration54": {
+        "blob": "190225dec5a0b96b24d98af8a187decae16884ce",
+        "lines": 864,
+        "markers": []
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/intern/subdiv_ccg.cc",
+      "build10": {
+        "blob": "3a39d0ebdddb5b0481f12fce8c92758c0e1bb89a",
+        "lines": 4551,
+        "markers": [
+          "BLENDER_MULTIRES_SUBDIV_TOPOLOGY_TRACE_VSE01",
+          "BLENDER_MULTIRES_XPERF_NORMAL_PRODUCERS",
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_MULTIRES_CCG_SCALAR_GRAIN_T11",
+          "BLENDER_MULTIRES_CCG_AUTO_BATCH_S05",
+          "BLENDER_SUBDIV_NESTED_PROBE_S08",
+          "BLENDER_SUBDIV_NORMAL_HASH_S06",
+          "BLENDER_MULTIRES_CCG_FULL_BATCH",
+          "BLENDER_MULTIRES_CCG_TILED_BATCH_S04",
+          "BLENDER_SHAPEKEY_LOCAL_TRACE",
+          "BLENDER_SHAPEKEY_BATCH_FACES",
+          "BLENDER_MULTIRES_CCG_REGIONAL_NATIVE_DERIVATIVES_PERF06",
+          "BLENDER_MULTIRES_CCG_REGIONAL_TILED_PERF06",
+          "BLENDER_SUBDIV_LIMIT_CACHE_S08",
+          "BLENDER_MULTIRES_CCG_TOPOLOGY_CACHE_S02",
+          "BLENDER_SUBDIV_LIMIT_VERIFY_S08",
+          "BLENDER_T1539_CCG_BUILD_FAULT",
+          "BLENDER_SUBDIV_PREPARED_ASSETS_PROBE_S02",
+          "BLENDER_SUBDIV_NORMAL_ROWS_S06",
+          "BLENDER_SUBDIV_NORMAL_GRAIN_S08",
+          "BLENDER_SCULPT_REDO_ENTRY_AUDIT_V01",
+          "BLENDER_SCULPT_WEIGHT_ABSOLUTE_V01",
+          "BLENDER_SCULPT_MASK_ONLY_STITCH_B5",
+          "BLENDER_SHAPEKEY_REUSE_ADJACENCY"
+        ]
+      },
+      "migration54": {
+        "blob": "df41df488cd266a74d1ca0b2d5a5b9f2506abba3",
+        "lines": 2258,
+        "markers": [
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_SHAPEKEY_LOCAL_TRACE",
+          "BLENDER_SHAPEKEY_BATCH_FACES",
+          "BLENDER_SHAPEKEY_REUSE_ADJACENCY"
+        ]
+      }
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/brushes/physics_brush_v15.hh",
+      "build10": {
+        "blob": "06f5f72d27a5ff5cfe01e13e9aff03ed92cff46f",
+        "lines": 292,
+        "markers": [
+          "BLENDER_SCULPT_XPBD_V15_ASSIST",
+          "BLENDER_SCULPT_XPBD_OTHER_BRUSHES_V15",
+          "BLENDER_SCULPT_XPBD_V15_PROFILES"
+        ]
+      },
+      "migration54": {
+        "error": "NOT_FOUND: Error code: NOT_FOUND; Error: GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+      }
+    },
+    {
+      "path": "tools/sculpt_extended/zbrush_bundle_core.py",
+      "build10": {
+        "error": "NOT_FOUND: Error code: NOT_FOUND; Error: GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+      },
+      "migration54": {
+        "error": "NOT_FOUND: Error code: NOT_FOUND; Error: GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+      }
+    }
+  ]
+}
