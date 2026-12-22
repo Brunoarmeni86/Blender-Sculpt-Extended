@@ -181,13 +181,25 @@ class NativeHighDirectory {
    * Build the entire candidate before exchanging the current directory. */
   bool initialize_from_legacy(const MDisps *source, const size_t count)
   {
+    return initialize_high_snapshot(source, count, false);
+  }
+
+  /* High-only snapshot: hidden storage remains exclusively with the caller.
+   * The returned directory must never substitute for a complete layer.
+   * Validate allocation extent before reading any High bytes. */
+  bool initialize_high_snapshot(const MDisps *source,
+                                const size_t count,
+                                const bool separate_hidden)
+  {
     if (count && !source) {
       return false;
     }
     NativeHighDirectory candidate(count);
     for (size_t i = 0; i < count; ++i) {
       const MDisps &src = source[i];
-      if (!layout_valid(src) || src.hidden) {
+      if (!layout_valid(src) || (src.hidden && !separate_hidden) ||
+          (src.disps &&
+           MEM_allocN_len(src.disps) < size_t(src.totdisp) * sizeof(float[3]))) {
         return false;
       }
       auto &dst = candidate.grids_[i];
