@@ -4995,6 +4995,10 @@ bool object_sculpt_mode_exit(Main &bmain, Depsgraph &depsgraph, Scene &scene, Ob
 
   BKE_sculptsession_free(&ob);
 
+  /* M05: only after successful write-back and session retirement. Keep the
+   * active Sculpt caches warm throughout strokes and failed exits. */
+  bke::multires_layers::release_idle_sculpt_caches(*mesh);
+
   paint_cursor_delete_textures();
 
   /* Never leave derived meshes behind. */
