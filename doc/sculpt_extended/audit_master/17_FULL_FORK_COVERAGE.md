@@ -21,3 +21,6 @@ Documentation-only scope expansion. BUILD10 protected; M05-only implementation f
 [17A Cycles](17A_CYCLES_RENDER_PERFORMANCE_AUDIT.md), [17A01 baking/mapping](17A01_BAKING_MAPPING_MICROGEOMETRY.md), [17H01 historical refs](17H01_HISTORICAL_BRANCH_DISCOVERY.md). Partial census; no implementation or release admission.
 
 [17A02 native bake/Cycles frame](17A02_NATIVE_BAKE_CYCLES_FRAME.md) recovers implemented fixes and limited native results. [17H02 branch pins](17H02_BRANCH_PINS_20261222.json): 162 refs, 158 unique heads. [17H03 tags](17H03_TAG_PINS_20261222.json): BLOCKED by connector, not evidence of zero tags. Full diffs pending.
+
+## Expanded preservation evidence — 2026-12-22
+19A–H ownership, viewport, GPU, core, DNA/RNA and Undo; 20A–B Sculpt/topology/animation/data; 20C–D Cycles core native source differences; 20E_CROSS_SUBSYSTEM_PRESERVATION.md dependency order and qualification limits. Cycles design-only experiment does not imply donor core is unmodified. Native evidence and full ancestry remain open.
