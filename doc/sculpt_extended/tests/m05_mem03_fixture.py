@@ -30,6 +30,11 @@ def master():
     md, = [m for m in ob.modifiers if m.type == "MULTIRES"]
     if len(md.sculpt_layers) != 10 or len(ob.data.loops) != 28094:
         raise RuntimeError("unexpected layer or corner count")
+    if any(m.is_external for obj in bpy.data.objects for m in obj.modifiers
+           if m.type == "MULTIRES"):
+        raise RuntimeError("external Multires storage: refusing to risk original sidecar")
+    if ob.library or ob.data.library:
+        raise RuntimeError("linked fixture: native reduction unsafe")
     if ob.data.users != 1:
         raise RuntimeError("shared mesh: native reduction unsafe")
     if any(l.residual_stage_count for l in md.sculpt_layers):
@@ -102,7 +107,7 @@ def run():
         if DEST.exists():
             raise FileExistsError(DEST)
         with view():
-            assert bpy.ops.wm.save_as_mainfile(filepath=str(DEST), check_existing=False, relative_remap=False) == {"FINISHED"}
+            assert bpy.ops.wm.save_as_mainfile(filepath=str(DEST), check_existing=False, relative_remap=True) == {"FINISHED"}
         if not DEST.is_file():
             raise RuntimeError("missing derived fixture")
     else:
