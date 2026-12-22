@@ -232,3 +232,11 @@ Source `3fb7a16d5db8e7bb76a123acc05ffcf32eca991f`; infrastructure `5733ec616ade4
 - Run 4 median at 300000 pages: deep 123.883 ms, shared 2.316 ms, regional 1.279 ms. Synthetic only.
 - RC2 private teardown now preindexes retained addresses before publication, scans current descriptors without allocation, including sparse slots. Foreign pointer provenance and structural lifetime remain prerequisites. Cumulative tests do not establish direct RC2 teardown coverage.
 - Next gate: direct RC2 lifecycle tests (normal, sparse alias, cross alias, failed installation), then production master ownership, depsgraph, regional writer and Undo integration. C04-A remains deferred; C04-B–F and FINAL remain open. No scope expansion or BUILD10 changes.
+
+### M05 C04 cumulative native run 5 — 2026-12-22
+
+- Source: `566316a4ce2ebbbf9d610d8a481ebfc053a9ef6e`; infrastructure: `7741f4391e674c2fbbdfb952c5049f78312ee746`.
+- Run 50969503384 / job 157351168927: 56 regular tests and 1 scale test passed.
+- RetainedIndexUnlinksAliases and RetainedIndexPreservesForeignAndEmpty passed. These exercise the index, not the complete RC2 lifecycle.
+- 300000 pages, 81 samples/page, median of three: deep 117.568 ms, shared 2.276 ms, regional 1.295 ms; deep release 56.736 ms, shared release 2.561 ms. Copied payload 291600000 versus 2916000 bytes; synthetic, not process RSS.
+- Production admission remains blocked on writer coverage, complete RC2 lifecycle, persistent owner lifetime, Depsgraph and Undo publication. No DNA changes; BUILD10 remains frozen by policy.
