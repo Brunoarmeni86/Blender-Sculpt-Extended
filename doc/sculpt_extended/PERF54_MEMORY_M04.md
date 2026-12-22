@@ -211,3 +211,10 @@ Source checkpoint: `dfd9be190ca54ba84ad41fb28cdf1302933fe259`.
 - RC2 unlink lifecycle: dfd9be190ca5.
 
 Status: source changes only, not native-qualified. Expected regular test count 47 (39 previously qualified at C03, eight new), plus existing scale benchmark. Prior qualification does not certify the current HEAD. Private reader binding is not integrated into the master or Depsgraph. No measured LionSculpt RAM improvement. C04-A legacy fixture lane deferred by user; not PASS. C04-B through E remain incomplete. Before enabling production sharing, resolve topology generation, descriptor lifetime, writer exclusion, replacement-pointer provenance, and recoverable teardown (the experimental scoped guard currently terminates on invalid unbinding). Validate native compile and tests before further integration. BUILD10 must remain untouched. M06–M12 and porting remain outside the approved scope.
+
+
+### C04 cumulative native qualification — PASS (2026-12-22)
+
+Source 2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb; infrastructure e53ae8f76db95d145bb4f703f0256d47be4e98e8; run 50950619742, job 157288799957. Native blender_test build and 47/47 regular tests (23 NativeHighOwner, 8 ResidentV02, 10 ResidentV01, 6 SharedPage) plus 1/1 scale benchmark passed. BUILD10 hash unchanged including final check. Report C:/BSE-Release/reports/M05_C04_CUMULATIVE_50950619742_1.txt.
+
+300000 pages, 81 samples/page, median of three: deep 116.124 ms, share 2.579 ms, regional 1.220 ms, deep release 56.703 ms, shared release 2.363 ms. Logical copied payload 291600000 versus 2916000 bytes for 1% region. Synthetic benchmark only, not process RAM or production qualification. GO for further C04-B integration; no admission of master sharing, no C04-A certification. Resolve guard termination and topology identity before production use.
