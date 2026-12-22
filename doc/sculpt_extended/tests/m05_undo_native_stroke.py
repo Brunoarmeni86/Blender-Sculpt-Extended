@@ -11,7 +11,7 @@ from m05_undo_native_capture import capture, compare_states
 
 OUT = Path(os.environ["BSE_TEST_REPORT"]).resolve()
 OUT.mkdir(parents=True, exist_ok=True)
-report = {"scenario": "M05_NATIVE_STROKE", "raw_direct": os.environ.get("BLENDER_MULTIRES_UNDO_RAW_DIRECT", "0"), "decode_direct": os.environ.get("BLENDER_MULTIRES_UNDO_DECODE_DIRECT", "0"), "status": "FAIL", "comparisons": {}}
+report = {"lane": os.environ.get("BSE_M05_LANE", "UNSPECIFIED"), "scenario": "M05_NATIVE_STROKE", "raw_direct": os.environ.get("BLENDER_MULTIRES_UNDO_RAW_DIRECT", "0"), "decode_direct": os.environ.get("BLENDER_MULTIRES_UNDO_DECODE_DIRECT", "0"), "status": "FAIL", "comparisons": {}}
 def view():
     w = bpy.context.window
     a = next(a for a in w.screen.areas if a.type == "VIEW_3D")
@@ -52,16 +52,20 @@ def run():
     report["comparisons"]["stroke"] = d
     if d["max_euclidean_delta"] <= 1e-5 or not d["mask_bitwise"] or not d["visibility_bitwise"]:
         raise RuntimeError("stroke signal absent or unrelated channel changed")
+    started = time.perf_counter()
     with view():
         assert bpy.ops.ed.undo() == {"FINISHED"}
+    report["undo_seconds"] = time.perf_counter() - started
     yield 1.0
     c = capture(OUT, "S2_undo")
     d = compare_states(a,c)
     report["comparisons"]["undo"] = d
     if not exact(d):
         raise RuntimeError("Undo not bitwise exact")
+    started = time.perf_counter()
     with view():
         assert bpy.ops.ed.redo() == {"FINISHED"}
+    report["redo_seconds"] = time.perf_counter() - started
     yield 1.0
     e = capture(OUT, "S3_redo")
     d = compare_states(b,e)
