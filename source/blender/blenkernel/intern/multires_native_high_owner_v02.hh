@@ -351,6 +351,27 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* Recover a private reader whose metadata changed, but whose descriptor
+   * allocation and extent are still proven live. Only accept slots that
+   * still mirror their original owner (or have already been unlinked).
+   * Never infer ownership of a foreign replacement pointer. */
+  bool recover_private_reader(MDisps *destination, const size_t count) const noexcept
+  {
+    if (count != size() || (count && !destination) ||
+        (destination && destination == grids_.data())) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      if (destination[i].disps && destination[i].disps != owners_[i].data()) {
+        return false;
+      }
+    }
+    for (size_t i = 0; i < count; ++i) {
+      destination[i].disps = nullptr;
+    }
+    return true;
+  }
+
   /* Prepare a legacy-owned copy for consumers that cannot retain a managed
    * directory. Stage every allocation before publishing any destination.
    * Unlike return_exclusive_legacy this preserves all existing snapshots. */
@@ -548,7 +569,8 @@ class PrivateHighReaderBinding {
     if (!destination_) {
       return true;
     }
-    if (!retained_.unbind_private_reader(destination_, count_)) {
+    if (!retained_.unbind_private_reader(destination_, count_) &&
+        !retained_.recover_private_reader(destination_, count_)) {
       return false;
     }
     destination_ = nullptr;
