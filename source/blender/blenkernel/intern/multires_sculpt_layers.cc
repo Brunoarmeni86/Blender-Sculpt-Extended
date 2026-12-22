@@ -2633,8 +2633,8 @@ bool resample_all(MultiresModifierData &mmd, const int new_level, const int grid
       /* Preserve absent payloads, including grids with a separate bitmap.
        * Every materialized component is assigned before publication. */
       if (old_grid.disps) {
-        new_grid.disps = MEM_new_array_uninitialized<float[3]>(
-            new_grid.totdisp, "resampled sculpt layer displacement");
+        resident_high::legacy_allocate_missing(
+            new_grid, new_grid.totdisp, false, "resampled sculpt layer displacement");
         if (profile) {
           output_mib += double(new_grid.totdisp) * sizeof(float[3]) / (1024.0 * 1024.0);
         }
@@ -5266,7 +5266,7 @@ static bool merge_layers_validated(MultiresModifierData &mmd,
     /* Allocate only after gathering contributors: a formerly null destination
      * must not accidentally become a new input while it is being initialized. */
     if (!output.disps) {
-      output.disps = MEM_new_array_uninitialized<float[3]>(area, "merged sparse layer grid");
+      resident_high::legacy_allocate_missing(output, area, false, "merged sparse layer grid");
     }
     for (int sample = 0; sample < area; sample++) {
       for (int axis = 0; axis < 3; axis++) {
@@ -6672,7 +6672,7 @@ static float (*grid_ensure_impl(MultiresSculptLayer &layer,
   }
 
   if (grid.disps == nullptr) {
-    grid.disps = MEM_new_array_zeroed<float[3]>(area, "multires sparse sculpt layer grid");
+    resident_high::legacy_allocate_missing(grid, area, true, "multires sparse sculpt layer grid");
     if (invalidate_cache) {
       weight_hot_delta_cache_invalidate(&layer);
     }
