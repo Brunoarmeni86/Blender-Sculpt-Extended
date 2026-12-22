@@ -1343,6 +1343,8 @@ def run_residual_io(exe, source, fixture, fixture_sha, root, high_intern_only=Fa
         for phase, input_path, mode, output in phases:
             env = dict(clean, BSE_RC2_IO_ROOT=str(root), BSE_RC2_IO_PHASE=phase,
                        BSE_RC2_RESIDUAL_IO=mode)
+            if high_intern_only and phase == "prepare":
+                env["BSE_RC2_HIGH_INTERN_FIXTURE"] = "1"
             stdout, stderr = root/(phase+".stdout.log"), root/(phase+".stderr.log")
             row = report["phases"][phase] = {}
             with stdout.open("wb") as out, stderr.open("wb") as err:
