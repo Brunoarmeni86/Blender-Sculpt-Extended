@@ -507,4 +507,35 @@ TEST(MultiresNativeHighOwnerV02, PrivateReaderRejectsPartialBinding)
   EXPECT_TRUE(binding.reset());
 }
 
+TEST(MultiresNativeHighOwnerV02, CheckedWriteRejectsIdenticalSparseReconstruction)
+{
+  MDisps source{4, 2, nullptr, nullptr};
+  high::NativeHighDirectory owner(0);
+  ASSERT_TRUE(owner.initialize_from_legacy(&source, 1));
+  high::NativeHighDirectory::RegionalWrite transaction;
+  ASSERT_TRUE(owner.prepare_checked_region_write({0}, transaction));
+  transaction.staged[0].page = SharedDisplacementPage::zeroed(4);
+  ASSERT_NE(transaction.staged[0].page.data(), nullptr);
+  ASSERT_TRUE(owner.initialize_from_legacy(&source, 1));
+  EXPECT_FALSE(owner.publish_checked_region_write(transaction));
+  EXPECT_EQ(owner.data()[0].disps, nullptr);
+  EXPECT_TRUE(transaction.prepared);
+}
+
+TEST(MultiresNativeHighOwnerV02, CheckedWriteRejectsMoveAndRestore)
+{
+  MDisps source{4, 2, nullptr, nullptr};
+  high::NativeHighDirectory owner(0);
+  ASSERT_TRUE(owner.initialize_from_legacy(&source, 1));
+  high::NativeHighDirectory::RegionalWrite transaction;
+  ASSERT_TRUE(owner.prepare_checked_region_write({0}, transaction));
+  auto moved = std::move(owner);
+  EXPECT_FALSE(moved.publish_checked_region_write(transaction));
+  owner = std::move(moved);
+  EXPECT_FALSE(owner.publish_checked_region_write(transaction));
+  EXPECT_EQ(owner.data()[0].disps, nullptr);
+  ASSERT_TRUE(owner.prepare_checked_region_write({0}, transaction));
+  ASSERT_TRUE(owner.publish_checked_region_write(transaction));
+}
+
 }  // namespace blender::bke::multires_layers::tests
