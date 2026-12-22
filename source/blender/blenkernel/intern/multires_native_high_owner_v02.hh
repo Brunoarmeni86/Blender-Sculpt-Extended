@@ -667,6 +667,54 @@ class NativeHighDirectory {
   }
 };
 
+/* H05A: explicit ownership adapter for detached layer descriptors.
+ * The caller must exclude readers/writers and prove exclusive legacy ownership
+ * before adoption. Descriptors must outlive the adapter. This is deliberately
+ * not attached to live DNA layers until all legacy destruction paths migrate. */
+class DetachedHighOwner {
+  NativeHighDirectory directory_{0};
+  MDisps *grids_ = nullptr;
+  size_t count_ = 0;
+
+ public:
+  DetachedHighOwner() = default;
+  DetachedHighOwner(const DetachedHighOwner &) = delete;
+  DetachedHighOwner &operator=(const DetachedHighOwner &) = delete;
+
+  bool adopt(MDisps *grids, const size_t count)
+  {
+    if (grids_ || !grids || !count) {
+      return false;
+    }
+    if (!directory_.take_exclusive_high(grids, count, true)) {
+      return false;
+    }
+    grids_ = grids;
+    count_ = count;
+    return true;
+  }
+
+  const NativeHighDirectory &directory() const { return directory_; }
+
+  /* Restore independent legacy ownership before handing descriptors back. */
+  bool materialize()
+  {
+    if (!grids_) {
+      return true;
+    }
+    if (!directory_.materialize_to_empty_legacy(grids_, count_, true)) {
+      return false;
+    }
+    grids_ = nullptr;
+    count_ = 0;
+    return true;
+  }
+
+  /* Destruction discards detached High; legacy descriptors remain sparse.
+   * Hidden storage is never owned by this adapter. */
+  ~DetachedHighOwner() = default;
+};
+
 /* Scoped binding for a private descriptor array. The descriptor storage
  * must outlive this guard. The retained directory is independent of the
  * source directory and cannot be mutated through this guard. */
