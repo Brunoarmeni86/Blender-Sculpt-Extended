@@ -1,0 +1,264 @@
+{
+  "refs": {
+    "donor": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "migration": "e92c1207f4a3dfd49e1b397915401acff05e0923"
+  },
+  "scope": "literal markers, not semantic equivalence",
+  "probes": [
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_ops.cc",
+      "donor": {
+        "blob": "4994940ef51c36d61a2ad67c9ebb38bfe487d595",
+        "lines": 6140,
+        "flags": [
+          "BLENDER_MULTIRES_LAYER_GRID_AUDIT_PERF03",
+          "BLENDER_T1539_RECOVERY_EVALUATOR_FIXTURE",
+          "BLENDER_MULTIRES_SURFACE_AUDIT03",
+          "BLENDER_MULTIRES_GEOMETRY_PROBE_T151",
+          "BLENDER_MULTIRES_SHARED_AUDIT",
+          "BLENDER_MULTIRES_NATIVE_BASE_KEEP_CCG_T12",
+          "BLENDER_MULTIRES_FLUSH_REFUSE_AUDIT04",
+          "BLENDER_MULTIRES_RECOVERY_FATAL_FIXTURE_T1539",
+          "BLENDER_MULTIRES_DEPENDENCY_PROBE_T1532",
+          "BLENDER_MULTIRES_REGION_EXPANSION_T1533",
+          "BLENDER_MULTIRES_LAYER_PRIOR_CARRY_RC2",
+          "BLENDER_MULTIRES_LAYER_SECOND_STROKE_RC2",
+          "BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE",
+          "BLENDER_SCULPT_LAYER_BAKE_BASE",
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_SCULPT_METADATA_UNDO_AUDIT_V01",
+          "BLENDER_SCULPT_COMMIT_KEEP_CCG",
+          "BLENDER_SCULPT_COMMIT_DEFER_SYNC",
+          "BLENDER_LAYER_ADD_FORCE_REBUILD",
+          "BLENDER_LAYER_DELETE_FORCE_REBUILD",
+          "BLENDER_SCULPT_SYMMETRY_REFERENCE_V01",
+          "BLENDER_MULTIRES_SYMMETRY_CORRECTION_PREFLIGHT",
+          "BLENDER_MULTIRES_SYMMETRY_CORRECTION_EXCHANGE",
+          "BLENDER_MULTIRES_STARTUP_REUSE",
+          "BLENDER_SCULPT_REFERENCE_AUDIT_PATH"
+        ],
+        "markers": {
+          "multires": 454,
+          "sculpt_layer": 64,
+          "correction_stage": 1,
+          "master_writes": 8,
+          "draw_transport": 2
+        }
+      },
+      "migration": {
+        "blob": "2dabea264b508f29595aec6504c28b10a20849ca",
+        "lines": 3216,
+        "flags": [
+          "BLENDER_SCULPT_POLYPAINT_MULTI_ATTRIBUTE",
+          "BLENDER_SCULPT_LAYER_BAKE_BASE",
+          "BLENDER_LAYER_RESP_TRACE",
+          "BLENDER_SCULPT_COMMIT_KEEP_CCG",
+          "BLENDER_LAYER_ADD_FORCE_REBUILD",
+          "BLENDER_LAYER_DELETE_FORCE_REBUILD"
+        ],
+        "markers": {
+          "multires": 255,
+          "sculpt_layer": 19,
+          "correction_stage": 0,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      }
+    },
+    {
+      "path": "source/blender/editors/mesh/editmesh_tools.cc",
+      "donor": {
+        "blob": "f87c2a62738f9f764484420bcbd76066665d6e5f",
+        "lines": 14255,
+        "flags": [
+          "BLENDER_MULTIRES_SEPARATE_MATERIAL_FAIL_AFTER",
+          "BLENDER_MULTIRES_SEPARATE_OBJECT_MATERIAL_FAIL",
+          "BLENDER_MULTIRES_SEPARATE_IDENTITY_FAIL",
+          "BLENDER_MULTIRES_SEPARATE_MAIN_FAIL_AFTER",
+          "BLENDER_MULTIRES_SEPARATE_PBVH_RETIRE_V01",
+          "BLENDER_MULTIRES_SEPARATE_CCG_RETIRE_V01",
+          "BLENDER_MULTIRES_SEPARATE_CUMULATIVE_FAIL_AFTER",
+          "BLENDER_MULTIRES_SEPARATE_TRANSFER_FAIL_AFTER",
+          "BLENDER_MULTIRES_SEPARATE_MAIN_V01",
+          "BLENDER_MULTIRES_SEPARATE_MATERIAL_V01",
+          "BLENDER_MULTIRES_SEPARATE_OBJECT_MATERIAL_V01",
+          "BLENDER_MULTIRES_SEPARATE_IDENTITY_V01",
+          "BLENDER_MULTIRES_SEPARATE_NONEMPTY_IDENTITY_V01",
+          "BLENDER_MULTIRES_SEPARATE_CUMULATIVE_V01",
+          "BLENDER_MULTIRES_SEPARATE_PREPARE_V01",
+          "BLENDER_MULTIRES_SEPARATE_MEMORY_V01",
+          "BLENDER_MULTIRES_SEPARATE_DIRECT_SUBSET_V01",
+          "BLENDER_MULTIRES_SEPARATE_SYNC_V01",
+          "BLENDER_MULTIRES_SEPARATE_FLUSH_V01",
+          "BLENDER_MULTIRES_SEPARATE_TRANSFER_V01",
+          "BLENDER_MULTIRES_SEPARATE_LOW_SOLVE_V01",
+          "BLENDER_MULTIRES_SEPARATE_CARRY_V01",
+          "BLENDER_MULTIRES_SEPARATE_LIVE_FAIL_AFTER",
+          "BLENDER_MULTIRES_SEPARATE_PERSISTED_V01",
+          "BLENDER_MULTIRES_SEPARATE_PREPARED_V01",
+          "BLENDER_MULTIRES_SEPARATE_CHECKPOINT_V01",
+          "BLENDER_MULTIRES_SEPARATE_LIVE_MAIN_V01",
+          "BLENDER_MULTIRES_SEPARATE_TERMINAL_V01",
+          "BLENDER_MULTIRES_SEPARATE_POST_FAIL_V01",
+          "BLENDER_MULTIRES_SEPARATE_MEMFILE_V01"
+        ],
+        "markers": {
+          "multires": 88,
+          "sculpt_layer": 30,
+          "correction_stage": 7,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      },
+      "migration": {
+        "blob": "a03e468905ab1f38feb6187185c36b5b7281febe",
+        "lines": 10143,
+        "flags": [],
+        "markers": {
+          "multires": 3,
+          "sculpt_layer": 0,
+          "correction_stage": 0,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/intern/key.cc",
+      "donor": {
+        "blob": "9a3b294a4604f69554e689be6541e2c786fe8f30",
+        "lines": 1933,
+        "flags": [],
+        "markers": {
+          "multires": 0,
+          "sculpt_layer": 0,
+          "correction_stage": 0,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      },
+      "migration": {
+        "blob": "9a3b294a4604f69554e689be6541e2c786fe8f30",
+        "lines": 1933,
+        "flags": [],
+        "markers": {
+          "multires": 0,
+          "sculpt_layer": 0,
+          "correction_stage": 0,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      }
+    },
+    {
+      "path": "source/blender/editors/object/object_shapekey.cc",
+      "donor": {
+        "blob": "1ff1024edae756b45d0cb261d5174846ec55d233",
+        "lines": 1068,
+        "flags": [],
+        "markers": {
+          "multires": 0,
+          "sculpt_layer": 0,
+          "correction_stage": 0,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      },
+      "migration": {
+        "blob": "1ff1024edae756b45d0cb261d5174846ec55d233",
+        "lines": 1068,
+        "flags": [],
+        "markers": {
+          "multires": 0,
+          "sculpt_layer": 0,
+          "correction_stage": 0,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      }
+    },
+    {
+      "path": "source/blender/editors/animation/keyframing.cc",
+      "donor": {
+        "blob": "1a3d9389b91c8e4764c17d59a0fc32e545e9be51",
+        "lines": 1662,
+        "flags": [],
+        "markers": {
+          "multires": 0,
+          "sculpt_layer": 0,
+          "correction_stage": 0,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      },
+      "migration": {
+        "blob": "1a3d9389b91c8e4764c17d59a0fc32e545e9be51",
+        "lines": 1662,
+        "flags": [],
+        "markers": {
+          "multires": 0,
+          "sculpt_layer": 0,
+          "correction_stage": 0,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/intern/mesh.cc",
+      "donor": {
+        "blob": "48c68ecbeb99eacbf05cf2b70ad16fdd1b5c5cd0",
+        "lines": 2286,
+        "flags": [
+          "BLENDER_MULTIRES_MASK_INPUT_TRACE_AUDIT17"
+        ],
+        "markers": {
+          "multires": 2,
+          "sculpt_layer": 0,
+          "correction_stage": 0,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      },
+      "migration": {
+        "blob": "055bab51849871b5471e8efbac7d176599400b01",
+        "lines": 2254,
+        "flags": [],
+        "markers": {
+          "multires": 2,
+          "sculpt_layer": 0,
+          "correction_stage": 0,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      }
+    },
+    {
+      "path": "source/blender/blenkernel/intern/customdata.cc",
+      "donor": {
+        "blob": "ec88d433d7ea58ea03b3ffbeabe1c57a615d3519",
+        "lines": 5223,
+        "flags": [],
+        "markers": {
+          "multires": 10,
+          "sculpt_layer": 0,
+          "correction_stage": 0,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      },
+      "migration": {
+        "blob": "2146a0ae3b2a22522300a4197c8cf54f1695a6ac",
+        "lines": 5161,
+        "flags": [],
+        "markers": {
+          "multires": 4,
+          "sculpt_layer": 0,
+          "correction_stage": 0,
+          "master_writes": 0,
+          "draw_transport": 0
+        }
+      }
+    }
+  ]
+}
