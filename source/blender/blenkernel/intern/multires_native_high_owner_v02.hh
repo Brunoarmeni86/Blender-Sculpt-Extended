@@ -36,6 +36,16 @@ inline void legacy_publish_missing(MDisps &grid, float (*&staged)[3])
   grid.disps = std::exchange(staged, nullptr);
 }
 
+/* Exclusive legacy allocation boundary. The caller must still prove that
+ * this descriptor is not managed and serialize its subsequent writes. */
+inline void legacy_allocate_missing(MDisps &grid, const int samples, const bool zeroed,
+                                    const char *name)
+{
+  BLI_assert(grid.disps == nullptr && samples > 0);
+  grid.disps = zeroed ? MEM_new_array_zeroed<float[3]>(samples, name) :
+                        MEM_new_array_uninitialized<float[3]>(samples, name);
+}
+
 inline void legacy_exchange(MDisps &a, MDisps &b)
 {
   std::swap(a.disps, b.disps);
