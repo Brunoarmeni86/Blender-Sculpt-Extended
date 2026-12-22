@@ -1623,6 +1623,9 @@ struct GridPositionExchange {
       return true;
     };
     std::atomic<bool> valid{true};
+    const char *capacity_env = std::getenv("BLENDER_MULTIRES_UNDO_ALLOC_TRACE");
+    const bool trace_capacity = capacity_env && std::strcmp(capacity_env, "1") == 0;
+    size_t lane_peak[8] = {};
     const auto prepare_lanes = [&](const IndexRange range) {
       for (const int lane : range) {
         Vector<std::byte> scratch, filter;
@@ -1630,7 +1633,15 @@ struct GridPositionExchange {
         try {
           for (int64_t i = lane; i < staged.size(); i += lanes) {
             if (!valid.load(std::memory_order_relaxed)) { break; }
-            if (!prepare_node(int(i), scratch, filter, incoming, outgoing)) {
+            const bool prepared = prepare_node(int(i), scratch, filter, incoming, outgoing);
+            if (trace_capacity) {
+              const size_t bytes = undo_memory_add(
+                  undo_memory_add(size_t(scratch.capacity()), size_t(filter.capacity())),
+                  undo_memory_add(size_t(incoming.capacity()) * sizeof(float3),
+                                  size_t(outgoing.capacity()) * sizeof(float3)));
+              lane_peak[lane] = std::max(lane_peak[lane], bytes);
+            }
+            if (!prepared) {
               valid.store(false, std::memory_order_relaxed);
               break;
             }
@@ -1642,6 +1653,15 @@ struct GridPositionExchange {
     };
     if (lanes == 1) { prepare_lanes(IndexRange(1)); }
     else { threading::parallel_for(IndexRange(lanes), 1, prepare_lanes); }
+    if (trace_capacity) {
+      size_t sum = 0, maximum = 0;
+      for (int lane = 0; lane < lanes; ++lane) {
+        sum = undo_memory_add(sum, lane_peak[lane]);
+        maximum = std::max(maximum, lane_peak[lane]);
+      }
+      std::printf("[M05_WORKER_CAPACITY] route=CCG lanes=%d sum_lane_max=%zu max_lane=%zu\n",
+                  lanes, sum, maximum);
+    }
     if (!valid.load(std::memory_order_relaxed)) { return false; }
     if (std::getenv("BLENDER_SCULPT_UNDO_COMPRESSION_PROFILE")) {
       std::printf("[UNDO_POSITION_STAGE] lanes=%d touched_bytes=%zu scratch_per_lane=%zu\n",
@@ -3171,6 +3191,19 @@ try
       std::swap(undo_data.compressed_layer_disps[node_i], stage.compressed_redo);
       undo_data.account_recompressed_size(old_size, new_size);
     }
+  }
+  if (alloc_trace && std::strcmp(alloc_trace, "1") == 0) {
+    size_t retired = 0, old_encoded = 0, old_raw = 0;
+    for (const StagedNode &stage : staged) {
+      for (const auto *page : stage.retired) {
+        if (page) { retired = undo_memory_add(retired, MEM_allocN_len(page)); }
+      }
+      old_encoded = undo_memory_add(old_encoded, stage.compressed_redo.as_span().size_in_bytes());
+      old_raw = undo_memory_add(old_raw, stage.raw_redo.as_span().size_in_bytes());
+    }
+    std::printf("[M05_ALLOC] phase=exchanged retired=%zu old_encoded=%zu old_raw=%zu\n",
+                retired, old_encoded, old_raw);
+    std::fflush(stdout);
   }
   const auto trace_presence = [&]() {
     const char *trace = std::getenv("BLENDER_LAYER_RESP_TRACE");
