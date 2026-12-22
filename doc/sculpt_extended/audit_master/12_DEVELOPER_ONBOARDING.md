@@ -1,0 +1,9 @@
+# 12 — Developer onboarding
+Start with 00_PROJECT_INDEX, 01_FEATURE_INVENTORY, 02_NATIVE_CODE_MAP, 03_ARCHITECTURE, 08J_CROSS_SUBSYSTEM_DEPENDENCIES, 09_OPEN_ISSUES_RELEASE_TRIAGE, 10_PROJECT_RESUME, 10A, 10B and 11. Read current M05 register at tested source pin before touching ownership.
+## First session
+Request repository and infrastructure read access, Git LFS assets and fixture permissions. Clone into a new developer-selected short workspace; on original workstation use only C:/BSE-Release. Never overwrite BUILD10 install or reuse its executable as candidate. Fetch exact source SHA, inspect git status, git show -s, git lfs status and verify assets. Create a separate branch from explicitly selected source pin; do not branch from documentation-only audit branch for functional changes. Record source, toolchain, configuration, executable and fixture hashes. See 13 for build limitations.
+## First safe contribution
+Choose a documented issue, reproduce on exact candidate, map readers/writers/owners, write regression test, make minimal patch, run affected and cumulative tests, record failures and fallback. Submit PR with evidence, scope, risks, compatibility, license and rollback. Never change acceptance thresholds to make a failing test pass. Never activate restricted authority without qualification. Do not use production assets without permission.
+## Review checklist
+Original data unchanged before publish; no mutable aliases or stale bindings; ownership transfers include metadata; rollback and Undo restore state; save/reopen and independent geometry oracle where applicable; no performance claim without matching A/B. Distinguish static, native unit, functional, interactive and cumulative evidence. Unknowns remain open.
+This onboarding is a documented procedure, not yet tested by an independent developer.
