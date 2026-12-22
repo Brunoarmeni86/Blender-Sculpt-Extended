@@ -345,6 +345,51 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* Consume a detached managed High directory into independent legacy
+   * owners. Transfer exclusive pages without copying and clone only
+   * shared pages, preserving the entire legacy allocation extent.
+   * Hidden remains separate. All allocation/refusal precedes publication.
+   * No live private reader may be bound to this directory during transfer. */
+  bool materialize_to_empty_legacy(MDisps *destination,
+                                   const size_t count,
+                                   const bool separate_hidden)
+  {
+    if (count != size() || (count && !destination) ||
+        (destination && destination == grids_.data())) return false;
+    for (size_t i = 0; i < count; ++i) {
+      const auto &dst = destination[i];
+      const auto &src = grids_[i];
+      if (dst.disps || (dst.hidden && !separate_hidden) || dst.level != src.level ||
+          dst.totdisp != src.totdisp || !matches(src, owners_[i])) return false;
+    }
+    std::vector<SharedDisplacementPage> copies(count);
+    for (size_t i = 0; i < count; ++i) {
+      const auto &src = grids_[i];
+      if (!src.disps || owners_[i].is_exclusive()) continue;
+      auto *raw = static_cast<float (*)[3]>(MEM_dupalloc(src.disps));
+      if (!raw || !copies[i].adopt(raw, src.totdisp)) {
+        MEM_SAFE_DELETE(raw);
+        return false;
+      }
+    }
+    /* Publication is intentionally non-allocating. A copied page is
+     * independent of every retained snapshot; an uncopied one is exclusive. */
+    for (size_t i = 0; i < count; ++i) {
+      auto &owner = owners_[i];
+      auto &selected = copies[i].data() ? copies[i] : owner;
+      if (selected.info_) {
+        BLI_assert(selected.is_exclusive());
+        auto *info = const_cast<SharedDisplacementPage::PageSharingInfo *>(selected.info_);
+        destination[i].disps = std::exchange(info->data, nullptr);
+        selected = {};
+      }
+      owner = {};
+      mirror(grids_[i], owner);
+    }
+    identity_ = next_identity();
+    return true;
+  }
+
   /* Bind a private legacy descriptor array to this retained directory.
    * The caller must keep this owner alive and unchanged until unbinding.
    * No writer or legacy destructor may access borrowed High as owned data.

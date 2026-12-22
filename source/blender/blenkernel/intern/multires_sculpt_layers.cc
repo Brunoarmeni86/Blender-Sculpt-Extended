@@ -5901,6 +5901,103 @@ template<typename T> static T *copy_measured_payload(T *source, uint64_t *bytes,
   return record_copy_allocation(MEM_dupalloc(source), journal);
 }
 
+/* Legacy evaluated-copy reuse, not shared ownership. The destination must
+ * have no live runtime readers. Every reused allocation remains unique:
+ * no source page or borrowed private reader address enters the pool.
+ * Match exact allocation extent (including trailing legacy capacity).
+ * Prepare all maps before removing a single destination pointer. */
+class LegacyHighCopyReuse {
+  using Grid = float[3];
+  struct Entry {
+    MDisps *retired;
+    Grid *owned = nullptr;
+    size_t bytes;
+  };
+  std::unordered_map<const MDisps *, Entry> entries_;
+ public:
+  uint64_t pages = 0, bytes = 0;
+  LegacyHighCopyReuse() = default;
+  LegacyHighCopyReuse(const LegacyHighCopyReuse &) = delete;
+  LegacyHighCopyReuse &operator=(const LegacyHighCopyReuse &) = delete;
+  ~LegacyHighCopyReuse()
+  {
+    for (auto &item : entries_) {
+      MEM_SAFE_DELETE(item.second.owned);
+    }
+  }
+
+  bool prepare(MultiresModifierData &dst, const MultiresModifierData &src)
+  {
+    if (&dst == &src || dst.modifier.runtime || dst.sculpt_layers.is_empty()) {
+      return false;
+    }
+    std::unordered_set<const void *> addresses;
+    const auto valid = [&](const MultiresModifierData &mmd) {
+      for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+        if (!layer.disps) {
+          if (layer.grids_num != 0) return false;
+          continue;
+        }
+        if (layer.grids_num <= 0 ||
+            size_t(layer.grids_num) > MEM_allocN_len(layer.disps) / sizeof(MDisps) ||
+            !addresses.insert(layer.disps).second) return false;
+        for (int i = 0; i < layer.grids_num; ++i) {
+          const MDisps &grid = layer.disps[i];
+          if (grid.disps &&
+              (!resident_high::layout_valid(grid) ||
+               MEM_allocN_len(grid.disps) < size_t(grid.totdisp) * sizeof(Grid) ||
+               !addresses.insert(grid.disps).second)) return false;
+        }
+      }
+      return true;
+    };
+    if (!valid(src) || !valid(dst)) {
+      return false;
+    }
+    auto old = dst.sculpt_layers.begin();
+    for (const MultiresSculptLayer &layer : src.sculpt_layers) {
+      if (old == dst.sculpt_layers.end()) break;
+      MultiresSculptLayer &previous = *old;
+      ++old;
+      if (!layer.disps || !previous.disps || layer.sculpt_uid != previous.sculpt_uid ||
+          layer.level != previous.level || layer.grids_num != previous.grids_num) continue;
+      for (int i = 0; i < layer.grids_num; ++i) {
+        const MDisps &from = layer.disps[i];
+        MDisps &to = previous.disps[i];
+        if (!from.disps || !to.disps || from.level != to.level ||
+            from.totdisp != to.totdisp) continue;
+        const size_t extent = MEM_allocN_len(from.disps);
+        if (extent == MEM_allocN_len(to.disps)) {
+          entries_.emplace(&from, Entry{&to, nullptr, extent});
+        }
+      }
+    }
+    /* No fallible work below: the old descriptor is disarmed before its
+     * normal destructor runs. All other allocations follow the old path. */
+    for (auto &item : entries_) {
+      auto &entry = item.second;
+      entry.owned = std::exchange(entry.retired->disps, nullptr);
+      entry.retired = nullptr;
+    }
+    return !entries_.empty();
+  }
+
+  bool copy(MDisps &dst, const MDisps &src, uint64_t *measured_bytes)
+  {
+    auto it = entries_.find(&src);
+    if (it == entries_.end() || !it->second.owned) return false;
+    auto &entry = it->second;
+    if (dst.disps || !src.disps || MEM_allocN_len(src.disps) != entry.bytes ||
+        MEM_allocN_len(entry.owned) != entry.bytes || entry.owned == src.disps) return false;
+    std::memcpy(entry.owned, src.disps, entry.bytes);
+    dst.disps = std::exchange(entry.owned, nullptr);
+    if (measured_bytes) *measured_bytes += entry.bytes;
+    ++pages;
+    bytes += entry.bytes;
+    return true;
+  }
+};
+
 enum class HighCopyPolicy { Deep, Omit };
 
 static void copy_layer(MultiresSculptLayer &dst,
@@ -5909,7 +6006,8 @@ static void copy_layer(MultiresSculptLayer &dst,
                        const HighCopyPolicy high_policy = HighCopyPolicy::Deep,
                        const bool omit_corrections = false,
                        const Span<bool> retained_corners = {},
-                       SeparateCopyJournal *journal = nullptr)
+                       SeparateCopyJournal *journal = nullptr,
+                       LegacyHighCopyReuse *reuse = nullptr)
 {
   BLI_strncpy(dst.name, src.name, sizeof(dst.name));
   dst.strength = src.strength;
@@ -5961,9 +6059,11 @@ static void copy_layer(MultiresSculptLayer &dst,
      * native remap, but materialize only pages routed to this child. */
     const bool retained = retained_corners.is_empty() || retained_corners[i];
     if (retained && high_policy == HighCopyPolicy::Deep && src.disps[i].disps != nullptr) {
-      resident_high::legacy_copy_high(
-          dst.disps[i], src.disps[i], payload_bytes,
-          [journal](float (*address)[3]) { return record_copy_allocation(address, journal); });
+      if (!reuse || !reuse->copy(dst.disps[i], src.disps[i], payload_bytes)) {
+        resident_high::legacy_copy_high(
+            dst.disps[i], src.disps[i], payload_bytes,
+            [journal](float (*address)[3]) { return record_copy_allocation(address, journal); });
+      }
     }
     if (retained && src.disps[i].hidden != nullptr) {
       dst.disps[i].hidden = copy_measured_payload(src.disps[i].hidden, payload_bytes, journal);
@@ -6020,7 +6120,8 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
                       const bool omit_high, const bool omit_color_faceset = false,
                       const bool omit_corrections = false,
                       const Span<bool> retained_corners = {},
-                      SeparateCopyJournal *journal = nullptr)
+                      SeparateCopyJournal *journal = nullptr,
+                      LegacyHighCopyReuse *reuse = nullptr)
 {
   const auto fixture_read = subdiv::displacement_lock_multires_fixture_read();
   static const bool trace = [] {
@@ -6076,7 +6177,7 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
   for (const MultiresSculptLayer &src_layer : src.sculpt_layers) {
     auto *dst_layer = record_copy_allocation(MEM_new<MultiresSculptLayer>("multires sculpt layer copy"), journal);
     copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr,
-               omit_high ? HighCopyPolicy::Omit : HighCopyPolicy::Deep, omit_corrections, retained_corners, journal);
+               omit_high ? HighCopyPolicy::Omit : HighCopyPolicy::Deep, omit_corrections, retained_corners, journal, reuse);
     BLI_addtail(&dst.sculpt_layers, dst_layer);
   }
   if (!omit_color_faceset && src.sculpt_color_grids && src.sculpt_color_grids_num > 0) {
@@ -6137,6 +6238,36 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
 void copy(MultiresModifierData &dst, const MultiresModifierData &src)
 {
   copy_impl(dst,src,false);
+}
+
+void copy_after_generic(MultiresModifierData &dst,
+                        const MultiresModifierData &src,
+                        const bool reuse_high,
+                        FunctionRef<void()> generic_copy)
+{
+  const auto fixture_read = subdiv::displacement_lock_multires_fixture_read();
+  LegacyHighCopyReuse pool;
+  bool admitted = false;
+  if (reuse_high) {
+    try {
+      admitted = pool.prepare(dst, src);
+    }
+    catch (const std::bad_alloc &) {
+      /* Preparation is read-only until its final non-throwing transfer. */
+    }
+    catch (const std::length_error &) {
+    }
+  }
+  /* Generic modifier copy first retires destination runtime and clears
+   * owned storage, then shallow-copies DNA. Do not clear the layers early. */
+  generic_copy();
+  copy_impl(dst, src, false, false, false, {}, nullptr, admitted ? &pool : nullptr);
+  if (reuse_high) {
+    std::printf("[HIGH_COW01_EXCLUSIVE_REUSE] admitted=%d pages=%llu bytes=%llu aliases=0\n",
+                int(admitted), static_cast<unsigned long long>(pool.pages),
+                static_cast<unsigned long long>(pool.bytes));
+    std::fflush(stdout);
+  }
 }
 
 bool copy_separate_private_subset(MultiresModifierData &dst,

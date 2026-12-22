@@ -2,6 +2,9 @@
 #include <new>
 #include "testing/testing.h"
 #include "multires_native_high_owner_v02.hh"
+#include "BKE_multires_sculpt_layers.hh"
+#include "DNA_modifier_types.h"
+#include "BLI_listbase.h"
 
 namespace blender::bke::multires_layers::tests {
 
@@ -681,6 +684,82 @@ TEST(MultiresNativeHighOwnerV02, LegacyCopyRegistrationFailureDoesNotPublish)
   EXPECT_EQ(dest.disps, nullptr);
   EXPECT_EQ(source.disps, original);
   high::legacy_release(source);
+}
+
+TEST(MultiresNativeHighOwnerV02, MixedMaterializationTransfersOnlyExclusivePages)
+{
+  unsigned int hidden = 17;
+  MDisps source[3] = {{4, 2, MEM_new_array_zeroed<float[3]>(6, "High capacity"), nullptr},
+                      {4, 2, MEM_new_array_zeroed<float[3]>(4, "High exclusive"), nullptr},
+                      {4, 2, nullptr, nullptr}};
+  ASSERT_NE(source[0].disps, nullptr);
+  ASSERT_NE(source[1].disps, nullptr);
+  source[0].disps[0][0] = 5;
+  source[0].disps[5][2] = 19;
+  source[1].disps[0][0] = 7;
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.take_exclusive_legacy(source, 3));
+  auto snapshot = master;
+  ASSERT_TRUE(snapshot.replace(1, {}));
+  const auto *shared = master.data()[0].disps;
+  const auto *exclusive = master.data()[1].disps;
+  MDisps dst[3] = {{4, 2, nullptr, &hidden}, {3, 2, nullptr, nullptr},
+                   {4, 2, nullptr, nullptr}};
+  EXPECT_FALSE(master.materialize_to_empty_legacy(dst, 3, true));
+  EXPECT_EQ(master.data()[0].disps, shared);
+  EXPECT_EQ(dst[1].disps, nullptr);
+  dst[1].totdisp = 4;
+  ASSERT_TRUE(master.materialize_to_empty_legacy(dst, 3, true));
+  EXPECT_NE(dst[0].disps, shared);
+  EXPECT_EQ(dst[1].disps, exclusive);
+  EXPECT_EQ(dst[2].disps, nullptr);
+  EXPECT_EQ(dst[0].hidden, &hidden);
+  EXPECT_EQ(MEM_allocN_len(dst[0].disps), MEM_allocN_len(shared));
+  EXPECT_EQ(dst[0].disps[5][2], 19);
+  dst[0].disps[0][0] = 9;
+  EXPECT_EQ(snapshot.data()[0].disps[0][0], 5);
+  EXPECT_EQ(master.data()[0].disps, nullptr);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+  high::legacy_release(dst[0]);
+  high::legacy_release(dst[1]);
+}
+
+TEST(MultiresNativeHighOwnerV02, OrdinaryCopyReusesOnlyRetiredExclusiveDestination)
+{
+  MultiresModifierData src{}, dst{};
+  auto *from = MEM_new<MultiresSculptLayer>("High reuse src");
+  auto *old = MEM_new<MultiresSculptLayer>("High reuse dst");
+  from->sculpt_uid = old->sculpt_uid = 1;
+  from->level = old->level = 2;
+  from->grids_num = old->grids_num = 3;
+  from->disps = MEM_new_array_zeroed<MDisps>(3, "High reuse src descriptors");
+  old->disps = MEM_new_array_zeroed<MDisps>(3, "High reuse dst descriptors");
+  for (int i = 0; i < 3; ++i) {
+    from->disps[i].level = old->disps[i].level = 2;
+    from->disps[i].totdisp = old->disps[i].totdisp = 4;
+  }
+  from->disps[0].disps = MEM_new_array_zeroed<float[3]>(6, "High reuse capacity src");
+  old->disps[0].disps = MEM_new_array_zeroed<float[3]>(6, "High reuse capacity dst");
+  from->disps[1].disps = MEM_new_array_zeroed<float[3]>(4, "High reuse unmatched src");
+  old->disps[1].disps = MEM_new_array_zeroed<float[3]>(5, "High reuse unmatched dst");
+  old->disps[2].disps = MEM_new_array_zeroed<float[3]>(4, "High reuse sparse dst");
+  from->disps[0].disps[5][2] = 31;
+  from->disps[1].disps[0][1] = 7;
+  auto *reused = old->disps[0].disps;
+  BLI_addtail(&src.sculpt_layers, from);
+  BLI_addtail(&dst.sculpt_layers, old);
+  copy_after_generic(dst, src, true, [&]() { clear(dst); });
+  auto *result = static_cast<MultiresSculptLayer *>(dst.sculpt_layers.first);
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(result->disps[0].disps, reused);
+  EXPECT_NE(result->disps[0].disps, from->disps[0].disps);
+  EXPECT_EQ(result->disps[0].disps[5][2], 31);
+  EXPECT_EQ(result->disps[1].disps[0][1], 7);
+  EXPECT_EQ(result->disps[2].disps, nullptr);
+  result->disps[0].disps[5][2] = 47;
+  EXPECT_EQ(from->disps[0].disps[5][2], 31);
+  clear(dst);
+  clear(src);
 }
 
 }  // namespace blender::bke::multires_layers::tests

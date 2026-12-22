@@ -212,12 +212,14 @@ static void copy_data(const ModifierData *md_src, ModifierData *md_dst, const in
   const double copy_start=trace_copy?BLI_time_now_seconds():0.0;
   const MultiresModifierData *src = reinterpret_cast<const MultiresModifierData *>(md_src);
   MultiresModifierData *dst = reinterpret_cast<MultiresModifierData *>(md_dst);
-  bke::multires_layers::clear(*dst);
-  BKE_modifier_copydata_generic(md_src, md_dst, flag);
-  /* Generic copying is a shallow struct copy, so discard the copied list links before
-   * deep-copying the actual layer storage. */
-  dst->sculpt_layers.clear_no_delete();
-  bke::multires_layers::copy(*dst, *src);
+  static const bool reuse_high = [] {
+    const char *value = std::getenv("BLENDER_MULTIRES_HIGH_REUSE_EXCLUSIVE_H02");
+    return value && std::strcmp(value, "1") == 0;
+  }();
+  bke::multires_layers::copy_after_generic(
+      *dst, *src, reuse_high && bool(flag & LIB_ID_COPY_SET_COPIED_ON_WRITE), [&]() {
+        BKE_modifier_copydata_generic(md_src, md_dst, flag);
+      });
   /* HIGH-COW01 H02: measure actual High duplication on evaluated copies.
    * Observation only: no pointer aliasing, ownership change or allocation. */
   static const bool high_copy_probe = [] {
