@@ -1,0 +1,169 @@
+{
+  "refs": {
+    "build10": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "migration54": "e92c1207f4a3dfd49e1b397915401acff05e0923"
+  },
+  "probes": [
+    {
+      "k": "build10",
+      "path": "source/blender/render/intern/multires_bake.cc",
+      "matches": [
+        {
+          "line": 68,
+          "l": "#include \"RE_multires_bake.h\""
+        },
+        {
+          "line": 121,
+          "l": "bool RE_multires_bake_source_supported(const MultiresModifierData &mmd)"
+        },
+        {
+          "line": 2136,
+          "l": "  threading::parallel_for(IndexRange(face_count), batch ? 32 : 1, [&](const IndexRange range) {"
+        },
+        {
+          "line": 3003,
+          "l": "    threading::parallel_for(IndexRange(pixel_count), 32768, normalize);"
+        },
+        {
+          "line": 3168,
+          "l": "    if (!RE_multires_bake_source_supported(multires_modifier) || defer_evaluation ||"
+        },
+        {
+          "line": 3566,
+          "l": "static bool bake_prepared_pass(MultiresBakeRender &bake,"
+        },
+        {
+          "line": 3614,
+          "l": "static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,"
+        },
+        {
+          "line": 3630,
+          "l": "  if (!RE_multires_bake_source_supported(*first.multires_modifier) ||"
+        },
+        {
+          "line": 3838,
+          "l": "    if (!bake_prepared_pass(passes[i], geometry, subdiv_ccg, *source_cage, bake_level_mesh, reference,"
+        },
+        {
+          "line": 3853,
+          "l": "bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)"
+        },
+        {
+          "line": 3855,
+          "l": "  return bake_passes_impl(passes, nullptr);"
+        },
+        {
+          "line": 3858,
+          "l": "MultiresBakePrepared *RE_multires_bake_prepare(MultiresBakeRender &bake)"
+        },
+        {
+          "line": 3861,
+          "l": "  if (!bake_passes_impl(MutableSpan<MultiresBakeRender>(&bake, 1), prepared.get())) {"
+        },
+        {
+          "line": 3867,
+          "l": "bool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &prepared)"
+        },
+        {
+          "line": 3886,
+          "l": "void RE_multires_bake_prepared_free(MultiresBakePrepared *prepared)"
+        },
+        {
+          "line": 3891,
+          "l": "bool RE_multires_bake_images(MultiresBakeRender &bake)"
+        },
+        {
+          "line": 3893,
+          "l": "  return RE_multires_bake_passes(MutableSpan<MultiresBakeRender>(&bake, 1));"
+        }
+      ]
+    },
+    {
+      "k": "build10",
+      "path": "source/blender/render/intern/multires_bake.cc",
+      "excerpt": "static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,\n                             MultiresBakePrepared *prepare_only)\n{\n  using namespace blender::render;\n  if (passes.is_empty() || passes.size() > 8 || (prepare_only && passes.size() != 1)) {\n    return false;\n  }\n  MultiresBakeRender &first = passes[0];\n  if (!first.base_mesh || !first.multires_modifier ||\n      first.multires_modifier->lvl < 0 ||\n      first.multires_modifier->totlvl < first.multires_modifier->lvl ||\n      first.multires_modifier->totlvl > 13)\n  {\n    return false;\n  }\n\n  if (!RE_multires_bake_source_supported(*first.multires_modifier) ||\n      (prepare_only && bke::multires_layers::correction_stage_present(*first.multires_modifier)))\n  {\n    return false;\n  }\n\n  const bool live_shrinkwrap = first.multires_modifier->sculpt_shrinkwrap_enabled &&\n      first.multires_modifier->sculpt_shrinkwrap_target &&\n      first.multires_modifier->sculpt_shrinkwrap_strength > 0.0f;\n  if (live_shrinkwrap != (first.shrinkwrap_modifier != nullptr) ||\n      (live_shrinkwrap && (!first.shrinkwrap_depsgraph || !first.shrinkwrap_object)))\n  {\n    return false;\n  }\n\n  Set<Image *> batch_images;\n  bool displacement_only = true;\n  for (const MultiresBakeRender &pass : passes) {\n    if (pass.base_mesh != first.base_mesh ||\n        pass.multires_modifier != first.multires_modifier ||\n        pass.shrinkwrap_modifier != first.shrinkwrap_modifier ||\n        pass.shrinkwrap_depsgraph != first.shrinkwrap_depsgraph ||\n        pass.shrinkwrap_object != first.shrinkwrap_object ||\n        !ELEM(pass.type, R_BAKE_NORMALS, R_BAKE_DISPLACEMENT, R_BAKE_VECTOR_DISPLACEMENT) ||\n        multiresbake_test_break(pass))\n    {\n      return false;\n    }\n    for (int col = 0; col < 4; ++col) {\n      for (int row = 0; row < 4; ++row) {\n        const float value = pass.texture_mapping_matrix[col][row];\n        if (!std::isfinite(value) || value != first.texture_mapping_matrix[col][row]) {\n          return false;\n        }\n      }\n    }\n    displacement_only &= pass.type != R_BAKE_NORMALS;\n    /* Multiple material slots may target one image within a pass, but two\n     * passes must not overwrite the same output in this batch. */\n    Set<Image *> pass_images;\n    for (Image *image : pass.ob_image) {\n      if (image) {\n        pass_images.add(image);\n      }\n    }\n    if (passes.size() > 1 && pass_images.is_empty()) {\n      return false;\n    }\n    for (Image *image : pass_images) {\n      if (batch_images.contains(image)) {\n        return false;\n      }\n      batch_images.add(image);\n    }\n  }\n\n  BakeGeometrySettings geometry{first.multires_modifier->lvl, first.multires_modifier->totlvl, {}};\n  BKE_multires_subdiv_settings_init(&geometry.subdivision, first.multires_modifier);\n  BakeStageTimer total_timer(\"multires_total\");\n  /* Match the modifier's L0 composition, but never write into the original\n   * cage or merge a visible layer into native MDisps. Both CCG and the\n   * bake-level reference must use the same composed cage. */\n  const auto free_mesh = [](Mesh *mesh) { BKE_id_free(nullptr, mesh); };\n  std::unique_ptr<Mesh, decltype(free_mesh)> owned_cage(nullptr, free_mesh);\n  Mesh *source_cage = first.base_mesh;\n  for (const MultiresSculptLayer &layer : first.multires_modifier->sculpt_layers) {\n    if ((layer.base_deltas || layer.base_verts_num != 0) &&\n        bke::multires_layers::is_effective(layer))\n    {\n      BakeStageTimer timer(\"compose_l0_cage\");\n      owned_cage.reset(BKE_mesh_copy_for_eval(*first.base_mesh));\n      if (!owned_cage ||\n          !bke::multires_layers::base_deltas_apply(\n              *first.multires_modifier, owned_cage->vert_positions_for_write()))\n      {\n        return false;\n      }\n      owned_cage->tag_positions_changed();\n      source_cage = owned_cage.get();\n      break;\n    }\n  }\n\n  /* Do not copy a dense original MDisps cage just to keep L0 alive.\n   * For this initial handoff require an existing private reference. */\n  if (prepare_only && geometry.level == 0 && !owned_cage && !live_shrinkwrap) {\n    return false;\n  }\n  std::unique_ptr<SubdivCCG> subdiv_ccg;\n  {\n    BakeStageTimer timer(\"ccg_create\");\n    subdiv_ccg = create_subdiv_ccg(*source_cage, *first.multires_modifier, first.texture_mapping_matrix,\n                                   live_shrinkwrap);\n  }\n  if (!subdiv_ccg) {\n    return false;\n  }\n  /* The synchronous context owns the graph throughout projection. Raster\n   * workers are launched only after this call returns; they read geometry. */\n  if (live_shrinkwrap) {\n    BakeStageTimer timer(\"shrinkwrap_high\");\n    if (!bke::multires_layers::shrinkwrap_ccg(\n            first.shrinkwrap_depsgraph, *first.shrinkwrap_object, *first.shrinkwrap_modifier,\n            *source_cage, *subdiv_ccg, true))\n    {\n      return false;\n    }\n    BKE_subdiv_ccg_average_grids(*subdiv_ccg, false);\n    BKE_subdiv_ccg_recalc_normals(*subdiv_ccg, false);\n    subdiv_ccg->masks = {};\n  }\n  /* Native CCG construction stitches positions as part of normal\n   * calculation. Only retire normals after construction, and only if\n   * no pass in the batch needs them. */\n  const bool release_normals = displacement_only &&\n      bake_vse_flag(\"BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03\");\n  const uint64_t built_normal_bytes = uint64_t(subdiv_ccg->normals.size()) * sizeof(float3);\n  if (release_normals) {\n    subdiv_ccg->normals = {};\n  }\n  if (bake_vse_flag(\"BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03\")) {\n    std::fprintf(stderr,\n                 \"[VSE03_BAKE_CCG] positions=%lld normals=%lld positions_bytes=%llu \"\n                 \"normals_bytes=%llu built_normal_bytes=%llu release_normals=%d authority=0\\n\",\n                 static_cast<long long>(subdiv_ccg->positions.size()),\n                 static_cast<long long>(subdiv_ccg->normals.size()),\n                 static_cast<unsigned long long>(subdiv_ccg->positions.size()) * sizeof(float3),\n                 static_cast<unsigned long long>(subdiv_ccg->normals.size()) * sizeof(float3),\n                 static_cast<unsigned long long>(built_normal_bytes), int(release_normals));\n  }\n\n  Mesh *bake_level_mesh = source_cage;\n  if (first.multires_modifier->lvl != 0) {\n    BakeStageTimer timer(\"bake_level_mesh\");\n    bake_level_mesh = create_bake_level_mesh(*source_cage, *first.multires_modifier, first.texture_mapping_matrix, first,\n                                             subdiv_ccg->subdiv);\n    if (!bake_level_mesh || bake_level_mesh == source_cage) {\n      return false;\n    }\n  }\n  else if (live_shrinkwrap) {\n    BakeStageTimer timer(\"shrinkwrap_l0_reference\");\n    std::unique_ptr<Mesh, decltype(free_mesh)> projected(BKE_mesh_copy_for_eval(*source_cage), free_mesh);\n    if (!projected ||\n        !bke::multires_layers::shrinkwrap_mesh(\n            first.shrinkwrap_depsgraph, *first.shrinkwrap_object,\n            *first.shrinkwrap_modifier, *projected))\n    {\n      return false;\n    }\n    bake_level_mesh = projected.release();\n  }\n  /* Destroy the shared temporary mesh even when a later pass refuses. */\n  std::unique_ptr<Mesh, decltype(free_mesh)> owned_level_mesh(\n      bake_level_mesh == source_cage ? nullptr : bake_level_mesh, free_mesh);\n  /* Geometry is fully sampled; subsequent reference traversal uses only\n   * the retained topology refiner. Retire the borrowed layer/texture binding\n   * early in the opt-in candidate, never before low-level evaluation. */\n  if (bake_vse_flag(\"BLENDER_MULTIRES_BAKE_DETACH_EVALUATOR_V01\")) {\n    if (!subdiv_ccg->subdiv) {\n      return false;\n    }\n    subdiv::displacement_detach(subdiv_ccg->subdiv);\n  }\n\n  if (prepare_only) {\n    if ((!owned_level_mesh && !owned_cage) ||\n        !prepare_bake_reference(first, geometry, *subdiv_ccg, *source_cage,\n                                *bake_level_mesh, prepare_only->reference) ||\n        !sampled_surface_valid(sampled_surface_view(*subdiv_ccg), first.type) ||\n        multiresbake_test_break(first))\n    {\n      return false;\n    }\n    prepare_only->geometry = geometry;\n    prepare_only->type = first.type;\n    prepare_only->space = first.displacement_space;\n    prepare_only->use_low_resolution_mesh = first.use_low_resolution_mesh;\n    prepare_only->samples.take(*subdiv_ccg);\n    subdiv_ccg.reset();\n    prepare_only->level_mesh.reset(owned_level_mesh ? owned_level_mesh.release() :\n                                                      owned_cage.release());\n    /* Reference mapping is finished, no consumer needs grid displacement\n     * or mask payloads on the private raster mesh. */\n    CustomData_free_layers(&prepare_only->level_mesh->corner_data, CD_MDISPS);\n    CustomData_free_layers(&prepare_only->level_mesh->corner_data, CD_GRID_PAINT_MASK);\n    return true;\n  }\n\n  BakeReferenceCache reference;\n  const bool reuse_reference = passes.size() > 1 &&\n      bake_vse_flag(\"BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01\");\n  /* Retire the stitched high normals as soon as the last consumer has\n   * returned, not before CCG construction or while any raster worker reads\n   * them. Displacement-only batches already release them above. */\n  int64_t last_normal_pass = -1;\n  if (bake_vse_flag(\"BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03\")) {\n    for (const int64_t i : passes.index_range()) {\n      if (passes[i].type == R_BAKE_NORMALS) {\n        last_normal_pass = i;\n      }\n    }\n  }\n  for (const int64_t i : passes.index_range()) {\n    const bool last_pass = i + 1 == passes.size();\n    const bool keep_reference = reuse_reference && !last_pass &&\n        bake_uses_highres_reference(passes[i], geometry) ==\n        bake_uses_highres_reference(passes[i + 1], geometry);\n    if (!bake_prepared_pass(passes[i], geometry, subdiv_ccg, *source_cage, bake_level_mesh, reference,\n                            keep_reference, last_pass)) {\n      return false;\n    }\n    if (multiresbake_test_break(passes[i])) {\n      return false;\n    }\n    if (!last_pass && i == last_normal_pass && subdiv_ccg) {\n      BakeStageTimer timer(\"ccg_retire_last_normal\");\n      subdiv_ccg->normals = {};\n    }\n  }\n  return true;\n}\n\nbool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)\n{\n  return bake_passes_impl(passes, nullptr);\n}\n\nMultiresBakePrepared *RE_multires_bake_prepare(MultiresBakeRender &bake)\n{\n  auto prepared = std::make_unique<MultiresBakePrepared>();\n  if (!bake_passes_impl(MutableSpan<MultiresBakeRender>(&bake, 1), prepared.get())) {\n    return nullptr;\n  }\n  return prepared.release();\n}\n\nbool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &prepared)\n{\n  if (prepared.consumed || !prepared.level_mesh || bake.base_mesh || bake.multires_modifier ||\n      bake.shrinkwrap_depsgraph || bake.shrinkwrap_object || bake.shrinkwrap_modifier ||\n      bake.type != prepared.type || bake.displacement_space != prepared.space ||\n      bake.use_low_resolution_mesh != prepared.use_low_resolution_mesh)\n  {\n    return false;\n  }\n  prepared.consumed = true;\n  const bool ok = raster_prepared_pass(bake, prepared.geometry, prepared.samples.view(),\n                                      prepared.level_mesh.get(), prepared.reference,\n                                      false, true, true, [&]() { prepared.samples.clear(); });\n  prepared.reference.clear();\n  prepared.samples.clear();\n  prepared.level_mesh.reset();\n  return ok;\n}\n\nvoid RE_multires_bake_prepared_free(MultiresBakePrepared *prepared)\n{\n  delete prepared;\n}\n\nbool RE_multires_bake_images(MultiresBakeRender &bake)\n{\n  return RE_multires_bake_passes(MutableSpan<MultiresBakeRender>(&bake, 1));\n}\n\n}  // namespace blender\n"
+    },
+    {
+      "k": "build10",
+      "path": "source/blender/draw/intern/mesh_extractors/extract_mesh_vbo_edge_fac.cc",
+      "matches": [
+        {
+          "line": 99,
+          "l": "  threading::parallel_for(IndexRange(bm.totface), 2048, [&](const IndexRange range) {"
+        }
+      ]
+    },
+    {
+      "k": "build10",
+      "path": "source/blender/blenkernel/intern/mesh_remesh_voxel.cc",
+      "matches": [
+        {
+          "line": 347,
+          "l": "  threading::parallel_for(tris.index_range(), 512, [&](const IndexRange range) {"
+        },
+        {
+          "line": 364,
+          "l": "  threading::parallel_for(dst_faces.index_range(), 512, [&](const IndexRange range) {"
+        },
+        {
+          "line": 397,
+          "l": "  threading::parallel_for(nearest_edges.index_range(), 512, [&](const IndexRange range) {"
+        }
+      ]
+    },
+    {
+      "k": "migration54",
+      "path": "source/blender/render/intern/multires_bake.cc",
+      "matches": [
+        {
+          "line": 68,
+          "l": "#include \"RE_multires_bake.h\""
+        },
+        {
+          "line": 1830,
+          "l": "  threading::parallel_for(mesh_arrays.faces.index_range(), 1, [&](const IndexRange range) {"
+        },
+        {
+          "line": 2025,
+          "l": "  threading::parallel_for(mesh_arrays.faces.index_range(), 1, [&](const IndexRange range) {"
+        },
+        {
+          "line": 2257,
+          "l": "  threading::parallel_for(mesh_arrays.faces.index_range(), 1, [&](const IndexRange range) {"
+        },
+        {
+          "line": 2577,
+          "l": "void RE_multires_bake_images(MultiresBakeRender &bake)"
+        }
+      ]
+    },
+    {
+      "k": "migration54",
+      "path": "source/blender/draw/intern/mesh_extractors/extract_mesh_vbo_edge_fac.cc",
+      "matches": [
+        {
+          "line": 99,
+          "l": "  threading::parallel_for(IndexRange(bm.totface), 2048, [&](const IndexRange range) {"
+        }
+      ]
+    },
+    {
+      "k": "migration54",
+      "path": "source/blender/blenkernel/intern/mesh_remesh_voxel.cc",
+      "matches": [
+        {
+          "line": 347,
+          "l": "  threading::parallel_for(tris.index_range(), 512, [&](const IndexRange range) {"
+        },
+        {
+          "line": 364,
+          "l": "  threading::parallel_for(dst_faces.index_range(), 512, [&](const IndexRange range) {"
+        },
+        {
+          "line": 397,
+          "l": "  threading::parallel_for(nearest_edges.index_range(), 512, [&](const IndexRange range) {"
+        }
+      ]
+    }
+  ]
+}
