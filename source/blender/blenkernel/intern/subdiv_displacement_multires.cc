@@ -7,6 +7,7 @@
  */
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -68,36 +69,30 @@ struct RC2LayerSnapshotRelease {
   std::vector<RC2HighPageLease> pages;
   MultiresOwnedHighStatsRC2 stats;
   bool leased=false;
+  /* Built before publication; teardown never allocates or dereferences
+   * cached descriptor addresses. The private layer directory must remain
+   * structurally valid throughout its lifetime. */
+  std::vector<const float (*)[3]> retained_addresses;
+
   void unlink_private_high(MultiresModifierData &mmd) noexcept
   {
-    /* Normal teardown is linear in the number of descriptors. A changed
-     * binding requires a conservative scan of retained owners, including
-     * slots that were sparse when the snapshot was installed. */
-    for (auto &page : pages) {
-      if (page.slot && page.slot->disps == page.owner.data()) {
-        page.slot->disps = nullptr;
-      }
-      page.slot = nullptr;
-    }
-    if (!leased) {
-      return;
-    }
     for (auto &layer : mmd.sculpt_layers) {
       if (!layer.disps) {
         continue;
       }
       for (int i = 0; i < layer.grids_num; ++i) {
         auto &slot = layer.disps[i];
-        if (!slot.disps) {
-          continue;
-        }
-        for (const auto &page : pages) {
-          if (slot.disps == page.owner.data()) {
-            slot.disps = nullptr;
-            break;
-          }
+        if (slot.disps &&
+            std::binary_search(retained_addresses.begin(),
+                               retained_addresses.end(),
+                               static_cast<const float (*)[3]>(slot.disps),
+                               std::less<const float (*)[3]>{})) {
+          slot.disps = nullptr;
         }
       }
+    }
+    for (auto &page : pages) {
+      page.slot = nullptr;
     }
   }
 
@@ -262,6 +257,17 @@ static bool rc2_install_high_leases(MultiresModifierData &dst,
   }
   if (it!=src.sculpt_layers.end() || page!=owner.pages.size())
     return rc2_high_refuse("install","final_count");
+
+  owner.retained_addresses.reserve(owner.pages.size());
+  for (const auto &lease : owner.pages) {
+    owner.retained_addresses.push_back(lease.owner.data());
+  }
+  std::sort(owner.retained_addresses.begin(),
+            owner.retained_addresses.end(),
+            std::less<const float (*)[3]>{});
+  owner.retained_addresses.erase(
+      std::unique(owner.retained_addresses.begin(), owner.retained_addresses.end()),
+      owner.retained_addresses.end());
 
   /* All descriptor and lease checks succeeded. No allocations or fallible
    * operations remain in this publication pass. The destination is private
