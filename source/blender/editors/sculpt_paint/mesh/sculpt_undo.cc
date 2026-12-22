@@ -1298,6 +1298,10 @@ static bool prepare_undo_nodes_bounded(const int64_t count,
                      touched_bytes < 512 * 1024) ? 1 :
       int(std::max(size_t(1), std::min({size_t(8), budget_lanes, size_t(count)})));
   std::atomic<bool> valid{true};
+  const char *alloc_trace = std::getenv("BLENDER_MULTIRES_UNDO_ALLOC_TRACE");
+  const bool trace_capacity = alloc_trace && std::strcmp(alloc_trace, "1") == 0;
+  size_t lane_peak[8] = {};
+
   const auto work = [&](const IndexRange range) {
     for (const int lane : range) {
       Vector<std::byte> scratch, filter;
@@ -1305,7 +1309,15 @@ static bool prepare_undo_nodes_bounded(const int64_t count,
       try {
         for (int64_t i = lane; i < count; i += lanes) {
           if (!valid.load(std::memory_order_relaxed)) { break; }
-          if (!prepare_node(int(i), scratch, filter, incoming, outgoing)) {
+          const bool prepared = prepare_node(int(i), scratch, filter, incoming, outgoing);
+          if (trace_capacity) {
+            const size_t bytes = undo_memory_add(
+                undo_memory_add(size_t(scratch.capacity()), size_t(filter.capacity())),
+                undo_memory_add(size_t(incoming.capacity()) * sizeof(float3),
+                                size_t(outgoing.capacity()) * sizeof(float3)));
+            lane_peak[lane] = std::max(lane_peak[lane], bytes);
+          }
+          if (!prepared) {
             valid.store(false, std::memory_order_relaxed);
             break;
           }
@@ -1320,6 +1332,15 @@ static bool prepare_undo_nodes_bounded(const int64_t count,
   if (std::getenv("BLENDER_SCULPT_UNDO_COMPRESSION_PROFILE")) {
     std::printf("[UNDO_STAGE] route=%s lanes=%d touched_bytes=%zu scratch_per_lane=%zu\n",
                 route, lanes, touched_bytes, scratch_per_lane);
+  }
+  if (trace_capacity) {
+    size_t sum = 0, maximum = 0;
+    for (int lane = 0; lane < lanes; ++lane) {
+      sum = undo_memory_add(sum, lane_peak[lane]);
+      maximum = std::max(maximum, lane_peak[lane]);
+    }
+    std::printf("[M05_WORKER_CAPACITY] route=%s lanes=%d sum_lane_max=%zu max_lane=%zu\n",
+                route, lanes, sum, maximum);
   }
   return valid.load(std::memory_order_relaxed);
 }
@@ -3061,11 +3082,12 @@ try
   const char *alloc_trace = std::getenv("BLENDER_MULTIRES_UNDO_ALLOC_TRACE");
   if (alloc_trace && std::strcmp(alloc_trace, "1") == 0) {
     size_t incoming = 0, decoded = 0, raw_redo = 0, compressed_redo = 0;
-    size_t missing = 0, borrowed = 0, metadata = 0;
+    size_t missing = 0, borrowed = 0, metadata = 0, decoded_capacity = 0;
     for (const int i : staged.index_range()) {
       const StagedNode &stage = staged[i];
       incoming = undo_memory_add(incoming, stage.incoming.as_span().size_in_bytes());
       decoded = undo_memory_add(decoded, stage.decoded.as_span().size_in_bytes());
+      decoded_capacity = undo_memory_add(decoded_capacity, size_t(stage.decoded.capacity()) * sizeof(float3));
       raw_redo = undo_memory_add(raw_redo, stage.raw_redo.as_span().size_in_bytes());
       compressed_redo = undo_memory_add(compressed_redo,
                                         stage.compressed_redo.as_span().size_in_bytes());
@@ -3086,9 +3108,9 @@ try
     }
     std::printf("[M05_ALLOC] phase=prepared incoming=%zu decoded=%zu raw_redo=%zu "
                 "compressed_redo=%zu missing=%zu borrowed=%zu metadata_partial=%zu "
-                "touched=%zu packed=%d\n",
+                "touched=%zu packed=%d decoded_capacity=%zu\n",
                 incoming, decoded, raw_redo, compressed_redo, missing, borrowed, metadata,
-                touched_bytes, int(undo_data.sculpt_layer_packed));
+                touched_bytes, int(undo_data.sculpt_layer_packed), decoded_capacity);
     std::fflush(stdout);
   }
   const char *reject = std::getenv("BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE");
