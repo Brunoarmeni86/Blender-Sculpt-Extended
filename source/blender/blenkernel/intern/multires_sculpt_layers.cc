@@ -5961,7 +5961,9 @@ static void copy_layer(MultiresSculptLayer &dst,
      * native remap, but materialize only pages routed to this child. */
     const bool retained = retained_corners.is_empty() || retained_corners[i];
     if (retained && high_policy == HighCopyPolicy::Deep && src.disps[i].disps != nullptr) {
-      dst.disps[i].disps = copy_measured_payload(src.disps[i].disps, payload_bytes, journal);
+      resident_high::legacy_copy_high(
+          dst.disps[i], src.disps[i], payload_bytes,
+          [journal](float (*address)[3]) { return record_copy_allocation(address, journal); });
     }
     if (retained && src.disps[i].hidden != nullptr) {
       dst.disps[i].hidden = copy_measured_payload(src.disps[i].hidden, payload_bytes, journal);
