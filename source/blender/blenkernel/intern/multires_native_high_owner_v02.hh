@@ -186,7 +186,8 @@ class NativeHighDirectory {
 
   /* High-only snapshot: hidden storage remains exclusively with the caller.
    * The returned directory must never substitute for a complete layer.
-   * Validate allocation extent before reading any High bytes. */
+   * The caller must guarantee readable storage for the declared sample count.
+   * Unlike exclusive adoption, copying also accepts non-MEM input buffers. */
   bool initialize_high_snapshot(const MDisps *source,
                                 const size_t count,
                                 const bool separate_hidden)
@@ -197,9 +198,7 @@ class NativeHighDirectory {
     NativeHighDirectory candidate(count);
     for (size_t i = 0; i < count; ++i) {
       const MDisps &src = source[i];
-      if (!layout_valid(src) || (src.hidden && !separate_hidden) ||
-          (src.disps &&
-           MEM_allocN_len(src.disps) < size_t(src.totdisp) * sizeof(float[3]))) {
+      if (!layout_valid(src) || (src.hidden && !separate_hidden)) {
         return false;
       }
       auto &dst = candidate.grids_[i];
