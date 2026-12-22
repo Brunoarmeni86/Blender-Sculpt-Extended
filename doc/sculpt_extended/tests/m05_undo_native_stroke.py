@@ -90,6 +90,12 @@ def run():
         yield 1.0
     else:
         raise RuntimeError("Draw asset activation timed out")
+    report["phase"] = "level_setup"
+    with view():
+        md, = [m for m in bpy.context.object.modifiers if m.type == "MULTIRES"]
+        if os.environ.get("BSE_M05_TOP_LEVEL") == "1":
+            md.sculpt_levels = md.total_levels
+    yield 2.0
     report["phase"] = "recording_setup"
     with view():
         obj = bpy.context.object
@@ -104,6 +110,10 @@ def run():
             raise RuntimeError("REC activation failed")
         if not bpy.ops.sculpt.brush_stroke.poll():
             raise RuntimeError("native stroke poll failed after setup")
+        if os.environ.get("BSE_M05_TOP_LEVEL") == "1" and md.sculpt_levels != md.total_levels:
+            raise RuntimeError("top level setup failed")
+        report["sculpt_level"] = md.sculpt_levels
+        report["top_level"] = md.total_levels
         index = md.active_sculpt_layer_index
         layer = md.sculpt_layers[index]
         if layer.name != "skin layer" or not layer.visible:
