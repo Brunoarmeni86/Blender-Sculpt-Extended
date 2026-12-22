@@ -1,0 +1,14 @@
+# 18H — BAKEMASTER adaptive execution refinement
+User approves improving direction; design only, M05 freeze remains. Extends 18G, not replacement of existing native bake.
+## Execution routes
+A existing single-map reference; B sequential shared multipass; C fused compatible tile traversal; D bounded concurrent incompatible tasks; E out-of-core sampled geometry. Select automatically only after native qualification. No mandatory GPU or artist-facing performance switches.
+## Shared sample contract
+Group by source revision, evaluated frame, UV/material mapping, reference class, resolution, tile, sampling lattice and ownership rules. Share only proven identical intermediate quantities; scalar center/coverage and global extrema remain independent. Preserve mirrored UV TBN, signed values, exact overlap priority, padding and reduction order. Avoid dense per-texel sample cache: tile-local streaming accumulators. No persistent pointer-keyed cache.
+## Memory and scheduling
+Budget physical RAM and process commit separately; reserve OS headroom; account existing destination buffers, layers, topology, CCG, references, scratch, staging, allocator overhead and concurrent workers. Use checked uint64 arithmetic. Single worker budget across map/tile tasks; shrink concurrency before allocation. Tile sizes 128/256/512 as benchmark candidates, not fixed defaults. Distinguish UV tiles/UDIM from geometric pages. Spill immutable pages with revision, checksum and bounded IO cache; never discard boundary halo needed for exact sampling. Do not equate 100M unique vertices with CCG sample count.
+## Publication
+Private staged map outputs, validate all destination revisions and aliases before commit; prepare no-fail publication or journaled rollback. Inject cancellation and allocation/IO failure at each boundary. Out-of-core staging requires disk budget and recovery cleanup. Do not claim atomicity across external files without separate protocol.
+## GPU
+Optional tile kernel for compatible sampling and accumulation; retain CPU oracle. RTX3080 10 GiB budget must include viewport/device allocations; no full geometry upload requirement. Measure transfer overhead, precision and end-to-end benefit. Cycles integration separate, reuse only after geometry semantics verified.
+## Acceptance
+Compare A/B/C/D/E on identical source and outputs: exact parity for unchanged arithmetic, separately approved tolerance only for explicitly changed numerical routes; report max/RMS, seam/coverage/ownership and scalar extrema. Test 1/10/25/50/100M samples, 2K/4K/8K, UDIM, 1/3/8 maps; memory pressure, cancellation, mirrored UV, layers, corrected geometry, animation and shrinkwrap. Report peak RSS, commit, VRAM, disk, wall time and stage times. No claimed speedup or capacity until measured. Preserve source/master and existing single-map workflow.
