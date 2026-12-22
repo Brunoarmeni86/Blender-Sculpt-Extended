@@ -46,6 +46,22 @@ inline void legacy_allocate_missing(MDisps &grid, const int samples, const bool 
                         MEM_new_array_uninitialized<float[3]>(samples, name);
 }
 
+/* Preserve the entire legacy allocation, including any trailing capacity.
+ * The registration callback runs before publication (Separate fault journal). */
+template<typename Register>
+inline void legacy_copy_high(MDisps &dst, const MDisps &src, uint64_t *bytes,
+                             Register &&register_allocation)
+{
+  BLI_assert(&dst != &src && dst.disps == nullptr);
+  if (!src.disps) {
+    return;
+  }
+  if (bytes) {
+    *bytes += MEM_allocN_len(src.disps);
+  }
+  dst.disps = register_allocation(MEM_dupalloc(src.disps));
+}
+
 inline void legacy_exchange(MDisps &a, MDisps &b)
 {
   std::swap(a.disps, b.disps);
