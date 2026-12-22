@@ -37,6 +37,7 @@ def stroke():
         point = location_3d_to_region_2d(region, rv, center)
         if point is None:
             raise RuntimeError("fixture center not visible")
+        print(f"M05_STROKE_CONTEXT object={obj.name!r} brush={brush.name!r} viewport={region.width}x{region.height} center={tuple(point)}", flush=True)
         samples = []
         for i in range(12):
             x, y = float(point.x - 24 + i * 4), float(point.y)
@@ -45,6 +46,14 @@ def stroke():
             samples.append(dict(name="", mouse=(x,y), mouse_event=(x,y),
                                 location=(0,0,0), pressure=1.0, size=35.0,
                                 time=i*0.02, is_start=i==0))
+        props = bpy.ops.sculpt.brush_stroke.get_rna_type().properties
+        print("M05_STROKE_RNA", list(props.keys()), flush=True)
+        stroke_props = props["stroke"].fixed_type.properties
+        allowed = set(stroke_props.keys())
+        print("M05_STROKE_SAMPLE_RNA", sorted(allowed), flush=True)
+        if not {"mouse", "pressure", "is_start"}.issubset(allowed):
+            raise RuntimeError("required native stroke sample RNA missing")
+        samples = [{k: v for k, v in sample.items() if k in allowed} for sample in samples]
         result = bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", stroke=samples, mode="NORMAL")
         if result != {"FINISHED"}:
             raise RuntimeError("native stroke refused: "+str(result))
@@ -61,9 +70,12 @@ def run():
         elif obj.mode != "SCULPT":
             raise RuntimeError("unexpected mode")
     yield 1.0
+    report["phase"] = "S0_baseline"
     a = capture(OUT, "S0_baseline")
+    report["phase"] = "first_stroke"
     stroke()
     yield 1.0
+    report["phase"] = "S1_stroke"
     b = capture(OUT, "S1_stroke")
     d = compare_states(a,b)
     report["comparisons"]["stroke"] = d
@@ -74,6 +86,7 @@ def run():
         assert bpy.ops.ed.undo() == {"FINISHED"}
     report["undo_seconds"] = time.perf_counter() - started
     yield 1.0
+    report["phase"] = "S2_undo"
     c = capture(OUT, "S2_undo")
     d = compare_states(a,c)
     report["comparisons"]["undo"] = d
@@ -84,6 +97,7 @@ def run():
         assert bpy.ops.ed.redo() == {"FINISHED"}
     report["redo_seconds"] = time.perf_counter() - started
     yield 1.0
+    report["phase"] = "S3_redo"
     e = capture(OUT, "S3_redo")
     d = compare_states(b,e)
     report["comparisons"]["redo"] = d
@@ -91,6 +105,7 @@ def run():
         raise RuntimeError("Redo not bitwise exact")
     stroke()
     yield 1.0
+    report["phase"] = "S4_continuation"
     f = capture(OUT, "S4_continuation")
     d = compare_states(e,f)
     report["comparisons"]["continuation"] = d
