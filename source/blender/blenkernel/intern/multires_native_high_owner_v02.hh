@@ -1492,19 +1492,19 @@ template<typename Layer> class LayerHighRuntime {
                              RegionalWrite &write)
   {
     auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
-    return owner && owner->owns_layer_identity(layer) && owner->prepare_region(indices, write);
+    return owner && owner->writable_layer_binding(layer) && owner->prepare_region(indices, write);
   }
 
   static float (*staged_write(Layer &layer, RegionalWrite &write, size_t index))[3]
   {
     auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
-    return owner && owner->owns_layer_identity(layer) ? owner->staged_write(write, index) : nullptr;
+    return owner && owner->writable_layer_binding(layer) ? owner->staged_write(write, index) : nullptr;
   }
 
   static bool publish_region(Layer &layer, RegionalWrite &write) noexcept
   {
     auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
-    return owner && owner->owns_layer_identity(layer) && owner->publish_region(write);
+    return owner && owner->writable_layer_binding(layer) && owner->publish_region(write);
   }
 
   static bool materialize(Layer &layer)
