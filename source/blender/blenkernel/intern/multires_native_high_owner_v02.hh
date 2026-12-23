@@ -1047,9 +1047,13 @@ class ScopedNativeHighOwner {
 
   bool share_read_only(ScopedNativeHighOwner &reader, MDisps *slots, const size_t count) const
   {
-    if (&reader == this || !valid() || !slots || count != count_) {
+    if (&reader == this || reader.mode_ != Mode::Empty || !valid() || !slots ||
+        count != count_) {
       return false;
     }
+    /* A reader is not a writable master. Explicit read-to-read sharing is
+     * allowed only through its existing immutable tokens, never by promoting
+     * the destination or granting mutable page access. */
     /* Reject even all-sparse overlapping native arrays. The caller proves
      * both extents; std::less provides ordering across allocations. */
     const std::less<const MDisps *> less;
