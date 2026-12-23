@@ -1438,6 +1438,13 @@ template<typename Layer> class LayerHighRuntime {
     return owner && owner->valid_layer_binding(layer);
   }
 
+  /* Read-only authority check: never adopts or promotes a layer. */
+  static bool writable_binding(const Layer &layer) noexcept
+  {
+    const auto *owner = static_cast<const Owner *>(layer.high_owner_runtime);
+    return owner && owner->writable_layer_binding(layer);
+  }
+
   static bool adopt(Layer &layer)
   {
     if (attached(layer)) return false;
