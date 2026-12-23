@@ -439,9 +439,9 @@ class NativeHighDirectory {
     return true;
   }
 
-  /* Unlink all borrowed pointers before ordinary descriptor destruction.
-   * Refuse a changed binding without modifying any destination slot. */
-  bool unbind_private_reader(MDisps *destination, const size_t count) const noexcept
+  /* Validate all mirrors without modifying them. This is an ownership
+   * check, not a read/write synchronization barrier. */
+  bool matches_private_reader(const MDisps *destination, const size_t count) const noexcept
   {
     if (count != size() || (count && !destination) ||
         (destination && destination == grids_.data())) {
@@ -453,6 +453,16 @@ class NativeHighDirectory {
           destination[i].totdisp != grids_[i].totdisp) {
         return false;
       }
+    }
+    return true;
+  }
+
+  /* Unlink all borrowed pointers before ordinary descriptor destruction.
+   * Refuse a changed binding without modifying any destination slot. */
+  bool unbind_private_reader(MDisps *destination, const size_t count) const noexcept
+  {
+    if (!matches_private_reader(destination, count)) {
+      return false;
     }
     for (size_t i = 0; i < count; ++i) {
       destination[i].disps = nullptr;
@@ -856,6 +866,197 @@ class PrivateHighReaderBinding {
   {
     /* A changed binding violates the private-reader lifetime contract.
      * Do not release retained pages while raw aliases may still exist. */
+    if (!reset()) {
+      std::terminate();
+    }
+  }
+};
+
+/* H06: scoped native descriptor owner. Unlike DetachedHighOwner, slots
+ * remain readable mirrors. NEVER attach to a legacy master or ordinary CoE
+ * until every raw writer/destructor is excluded and independent CCG lifetime
+ * is proven. The descriptor array and its extent must outlive the scope.
+ * External serialization is required, including cache invalidation before
+ * publishing a regional transaction. Hidden is always independently owned.
+ */
+class ScopedNativeHighOwner {
+  enum class Mode { Empty, Writable, Reader };
+  Mode mode_ = Mode::Empty;
+  NativeHighDirectory directory_{0};
+  MDisps *slots_ = nullptr;
+  size_t count_ = 0;
+
+  bool valid() const noexcept
+  {
+    return mode_ != Mode::Empty && directory_.matches_private_reader(slots_, count_);
+  }
+
+  void clear_binding() noexcept
+  {
+    slots_ = nullptr;
+    count_ = 0;
+    mode_ = Mode::Empty;
+    directory_ = NativeHighDirectory(0);
+  }
+
+ public:
+  ScopedNativeHighOwner() = default;
+  ScopedNativeHighOwner(const ScopedNativeHighOwner &) = delete;
+  ScopedNativeHighOwner &operator=(const ScopedNativeHighOwner &) = delete;
+
+  /* Only a proven exclusive typed MEM owner may enter this transition.
+   * All fallible allocation happens before the old pointers are consumed. */
+  bool adopt_exclusive(MDisps *slots, const size_t count)
+  {
+    if (mode_ != Mode::Empty || !slots || !count ||
+        !directory_.take_exclusive_high(slots, count, true)) {
+      return false;
+    }
+    if (!directory_.bind_private_reader(slots, count)) {
+      /* Under the external exclusion contract, layout cannot have changed.
+       * Restore exclusive ownership if possible; never drop live aliases. */
+      if (!directory_.return_exclusive_high(slots, count, true)) {
+        std::terminate();
+      }
+      clear_binding();
+      return false;
+    }
+    slots_ = slots;
+    count_ = count;
+    mode_ = Mode::Writable;
+    return true;
+  }
+
+  /* Consume an immutable token directory for an evaluator-owned reader. */
+  bool bind_read_only(NativeHighDirectory &&candidate, MDisps *slots, const size_t count)
+  {
+    if (mode_ != Mode::Empty || !slots || !count ||
+        !candidate.bind_private_reader(slots, count)) {
+      return false;
+    }
+    directory_ = std::move(candidate);
+    slots_ = slots;
+    count_ = count;
+    mode_ = Mode::Reader;
+    return true;
+  }
+
+  bool share_read_only(ScopedNativeHighOwner &reader, MDisps *slots, const size_t count) const
+  {
+    if (&reader == this || !valid() || !slots || count != count_) {
+      return false;
+    }
+    /* Reject even all-sparse overlapping native arrays. The caller proves
+     * both extents; std::less provides ordering across allocations. */
+    const std::less<const MDisps *> less;
+    if (less(slots, slots_ + count_) && less(slots_, slots + count)) {
+      return false;
+    }
+    NativeHighDirectory candidate(directory_);
+    return reader.bind_read_only(std::move(candidate), slots, count);
+  }
+
+  /* The caller can only edit a staged page, never the live shared pointer.
+   * Keep expectations and staged owners opaque to prevent forged receipts.
+   * The transaction may be abandoned without touching native descriptors. */
+  class RegionalWrite {
+    friend class ScopedNativeHighOwner;
+    NativeHighDirectory::RegionalWrite transaction_;
+
+   public:
+    RegionalWrite() = default;
+    RegionalWrite(const RegionalWrite &) = delete;
+    RegionalWrite &operator=(const RegionalWrite &) = delete;
+  };
+
+  bool prepare_region(const std::vector<size_t> &indices, RegionalWrite &write) const
+  {
+    write.transaction_ = {};
+    return mode_ == Mode::Writable && valid() &&
+           directory_.prepare_checked_region_write(indices, write.transaction_);
+  }
+
+  float (*staged_write(RegionalWrite &write, const size_t index))[3]
+  {
+    /* Validate only the selected mirror here: prepare/publish check the
+     * entire layout, avoiding quadratic scans for large dirty regions. */
+    if (mode_ != Mode::Writable || index >= count_) {
+      return nullptr;
+    }
+    const auto &native = slots_[index];
+    const auto &mirror_slot = directory_.data()[index];
+    if (native.disps != mirror_slot.disps || native.level != mirror_slot.level ||
+        native.totdisp != mirror_slot.totdisp) {
+      return nullptr;
+    }
+    return directory_.prepare_staged_write(write.transaction_, index);
+  }
+
+  /* Caller has retired/inactivated all readers of the writable mirror.
+   * Retained independent snapshots may continue to read their old pages.
+   * No allocations or callbacks after the checked exchange. */
+  bool publish_region(RegionalWrite &write) noexcept
+  {
+    if (mode_ != Mode::Writable || !valid() ||
+        !directory_.publish_checked_region_write(write.transaction_)) {
+      return false;
+    }
+    for (const auto &entry : write.transaction_.staged) {
+      slots_[entry.grid].disps = directory_.data()[entry.grid].disps;
+    }
+    /* Retire old pages now, except those independently pinned by readers. */
+    write.transaction_.staged.clear();
+    return true;
+  }
+
+  /* A legacy writer, structural operator or persistence handoff must first
+   * restore unique owners. Shared pages are copied, exclusive pages moved.
+   * Refusal/exception restores the original readable mirror. */
+  bool materialize()
+  {
+    if (mode_ == Mode::Empty) {
+      return true;
+    }
+    if (mode_ != Mode::Writable || !directory_.unbind_private_reader(slots_, count_)) {
+      return false;
+    }
+    const auto restore = [&]() noexcept {
+      if (!directory_.bind_private_reader(slots_, count_)) {
+        std::terminate();
+      }
+    };
+    try {
+      if (!directory_.materialize_to_empty_legacy(slots_, count_, true)) {
+        restore();
+        return false;
+      }
+    }
+    catch (...) {
+      restore();
+      throw;
+    }
+    clear_binding();
+    return true;
+  }
+
+  /* Discard scoped High before the native legacy destructor. On the existing
+   * private reader path, tolerate metadata-only drift exactly as H05 did.
+   * Never recover a writable scope from a mismatched native layout. */
+  bool reset() noexcept
+  {
+    if (mode_ == Mode::Empty) {
+      return true;
+    }
+    if (!directory_.unbind_private_reader(slots_, count_) &&
+        (mode_ != Mode::Reader || !directory_.recover_private_reader(slots_, count_))) {
+      return false;
+    }
+    clear_binding();
+    return true;
+  }
+
+  ~ScopedNativeHighOwner()
+  {
     if (!reset()) {
       std::terminate();
     }

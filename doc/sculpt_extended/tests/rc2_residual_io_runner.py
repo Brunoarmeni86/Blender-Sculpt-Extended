@@ -976,6 +976,96 @@ def validate_s08_shadow(lines, expected_samples, requested):
     return result
 
 
+def _high_require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+_HIGH_RECEIPT_PAT = {
+    "owner": re.compile(r"^\[HIGH_COW01_LAYER_OWNER\] layers=(\d+) pages=(\d+) authority=0$"),
+    "installed": re.compile(r"^\[STABLE01_RC2_HIGH_INSTALLED\] copied=(\d+) shared=(\d+) authority=0$"),
+    "intern": re.compile(r"^\[HIGH_COW01_PRIVATE_INTERN\] pages=(\d+) bytes=(\d+) newly_copied_bytes=(\d+) authority=0$"),
+    "apply": re.compile(r"^\[STABLE01_RC2_REGIONAL_APPLY\] phase=(REVERSE|REINSTALL) .*authority=0$"),
+    "lease": re.compile(r"^\[STABLE01_RC2_SHARED_HIGH\] phase=(REVERSE|REINSTALL) copied_pages=(\d+) shared_pages=(\d+) copied_bytes=(\d+) shared_bytes=(\d+) donor_ms=(\d+\.\d+) post_retire_exact=1 master_alias=0 authority=0$"),
+}
+_HIGH_RECEIPT_PREFIX = {
+    "owner": "[HIGH_COW01_LAYER_OWNER]", "installed": "[STABLE01_RC2_HIGH_INSTALLED]",
+    "intern": "[HIGH_COW01_PRIVATE_INTERN]", "apply": "[STABLE01_RC2_REGIONAL_APPLY]",
+    "lease": "[STABLE01_RC2_SHARED_HIGH]",
+}
+def reconcile_high_receipts(log, publication):
+    events = {key: [] for key in _HIGH_RECEIPT_PAT}
+    for i, line in enumerate(log):
+        for key, prefix in _HIGH_RECEIPT_PREFIX.items():
+            if line.startswith(prefix):
+                match = _HIGH_RECEIPT_PAT[key].fullmatch(line)
+                _high_require(match is not None, f"Malformed {key} at line {i+1}")
+                events[key].append((i, match.groups()))
+    owners, installed, intern = (events[key] for key in ("owner", "installed", "intern"))
+    _high_require(len(owners) == len(installed) == len(intern) and owners, "Incomplete attachment receipts")
+    attachments = []
+    for k, ((a, owner), (b, install), (c, data)) in enumerate(zip(owners, installed, intern)):
+        layers, pages = map(int, owner)
+        copied, shared = map(int, install)
+        ip, ib, cb = map(int, data)
+        _high_require(a < b < c and (k+1 == len(owners) or c < owners[k+1][0]), "Attachment receipts overlap")
+        _high_require(layers > 0 and pages > 0 and pages == copied+shared, f"Attachment {k}: owner={pages}, installed={copied+shared}")
+        _high_require(ip <= shared and (ip == 0) == (ib == 0) and ib >= ip*12 and ib%12 == 0 and
+                (copied == 0) == (cb == 0) and cb >= copied*12 and cb%12 == 0, "Invalid attachment bytes")
+        attachments.append(dict(index=k, owner_line=a+1, installed_line=b+1, intern_line=c+1,
+                                layers=layers, pages=pages, copied_pages=copied, shared_pages=shared,
+                                interned_pages=ip, interned_bytes=ib, copied_bytes=cb, phase=None))
+    _high_require(len(events["apply"]) == len(events["lease"]) == len(publication["shared_high"]) == 2, "Two native rebind receipts required")
+    matched = []
+    for phase, (a, ap), (b, lease), saved in zip(("REVERSE", "REINSTALL"), events["apply"], events["lease"], publication["shared_high"]):
+        copied, shared, cb, sb = map(int, lease[1:5])
+        _high_require(ap[0] == lease[0] == saved["phase"] == phase and a < b, "Rebind phase ordering mismatch")
+        _high_require((copied, shared, cb, sb) == tuple(saved[k] for k in ("copied_pages", "shared_pages", "copied_bytes", "shared_bytes")), "Saved publication differs from native receipt")
+        candidates = [x for x in attachments if a < x["owner_line"]-1 and x["intern_line"]-1 < b]
+        _high_require(candidates, f"{phase}: no installed donor")
+        # retainer may refuse then initialize fresh donor. The final installed
+        # donor in the validated apply -> retirement interval is authoritative.
+        donor = candidates[-1]
+        _high_require(donor["phase"] is None and (donor["copied_pages"], donor["shared_pages"], donor["copied_bytes"]) == (copied, shared, cb)
+                and donor["interned_bytes"] <= sb, f"{phase}: final donor/retired reader differs")
+        donor["phase"] = phase
+        matched.append(donor["index"])
+    return dict(attachments=attachments, matched_rebinds=matched, total_attachments=len(attachments),
+                other_attachments=len(attachments)-len(matched),
+                summed_interned_bytes=sum(x["interned_bytes"] for x in attachments))
+
+def self_test_high_receipts():
+    owner = "[HIGH_COW01_LAYER_OWNER] layers=2 pages=5 authority=0"
+    install = "[STABLE01_RC2_HIGH_INSTALLED] copied=2 shared=3 authority=0"
+    intern = "[HIGH_COW01_PRIVATE_INTERN] pages=1 bytes=12 newly_copied_bytes=24 authority=0"
+    triple = [owner, install, intern]
+    p = {"shared_high":[dict(phase=x,copied_pages=2,shared_pages=3,copied_bytes=24,shared_bytes=36) for x in ("REVERSE","REINSTALL")]}
+    def phase(s):
+        return [f"[STABLE01_RC2_REGIONAL_APPLY] phase={s} result=EXACT authority=0", *triple,
+                f"[STABLE01_RC2_SHARED_HIGH] phase={s} copied_pages=2 shared_pages=3 copied_bytes=24 shared_bytes=36 donor_ms=1.000000 post_retire_exact=1 master_alias=0 authority=0"]
+    log = triple + phase("REVERSE") + triple + phase("REINSTALL") + triple
+    result = reconcile_high_receipts(log,p)
+    _high_require(result["matched_rebinds"] == [1,3] and result["other_attachments"] == 3, "Synthetic correlation failed")
+    bad = log.copy()
+    bad[0] = owner.replace("pages=5","pages=6")
+    try:
+        reconcile_high_receipts(bad,p)
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("Bad logical inventory accepted")
+    # Change exact donor receipt, not a non-published diagnostic.
+    bad = log.copy()
+    bad[6] = intern.replace("newly_copied_bytes=24","newly_copied_bytes=36")
+    try:
+        reconcile_high_receipts(bad,p)
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("Bad donor bytes accepted")
+    print("PASS synthetic correlation and negative controls", flush=True)
+
+
+
 def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, pilot, channel_bytes=None, keep_reverse=False, shared_high=False, lean_reader=False, regional_interim=False, corrected_batch=False, s08_shadow=False, high_intern=False):
     root.mkdir(exist_ok=False)
     report=dict(result="INCOMPLETE",scope="DISPOSABLE_SYNTHETIC",keep_reverse=keep_reverse,shared_high=shared_high,lean_reader=lean_reader,regional_interim=regional_interim,corrected_batch=corrected_batch,s08_shadow=s08_shadow,cases={})
@@ -1038,42 +1128,14 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
             row["publication"]=validate_live_publication(lines,case,evidence,receipt,keep_reverse,shared_high,True,lean_reader,regional_interim)
             row["rebuild_cost"]=validate_rebuild_cost(lines,row["publication"]["transitions"])
             if high_intern:
-                pattern = re.compile(r"^\[HIGH_COW01_PRIVATE_INTERN\] pages=(\d+) bytes=(\d+) newly_copied_bytes=(\d+) authority=0$")
-                observed = [pattern.fullmatch(line) for line in lines
-                            if line.startswith("[HIGH_COW01_PRIVATE_INTERN]")]
-                if not observed or not all(observed):
-                    raise ValueError("Missing or malformed High interning evidence")
-                rows = [tuple(map(int, match.groups())) for match in observed]
-                if any((pages == 0) != (size == 0) or size < pages * 12 or
-                       size % 12 or copied % 12 for pages, size, copied in rows):
-                    raise ValueError("Invalid High interning counters")
-                row["high_intern"] = [dict(pages=p, bytes=b, newly_copied_bytes=c)
-                                      for p,b,c in rows]
-                owner_pattern = re.compile(r"^\[HIGH_COW01_LAYER_OWNER\] layers=(\d+) pages=(\d+) authority=0$")
-                owner_lines = [owner_pattern.fullmatch(line) for line in lines
-                               if line.startswith("[HIGH_COW01_LAYER_OWNER]")]
-                if len(owner_lines) != len(observed) or not all(owner_lines):
-                    raise ValueError("Missing or malformed layer owner receipts")
-                owner_rows = [tuple(map(int, match.groups())) for match in owner_lines]
-                if any(layers <= 0 or pages <= 0 for layers, pages in owner_rows):
-                    raise ValueError("Empty private layer owner")
-                # Owner receipts cover every private installation, not only the two
-                # timed reverse/reinstall rebinds reported by publication.
-                install_pattern = re.compile(r"^\[STABLE01_RC2_HIGH_INSTALLED\] copied=(\d+) shared=(\d+) authority=0$")
-                installs = [(i, install_pattern.fullmatch(line)) for i, line in enumerate(lines)
-                            if line.startswith("[STABLE01_RC2_HIGH_INSTALLED]")]
-                owners = [i for i, line in enumerate(lines) if line.startswith("[HIGH_COW01_LAYER_OWNER]")]
-                interns = [i for i, line in enumerate(lines) if line.startswith("[HIGH_COW01_PRIVATE_INTERN]")]
-                if len(installs) != len(owner_rows) or not all(m for _, m in installs):
-                    raise ValueError("Private owner/install receipt count mismatch")
-                for k, ((layers, pages), (i, m)) in enumerate(zip(owner_rows, installs)):
-                    copied, shared = map(int, m.groups())
-                    if not owners[k] < i < interns[k] or (k and interns[k-1] >= owners[k]):
-                        raise ValueError("Private owner/install receipt ordering mismatch")
-                    if pages != copied + shared:
-                        raise ValueError(f"Private owner/install inventory mismatch: owner={pages}, copied={copied}, shared={shared}")
-                row["high_layer_owner"] = [dict(layers=l, pages=p, copied_pages=int(m[1]), shared_pages=int(m[2]))
-                                           for (l,p), (_,m) in zip(owner_rows, installs)]
+                correlation = reconcile_high_receipts(lines, row["publication"])
+                row["high_correlation"] = correlation
+                row["high_intern"] = [dict(pages=x["interned_pages"], bytes=x["interned_bytes"],
+                                           newly_copied_bytes=x["copied_bytes"])
+                                      for x in correlation["attachments"]]
+                row["high_layer_owner"] = [dict(layers=x["layers"], pages=x["pages"],
+                                                copied_pages=x["copied_pages"], shared_pages=x["shared_pages"])
+                                           for x in correlation["attachments"]]
             batch_rows=validate_corrected_batch_shadow(lines,receipt["samples"],corrected_batch)
             if corrected_batch:
                 row["corrected_batch"]=batch_rows
@@ -1441,6 +1503,7 @@ def run_residual_io(exe, source, fixture, fixture_sha, root, high_intern_only=Fa
             exe, script, root/"q09/q09_published.blend", root/"q09_pending", clean, pending_uid) else "FAIL"
         report["q09_brush_stroke"] = "NOT_EXERCISED"
         if high_intern_only:
+            self_test_high_receipts()
             if report["q09_pending"] != "MATCH_PRIVATE":
                 raise RuntimeError("High interning pending baseline failed")
             off = root/"high_intern_off"
@@ -1469,20 +1532,12 @@ def run_residual_io(exe, source, fixture, fixture_sha, root, high_intern_only=Fa
                         if left["copied_"+key]+left["shared_"+key] != right["copied_"+key]+right["shared_"+key]:
                             raise RuntimeError("High interning logical inventory mismatch")
                 rows = y["high_intern"]
-                owner_rows = y["high_layer_owner"]
-                # Each timed rebind must correspond to an ordered installed owner.
-                cursor = 0
-                for high in q["shared_high"]:
-                    while cursor < len(owner_rows) and any(
-                        owner_rows[cursor][key] != high[key] for key in ("copied_pages", "shared_pages")
-                    ):
-                        cursor += 1
-                    if cursor == len(owner_rows):
-                        raise RuntimeError(f"Private rebind inventory not found: {case}, {high}, owners={owner_rows}")
-                    cursor += 1
+                correlation = y["high_correlation"]
+                if len(correlation["matched_rebinds"]) != 2:
+                    raise RuntimeError("Two phase-correlated High rebinds required")
                 total += sum(row["bytes"] for row in rows)
                 report["high_intern"][case] = dict(off=p["shared_high"], on=q["shared_high"], intern=rows,
-                                                   layer_owner=y["high_layer_owner"])
+                                                   layer_owner=y["high_layer_owner"], correlation=correlation)
             report["high_intern_summed_avoided_copy_bytes"] = total
             report["high_intern_scope"] = "BOUNDED_PRIVATE_READER_NOT_PROCESS_MEMORY"
             report["high_intern_benefit"] = "OBSERVED" if total else "NO_GAIN_OBSERVED"

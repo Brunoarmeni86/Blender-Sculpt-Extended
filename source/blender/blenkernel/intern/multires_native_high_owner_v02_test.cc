@@ -930,4 +930,169 @@ TEST(MultiresNativeHighOwnerV02, LayerReaderRefusesMismatchedTokenBeforeBinding)
   EXPECT_EQ(owner.size(), 2);
 }
 
+TEST(MultiresNativeHighOwnerV02, ScopedNativeRegionalWritePreservesReaderAndCapacity)
+{
+  unsigned int hidden = 9;
+  MDisps master[3] = {{4, 2, MEM_new_array_zeroed<float[3]>(6, "H06 master"), &hidden},
+                     {4, 2, MEM_new_array_zeroed<float[3]>(4, "H06 untouched"), nullptr},
+                     {4, 2, nullptr, nullptr}};
+  MDisps reader[3] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr},
+                     {4, 2, nullptr, nullptr}};
+  ASSERT_NE(master[0].disps, nullptr);
+  ASSERT_NE(master[1].disps, nullptr);
+  master[0].disps[5][2] = 17.0f;
+  auto *original = master[0].disps;
+  auto *untouched = master[1].disps;
+  high::ScopedNativeHighOwner owner, snapshot;
+  ASSERT_TRUE(owner.adopt_exclusive(master, 3));
+  ASSERT_TRUE(owner.share_read_only(snapshot, reader, 3));
+  EXPECT_EQ(master[0].disps, original);
+  EXPECT_EQ(reader[0].disps, original);
+  high::ScopedNativeHighOwner::RegionalWrite tx, stale;
+  ASSERT_TRUE(owner.prepare_region({0, 2}, tx));
+  ASSERT_TRUE(owner.prepare_region({1}, stale));
+  auto *changed = owner.staged_write(tx, 0);
+  auto *sparse = owner.staged_write(tx, 2);
+  ASSERT_NE(changed, nullptr);
+  ASSERT_NE(sparse, nullptr);
+  EXPECT_EQ(changed[5][2], 17.0f);
+  changed[5][2] = 23.0f;
+  sparse[0][0] = 11.0f;
+  EXPECT_EQ(master[0].disps, original);
+  master[1].level = 3;
+  EXPECT_FALSE(owner.publish_region(tx));
+  master[1].level = 2;
+  ASSERT_TRUE(owner.publish_region(tx));
+  EXPECT_FALSE(owner.publish_region(tx));
+  EXPECT_FALSE(owner.publish_region(stale));
+  EXPECT_EQ(master[0].disps[5][2], 23.0f);
+  EXPECT_EQ(reader[0].disps[5][2], 17.0f);
+  EXPECT_EQ(master[1].disps, untouched);
+  EXPECT_EQ(reader[1].disps, untouched);
+  EXPECT_EQ(reader[2].disps, nullptr);
+  EXPECT_EQ(master[2].disps[0][0], 11.0f);
+  EXPECT_EQ(master[0].hidden, &hidden);
+  EXPECT_FALSE(snapshot.materialize());
+  EXPECT_FALSE(snapshot.prepare_region({0}, tx));
+  EXPECT_EQ(snapshot.staged_write(tx, 0), nullptr);
+  ASSERT_TRUE(snapshot.reset());
+  auto *exclusive = master[2].disps;
+  ASSERT_TRUE(owner.materialize());
+  EXPECT_EQ(master[2].disps, exclusive);
+  EXPECT_EQ(reader[0].disps, nullptr);
+  for (auto &slot : master) {
+    high::legacy_release(slot);
+  }
+}
+
+TEST(MultiresNativeHighOwnerV02, ScopedNativeLegacyHandoffCopiesOnlySharedPages)
+{
+  MDisps master[2] = {{4, 2, MEM_new_array_zeroed<float[3]>(6, "H06 shared"), nullptr},
+                     {4, 2, nullptr, nullptr}};
+  MDisps reader[2] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr}};
+  high::ScopedNativeHighOwner owner, snapshot;
+  ASSERT_NE(master[0].disps, nullptr);
+  master[0].disps[5][1] = 31.0f;
+  ASSERT_TRUE(owner.adopt_exclusive(master, 2));
+  ASSERT_TRUE(owner.share_read_only(snapshot, reader, 2));
+  {
+    high::ScopedNativeHighOwner::RegionalWrite aborted;
+    ASSERT_TRUE(owner.prepare_region({0, 1}, aborted));
+    auto *page = owner.staged_write(aborted, 0);
+    ASSERT_NE(page, nullptr);
+    page[5][1] = 99.0f;
+  }
+  EXPECT_EQ(master[0].disps[5][1], 31.0f);
+  auto *original = reader[0].disps;
+  ASSERT_TRUE(owner.materialize());
+  EXPECT_NE(master[0].disps, original);
+  EXPECT_EQ(MEM_allocN_len(master[0].disps), MEM_allocN_len(original));
+  master[0].disps[5][1] = 47.0f;
+  EXPECT_EQ(reader[0].disps[5][1], 31.0f);
+  EXPECT_EQ(master[1].disps, nullptr);
+  high::legacy_release(master[0]);
+  EXPECT_EQ(reader[0].disps[5][1], 31.0f);
+  ASSERT_TRUE(snapshot.reset());
+}
+
+TEST(MultiresNativeHighOwnerV02, ScopedNativeRejectsOverlapAndForeignTransaction)
+{
+  MDisps slots[3] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr},
+                    {4, 2, nullptr, nullptr}};
+  MDisps other[2] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr}};
+  high::ScopedNativeHighOwner owner, foreign, reader;
+  ASSERT_TRUE(owner.adopt_exclusive(slots, 2));
+  EXPECT_FALSE(owner.share_read_only(reader, slots, 2));
+  EXPECT_FALSE(owner.share_read_only(reader, slots + 1, 2));
+  ASSERT_TRUE(foreign.adopt_exclusive(other, 2));
+  high::ScopedNativeHighOwner::RegionalWrite tx;
+  ASSERT_TRUE(owner.prepare_region({0}, tx));
+  EXPECT_EQ(foreign.staged_write(tx, 0), nullptr);
+  EXPECT_FALSE(foreign.publish_region(tx));
+  EXPECT_FALSE(owner.prepare_region({0, 0}, tx));
+  EXPECT_FALSE(owner.publish_region(tx));
+  ASSERT_TRUE(owner.reset());
+  ASSERT_TRUE(foreign.reset());
+}
+
+TEST(MultiresNativeHighOwnerV02, ScopedNativeReadOnlyBindingSurvivesSourceDestruction)
+{
+  MDisps slots[2] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr}};
+  high::ScopedNativeHighOwner binding;
+  {
+    std::vector<SharedDisplacementPage> tokens(2);
+    tokens[0] = SharedDisplacementPage::zeroed(4);
+    ASSERT_NE(tokens[0].data(), nullptr);
+    tokens[0].exclusive_mutable()[1][2] = 71.0f;
+    tokens[1] = tokens[0];
+    high::NativeHighDirectory owner(0);
+    ASSERT_TRUE(owner.retain_high_snapshot(slots, 2, tokens));
+    ASSERT_TRUE(binding.bind_read_only(std::move(owner), slots, 2));
+  }
+  EXPECT_EQ(slots[0].disps, slots[1].disps);
+  EXPECT_EQ(slots[0].disps[1][2], 71.0f);
+  slots[1].level = 3;
+  ASSERT_TRUE(binding.reset());
+  EXPECT_EQ(slots[0].disps, nullptr);
+  EXPECT_EQ(slots[1].disps, nullptr);
+}
+
+TEST(MultiresNativeHighOwnerV02, ScopedNativeFiveCyclesOnlyDirtyPageDetaches)
+{
+  constexpr size_t count = 16;
+  MDisps master[count] = {};
+  MDisps reader[count] = {};
+  for (size_t i = 0; i < count; ++i) {
+    master[i] = {4, 2, MEM_new_array_zeroed<float[3]>(4, "H06 cycle"), nullptr};
+    reader[i] = {4, 2, nullptr, nullptr};
+    ASSERT_NE(master[i].disps, nullptr);
+  }
+  high::ScopedNativeHighOwner owner;
+  ASSERT_TRUE(owner.adopt_exclusive(master, count));
+  for (size_t cycle = 0; cycle < 5; ++cycle) {
+    high::ScopedNativeHighOwner snapshot;
+    ASSERT_TRUE(owner.share_read_only(snapshot, reader, count));
+    const auto *old = reader[cycle].disps;
+    high::ScopedNativeHighOwner::RegionalWrite tx;
+    ASSERT_TRUE(owner.prepare_region({cycle}, tx));
+    auto *page = owner.staged_write(tx, cycle);
+    ASSERT_NE(page, nullptr);
+    page[0][0] = float(cycle + 1);
+    ASSERT_TRUE(owner.publish_region(tx));
+    EXPECT_NE(master[cycle].disps, old);
+    EXPECT_EQ(reader[cycle].disps[0][0], 0.0f);
+    size_t unchanged = 0;
+    for (size_t i = 0; i < count; ++i) {
+      unchanged += size_t(master[i].disps == reader[i].disps);
+    }
+    EXPECT_EQ(unchanged, count - 1);
+    ASSERT_TRUE(snapshot.reset());
+  }
+  ASSERT_TRUE(owner.materialize());
+  for (size_t i = 0; i < count; ++i) {
+    EXPECT_EQ(master[i].disps[0][0], i < 5 ? float(i + 1) : 0.0f);
+    high::legacy_release(master[i]);
+  }
+}
+
 }  // namespace blender::bke::multires_layers::tests

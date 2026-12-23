@@ -79,7 +79,7 @@ struct RC2LayerSnapshotRelease {
   /* H05: one explicit owner per private layer, retained by the evaluator,
    * never a registry keyed by a master address. Keep the legacy lease
    * index for previous-generation matching and rollback cleanup. */
-  std::vector<std::unique_ptr<multires_layers::resident_high::PrivateHighReaderBinding>>
+  std::vector<std::unique_ptr<multires_layers::resident_high::ScopedNativeHighOwner>>
       layer_readers;
 
   void unlink_private_high(MultiresModifierData &mmd) noexcept
@@ -324,8 +324,8 @@ static bool rc2_install_high_leases(MultiresModifierData &dst,
       if (!directory.retain_high_snapshot(layer.disps, layer.grids_num, tokens)) {
         return rc2_high_refuse("install", "layer_owner_layout", layer.sculpt_uid);
       }
-      auto binding = std::make_unique<high::PrivateHighReaderBinding>();
-      if (!binding->bind_owned(std::move(directory), layer.disps, layer.grids_num)) {
+      auto binding = std::make_unique<high::ScopedNativeHighOwner>();
+      if (!binding->bind_read_only(std::move(directory), layer.disps, layer.grids_num)) {
         return rc2_high_refuse("install", "layer_owner_bind", layer.sculpt_uid);
       }
       owner.layer_readers.push_back(std::move(binding));
