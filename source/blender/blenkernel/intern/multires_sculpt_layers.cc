@@ -6305,7 +6305,8 @@ void copy(MultiresModifierData &dst, const MultiresModifierData &src)
 void copy_after_generic(MultiresModifierData &dst,
                         const MultiresModifierData &src,
                         const bool reuse_high,
-                        FunctionRef<void()> generic_copy)
+                        FunctionRef<void()> generic_copy,
+                        const bool share_managed_high)
 {
   const auto fixture_read = subdiv::displacement_lock_multires_fixture_read();
   LegacyHighCopyReuse pool;
@@ -6323,7 +6324,8 @@ void copy_after_generic(MultiresModifierData &dst,
   /* Generic modifier copy first retires destination runtime and clears
    * owned storage, then shallow-copies DNA. Do not clear the layers early. */
   generic_copy();
-  copy_impl(dst, src, false, false, false, {}, nullptr, admitted ? &pool : nullptr);
+  copy_impl(dst, src, false, false, false, {}, nullptr, admitted ? &pool : nullptr,
+            share_managed_high && !reuse_high);
   if (reuse_high) {
     std::printf("[HIGH_COW01_EXCLUSIVE_REUSE] admitted=%d pages=%llu bytes=%llu aliases=0\n",
                 int(admitted), static_cast<unsigned long long>(pool.pages),
