@@ -281,6 +281,12 @@ def run_edit_undo(args, blender, fixture, output):
     if args.high_c025:
         env["BLENDER_MULTIRES_HIGH_SEPARATE_ADOPT_C025"] = "1"
         env["BLENDER_MULTIRES_HIGH_SEPARATE_FINAL_C"] = "1"
+        for flag in ("PREPARED_V01", "CHECKPOINT_V01", "LIVE_MAIN_V01", "TERMINAL_V01",
+                     "PREPARE_V01", "SYNC_V01", "FLUSH_V01", "TRANSFER_V01",
+                     "CUMULATIVE_V01", "CCG_RETIRE_V01", "PBVH_RETIRE_V01"):
+            env[PREFIX + flag] = "1"
+        env.pop(PREFIX + "MEMFILE_V01", None)
+
 
     # Existing native MemFile decoder trace, enabled only for the two
     # isolated Edit Undo lanes. Does not alter checkpoint semantics.
