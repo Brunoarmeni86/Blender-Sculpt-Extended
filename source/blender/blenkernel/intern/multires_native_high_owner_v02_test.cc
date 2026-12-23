@@ -1095,4 +1095,51 @@ TEST(MultiresNativeHighOwnerV02, ScopedNativeFiveCyclesOnlyDirtyPageDetaches)
   }
 }
 
+
+TEST(MultiresNativeHighOwnerV02, LayerScopeRejectsIdentityDriftAndRestoresLegacy)
+{
+  MultiresSculptLayer layer{};
+  layer.grids_num = 1;
+  layer.disps = MEM_new_array_zeroed<MDisps>(1, "H07 descriptors");
+  layer.disps[0] = {4, 2, MEM_new_array_zeroed<float[3]>(4, "H07 page"), nullptr};
+  auto *original = layer.disps[0].disps;
+  high::ScopedLayerHighOwner<MultiresSculptLayer> owner;
+  layer.grids_num = 2;
+  EXPECT_FALSE(owner.adopt_detached(layer));
+  layer.grids_num = 1;
+  ASSERT_TRUE(owner.adopt_detached(layer));
+  layer.grids_num = 0;
+  EXPECT_FALSE(owner.reset());
+  EXPECT_FALSE(owner.materialize());
+  layer.grids_num = 1;
+  ASSERT_TRUE(owner.materialize());
+  EXPECT_EQ(layer.disps[0].disps, original);
+  high::legacy_release(layer.disps[0]);
+  MEM_delete(layer.disps);
+}
+
+TEST(MultiresNativeHighOwnerV02, LayerScopeReaderSurvivesMasterRetirement)
+{
+  MultiresSculptLayer master{}, reader{};
+  master.grids_num = reader.grids_num = 1;
+  master.disps = MEM_new_array_zeroed<MDisps>(1, "H07 master descriptors");
+  reader.disps = MEM_new_array_zeroed<MDisps>(1, "H07 reader descriptors");
+  master.disps[0] = {4, 2, MEM_new_array_zeroed<float[3]>(4, "H07 master page"), nullptr};
+  reader.disps[0] = {4, 2, nullptr, nullptr};
+  master.disps[0].disps[0][0] = 42.0f;
+  high::ScopedLayerHighOwner<MultiresSculptLayer> owner, snapshot;
+  ASSERT_TRUE(owner.adopt_detached(master));
+  EXPECT_FALSE(owner.share_detached_reader(snapshot, master));
+  ASSERT_TRUE(owner.share_detached_reader(snapshot, reader));
+  EXPECT_EQ(master.disps[0].disps, reader.disps[0].disps);
+  ASSERT_TRUE(owner.reset());
+  EXPECT_EQ(master.disps[0].disps, nullptr);
+  MEM_delete(master.disps);
+  master.disps = nullptr;
+  EXPECT_EQ(reader.disps[0].disps[0][0], 42.0f);
+  ASSERT_TRUE(snapshot.reset());
+  EXPECT_EQ(reader.disps[0].disps, nullptr);
+  MEM_delete(reader.disps);
+}
+
 }  // namespace blender::bke::multires_layers::tests
