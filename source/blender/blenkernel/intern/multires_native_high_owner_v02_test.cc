@@ -1142,4 +1142,40 @@ TEST(MultiresNativeHighOwnerV02, LayerScopeReaderSurvivesMasterRetirement)
   MEM_delete(reader.disps);
 }
 
+TEST(MultiresNativeHighOwnerV02, EvaluatedReaderHandoffPreservesMaster)
+{
+  MDisps master[2] = {{4, 2, MEM_new_array_zeroed<float[3]>(6, "H07 shared"), nullptr},
+                     {4, 2, nullptr, nullptr}};
+  MDisps reader[2] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr}};
+  high::ScopedNativeHighOwner owner, snapshot;
+  master[0].disps[5][1] = 31.0f;
+  ASSERT_TRUE(owner.adopt_exclusive(master, 2));
+  ASSERT_TRUE(owner.share_read_only(snapshot, reader, 2));
+  EXPECT_FALSE(owner.materialize_reader());
+  ASSERT_TRUE(snapshot.materialize_reader());
+  EXPECT_NE(master[0].disps, reader[0].disps);
+  EXPECT_EQ(MEM_allocN_len(reader[0].disps), MEM_allocN_len(master[0].disps));
+  EXPECT_EQ(reader[0].disps[5][1], 31.0f);
+  reader[0].disps[5][1] = 47.0f;
+  EXPECT_EQ(master[0].disps[5][1], 31.0f);
+  EXPECT_EQ(reader[1].disps, nullptr);
+  ASSERT_TRUE(snapshot.reset());
+  high::legacy_release(reader[0]);
+  ASSERT_TRUE(owner.reset());
+}
+
+TEST(MultiresNativeHighOwnerV02, EvaluatedReaderHandoffMovesRetiredExclusivePage)
+{
+  MDisps master[1] = {{4, 2, MEM_new_array_zeroed<float[3]>(4, "H07 retired"), nullptr}};
+  MDisps reader[1] = {{4, 2, nullptr, nullptr}};
+  high::ScopedNativeHighOwner owner, snapshot;
+  ASSERT_TRUE(owner.adopt_exclusive(master, 1));
+  ASSERT_TRUE(owner.share_read_only(snapshot, reader, 1));
+  auto *original = reader[0].disps;
+  ASSERT_TRUE(owner.reset());
+  ASSERT_TRUE(snapshot.materialize_reader());
+  EXPECT_EQ(reader[0].disps, original);
+  high::legacy_release(reader[0]);
+}
+
 }  // namespace blender::bke::multires_layers::tests
