@@ -1608,6 +1608,43 @@ TEST(MultiresNativeHighOwnerV02, H08DetachedImmutableReaderRetainsHighAfterSourc
   destroy_detached(*reader);
 }
 
+TEST(MultiresNativeHighOwnerV02, FinalB04ConsecutiveRegionalWritesRetainSnapshot)
+{
+  MDisps master[2] = {{4, 2, MEM_new_array_zeroed<float[3]>(4, "B04 changed"), nullptr},
+                     {4, 2, MEM_new_array_zeroed<float[3]>(4, "B04 untouched"), nullptr}};
+  MDisps reader[2] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr}};
+  master[0].disps[0][0] = 11.0f;
+  auto *original = master[0].disps;
+  auto *untouched = master[1].disps;
+  high::ScopedNativeHighOwner owner, snapshot;
+  ASSERT_TRUE(owner.adopt_exclusive(master, 2));
+  ASSERT_TRUE(owner.share_read_only(snapshot, reader, 2));
+  for (int step = 0; step < 2; ++step) {
+    high::ScopedNativeHighOwner::RegionalWrite tx;
+    ASSERT_TRUE(owner.prepare_region({0}, tx));
+    auto *staged = owner.staged_write(tx, 0);
+    ASSERT_NE(staged, nullptr);
+    staged[0][0] = 20.0f + step;
+    auto *previous = master[0].disps;
+    master[1].level = 3;
+    EXPECT_FALSE(owner.publish_region(tx));
+    master[1].level = 2;
+    EXPECT_EQ(master[0].disps, previous);
+    ASSERT_TRUE(owner.publish_region(tx));
+    EXPECT_EQ(master[0].disps[0][0], 20.0f + step);
+    EXPECT_EQ(reader[0].disps, original);
+    EXPECT_EQ(reader[0].disps[0][0], 11.0f);
+    EXPECT_EQ(master[1].disps, untouched);
+    EXPECT_EQ(reader[1].disps, untouched);
+  }
+  ASSERT_TRUE(snapshot.reset());
+  EXPECT_EQ(reader[0].disps, nullptr);
+  ASSERT_TRUE(owner.materialize());
+  for (auto &slot : master) {
+    high::legacy_release(slot);
+  }
+}
+
 TEST(MultiresNativeHighOwnerV02, FinalA04ReaderRetirementPreservesMaster)
 {
   using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
