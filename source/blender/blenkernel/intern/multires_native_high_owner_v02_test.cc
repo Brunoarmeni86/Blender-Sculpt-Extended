@@ -1608,6 +1608,35 @@ TEST(MultiresNativeHighOwnerV02, H08DetachedImmutableReaderRetainsHighAfterSourc
   destroy_detached(*reader);
 }
 
+TEST(MultiresNativeHighOwnerV02, FinalA04ReaderRetirementPreservesMaster)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  MultiresSculptLayer master{}, reader{};
+  for (auto *layer : {&master, &reader}) {
+    layer->level = 1;
+    layer->grids_num = 1;
+    layer->disps = MEM_new_array_zeroed<MDisps>(1, "FINAL-A04 descriptors");
+    layer->disps[0] = {4, 1, nullptr, nullptr};
+  }
+  master.disps[0].disps = MEM_new_array_zeroed<float[3]>(4, "FINAL-A04 page");
+  master.disps[0].disps[0][0] = 17.0f;
+  auto *page = master.disps[0].disps;
+  ASSERT_TRUE(Runtime::ensure_writable_master(master));
+  ASSERT_TRUE(Runtime::share_reader(master, reader));
+  ASSERT_TRUE(Runtime::retire(reader));
+  EXPECT_FALSE(Runtime::attached(reader));
+  EXPECT_EQ(reader.disps[0].disps, nullptr);
+  EXPECT_TRUE(Runtime::retire(reader));
+  MEM_delete(reader.disps);
+  EXPECT_TRUE(Runtime::valid_binding(master));
+  EXPECT_EQ(master.disps[0].disps, page);
+  EXPECT_EQ(master.disps[0].disps[0][0], 17.0f);
+  EXPECT_TRUE(Runtime::retire(master));
+  EXPECT_EQ(master.disps[0].disps, nullptr);
+  EXPECT_TRUE(Runtime::retire(master));
+  MEM_delete(master.disps);
+}
+
 TEST(MultiresNativeHighOwnerV02, FinalA01MasterAdmissionIsIdempotentAndRejectsReader)
 {
   using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
