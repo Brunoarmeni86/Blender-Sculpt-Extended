@@ -16,3 +16,19 @@ Native compilation, 88-test suite (86 previous plus 2 new), exact private A/B an
 ## Qualification registration
 
 Source checkpoint: aab559b3039f007b99a7b1344f91ed85e672398c. Infrastructure main: 0739222c568f04218bb7a8c5783b942024b56de1. Verified active manual-only workflow: https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/workflows/high-cow01-h08-h11-native.yml (ID 465371423). The C01 run 51321231962 succeeded. C02-C run 51324230327 was in progress at registration, pinned infra SHA 25deb3b5b923c859449901823f5add3580fe4026; it must succeed before H08-H11 can compile. No new workflow dispatch. Optional L5 copy diagnostic defaults to false and does not measure live master COW.
+
+
+## Continuity execution — 2026-12-23 (post H08-H11 workflow dispatch)
+
+Read-only connector verification:
+- [H07-C01 51321231962](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/51321231962): workflow **success**, native job 158551422029 success; artifact `high-cow01-h07-c01-51321231962-1` (5161 bytes) present. This checkpoint does not reparse its ZIP into test receipts.
+- [H07-C02-C 51324230327](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/51324230327): **in_progress** when queried; native job 158559696939 still in its isolated build/exact A/B step, artifact list empty. Live log download returned a 404 (temporary log blob unavailable), not an observed test failure.
+- [H08-H11 51326223070](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/51326223070): **pending**, no jobs or artifacts; its workflow explicitly gates the build on H07-C02-C completing successfully at pinned infrastructure SHA `25deb3b5b923c859449901823f5add3580fe4026`. No additional run was dispatched. Native 88-test result is **NOT YET AVAILABLE**.
+- Experimental branch head before this tranche: `a1a08192df41ae9cb8196774cc798c18f60bfa88`, containing only the documentation update over H08-H11 source `aab559b3039f007b99a7b1344f91ed85e672398c`. Both pending campaigns remain pinned to their original source SHAs.
+
+H09 incremental source tranche (NOT in the pending native runs):
+- `ScopedNativeHighOwner::share_read_only` now explicitly refuses a destination scope already in a non-empty mode, before its descriptor overlap checks. Existing `valid()` and `bind_read_only` permit read-only sources, so a detached immutable reader can share its independently retained High tokens into a second empty detached reader. No new mutable access, promotion, implicit master adoption or production copy optimization.
+- Added native `H09ImmutableReaderCanShareAnotherDetachedReader` test: source -> first reader -> second reader; duplicate destination refusal; identical shared High address, sparse slot, zero writable transaction admission, source retirement and intermediate reader retirement with the final reader preserving its value. This is a staged test, not a PASS until a later manually launched cumulative build compiles and executes it.
+- Pending H08-H11 run uses the **earlier pinned source** and cannot qualify the H09 additional test. Next cumulative test count must be at least 89 (88 prior + this test), with exact `MultiresNativeHighOwnerV02.H09ImmutableReaderCanShareAnotherDetachedReader` receipt and native build identity checks.
+
+Further work remains gated: independent CCG/PBVH/evaluator alias retirement; live master adoption; evaluated copy replacement with explicit shared reader ownership; PERF02 and every external writer boundary; serialization/MemFile/Undo; exact geometry and process-memory A/B. BUILD10 and M05 candidate unchanged. Do not equate this new reader-chain test with live production RAM reduction.
