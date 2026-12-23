@@ -8339,6 +8339,19 @@ try
   tx.geometry = true;
   if (!identity() || mesh->corners_num != 16) return finish(-2) && false;
   if (fault == 2) return finish(2);
+  /* FINAL-C02.3: recheck the evaluated cache boundary immediately before
+   * moving the original payload. This is a refusal witness, not a graph
+   * reservation or proof that arbitrary external High aliases are retired.
+   * Managed masters remain excluded by the earlier admission guard. */
+  if (DEG_is_evaluating(graph) || !high_identity(*mmd) ||
+      !legacy_high_stack_write_allowed(*mmd) ||
+      !legacy_high_stack_write_allowed(pair.first_payload) ||
+      !legacy_high_stack_write_allowed(pair.second_payload) ||
+      (terminal && (!cow_mesh || !cow_mesh->runtime ||
+                    cow_mesh->runtime->subdiv_ccg || cow_mesh->runtime->batch_cache ||
+                    cow_mesh->runtime->mesh_eval || cow_mesh->runtime->edit_mesh))) {
+    return finish(-3) && false;
+  }
   storage::exchange_separate_companion_payload(*mmd, pair.first_payload);
   storage::exchange_separate_companion_payload(child_mod, pair.second_payload);
   tx.payload = true;
