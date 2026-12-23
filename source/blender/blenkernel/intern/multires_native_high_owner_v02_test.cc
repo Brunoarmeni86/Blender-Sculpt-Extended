@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include <new>
+#include <cstring>
+#include <type_traits>
 #include "testing/testing.h"
 #include "multires_native_high_owner_v02.hh"
 #include "BKE_multires_sculpt_layers.hh"
@@ -1836,6 +1838,149 @@ TEST(MultiresNativeHighOwnerV02, H08ForeignRuntimeSlotRefusesAllTransitions)
   ASSERT_TRUE(Runtime::retire(a));
   for (auto *layer : {&a, &b, &reader}) {
     MEM_delete(layer->disps);
+  }
+}
+
+
+// C02.5: independent legacy allocations, including sparse slots.
+class C025Stack : public testing::Test {
+ protected:
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  MultiresSculptLayer a{}, b{};
+  void SetUp() override
+  {
+    for (auto *layer : {&a, &b}) {
+      layer->level = 1;
+      layer->grids_num = 2;
+      layer->strength = 0.75f;
+      layer->disps = MEM_new_array_zeroed<MDisps>(2, "C025 directory");
+      layer->disps[0] = {4, 1, MEM_new_array_zeroed<float[3]>(4, "C025 page"), nullptr};
+      layer->disps[1] = {4, 1, nullptr, nullptr};
+      layer->disps[0].disps[0][1] = 17.0f;
+    }
+  }
+  void TearDown() override
+  {
+    for (auto *layer : {&a, &b}) {
+      if (!Runtime::retire(*layer)) {
+        ADD_FAILURE();
+        continue;
+      }
+      for (int i = 0; i < layer->grids_num; ++i) {
+        high::legacy_release(layer->disps[i]);
+      }
+      MEM_delete(layer->disps);
+    }
+  }
+  bool adopt() { return Runtime::adopt_writable_stack({&a, &b}); }
+};
+
+TEST_F(C025Stack, T01MultipleLayers)
+{
+  ASSERT_TRUE(adopt());
+  EXPECT_TRUE(Runtime::writable_binding(a));
+  EXPECT_TRUE(Runtime::writable_binding(b));
+  EXPECT_TRUE(adopt());
+}
+TEST_F(C025Stack, T02DuplicateLayer)
+{
+  EXPECT_FALSE(Runtime::adopt_writable_stack({&a, &a}));
+  EXPECT_FALSE(Runtime::attached(a));
+}
+TEST_F(C025Stack, T03DuplicatePage)
+{
+  auto *saved = b.disps[0].disps;
+  b.disps[0].disps = a.disps[0].disps;
+  EXPECT_FALSE(adopt());
+  b.disps[0].disps = saved;
+  EXPECT_FALSE(Runtime::attached(a));
+  EXPECT_FALSE(Runtime::attached(b));
+}
+TEST_F(C025Stack, T04OverlappingDirectory)
+{
+  auto *saved = b.disps;
+  b.disps = a.disps + 1;
+  EXPECT_FALSE(adopt());
+  b.disps = saved;
+  EXPECT_FALSE(Runtime::attached(a));
+}
+TEST_F(C025Stack, T05PreparationFailure)
+{
+  auto *first = a.disps[0].disps;
+  auto *last = b.disps[0].disps;
+  EXPECT_FALSE(Runtime::adopt_writable_stack({&a, &b}, 1));
+  EXPECT_FALSE(Runtime::attached(a));
+  EXPECT_FALSE(Runtime::attached(b));
+  EXPECT_EQ(a.disps[0].disps, first);
+  EXPECT_EQ(b.disps[0].disps, last);
+  EXPECT_EQ(first[0][1], 17.0f);
+  EXPECT_EQ(last[0][1], 17.0f);
+  EXPECT_TRUE(adopt());
+}
+TEST_F(C025Stack, T06Addresses)
+{
+  auto *first = a.disps[0].disps;
+  auto *last = b.disps[0].disps;
+  ASSERT_TRUE(adopt());
+  EXPECT_EQ(a.disps[0].disps, first);
+  EXPECT_EQ(b.disps[0].disps, last);
+}
+TEST_F(C025Stack, T07Bitwise)
+{
+  unsigned char first[sizeof(float[3]) * 4], last[sizeof(float[3]) * 4];
+  std::memcpy(first, a.disps[0].disps, sizeof(first));
+  std::memcpy(last, b.disps[0].disps, sizeof(last));
+  ASSERT_TRUE(adopt());
+  EXPECT_EQ(std::memcmp(first, a.disps[0].disps, sizeof(first)), 0);
+  EXPECT_EQ(std::memcmp(last, b.disps[0].disps, sizeof(last)), 0);
+}
+TEST_F(C025Stack, T08Sparse)
+{
+  ASSERT_TRUE(adopt());
+  EXPECT_EQ(a.disps[1].disps, nullptr);
+  EXPECT_EQ(b.disps[1].disps, nullptr);
+}
+TEST_F(C025Stack, T09HiddenMetadata)
+{
+  auto *hidden = MEM_new_array_zeroed<std::remove_reference_t<decltype(*a.disps[0].hidden)>>(1, "C025 hidden");
+  a.disps[0].hidden = hidden;
+  EXPECT_TRUE(adopt());
+  EXPECT_EQ(a.disps[0].hidden, hidden);
+  EXPECT_EQ(a.disps[0].level, 1);
+  EXPECT_EQ(a.disps[0].totdisp, 4);
+  EXPECT_EQ(a.strength, 0.75f);
+  a.disps[0].hidden = nullptr;
+  MEM_delete(hidden);
+}
+TEST_F(C025Stack, T10ReaderRefused)
+{
+  ASSERT_TRUE(Runtime::adopt(a));
+  high::legacy_release(b.disps[0]);
+  ASSERT_TRUE(Runtime::share_reader(a, b));
+  EXPECT_FALSE(adopt());
+  EXPECT_FALSE(Runtime::writable_binding(b));
+  EXPECT_TRUE(Runtime::valid_binding(b));
+}
+TEST_F(C025Stack, T11LegacyReturn)
+{
+  auto *first = a.disps[0].disps;
+  auto *last = b.disps[0].disps;
+  ASSERT_TRUE(adopt());
+  size_t bytes = 99;
+  ASSERT_TRUE(Runtime::materialize_writable_stack({&a, &b}, 0, bytes));
+  EXPECT_EQ(bytes, 0u);
+  EXPECT_FALSE(Runtime::attached(a));
+  EXPECT_FALSE(Runtime::attached(b));
+  EXPECT_EQ(a.disps[0].disps, first);
+  EXPECT_EQ(b.disps[0].disps, last);
+}
+TEST_F(C025Stack, T12Retirement)
+{
+  ASSERT_TRUE(adopt());
+  for (auto *layer : {&a, &b}) {
+    EXPECT_TRUE(Runtime::retire(*layer));
+    EXPECT_TRUE(Runtime::retire(*layer));
+    EXPECT_EQ(layer->disps[0].disps, nullptr);
   }
 }
 
