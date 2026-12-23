@@ -6164,6 +6164,31 @@ bool high_stack_transfer_allowed(const MultiresModifierData &mmd)
   return true;
 }
 
+/* C02.6-A: no payload copies; publish count only after full admission. */
+bool adopt_high_stack_for_native(MultiresModifierData &mmd, size_t &r_masters)
+try
+{
+  std::vector<MultiresSculptLayer *> layers;
+  layers.reserve(mmd.sculpt_layers.count());
+  for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (!layer.disps && layer.grids_num == 0) {
+      continue;
+    }
+    layers.push_back(&layer);
+  }
+  if (layers.empty() || !NativeLayerHighRuntime::adopt_writable_stack(layers)) {
+    return false;
+  }
+  r_masters = layers.size();
+  return true;
+}
+catch (const std::bad_alloc &) {
+  return false;
+}
+catch (const std::length_error &) {
+  return false;
+}
+
 /* FINAL-A05: internal bridge for a future verified structural boundary.
  * The caller must retire borrowed evaluator/CCG aliases, invalidate caches
  * and serialize mutation through the subsequent legacy operation.
