@@ -1057,7 +1057,23 @@ def run_q09_live_publish_lane(exe, script, fixture, pending_root, root, clean, p
                 owner_rows = [tuple(map(int, match.groups())) for match in owner_lines]
                 if any(layers <= 0 or pages <= 0 for layers, pages in owner_rows):
                     raise ValueError("Empty private layer owner")
-                row["high_layer_owner"] = [dict(layers=l, pages=p) for l,p in owner_rows]
+                # Owner receipts cover every private installation, not only the two
+                # timed reverse/reinstall rebinds reported by publication.
+                install_pattern = re.compile(r"^\[STABLE01_RC2_HIGH_INSTALLED\] copied=(\d+) shared=(\d+) authority=0$")
+                installs = [(i, install_pattern.fullmatch(line)) for i, line in enumerate(lines)
+                            if line.startswith("[STABLE01_RC2_HIGH_INSTALLED]")]
+                owners = [i for i, line in enumerate(lines) if line.startswith("[HIGH_COW01_LAYER_OWNER]")]
+                interns = [i for i, line in enumerate(lines) if line.startswith("[HIGH_COW01_PRIVATE_INTERN]")]
+                if len(installs) != len(owner_rows) or not all(m for _, m in installs):
+                    raise ValueError("Private owner/install receipt count mismatch")
+                for k, ((layers, pages), (i, m)) in enumerate(zip(owner_rows, installs)):
+                    copied, shared = map(int, m.groups())
+                    if not owners[k] < i < interns[k] or (k and interns[k-1] >= owners[k]):
+                        raise ValueError("Private owner/install receipt ordering mismatch")
+                    if pages != copied + shared:
+                        raise ValueError(f"Private owner/install inventory mismatch: owner={pages}, copied={copied}, shared={shared}")
+                row["high_layer_owner"] = [dict(layers=l, pages=p, copied_pages=int(m[1]), shared_pages=int(m[2]))
+                                           for (l,p), (_,m) in zip(owner_rows, installs)]
             batch_rows=validate_corrected_batch_shadow(lines,receipt["samples"],corrected_batch)
             if corrected_batch:
                 row["corrected_batch"]=batch_rows
@@ -1454,11 +1470,16 @@ def run_residual_io(exe, source, fixture, fixture_sha, root, high_intern_only=Fa
                             raise RuntimeError("High interning logical inventory mismatch")
                 rows = y["high_intern"]
                 owner_rows = y["high_layer_owner"]
-                if len(owner_rows) != len(q["shared_high"]) or any(
-                    owner["pages"] != high["copied_pages"] + high["shared_pages"]
-                    for owner, high in zip(owner_rows, q["shared_high"])
-                ):
-                    raise RuntimeError("Private layer owner logical page inventory mismatch")
+                # Each timed rebind must correspond to an ordered installed owner.
+                cursor = 0
+                for high in q["shared_high"]:
+                    while cursor < len(owner_rows) and any(
+                        owner_rows[cursor][key] != high[key] for key in ("copied_pages", "shared_pages")
+                    ):
+                        cursor += 1
+                    if cursor == len(owner_rows):
+                        raise RuntimeError(f"Private rebind inventory not found: {case}, {high}, owners={owner_rows}")
+                    cursor += 1
                 total += sum(row["bytes"] for row in rows)
                 report["high_intern"][case] = dict(off=p["shared_high"], on=q["shared_high"], intern=rows,
                                                    layer_owner=y["high_layer_owner"])
