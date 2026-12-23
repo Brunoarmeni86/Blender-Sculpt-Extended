@@ -114,3 +114,8 @@ C01 cumulative native qualification: source b303ea7f2d6dc8f7b9363b8fd67c1b8aa45c
 - Evaluated sharing remains independently gated by `BLENDER_MULTIRES_HIGH_SHARE_FINAL_A=1`.
 - Existing master adoption is not implemented. Downstream initialization, legacy writer compatibility, CCG alias retirement and cumulative native tests remain open. Do not enable for production before qualification.
 - H07-C01 and H07-C02-C jobs succeeded; H08–H11 job was in progress at last inspection. These runs do not qualify FINAL-A commits. No measured memory or performance benefit yet.
+
+
+## FINAL-AB native checkpoint — 2026-12-23
+
+Verified GitHub Actions run 51334193443, job 158589294682, source 5964eb164d99180207338a4379a7db6cee876232, infrastructure 8a5c57f781388f040959229f661d90e5cec514c6. Build hash 5964eb164d99. Logs report 93/93 tests passed: NativeHighOwnerV02 67, ResidentDirectoryV02 8, ResidentDirectoryV01 10, SharedPageV00 8. Explicit A01/A04/B04/B05 tests passed. Artifact 17663792238. This qualifies native primitives only, not production admission, real stroke alias retirement, Undo/Redo, structural operators or memory savings. Keep experimental flags disabled by default and BUILD10/M05 protected. FINAL-C must preserve legacy guards until caller quiescence is proven; FINAL-D requires native OFF/ON comparisons.
