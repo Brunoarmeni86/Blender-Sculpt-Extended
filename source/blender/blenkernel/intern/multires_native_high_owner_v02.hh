@@ -1035,6 +1035,28 @@ class ScopedNativeHighOwner {
   ScopedNativeHighOwner(const ScopedNativeHighOwner &) = delete;
   ScopedNativeHighOwner &operator=(const ScopedNativeHighOwner &) = delete;
 
+  /* Metadata-only staging. The caller must exclude readers and writers
+   * until commit; abandoning prepared storage leaves legacy pages intact. */
+  bool prepare_exclusive(MDisps *slots, const size_t count, NativeHighDirectory &prepared)
+  {
+    return mode_ == Mode::Empty && slots && count &&
+           NativeHighDirectory::prepare_exclusive_high(slots, count, true, prepared);
+  }
+
+  void commit_exclusive_prevalidated(MDisps *slots, NativeHighDirectory &prepared) noexcept
+  {
+    BLI_assert(mode_ == Mode::Empty);
+    const size_t count = prepared.size();
+    NativeHighDirectory::commit_prepared_exclusive_high(slots, prepared);
+    directory_ = std::move(prepared);
+    if (!directory_.bind_private_reader(slots, count)) {
+      std::terminate();
+    }
+    slots_ = slots;
+    count_ = count;
+    mode_ = Mode::Writable;
+  }
+
   /* Only a proven exclusive typed MEM owner may enter this transition.
    * All fallible allocation happens before the old pointers are consumed. */
   bool adopt_exclusive(MDisps *slots, const size_t count)
@@ -1307,6 +1329,24 @@ template<typename Layer> class ScopedLayerHighOwner {
   ScopedLayerHighOwner(const ScopedLayerHighOwner &) = delete;
   ScopedLayerHighOwner &operator=(const ScopedLayerHighOwner &) = delete;
 
+  static bool adoption_extent_valid(const Layer &layer)
+  {
+    return extent_valid(layer);
+  }
+
+  bool prepare_detached(Layer &layer, NativeHighDirectory &prepared)
+  {
+    return !layer_ && extent_valid(layer) &&
+           owner_.prepare_exclusive(layer.disps, size_t(layer.grids_num), prepared);
+  }
+
+  void commit_detached_prevalidated(Layer &layer, NativeHighDirectory &prepared) noexcept
+  {
+    BLI_assert(!layer_);
+    owner_.commit_exclusive_prevalidated(layer.disps, prepared);
+    bind_identity(layer);
+  }
+
   bool adopt_detached(Layer &layer)
   {
     if (layer_ || !extent_valid(layer) ||
@@ -1490,6 +1530,91 @@ template<typename Layer> class LayerHighRuntime {
       return owner->writable_layer_binding(layer);
     }
     return adopt(layer);
+  }
+
+  /* Whole-stack admission under external exclusion. Existing writable
+   * masters are retained; readers and aliases into legacy pages are refused.
+   * No payload ownership changes until every new owner has been prepared. */
+  static bool adopt_writable_stack(const std::vector<Layer *> &layers)
+  try
+  {
+    struct Entry {
+      Layer *layer;
+      std::unique_ptr<Owner> owner;
+      NativeHighDirectory prepared{0};
+    };
+    std::vector<Layer *> unique(layers);
+    std::sort(unique.begin(), unique.end(), std::less<Layer *>{});
+    if (std::find(unique.begin(), unique.end(), nullptr) != unique.end() ||
+        std::adjacent_find(unique.begin(), unique.end()) != unique.end()) {
+      return false;
+    }
+    std::vector<Layer *> directories;
+    struct Page {
+      const float (*address)[3];
+      bool legacy;
+    };
+    std::vector<Page> pages;
+    for (Layer *layer : layers) {
+      if (!Owner::adoption_extent_valid(*layer) ||
+          (attached(*layer) && !writable_binding(*layer))) {
+        return false;
+      }
+      directories.push_back(layer);
+      for (int i = 0; i < layer->grids_num; ++i) {
+        const auto &grid = layer->disps[i];
+        if (!layout_valid(grid)) {
+          return false;
+        }
+        if (grid.disps) {
+          pages.push_back({grid.disps, !attached(*layer)});
+        }
+      }
+    }
+    const std::less<const MDisps *> less;
+    std::sort(directories.begin(), directories.end(), [&](Layer *a, Layer *b) {
+      return less(a->disps, b->disps);
+    });
+    for (size_t i = 1; i < directories.size(); ++i) {
+      const Layer &previous = *directories[i - 1];
+      if (less(directories[i]->disps, previous.disps + previous.grids_num)) {
+        return false;
+      }
+    }
+    std::sort(pages.begin(), pages.end(), [](const Page &a, const Page &b) {
+      return std::less<const float (*)[3]>{}(a.address, b.address);
+    });
+    for (size_t i = 1; i < pages.size(); ++i) {
+      if (pages[i - 1].address == pages[i].address &&
+          (pages[i - 1].legacy || pages[i].legacy)) {
+        return false;
+      }
+    }
+    std::vector<Entry> staged;
+    staged.reserve(layers.size());
+    for (Layer *layer : layers) {
+      if (attached(*layer)) {
+        continue;
+      }
+      Entry entry{layer, std::make_unique<Owner>(), NativeHighDirectory(0)};
+      if (!entry.owner->prepare_detached(*layer, entry.prepared)) {
+        return false;
+      }
+      staged.push_back(std::move(entry));
+    }
+    for (Entry &entry : staged) {
+      entry.owner->commit_detached_prevalidated(*entry.layer, entry.prepared);
+    }
+    for (Entry &entry : staged) {
+      entry.layer->high_owner_runtime = entry.owner.release();
+    }
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
   }
 
   static bool bind_reader(Layer &layer, NativeHighDirectory &&directory)
