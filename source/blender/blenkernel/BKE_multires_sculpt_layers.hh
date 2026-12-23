@@ -315,6 +315,13 @@ MultiresSculptLayer *clone_detached(const MultiresSculptLayer &source);
 MultiresSculptLayer *clone_detached_high_reader(const MultiresSculptLayer &source);
 /** Raw structural and Undo writers must refuse managed layer stacks. */
 bool legacy_high_stack_write_allowed(const MultiresModifierData &mmd);
+
+/** Transactional structural handoff. Caller must retire borrowed CCG/evaluator
+ * aliases, invalidate dependent caches and serialize the subsequent mutation.
+ * On refusal the stack and copied-byte output remain unchanged. */
+bool materialize_high_stack_for_legacy(MultiresModifierData &mmd,
+                                       size_t copy_budget,
+                                       size_t &r_copied_bytes);
 /* Q07E3b: dormant bounded storage, no evaluator consumption/publication.
  * Set accepts an EMPTY detached owner only. Structural validation does not
  * certify the corner binding or actual high payload; caller must do that. */
