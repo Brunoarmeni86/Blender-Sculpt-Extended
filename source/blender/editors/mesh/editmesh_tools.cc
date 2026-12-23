@@ -8105,6 +8105,27 @@ try
   const char *high_transfer_flag = std::getenv("BLENDER_MULTIRES_HIGH_SEPARATE_FINAL_C");
   const bool allow_high_transfer = high_transfer_flag &&
                                    std::strcmp(high_transfer_flag, "1") == 0;
+  const char *require_high = std::getenv("BLENDER_MULTIRES_HIGH_SEPARATE_ADOPT_C025");
+  if (require_high && std::strcmp(require_high, "1") == 0) {
+    size_t masters = 0;
+    size_t eligible = 0;
+    for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
+      if (layer.disps || layer.grids_num != 0) {
+        ++eligible;
+        if (layer.high_owner_runtime) {
+          ++masters;
+        }
+      }
+    }
+    const bool qualified = allow_high_transfer && masters > 0 && masters == eligible &&
+                           high_stack_transfer_allowed(*mmd);
+    std::fprintf(stderr,
+                 "[BSE_HIGH_C025_SEPARATE] qualified=%d masters=%zu eligible=%zu\\n",
+                 int(qualified), masters, eligible);
+    if (!qualified) {
+      return false;
+    }
+  }
   const auto source_transfer_allowed = [&]() {
     return legacy_high_stack_write_allowed(*mmd) ||
            (allow_high_transfer && mesh_separate_checkpoint_idle(C, object) &&
