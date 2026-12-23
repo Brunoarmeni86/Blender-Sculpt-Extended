@@ -1535,7 +1535,8 @@ template<typename Layer> class LayerHighRuntime {
   /* Whole-stack admission under external exclusion. Existing writable
    * masters are retained; readers and aliases into legacy pages are refused.
    * No payload ownership changes until every new owner has been prepared. */
-  static bool adopt_writable_stack(const std::vector<Layer *> &layers)
+  static bool adopt_writable_stack(const std::vector<Layer *> &layers,
+                                   const size_t preparation_limit = size_t(-1))
   try
   {
     struct Entry {
@@ -1556,11 +1557,28 @@ template<typename Layer> class LayerHighRuntime {
     };
     std::vector<Page> pages;
     for (Layer *layer : layers) {
+      if (!layer->disps || layer->grids_num <= 0) {
+        return false;
+      }
+      directories.push_back(layer);
+    }
+    const std::less<const MDisps *> less;
+    std::sort(directories.begin(), directories.end(), [&](Layer *a, Layer *b) {
+      return less(a->disps, b->disps);
+    });
+    for (size_t i = 1; i < directories.size(); ++i) {
+      const Layer &previous = *directories[i - 1];
+      const auto base = reinterpret_cast<uintptr_t>(previous.disps);
+      const auto next = reinterpret_cast<uintptr_t>(directories[i]->disps);
+      if (next - base < uint64_t(previous.grids_num) * sizeof(MDisps)) {
+        return false;
+      }
+    }
+    for (Layer *layer : layers) {
       if (!Owner::adoption_extent_valid(*layer) ||
           (attached(*layer) && !writable_binding(*layer))) {
         return false;
       }
-      directories.push_back(layer);
       for (int i = 0; i < layer->grids_num; ++i) {
         const auto &grid = layer->disps[i];
         if (!layout_valid(grid)) {
@@ -1569,16 +1587,6 @@ template<typename Layer> class LayerHighRuntime {
         if (grid.disps) {
           pages.push_back({grid.disps, !attached(*layer)});
         }
-      }
-    }
-    const std::less<const MDisps *> less;
-    std::sort(directories.begin(), directories.end(), [&](Layer *a, Layer *b) {
-      return less(a->disps, b->disps);
-    });
-    for (size_t i = 1; i < directories.size(); ++i) {
-      const Layer &previous = *directories[i - 1];
-      if (less(directories[i]->disps, previous.disps + previous.grids_num)) {
-        return false;
       }
     }
     std::sort(pages.begin(), pages.end(), [](const Page &a, const Page &b) {
@@ -1595,6 +1603,9 @@ template<typename Layer> class LayerHighRuntime {
     for (Layer *layer : layers) {
       if (attached(*layer)) {
         continue;
+      }
+      if (staged.size() == preparation_limit) {
+        return false;
       }
       Entry entry{layer, std::make_unique<Owner>(), NativeHighDirectory(0)};
       if (!entry.owner->prepare_detached(*layer, entry.prepared)) {
