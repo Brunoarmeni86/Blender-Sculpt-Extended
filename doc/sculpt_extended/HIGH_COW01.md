@@ -119,3 +119,14 @@ C01 cumulative native qualification: source b303ea7f2d6dc8f7b9363b8fd67c1b8aa45c
 ## FINAL-AB native checkpoint — 2026-12-23
 
 Verified GitHub Actions run 51334193443, job 158589294682, source 5964eb164d99180207338a4379a7db6cee876232, infrastructure 8a5c57f781388f040959229f661d90e5cec514c6. Build hash 5964eb164d99. Logs report 93/93 tests passed: NativeHighOwnerV02 67, ResidentDirectoryV02 8, ResidentDirectoryV01 10, SharedPageV00 8. Explicit A01/A04/B04/B05 tests passed. Artifact 17663792238. This qualifies native primitives only, not production admission, real stroke alias retirement, Undo/Redo, structural operators or memory savings. Keep experimental flags disabled by default and BUILD10/M05 protected. FINAL-C must preserve legacy guards until caller quiescence is proven; FINAL-D requires native OFF/ON comparisons.
+
+
+## 2026-12-23 — FINAL-C02.4 continuity checkpoint
+
+- Last verified native foundation: source `3d1b0766ec11a3ba5dbdec864ed4950e3eb497a9`, infrastructure run [51340661941](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/51340661941), job 158610787874: 94/94 PASS (68 native owner, 8 directory V02, 10 directory V01, 8 shared page). C02 payload exchange lifetime test passed. No actual Separate operator or performance qualification.
+- C02.4a `a5318b32921c87572b4a3061a773c1da2131c57a`: managed source writable authority in Separate allocation census.
+- C02.4b `189ed66a3f4b78d914af886c4d35544e94f3627b`, `a674c85e1854d69829ffd6b89d40a5e27d867eb4`: transfer authority API declaration and implementation.
+- C02.4b `af2f9602101df816accb8de0066ba7e2e1d83b6c`: bounded background Separate rehearsal admission, opt-in `BLENDER_MULTIRES_HIGH_SEPARATE_FINAL_C=1`, default off; candidate legacy guards retained. Idle checks are not a general reader lease. These changes are published but not yet compiled or qualified.
+- Infrastructure `1e6afdcfe21d22d9b53b65f583dfd53db495df5a`: [manual native foundation workflow](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/workflows/high-cow01-final-a06.yml), pinned to af2f960, cumulative minimum 94 tests. Dispatch not confirmed. No heavy benchmark automatically.
+- Next: verify workflow run and logs; fix compile/regression failures; C02.5 real Separate with managed master and independent candidates, rollback and terminal commit, exact payload/ownership and persistence checks, L3 before L5. Explicitly establish alias retirement before productive activation. Remaining FINAL-C compatibility and FINAL-D performance qualification remain open.
+- Protect BUILD10 and M05. All operational materials under `C:\BSE-Release`; runner BRUNO-BSE-01. No measured memory or speed benefit claimed for C02.4.
