@@ -32,3 +32,12 @@ H09 incremental source tranche (NOT in the pending native runs):
 - Pending H08-H11 run uses the **earlier pinned source** and cannot qualify the H09 additional test. Next cumulative test count must be at least 89 (88 prior + this test), with exact `MultiresNativeHighOwnerV02.H09ImmutableReaderCanShareAnotherDetachedReader` receipt and native build identity checks.
 
 Further work remains gated: independent CCG/PBVH/evaluator alias retirement; live master adoption; evaluated copy replacement with explicit shared reader ownership; PERF02 and every external writer boundary; serialization/MemFile/Undo; exact geometry and process-memory A/B. BUILD10 and M05 candidate unchanged. Do not equate this new reader-chain test with live production RAM reduction.
+
+
+### FINAL-A01/A02 — 2026-12-23
+
+- `26d202217de3be85fac4f6561f4121c14fde466e`: idempotent writable-master admission; immutable readers are refused.
+- `10e8bd60270dc2e63d23e33cf06001c007b64d21`: experimental admission in `add()` before list publication, gated by `BLENDER_MULTIRES_HIGH_ADOPT_NEW_FINAL_A=1` (default off).
+- Evaluated sharing remains independently gated by `BLENDER_MULTIRES_HIGH_SHARE_FINAL_A=1`.
+- Existing master adoption is not implemented. Downstream initialization, legacy writer compatibility, CCG alias retirement and cumulative native tests remain open. Do not enable for production before qualification.
+- H07-C01 and H07-C02-C jobs succeeded; H08–H11 job was in progress at last inspection. These runs do not qualify FINAL-A commits. No measured memory or performance benefit yet.
