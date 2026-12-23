@@ -1178,4 +1178,52 @@ TEST(MultiresNativeHighOwnerV02, EvaluatedReaderHandoffMovesRetiredExclusivePage
   high::legacy_release(reader[0]);
 }
 
+TEST(MultiresNativeHighOwnerV02, H07StructuralMaterializationRetiresOwnerBeforeDescriptorSwap)
+{
+  MultiresSculptLayer master{}, reader{};
+  master.grids_num = reader.grids_num = 2;
+  master.disps = MEM_new_array_zeroed<MDisps>(2, "H07 structural master");
+  reader.disps = MEM_new_array_zeroed<MDisps>(2, "H07 structural reader");
+  master.disps[0] = {4, 2, MEM_new_array_zeroed<float[3]>(6, "H07 structural shared"), nullptr};
+  master.disps[1] = {4, 2, MEM_new_array_zeroed<float[3]>(4, "H07 structural exclusive"), nullptr};
+  reader.disps[0] = {4, 2, nullptr, nullptr};
+  reader.disps[1] = {4, 2, nullptr, nullptr};
+  master.disps[0].disps[0][0] = 13.0f;
+  master.disps[1].disps[0][1] = 19.0f;
+  high::ScopedLayerHighOwner<MultiresSculptLayer> owner, snapshot;
+  ASSERT_TRUE(owner.adopt_detached(master));
+  ASSERT_TRUE(owner.share_detached_reader(snapshot, reader));
+  const auto *old_shared = reader.disps[0].disps;
+  ASSERT_TRUE(owner.materialize_for_structural_write());
+  ASSERT_NE(master.disps[0].disps, old_shared);
+  EXPECT_EQ(master.disps[0].disps[0][0], 13.0f);
+  EXPECT_EQ(reader.disps[0].disps[0][0], 13.0f);
+  ASSERT_TRUE(owner.retire_before_descriptor_release());
+  ASSERT_TRUE(snapshot.retire_before_descriptor_release());
+  high::legacy_release(master.disps[0]);
+  high::legacy_release(master.disps[1]);
+  MEM_delete(master.disps);
+  MEM_delete(reader.disps);
+}
+
+TEST(MultiresNativeHighOwnerV02, H07StructuralBoundaryRefusesDriftWithoutReleasingPages)
+{
+  MultiresSculptLayer layer{};
+  layer.grids_num = 1;
+  layer.disps = MEM_new_array_zeroed<MDisps>(1, "H07 structural drift");
+  layer.disps[0] = {4, 2, MEM_new_array_zeroed<float[3]>(4, "H07 drift page"), nullptr};
+  high::ScopedLayerHighOwner<MultiresSculptLayer> owner;
+  ASSERT_TRUE(owner.adopt_detached(layer));
+  const auto *owned = layer.disps[0].disps;
+  layer.grids_num = 2;
+  EXPECT_FALSE(owner.materialize_for_structural_write());
+  EXPECT_FALSE(owner.retire_before_descriptor_release());
+  layer.grids_num = 1;
+  EXPECT_EQ(layer.disps[0].disps, owned);
+  ASSERT_TRUE(owner.materialize_for_structural_write());
+  ASSERT_TRUE(owner.retire_before_descriptor_release());
+  high::legacy_release(layer.disps[0]);
+  MEM_delete(layer.disps);
+}
+
 }  // namespace blender::bke::multires_layers::tests
