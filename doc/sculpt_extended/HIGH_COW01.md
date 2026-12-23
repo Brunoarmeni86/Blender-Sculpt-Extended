@@ -105,3 +105,12 @@ B01 native qualification workflow: BSE-Build-Infrastructure commit c1c4748415f58
 
 
 C01 cumulative native qualification: source b303ea7f2d6dc8f7b9363b8fd67c1b8aa45c7542; infrastructure f1f92cfd75857f716f00c5031b245d9c82b5e893; run 51321231962 (pending at checkpoint). Both workflows use the same local-machine concurrency group, isolated installs under C:\BSE-Release, historical protected hashes and exact private A/B. C01 requires at least 81 native tests including its new attached-region case. This is a staged writer checkpoint, not a productive High-COW benchmark.
+
+
+### FINAL-A01/A02 — 2026-12-23
+
+- `26d202217de3be85fac4f6561f4121c14fde466e`: idempotent writable-master admission; immutable readers are refused.
+- `10e8bd60270dc2e63d23e33cf06001c007b64d21`: experimental admission in `add()` before list publication, gated by `BLENDER_MULTIRES_HIGH_ADOPT_NEW_FINAL_A=1` (default off).
+- Evaluated sharing remains independently gated by `BLENDER_MULTIRES_HIGH_SHARE_FINAL_A=1`.
+- Existing master adoption is not implemented. Downstream initialization, legacy writer compatibility, CCG alias retirement and cumulative native tests remain open. Do not enable for production before qualification.
+- H07-C01 and H07-C02-C jobs succeeded; H08–H11 job was in progress at last inspection. These runs do not qualify FINAL-A commits. No measured memory or performance benefit yet.
