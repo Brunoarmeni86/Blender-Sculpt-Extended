@@ -102,3 +102,6 @@ B01 native qualification workflow: BSE-Build-Infrastructure commit c1c4748415f58
 - Partial coverage retains untouched samples; refusal/injected rollback abandons staged pages before any live store. A reader attachment refuses regional preparation. Legacy unbound behavior is retained.
 - Added attached-region test for abandonment, sparse allocation, reader refusal, unchanged page identity and preserved untouched samples.
 - **Gate remains closed:** no code admits a writable live master; CCG/PBVH/evaluator reader exclusion and structural fallbacks remain mandatory. Not compiled or benchmarked.
+
+
+C01 cumulative native qualification: source b303ea7f2d6dc8f7b9363b8fd67c1b8aa45c7542; infrastructure f1f92cfd75857f716f00c5031b245d9c82b5e893; run 51321231962 (pending at checkpoint). Both workflows use the same local-machine concurrency group, isolated installs under C:\BSE-Release, historical protected hashes and exact private A/B. C01 requires at least 81 native tests including its new attached-region case. This is a staged writer checkpoint, not a productive High-COW benchmark.
