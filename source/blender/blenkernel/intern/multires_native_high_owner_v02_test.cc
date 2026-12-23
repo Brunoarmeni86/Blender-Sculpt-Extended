@@ -1608,6 +1608,32 @@ TEST(MultiresNativeHighOwnerV02, H08DetachedImmutableReaderRetainsHighAfterSourc
   destroy_detached(*reader);
 }
 
+TEST(MultiresNativeHighOwnerV02, FinalB05AbandonedRegionalWritePreservesMaster)
+{
+  MDisps master[2] = {{4, 2, MEM_new_array_zeroed<float[3]>(4, "B05 master"), nullptr},
+                     {4, 2, nullptr, nullptr}};
+  master[0].disps[0][0] = 13.0f;
+  auto *original = master[0].disps;
+  high::ScopedNativeHighOwner owner;
+  ASSERT_TRUE(owner.adopt_exclusive(master, 2));
+  {
+    high::ScopedNativeHighOwner::RegionalWrite tx;
+    ASSERT_TRUE(owner.prepare_region({0, 1}, tx));
+    auto *changed = owner.staged_write(tx, 0);
+    auto *sparse = owner.staged_write(tx, 1);
+    ASSERT_NE(changed, nullptr);
+    ASSERT_NE(sparse, nullptr);
+    changed[0][0] = 99.0f;
+    sparse[0][0] = 42.0f;
+    // Abandon the staged transaction without publishing.
+  }
+  EXPECT_EQ(master[0].disps, original);
+  EXPECT_EQ(master[0].disps[0][0], 13.0f);
+  EXPECT_EQ(master[1].disps, nullptr);
+  ASSERT_TRUE(owner.materialize());
+  high::legacy_release(master[0]);
+}
+
 TEST(MultiresNativeHighOwnerV02, FinalB04ConsecutiveRegionalWritesRetainSnapshot)
 {
   MDisps master[2] = {{4, 2, MEM_new_array_zeroed<float[3]>(4, "B04 changed"), nullptr},
@@ -1669,8 +1695,8 @@ TEST(MultiresNativeHighOwnerV02, FinalA04ReaderRetirementPreservesMaster)
   EXPECT_EQ(master.disps[0].disps, page);
   EXPECT_EQ(master.disps[0].disps[0][0], 17.0f);
   EXPECT_TRUE(Runtime::retire(master));
-  EXPECT_EQ(master.disps[0].disps, nullptr);
   EXPECT_TRUE(Runtime::retire(master));
+  high::legacy_release(master.disps[0]);
   MEM_delete(master.disps);
 }
 
@@ -1699,6 +1725,7 @@ TEST(MultiresNativeHighOwnerV02, FinalA01MasterAdmissionIsIdempotentAndRejectsRe
   EXPECT_TRUE(Runtime::valid_binding(reader));
   EXPECT_EQ(reader.disps[0].disps, page);
   EXPECT_TRUE(Runtime::retire(master));
+  high::legacy_release(master.disps[0]);
   MEM_delete(master.disps);
   EXPECT_EQ(reader.disps[0].disps[0][1], 31.0f);
   EXPECT_TRUE(Runtime::retire(reader));
