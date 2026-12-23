@@ -202,7 +202,7 @@ def fully_guarded_memory_witness(log):
     return log.splitlines().count("Switching to fully guarded memory allocator.") == 1
 
 
-def validate_edit_undo(code, receipt, log, retry=False):
+def validate_edit_undo(code, receipt, log, retry=False, high=False):
     """Require the actual automatic WM bridge, not explicit post snapshots."""
     errors = []
     if code != 0:
@@ -235,8 +235,17 @@ def validate_edit_undo(code, receipt, log, retry=False):
                 errors.append(f"{direction} {cycle}: restored snapshot not exact")
     lines = [line.strip() for line in log.splitlines()]
     markers = [line for line in lines if line.startswith("[BSE_SEPARATE_UNDO] ")]
-    if markers != ["[BSE_SEPARATE_UNDO] pre_memfile=1 publish=0",
-                   "[BSE_SEPARATE_UNDO] post_memfile=1"]:
+    pre = "[BSE_SEPARATE_UNDO] pre_memfile=1 publish=0"
+    if high:
+        terminal = "[BSE_SEPARATE_TERMINAL] committed=1 old_edit_retired=1 owners_transferred=1 publish=1"
+        skipped = "[BSE_SEPARATE_TERMINAL] duplicate_wm_push_skipped=1"
+        terminal_rows = [line for line in lines if line.startswith("[BSE_SEPARATE_TERMINAL] ")]
+        if (markers != [pre] or terminal_rows != [terminal, skipped] or
+                not (lines.index(pre) < lines.index(terminal) < lines.index(skipped))):
+            errors.append("invalid High terminal checkpoint sequence")
+        else:
+            markers = [pre, skipped]
+    elif markers != [pre, "[BSE_SEPARATE_UNDO] post_memfile=1"]:
         errors.append("missing, repeated, failed or out-of-order automatic checkpoint markers")
     restore_lines = [line for line in lines if line.startswith("[BSE_SEPARATE_EDIT_RESTORE] ")]
     expected_restore_lines = [
@@ -315,7 +324,7 @@ def run_edit_undo(args, blender, fixture, output):
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
-    errors = validate_edit_undo(code, receipt, log_path.read_text(encoding="utf-8", errors="replace"), retry)
+    errors = validate_edit_undo(code, receipt, log_path.read_text(encoding="utf-8", errors="replace"), retry, high=args.high_c025)
     if args.high_c025:
         from validate_high_c025_separate import validate
         try:
