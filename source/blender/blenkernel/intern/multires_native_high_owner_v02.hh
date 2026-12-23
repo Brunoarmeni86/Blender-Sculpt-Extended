@@ -1126,6 +1126,18 @@ template<typename Layer> class ScopedLayerHighOwner {
     return true;
   }
 
+  /* Private evaluator admission: consume an already retained directory.
+   * Keep the layer identity alongside the native binding until retirement. */
+  bool bind_detached_reader(NativeHighDirectory &&directory, Layer &layer)
+  {
+    if (layer_ || !extent_valid(layer) ||
+        !owner_.bind_read_only(std::move(directory), layer.disps, size_t(layer.grids_num))) {
+      return false;
+    }
+    bind_identity(layer);
+    return true;
+  }
+
   using RegionalWrite = ScopedNativeHighOwner::RegionalWrite;
   bool prepare_region(const std::vector<size_t> &indices, RegionalWrite &write) const
   {
