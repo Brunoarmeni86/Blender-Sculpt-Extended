@@ -3522,8 +3522,8 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
   const bool managed_high = HighRuntime::attached(layer);
   /* FINAL-B01: reject stale or immutable bindings before allocating stroke
    * staging. Never promote a reader or fall through to a legacy writer. */
-  if (managed_high && !HighRuntime::valid_binding(layer)) {
-    return failure("high_cow_invalid_binding");
+  if (managed_high && !HighRuntime::writable_binding(layer)) {
+    return failure("high_cow_no_write_authority");
   }
   /* Managed pages must use the transactional publisher regardless of the
    * legacy diagnostic switch. Master admission remains a separate gate. */
