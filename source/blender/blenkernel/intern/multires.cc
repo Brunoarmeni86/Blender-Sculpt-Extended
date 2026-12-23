@@ -3520,6 +3520,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
   const char *staged_env = BLI_getenv("BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02");
   using HighRuntime = bke::multires_layers::resident_high::LayerHighRuntime<MultiresSculptLayer>;
   const bool managed_high = HighRuntime::attached(layer);
+  /* FINAL-B01: reject stale or immutable bindings before allocating stroke
+   * staging. Never promote a reader or fall through to a legacy writer. */
+  if (managed_high && !HighRuntime::valid_binding(layer)) {
+    return failure("high_cow_invalid_binding");
+  }
   /* Managed pages must use the transactional publisher regardless of the
    * legacy diagnostic switch. Master admission remains a separate gate. */
   const bool staged_publish = managed_high ||
