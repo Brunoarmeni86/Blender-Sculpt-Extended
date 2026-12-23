@@ -1204,6 +1204,24 @@ template<typename Layer> class ScopedLayerHighOwner {
     return true;
   }
 
+  /* H07-B01: a structural writer must regain exclusive legacy payload
+   * ownership before replacing the native descriptor directory. Readers
+   * that retained earlier pages remain independent and unchanged.
+   * The caller must retire writable CCG/evaluator aliases and invalidate
+   * dependent caches before entering this non-atomic legacy operation. */
+  bool materialize_for_structural_write()
+  {
+    return materialize();
+  }
+
+  /* The owner must be retired while its layer and descriptor array are
+   * still alive. Explicitly refuse identity drift rather than letting a
+   * destructor encounter an already-freed descriptor directory. */
+  bool retire_before_descriptor_release() noexcept
+  {
+    return reset();
+  }
+
   ~ScopedLayerHighOwner()
   {
     if (!reset()) std::terminate();
