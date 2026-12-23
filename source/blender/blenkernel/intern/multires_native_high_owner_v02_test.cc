@@ -1226,4 +1226,63 @@ TEST(MultiresNativeHighOwnerV02, H07StructuralBoundaryRefusesDriftWithoutReleasi
   MEM_delete(layer.disps);
 }
 
+TEST(MultiresNativeHighOwnerV02, H07LayerRuntimeNativeCloneAndDestruction)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  auto *master = MEM_new<MultiresSculptLayer>("H07 runtime master");
+  auto *reader = MEM_new<MultiresSculptLayer>("H07 runtime reader");
+  master->level = reader->level = 1;
+  master->grids_num = reader->grids_num = 1;
+  master->disps = MEM_new_array_zeroed<MDisps>(1, "H07 runtime master descriptors");
+  reader->disps = MEM_new_array_zeroed<MDisps>(1, "H07 runtime reader descriptors");
+  master->disps[0] = {4, 1, MEM_new_array_zeroed<float[3]>(4, "H07 runtime page"), nullptr};
+  reader->disps[0] = {4, 1, nullptr, nullptr};
+  master->disps[0].disps[1][2] = 81.0f;
+  ASSERT_TRUE(Runtime::adopt(*master));
+  EXPECT_FALSE(Runtime::adopt(*master));
+  ASSERT_TRUE(Runtime::share_reader(*master, *reader));
+  const auto *old_page = reader->disps[0].disps;
+  EXPECT_EQ(master->disps[0].disps, old_page);
+  EXPECT_EQ(grid_ensure(*master, 0), nullptr);
+  EXPECT_EQ(grid_ensure(*reader, 0), nullptr);
+
+  auto *clone = clone_detached(*master);
+  EXPECT_FALSE(Runtime::attached(*clone));
+  EXPECT_NE(clone->disps[0].disps, old_page);
+  EXPECT_EQ(clone->disps[0].disps[1][2], 81.0f);
+  destroy_detached(*master);
+  EXPECT_EQ(reader->disps[0].disps, old_page);
+  EXPECT_EQ(reader->disps[0].disps[1][2], 81.0f);
+  ASSERT_TRUE(Runtime::materialize(*reader));
+  EXPECT_FALSE(Runtime::attached(*reader));
+  EXPECT_EQ(reader->disps[0].disps, old_page);
+  reader->disps[0].disps[1][2] = 82.0f;
+  EXPECT_EQ(clone->disps[0].disps[1][2], 81.0f);
+  destroy_detached(*reader);
+  destroy_detached(*clone);
+}
+
+TEST(MultiresNativeHighOwnerV02, H07LayerRuntimeBindingRetiresWithNativeClear)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  MultiresModifierData stack{};
+  auto *layer = MEM_new<MultiresSculptLayer>("H07 runtime private layer");
+  layer->level = 1;
+  layer->grids_num = 1;
+  layer->disps = MEM_new_array_zeroed<MDisps>(1, "H07 runtime private descriptors");
+  layer->disps[0] = {4, 1, nullptr, nullptr};
+  std::vector<SharedDisplacementPage> tokens(1);
+  tokens[0] = SharedDisplacementPage::zeroed(4);
+  ASSERT_NE(tokens[0].data(), nullptr);
+  tokens[0].exclusive_mutable()[2][0] = 73.0f;
+  high::NativeHighDirectory directory(0);
+  ASSERT_TRUE(directory.retain_high_snapshot(layer->disps, 1, tokens));
+  ASSERT_TRUE(Runtime::bind_reader(*layer, std::move(directory)));
+  BLI_addtail(&stack.sculpt_layers, layer);
+  EXPECT_EQ(layer->disps[0].disps, tokens[0].data());
+  clear(stack);
+  EXPECT_TRUE(stack.sculpt_layers.is_empty());
+  EXPECT_EQ(tokens[0].data()[2][0], 73.0f);
+}
+
 }  // namespace blender::bke::multires_layers::tests

@@ -3003,6 +3003,11 @@ bool correction_stage_present(const MultiresModifierData &mmd)
 static void free_layer(MultiresSculptLayer &layer)
 {
   weight_hot_delta_cache_invalidate(&layer);
+  /* High mirrors are borrowed while attached. Retire before touching
+   * the descriptor array, including through allocate_layer_grids(). */
+  if (!resident_high::LayerHighRuntime<MultiresSculptLayer>::retire(layer)) {
+    std::terminate();
+  }
   MEM_SAFE_DELETE(layer.residual_stage);
   layer.residual_stage_num = 0;
   MEM_SAFE_DELETE(layer.axis_stage);
@@ -5934,6 +5939,8 @@ class LegacyHighCopyReuse {
     std::unordered_set<const void *> addresses;
     const auto valid = [&](const MultiresModifierData &mmd) {
       for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+        /* Reuse steals legacy allocations and cannot consume borrowed mirrors. */
+        if (layer.high_owner_runtime) return false;
         if (!layer.disps) {
           if (layer.grids_num != 0) return false;
           continue;
@@ -6009,6 +6016,8 @@ static void copy_layer(MultiresSculptLayer &dst,
                        SeparateCopyJournal *journal = nullptr,
                        LegacyHighCopyReuse *reuse = nullptr)
 {
+  /* Explicit field copy leaves ownership with the original layer. */
+  BLI_assert(dst.high_owner_runtime == nullptr);
   BLI_strncpy(dst.name, src.name, sizeof(dst.name));
   dst.strength = src.strength;
   dst.flag = src.flag;
@@ -6779,8 +6788,10 @@ static float (*grid_ensure_impl(MultiresSculptLayer &layer,
                                 const int corner,
                                 const bool invalidate_cache))[3]
 {
-  if (layer.disps == nullptr || corner < 0 || corner >= layer.grids_num ||
-      layer.level <= 0 || layer.level > 13)
+  /* This legacy API returns a mutable raw alias. Until regional admission
+   * is wired into the caller, do not expose an attached High mirror. */
+  if (layer.high_owner_runtime || layer.disps == nullptr || corner < 0 ||
+      corner >= layer.grids_num || layer.level <= 0 || layer.level > 13)
   {
     return nullptr;
   }

@@ -1109,7 +1109,18 @@ static void blend_write(BlendWriter *writer, const ID * /*id_owner*/, const Modi
   if (mmd->sculpt_corner_ids && mmd->sculpt_corner_ids_num > 0) {
     writer->write_int32_array(mmd->sculpt_corner_ids_num, mmd->sculpt_corner_ids);
   }
-  writer->write_struct_list(&mmd->sculpt_layers);
+  for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
+    /* Keep native list addresses, but never serialize the binding.
+     * Earlier files have no runtime state (additive DNA field). */
+    if (layer.high_owner_runtime) {
+      MultiresSculptLayer layer_for_write = layer;
+      layer_for_write.high_owner_runtime = nullptr;
+      writer->write_struct_at_address(&layer, &layer_for_write);
+    }
+    else {
+      writer->write_struct(&layer);
+    }
+  }
   for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
     /* Preserve structurally readable staging even if content validation
      * fails; it has no geometric authority. Do not dereference bad counts. */
@@ -1188,6 +1199,8 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
   }
   BLO_read_struct_list(reader, MultiresSculptLayer, &mmd->sculpt_layers);
   for (MultiresSculptLayer &layer : mmd->sculpt_layers) {
+    /* Disk and MemFile loads never restore runtime ownership. */
+    layer.high_owner_runtime = nullptr;
     if (layer.residual_stage && layer.residual_stage_num > 0 &&
         layer.residual_stage_num <= bke::multires_layers::residual_stage_limit) {
       if (!BLO_read_array(reader, &layer.residual_stage, layer.residual_stage_num)) {

@@ -1265,6 +1265,9 @@ struct MultiresSculptLayer {
   int axis_stage_num = 0;
   char _pad_axis_stage[4] = {};
 
+  /* Runtime only. Never persist or copy this address. The layer owns
+   * the binding independently of ModifierData::runtime. */
+  void *high_owner_runtime = nullptr;
 };
 
 struct MultiresColorGrid {

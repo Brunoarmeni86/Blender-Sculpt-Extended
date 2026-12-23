@@ -76,16 +76,14 @@ struct RC2LayerSnapshotRelease {
    * cached descriptor addresses. The private layer directory must remain
    * structurally valid throughout its lifetime. */
   multires_layers::RetainedHighAddressIndex retained_addresses;
-  /* H05: one explicit owner per private layer, retained by the evaluator,
-   * never a registry keyed by a master address. Keep the legacy lease
-   * index for previous-generation matching and rollback cleanup. */
-  std::vector<std::unique_ptr<multires_layers::resident_high::ScopedLayerHighOwner<MultiresSculptLayer>>>
-      layer_readers;
+  /* H07: attached bindings follow the private layer's native lifetime.
+   * The retained address index still handles the legacy lease-only path. */
 
   void unlink_private_high(MultiresModifierData &mmd) noexcept
   {
     for (auto &layer : mmd.sculpt_layers) {
-      if (!layer.disps) {
+      if (layer.high_owner_runtime || !layer.disps) {
+        /* clear() retires attached owners itself, before descriptor release. */
         continue;
       }
       for (int i = 0; i < layer.grids_num; ++i) {
@@ -100,8 +98,7 @@ struct RC2LayerSnapshotRelease {
 
   void operator()(MultiresModifierData *mmd) noexcept
   {
-    /* Bindings must die while their native descriptor arrays still exist. */
-    layer_readers.clear();
+    /* Legacy mirrors must be unlinked; attached mirrors are retired by clear(). */
     unlink_private_high(*mmd);
     multires_layers::clear(*mmd);
     MEM_delete(mmd);
@@ -297,15 +294,14 @@ static bool rc2_install_high_leases(MultiresModifierData &dst,
   }
   owner.retained_addresses.finalize();
 
-  /* Optional H05 per-layer binding, still exclusively a private evaluator
-   * route. Do not attach this owner to ordinary CoE or persistent DNA.
-   * If preparation fails, the evaluator deleter unlinks every installed
-   * private binding before clearing any native descriptor. */
+  /* Optional H07 layer-owned binding, still exclusively a private evaluator
+   * route. Ordinary CoE is not admitted. If preparation fails, clear()
+   * retires each attached binding before freeing its descriptor. */
   const char *layer_owner_env = std::getenv("BSE_RC2_HIGH_LAYER_OWNER");
   const bool layer_owner = layer_owner_env && std::strcmp(layer_owner_env, "1") == 0;
   if (layer_owner) {
     namespace high = multires_layers::resident_high;
-    owner.layer_readers.reserve(dst.sculpt_layers.count());
+    size_t bound_layers = 0;
     it = src.sculpt_layers.begin();
     page = 0;
     for (auto &layer : dst.sculpt_layers) {
@@ -324,15 +320,14 @@ static bool rc2_install_high_leases(MultiresModifierData &dst,
       if (!directory.retain_high_snapshot(layer.disps, layer.grids_num, tokens)) {
         return rc2_high_refuse("install", "layer_owner_layout", layer.sculpt_uid);
       }
-      auto binding = std::make_unique<high::ScopedLayerHighOwner<MultiresSculptLayer>>();
-      if (!binding->bind_detached_reader(std::move(directory), layer)) {
+      if (!high::LayerHighRuntime<MultiresSculptLayer>::bind_reader(layer, std::move(directory))) {
         return rc2_high_refuse("install", "layer_owner_bind", layer.sculpt_uid);
       }
-      owner.layer_readers.push_back(std::move(binding));
+      ++bound_layers;
     }
     BLI_assert(page == owner.pages.size());
     std::printf("[HIGH_COW01_LAYER_OWNER] layers=%zu pages=%zu authority=0\n",
-                owner.layer_readers.size(), owner.pages.size());
+                bound_layers, owner.pages.size());
     std::fflush(stdout);
   }
 

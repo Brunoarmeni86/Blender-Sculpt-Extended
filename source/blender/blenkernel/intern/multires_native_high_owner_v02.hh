@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <exception>
 #include <utility>
 #include <vector>
@@ -1094,8 +1095,9 @@ class ScopedNativeHighOwner {
 /* H07-A01: bind the H06 owner to an explicit layer identity, not merely
  * a grid address. This is a scoped, detached-layer bridge; it must not be
  * installed on a live modifier until all legacy writer paths are gated.
- * Layer and descriptor allocation must outlive the bridge. No DNA fields,
- * global registry, or implicit ownership transfer on layer copies. */
+ * Layer and descriptor allocation must outlive the bridge. The optional
+ * layer runtime slot below owns this same bridge; no global registry
+ * or implicit ownership transfer on layer copies. */
 template<typename Layer> class ScopedLayerHighOwner {
   ScopedNativeHighOwner owner_;
   Layer *layer_ = nullptr;
@@ -1225,6 +1227,67 @@ template<typename Layer> class ScopedLayerHighOwner {
   ~ScopedLayerHighOwner()
   {
     if (!reset()) std::terminate();
+  }
+};
+
+/* H07-B01: the native layer owns its binding. Admission is explicit;
+ * copies start with an empty slot. All transitions require exclusion
+ * of concurrent descriptor mutation/retirement. */
+template<typename Layer> class LayerHighRuntime {
+  using Owner = ScopedLayerHighOwner<Layer>;
+
+ public:
+  static bool attached(const Layer &layer) noexcept
+  {
+    return layer.high_owner_runtime != nullptr;
+  }
+
+  static bool adopt(Layer &layer)
+  {
+    if (attached(layer)) return false;
+    auto owner = std::make_unique<Owner>();
+    if (!owner->adopt_detached(layer)) return false;
+    layer.high_owner_runtime = owner.release();
+    return true;
+  }
+
+  static bool bind_reader(Layer &layer, NativeHighDirectory &&directory)
+  {
+    if (attached(layer)) return false;
+    auto owner = std::make_unique<Owner>();
+    if (!owner->bind_detached_reader(std::move(directory), layer)) return false;
+    layer.high_owner_runtime = owner.release();
+    return true;
+  }
+
+  static bool share_reader(const Layer &source, Layer &destination)
+  {
+    if (!attached(source) || attached(destination)) return false;
+    const auto *source_owner = static_cast<const Owner *>(source.high_owner_runtime);
+    auto owner = std::make_unique<Owner>();
+    if (!source_owner->share_detached_reader(*owner, destination)) return false;
+    destination.high_owner_runtime = owner.release();
+    return true;
+  }
+
+  static bool materialize(Layer &layer)
+  {
+    auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
+    if (!owner) return true;
+    if (!owner->materialize_for_structural_write() && !owner->materialize_reader()) return false;
+    layer.high_owner_runtime = nullptr;
+    delete owner;
+    return true;
+  }
+
+  static bool retire(Layer &layer) noexcept
+  {
+    auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
+    if (!owner) return true;
+    if (!owner->retire_before_descriptor_release()) return false;
+    layer.high_owner_runtime = nullptr;
+    delete owner;
+    return true;
   }
 };
 

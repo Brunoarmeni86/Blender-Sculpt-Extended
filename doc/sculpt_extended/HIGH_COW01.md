@@ -83,3 +83,12 @@ Remaining release blockers: ordinary CoE still deep-copies High; master native P
 - Commit `b4ab7ba5aef1aa21c60db1b6acdd0128cc9f4d6d`: two gtests exercise a shared reader surviving structural materialization, safe release order, and drift rejection before descriptor teardown.
 - **Qualification:** published source and test changes only. Native Blender compilation, gtest execution and production memory improvement **not yet demonstrated** for H07. No tests marked PASS on the basis of source inspection. Prior H06 72/72 validation remains historical, not a validation of new commits.
 - **Scope:** this tranche implements the owner-side B01 structural handoff API, NOT the live owner attachment to all layer creation/copy/destroy routes. Ordinary master/depsgraph copies still deep-copy High; legacy raw writer paths remain unchanged; B01/B02/C01/C02 are NOT complete. The opt-in fast path is not production-enabled. Keep reader retirement, PERF02 pre-capture detach, structural fallback, and native qualification as mandatory gates before admitting shared High in the master.
+
+
+## H07-B01 — Native layer runtime attachment (implementation checkpoint)
+
+- Added an explicitly owned runtime binding to the native layer. It reuses ScopedLayerHighOwner and the H06 directory; no global address registry. The additive DNA slot is null on construction and explicitly cleared in file/MemFile read and write. File interoperability still requires native qualification.
+- The existing opt-in RC2 private-reader path now binds to the layer itself instead of an evaluator-owned vector. Native clear/free retires the binding before descriptors and hidden arrays, including reallocation and detached destruction. Partial admission failure still uses the legacy retained-index cleanup for unattached layers.
+- Legacy allocation reuse refuses attached layers; clone/copy still creates independent storage. The raw grid_ensure boundary refuses attached mirrors until a regional transaction is wired in.
+- Added native tests for real detached clone/destruction and private-layer clear while an independent token survives.
+- **Not enabled:** ordinary master/depsgraph sharing, PERF02 regional publication, structural writers, Undo/Redo compatibility. No new native compilation, memory measurement or validated production saving at this checkpoint. BUILD10 untouched.
