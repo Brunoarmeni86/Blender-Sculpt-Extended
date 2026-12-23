@@ -1608,6 +1608,42 @@ TEST(MultiresNativeHighOwnerV02, H08DetachedImmutableReaderRetainsHighAfterSourc
   destroy_detached(*reader);
 }
 
+TEST(MultiresNativeHighOwnerV02, H09ImmutableReaderCanShareAnotherDetachedReader)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  MultiresSculptLayer source{}, first{}, second{};
+  for (auto *layer : {&source, &first, &second}) {
+    layer->level = 1;
+    layer->grids_num = 2;
+    layer->disps = MEM_new_array_zeroed<MDisps>(2, "H09 immutable chain descriptors");
+    for (int i = 0; i < 2; ++i) {
+      layer->disps[i] = {4, 1, nullptr, nullptr};
+    }
+  }
+  source.disps[0].disps = MEM_new_array_zeroed<float[3]>(4, "H09 shared page");
+  source.disps[0].disps[0][1] = 29.0f;
+  ASSERT_TRUE(Runtime::adopt(source));
+  ASSERT_TRUE(Runtime::share_reader(source, first));
+  ASSERT_TRUE(Runtime::share_reader(first, second));
+  EXPECT_TRUE(Runtime::valid_binding(second));
+  EXPECT_FALSE(Runtime::share_reader(first, second));
+  EXPECT_EQ(first.disps[0].disps, second.disps[0].disps);
+  EXPECT_EQ(second.disps[0].disps[0][1], 29.0f);
+  EXPECT_EQ(second.disps[1].disps, nullptr);
+  Runtime::RegionalWrite tx;
+  EXPECT_FALSE(Runtime::prepare_region(first, {0}, tx));
+  EXPECT_FALSE(Runtime::prepare_region(second, {0}, tx));
+  EXPECT_TRUE(Runtime::retire(source));
+  high::legacy_release(source.disps[0]);
+  EXPECT_EQ(second.disps[0].disps[0][1], 29.0f);
+  EXPECT_TRUE(Runtime::retire(first));
+  EXPECT_EQ(second.disps[0].disps[0][1], 29.0f);
+  EXPECT_TRUE(Runtime::retire(second));
+  for (auto *layer : {&source, &first, &second}) {
+    MEM_delete(layer->disps);
+  }
+}
+
 TEST(MultiresNativeHighOwnerV02, H08ForeignRuntimeSlotRefusesAllTransitions)
 {
   using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
