@@ -41,3 +41,13 @@ Further work remains gated: independent CCG/PBVH/evaluator alias retirement; liv
 - Evaluated sharing remains independently gated by `BLENDER_MULTIRES_HIGH_SHARE_FINAL_A=1`.
 - Existing master adoption is not implemented. Downstream initialization, legacy writer compatibility, CCG alias retirement and cumulative native tests remain open. Do not enable for production before qualification.
 - H07-C01 and H07-C02-C jobs succeeded; H08–H11 job was in progress at last inspection. These runs do not qualify FINAL-A commits. No measured memory or performance benefit yet.
+
+
+## FINAL-C02.5 cumulative adoption — 2026-12-23
+
+- Source implementation: `9d990ba51f69861415e7e75d3ea9aba37c1d633b`.
+- Alias preflight and deterministic preparation limit: `bc9ade9c545abb195059e0c7a084d77218c9f240`.
+- Twelve C025Stack tests: `23269a72420382e030b8fcb90b6124a44b7229f6`.
+- Infrastructure: `9ff4993b0c7b7b93c526ad840de2ef7a5ba9f17e`, workflow `high-cow01-final-c025.yml`.
+- Status: published, native compilation and execution pending; target at least 106 tests. Previous C02.4 94/94 remains the qualified checkpoint.
+- Preparation limit simulates intermediate refusal, not allocator failure. Exclusive allocation provenance and reader retirement remain caller obligations. Separate post-load admission and L3/L5 qualification remain pending.
