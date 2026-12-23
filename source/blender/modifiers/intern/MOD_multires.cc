@@ -216,10 +216,15 @@ static void copy_data(const ModifierData *md_src, ModifierData *md_dst, const in
     const char *value = std::getenv("BLENDER_MULTIRES_HIGH_REUSE_EXCLUSIVE_H02");
     return value && std::strcmp(value, "1") == 0;
   }();
+  static const bool share_managed_high = [] {
+    const char *value = std::getenv("BLENDER_MULTIRES_HIGH_SHARE_FINAL_A");
+    return value && std::strcmp(value, "1") == 0;
+  }();
+  const bool evaluated_copy = bool(flag & LIB_ID_COPY_SET_COPIED_ON_WRITE);
   bke::multires_layers::copy_after_generic(
-      *dst, *src, reuse_high && bool(flag & LIB_ID_COPY_SET_COPIED_ON_WRITE), [&]() {
+      *dst, *src, reuse_high && evaluated_copy, [&]() {
         BKE_modifier_copydata_generic(md_src, md_dst, flag);
-      });
+      }, share_managed_high && evaluated_copy);
   /* HIGH-COW01 H02: measure actual High duplication on evaluated copies.
    * Observation only: no pointer aliasing, ownership change or allocation. */
   static const bool high_copy_probe = [] {
