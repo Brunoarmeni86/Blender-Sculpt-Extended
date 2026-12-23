@@ -8101,6 +8101,15 @@ try
       mmd->sculpt_shrinkwrap_target || mmd->sculpt_shrinkwrap_aux_target ||
       mmd->sculpt_displacement_enabled || mmd->sculpt_shrinkwrap_enabled)
     return false;
+  /* FINAL-C02: the legacy payload exchange has no High runtime handoff.
+   * Refuse attached owners before touching caches or geometry. Detached
+   * immutable snapshots are not retired by this preflight. */
+  if (!legacy_high_stack_write_allowed(*mmd) ||
+      !legacy_high_stack_write_allowed(pair.first_payload) ||
+      !legacy_high_stack_write_allowed(pair.second_payload)) {
+    std::fprintf(stderr, "[BSE_SEPARATE_HIGH] refused=unqualified_payload_owner\n");
+    return false;
+  }
   Collection *collection = nullptr;
   const auto find_collection = [&](Collection *candidate) {
     if (!candidate || !BKE_collection_has_object(candidate, &object)) return true;
