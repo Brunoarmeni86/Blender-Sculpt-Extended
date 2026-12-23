@@ -1063,4 +1063,103 @@ class ScopedNativeHighOwner {
   }
 };
 
+
+/* H07-A01: bind the H06 owner to an explicit layer identity, not merely
+ * a grid address. This is a scoped, detached-layer bridge; it must not be
+ * installed on a live modifier until all legacy writer paths are gated.
+ * Layer and descriptor allocation must outlive the bridge. No DNA fields,
+ * global registry, or implicit ownership transfer on layer copies. */
+template<typename Layer> class ScopedLayerHighOwner {
+  ScopedNativeHighOwner owner_;
+  Layer *layer_ = nullptr;
+  MDisps *slots_ = nullptr;
+  size_t count_ = 0;
+
+  bool matches() const noexcept
+  {
+    return layer_ && layer_->disps == slots_ && layer_->grids_num > 0 &&
+           size_t(layer_->grids_num) == count_;
+  }
+
+  static bool extent_valid(const Layer &layer)
+  {
+    return layer.disps && layer.grids_num > 0 &&
+           size_t(layer.grids_num) <= MEM_allocN_len(layer.disps) / sizeof(MDisps);
+  }
+
+  void bind_identity(Layer &layer) noexcept
+  {
+    layer_ = &layer;
+    slots_ = layer.disps;
+    count_ = size_t(layer.grids_num);
+  }
+
+  void clear_identity() noexcept
+  {
+    layer_ = nullptr;
+    slots_ = nullptr;
+    count_ = 0;
+  }
+
+ public:
+  ScopedLayerHighOwner() = default;
+  ScopedLayerHighOwner(const ScopedLayerHighOwner &) = delete;
+  ScopedLayerHighOwner &operator=(const ScopedLayerHighOwner &) = delete;
+
+  bool adopt_detached(Layer &layer)
+  {
+    if (layer_ || !extent_valid(layer) ||
+        !owner_.adopt_exclusive(layer.disps, size_t(layer.grids_num))) {
+      return false;
+    }
+    bind_identity(layer);
+    return true;
+  }
+
+  bool share_detached_reader(ScopedLayerHighOwner &reader, Layer &layer) const
+  {
+    if (!matches() || reader.layer_ || &layer == layer_ || !extent_valid(layer) ||
+        !owner_.share_read_only(reader.owner_, layer.disps, size_t(layer.grids_num))) {
+      return false;
+    }
+    reader.bind_identity(layer);
+    return true;
+  }
+
+  using RegionalWrite = ScopedNativeHighOwner::RegionalWrite;
+  bool prepare_region(const std::vector<size_t> &indices, RegionalWrite &write) const
+  {
+    return matches() && owner_.prepare_region(indices, write);
+  }
+  float (*staged_write(RegionalWrite &write, size_t index))[3]
+  {
+    return matches() ? owner_.staged_write(write, index) : nullptr;
+  }
+  bool publish_region(RegionalWrite &write) noexcept
+  {
+    return matches() && owner_.publish_region(write);
+  }
+
+  bool materialize()
+  {
+    if (!layer_) return true;
+    if (!matches() || !owner_.materialize()) return false;
+    clear_identity();
+    return true;
+  }
+
+  bool reset() noexcept
+  {
+    if (!layer_) return true;
+    if (!matches() || !owner_.reset()) return false;
+    clear_identity();
+    return true;
+  }
+
+  ~ScopedLayerHighOwner()
+  {
+    if (!reset()) std::terminate();
+  }
+};
+
 }  // namespace blender::bke::multires_layers::resident_high
