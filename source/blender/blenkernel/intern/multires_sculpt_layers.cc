@@ -6150,6 +6150,30 @@ bool legacy_high_stack_write_allowed(const MultiresModifierData &mmd)
   return NativeLayerHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers);
 }
 
+/* FINAL-A05: internal bridge for a future verified structural boundary.
+ * The caller must retire borrowed evaluator/CCG aliases, invalidate caches
+ * and serialize mutation through the subsequent legacy operation.
+ * This helper deliberately does not infer quiescence from a modifier flag. */
+bool materialize_high_stack_for_legacy(MultiresModifierData &mmd,
+                                       const size_t copy_budget,
+                                       size_t &r_copied_bytes)
+try
+{
+  std::vector<MultiresSculptLayer *> layers;
+  layers.reserve(mmd.sculpt_layers.count());
+  for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    layers.push_back(&layer);
+  }
+  return NativeLayerHighRuntime::materialize_writable_stack(
+      layers, copy_budget, r_copied_bytes);
+}
+catch (const std::bad_alloc &) {
+  return false;
+}
+catch (const std::length_error &) {
+  return false;
+}
+
 void destroy_detached(MultiresSculptLayer &layer)
 {
   free_layer(layer);
