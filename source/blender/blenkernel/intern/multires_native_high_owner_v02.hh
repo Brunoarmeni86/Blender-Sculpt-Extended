@@ -1039,6 +1039,33 @@ class ScopedNativeHighOwner {
     return true;
   }
 
+  /* Explicit evaluated-copy handoff: a reader may become a legacy owner
+   * only after its consumers have retired. Never grant mutable access to
+   * a retained page; materialization copies shared allocations. */
+  bool materialize_reader()
+  {
+    if (mode_ != Mode::Reader || !directory_.unbind_private_reader(slots_, count_)) {
+      return false;
+    }
+    const auto restore = [&]() noexcept {
+      if (!directory_.bind_private_reader(slots_, count_)) {
+        std::terminate();
+      }
+    };
+    try {
+      if (!directory_.materialize_to_empty_legacy(slots_, count_, true)) {
+        restore();
+        return false;
+      }
+    }
+    catch (...) {
+      restore();
+      throw;
+    }
+    clear_binding();
+    return true;
+  }
+
   /* Discard scoped High before the native legacy destructor. On the existing
    * private reader path, tolerate metadata-only drift exactly as H05 did.
    * Never recover a writable scope from a mismatched native layout. */
@@ -1164,6 +1191,15 @@ template<typename Layer> class ScopedLayerHighOwner {
   {
     if (!layer_) return true;
     if (!matches() || !owner_.reset()) return false;
+    clear_identity();
+    return true;
+  }
+
+  bool materialize_reader()
+  {
+    if (!matches() || !owner_.materialize_reader()) {
+      return false;
+    }
     clear_identity();
     return true;
   }
