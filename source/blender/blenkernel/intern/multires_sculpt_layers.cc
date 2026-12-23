@@ -6154,6 +6154,16 @@ bool legacy_high_stack_write_allowed(const MultiresModifierData &mmd)
   return NativeLayerHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers);
 }
 
+bool high_stack_transfer_allowed(const MultiresModifierData &mmd)
+{
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (layer.high_owner_runtime && !NativeLayerHighRuntime::writable_binding(layer)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /* FINAL-A05: internal bridge for a future verified structural boundary.
  * The caller must retire borrowed evaluator/CCG aliases, invalidate caches
  * and serialize mutation through the subsequent legacy operation.
