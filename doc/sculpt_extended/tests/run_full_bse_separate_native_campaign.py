@@ -278,6 +278,10 @@ def run_edit_undo(args, blender, fixture, output):
                     helper_sha256=sha256(helper), object=args.object, faces=args.faces)
     env = {k: v for k, v in os.environ.items() if not k.startswith(PREFIX)}
     env[PREFIX + "MEMFILE_V01"] = "1"
+    if args.high_c025:
+        env["BLENDER_MULTIRES_HIGH_SEPARATE_ADOPT_C025"] = "1"
+        env["BLENDER_MULTIRES_HIGH_SEPARATE_FINAL_C"] = "1"
+
     # Existing native MemFile decoder trace, enabled only for the two
     # isolated Edit Undo lanes. Does not alter checkpoint semantics.
     env["BLENDER_LAYER_RESP_TRACE"] = "1"
@@ -306,6 +310,12 @@ def run_edit_undo(args, blender, fixture, output):
     except (OSError, ValueError):
         pass
     errors = validate_edit_undo(code, receipt, log_path.read_text(encoding="utf-8", errors="replace"), retry)
+    if args.high_c025:
+        from validate_high_c025_separate import validate
+        try:
+            manifest["high_masters"] = validate(log_path.read_text(encoding="utf-8", errors="replace"))
+        except ValueError as exc:
+            errors.append("High terminal qualification: " + str(exc))
     if launch_error:
         errors.append(launch_error)
     unchanged = sha256(fixture) == fixture_before
@@ -340,7 +350,12 @@ def main():
                         help="collect guarded allocator peak; not RSS or VRAM")
     parser.add_argument("--memory-benchmark", action="store_true",
                         help="ordinary isolated success only; use fully guarded allocator")
+    parser.add_argument("--high-c025", action="store_true",
+                        help="require actual High master admission and terminal transfer")
     args = parser.parse_args()
+    if args.high_c025 and args.mode != "edit-undo":
+        parser.error("--high-c025 requires isolated edit-undo mode")
+
     if args.prepared_handoff and (not args.pbvh_retirement or args.mode not in ("numeric", "carry")):
         parser.error("--prepared-handoff requires corrected PBVH retirement lane")
     if args.pbvh_retirement and not args.ccg_retirement:
