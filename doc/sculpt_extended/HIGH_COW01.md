@@ -130,3 +130,13 @@ Verified GitHub Actions run 51334193443, job 158589294682, source 5964eb164d9918
 - Infrastructure `1e6afdcfe21d22d9b53b65f583dfd53db495df5a`: [manual native foundation workflow](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/workflows/high-cow01-final-a06.yml), pinned to af2f960, cumulative minimum 94 tests. Dispatch not confirmed. No heavy benchmark automatically.
 - Next: verify workflow run and logs; fix compile/regression failures; C02.5 real Separate with managed master and independent candidates, rollback and terminal commit, exact payload/ownership and persistence checks, L3 before L5. Explicitly establish alias retirement before productive activation. Remaining FINAL-C compatibility and FINAL-D performance qualification remain open.
 - Protect BUILD10 and M05. All operational materials under `C:\BSE-Release`; runner BRUNO-BSE-01. No measured memory or speed benefit claimed for C02.4.
+
+
+## FINAL-C02.5 cumulative adoption — 2026-12-23
+
+- Source implementation: `9d990ba51f69861415e7e75d3ea9aba37c1d633b`.
+- Alias preflight and deterministic preparation limit: `bc9ade9c545abb195059e0c7a084d77218c9f240`.
+- Twelve C025Stack tests: `23269a72420382e030b8fcb90b6124a44b7229f6`.
+- Infrastructure: `9ff4993b0c7b7b93c526ad840de2ef7a5ba9f17e`, workflow `high-cow01-final-c025.yml`.
+- Status: published, native compilation and execution pending; target at least 106 tests. Previous C02.4 94/94 remains the qualified checkpoint.
+- Preparation limit simulates intermediate refusal, not allocator failure. Exclusive allocation provenance and reader retirement remain caller obligations. Separate post-load admission and L3/L5 qualification remain pending.
