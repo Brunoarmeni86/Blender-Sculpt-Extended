@@ -8101,10 +8101,16 @@ try
       mmd->sculpt_shrinkwrap_target || mmd->sculpt_shrinkwrap_aux_target ||
       mmd->sculpt_displacement_enabled || mmd->sculpt_shrinkwrap_enabled)
     return false;
-  /* FINAL-C02: the legacy payload exchange has no High runtime handoff.
-   * Refuse attached owners before touching caches or geometry. Detached
-   * immutable snapshots are not retired by this preflight. */
-  if (!legacy_high_stack_write_allowed(*mmd) ||
+  /* FINAL-C02.4: opt-in bounded rehearsal only, not a general reader lease. */
+  const char *high_transfer_flag = std::getenv("BLENDER_MULTIRES_HIGH_SEPARATE_FINAL_C");
+  const bool allow_high_transfer = high_transfer_flag &&
+                                   std::strcmp(high_transfer_flag, "1") == 0;
+  const auto source_transfer_allowed = [&]() {
+    return legacy_high_stack_write_allowed(*mmd) ||
+           (allow_high_transfer && mesh_separate_checkpoint_idle(C, object) &&
+            high_stack_transfer_allowed(*mmd));
+  };
+  if (!source_transfer_allowed() ||
       !legacy_high_stack_write_allowed(pair.first_payload) ||
       !legacy_high_stack_write_allowed(pair.second_payload)) {
     std::fprintf(stderr, "[BSE_SEPARATE_HIGH] refused=unqualified_payload_owner\n");
@@ -8342,9 +8348,9 @@ try
   /* FINAL-C02.3: recheck the evaluated cache boundary immediately before
    * moving the original payload. This is a refusal witness, not a graph
    * reservation or proof that arbitrary external High aliases are retired.
-   * Managed masters remain excluded by the earlier admission guard. */
+   * Managed masters require explicit experimental admission. */
   if (DEG_is_evaluating(graph) || !high_identity(*mmd) ||
-      !legacy_high_stack_write_allowed(*mmd) ||
+      !source_transfer_allowed() ||
       !legacy_high_stack_write_allowed(pair.first_payload) ||
       !legacy_high_stack_write_allowed(pair.second_payload) ||
       (terminal && (!cow_mesh || !cow_mesh->runtime ||
