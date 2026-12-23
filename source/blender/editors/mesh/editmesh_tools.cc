@@ -8150,6 +8150,30 @@ try
   const auto *old_corner_data = mesh->corner_data.layers;
   const auto *old_layers = mmd->sculpt_layers.first;
   const auto *old_binding = mmd->sculpt_corner_ids;
+  /* FINAL-C02.2: retain a non-owning identity witness while the original
+   * layer list is parked in the prepared payload. The payload itself owns
+   * the nodes until commit or rollback; this witness never frees them. */
+  struct HighLifetimeWitness {
+    const MultiresSculptLayer *layer;
+    const void *runtime;
+    const MDisps *descriptors;
+    int count;
+  };
+  std::vector<HighLifetimeWitness> old_high;
+  for (const MultiresSculptLayer &layer : mmd->sculpt_layers) {
+    old_high.push_back({&layer, layer.high_owner_runtime, layer.disps, layer.grids_num});
+  }
+  const auto high_identity = [&](const MultiresModifierData &payload) {
+    size_t index = 0;
+    for (const MultiresSculptLayer &layer : payload.sculpt_layers) {
+      if (index >= old_high.size()) return false;
+      const auto &witness = old_high[index++];
+      if (&layer != witness.layer || layer.high_owner_runtime != witness.runtime ||
+          layer.disps != witness.descriptors || layer.grids_num != witness.count)
+        return false;
+    }
+    return index == old_high.size();
+  };
   const auto identity = [&]() {
     return object.id.session_uid == old_object_uid && mesh->id.session_uid == old_mesh_uid &&
            object.id.us == old_object_users && mesh->id.us == old_mesh_users &&
@@ -8294,7 +8318,8 @@ try
         mesh->runtime->edit_mesh != old_edit || old_edit->bm != pair.source_bm ||
         mesh->face_offset_indices != old_offsets || mesh->attribute_storage.runtime != old_attributes ||
         mesh->corner_data.layers != old_corner_data || mmd->sculpt_layers.first != old_layers ||
-        mmd->sculpt_corner_ids != old_binding || child->id.us != child_users ||
+        mmd->sculpt_corner_ids != old_binding || !high_identity(*mmd) ||
+        child->id.us != child_users ||
         pair.second->id.us != second_users || !(child->id.tag & ID_TAG_NO_USER_REFCOUNT) ||
         !(pair.second->id.tag & ID_TAG_NO_USER_REFCOUNT) ||
         !equal(*mesh, *mmd, original_bytes) ||
@@ -8317,7 +8342,7 @@ try
   storage::exchange_separate_companion_payload(*mmd, pair.first_payload);
   storage::exchange_separate_companion_payload(child_mod, pair.second_payload);
   tx.payload = true;
-  if (!equal(*mesh, *mmd, first_bytes) ||
+  if (!high_identity(pair.first_payload) || !equal(*mesh, *mmd, first_bytes) ||
       !equal(*pair.first, pair.first_payload, original_bytes) ||
       !equal(*pair.second, child_mod, second_bytes)) return finish(-3) && false;
   if (fault == 3) return finish(3);
