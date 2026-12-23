@@ -1,0 +1,42 @@
+# HIGH-COW01 — H07-C02 structural writer admission audit
+
+Date: 2026-12-23. Read-only source review pinned to C01 implementation `b303ea7f2d6dc8f7b9363b8fd67c1b8aa45c7542`. No production code change; master/CoE sharing stays disabled. This companion document deliberately avoids modifying the active H07 ledger while queued builds qualify earlier pins.
+
+## Native continuity (independent verification)
+
+- H06 [run 51310338582](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/51310338582), job 158507579949: native compilation/install and 72/72 tests PASS; bounded private exact High A/B including layer-owner receipts PASS. New executable SHA256 ED6FE84F34B9F9F54418AFDC19BBDEB6CFAC3E1C0679EF0D6E751BC4ECAFC388. Original checkout restored; BUILD10, M05, H05 and L5 fixture protected before/after. This is not master COW qualification.
+- H07-B01 run 51320770841 job 158543125756 running at review; C01 run 51321231962 pending. Both have independently pinned source and share runner concurrency. No duplicate job requested.
+- Earlier FINAL-QUAL-L5 51162118837: all 12 stages PASS, including exact native Undo/Redo/reopen geometry, five memory roundtrips and representative symmetry/Separate. Activation not certified; persistent layer9 grids_hash discrepancy remains open.
+
+## Direct writer audit (source observations)
+
+Line numbers below refer to pinned C01 source, not a moving branch. `layers` = source/blender/blenkernel/intern/multires_sculpt_layers.cc; `multi` = source/blender/blenkernel/intern/multires.cc. Native-layer runtime attachment currently enabled only in the gated private reader. These are prospective blockers of live attachment, not observed production crashes.
+
+| Route | Evidence | Required boundary before live owner admission |
+|---|---|---|
+| Subdivision / resample | layers 2552–2705: validates all participating grids then allocates/interpolates one replacement at a time; frees old raw High at 2674 and changes descriptor metadata. | Structural ownership materialization before old descriptors can be released or rewritten; preflight every participating layer before any domain publication. Preserve one-grid-at-a-time memory bound, sparse zeros and hidden bitmap resolution. |
+| Merge visible / Bake to Base | layers 2718–2825: base writable CustomData at 2784, then layer remove or raw release at 2814. | Removal already flows through free_layer, but reset-in-place does not. Establish attachment clearance on affected layers BEFORE the first base write, not after publication. Distinguish CustomData base ownership from layer High ownership. A refused layer preflight must not leave the base baked and layer payloads still present. |
+| Separate / topology remap | layers 3933–4010: legacy_transfer_descriptor at 3988, then free_layer and swap directory. | Materialize or refuse before the first transfer: retirement after descriptors have been disarmed is too late. Keep journal-owned Separate and corrected routes on independent legacy storage. Do not mix owner-token and journal cleanup authorities. |
+| Merge layers/groups | layers 5140–5295: validated sparse merge; legacy_release at 5262, allocation at 5274, direct stores at 5282. | Writable destination legacy handoff before publication; retained source pages read-only until their owning layer retires. Do not mutate shared destination first; maintain sparse semantics and source independence. |
+| Shrinkwrap bake | layers 6392–6621: Subdiv/CCG and reshape context retain readers through candidate computation; existing pages receive direct memcpy, absent ones legacy_publish_missing at 6607. | Retire or prove retained CCG/reshape readers independently safe before publishing; stage/apply all affected pages via scoped regional transaction or materialize before legacy publication. Reuse existing candidate delta buffer; avoid extra full-layer copies without measurement. |
+| Texture displacement bake | layers 6622–6780: finite staging of candidate Z; direct existing-page Z writes and missing-page legacy publication. | Preserve original X/Y, mask and sparse behavior through checked transaction. Do not treat Z-only write as ownership-safe. Retire/invalidate associated readers and preserve shader/texture evaluation ordering. |
+| Delete Higher | multi 21016–21140: validates remaining samples; raw release at 21123, descriptor resize / delete and level change. | All participating ownership checks before first base/layer topology mutation; layer runtime must not remain attached to replaced descriptors. Keep independent color/Face Set resolution and L0 deltas. |
+| Raw grid_ensure | layers 6785–6839: attached layer refuses mutable alias; legacy path allocates sparse page and may invalidate cache. | Refusal is correct protection but not writer migration. Audit every caller for failure propagation and no fallback raw write. |
+| Layer destruction/copy | layers 3003–3025 retires owner before descriptor deletion; 5943 reuse refuses attached layers; 6010+ deep copy independent. | Retain as existing safe baseline, not evidence that preceding structural mutation is covered. |
+
+## C01 integration findings
+
+The C01 patch introduces a managed-only path inside multires_sculpt_layer_commit_top_level_local: legacy route refuses attached High if PERF02 is not selected; attached existing page allocation extent added to stage budget; sorted dirty page list, staged_write before publish, descriptor identity revalidation, existing master-write invalidation, all-or-nothing managed publish. Raw legacy writes remain only in the unbound branch. The current native added test exercises the owner transaction, not a live brush pipeline with a master attached. Caller fallback, reader exclusion, destination alias lifetime and failure after invalidation still require a native witness. Do not enable live adoption simply because private A/B and new owner gtests pass.
+
+## Recommended next coordinated implementation (not yet implemented)
+
+1. C02-A: establish a common structural-write preflight over the **entire affected layer set**, including owner identity, writable/reader classification, descriptor identity, and reader retirement contract. A per-layer loop that materializes a prefix and then refuses is not an all-layer atomic guarantee. Keep attachment OFF until this boundary is implemented and tested. Prefer explicit refusal where no safe materialization path is proven. Distinguish logical data unchanged from representation unchanged.
+2. C02-B: migrate structural publication boundaries (resample, truncate, remap, merge, Bake to Base) above. Retain numerical preflight, existing ownership helpers, correction journals and cache hooks; no new global pointer registry.
+3. C02-C: migrate Shrinkwrap/texture displacement using staged candidate buffers and scoped regional publication or explicit safe legacy fallback; test reader retirement including separately owned CCG and invalidated evaluated meshes.
+4. C02-D: audit remaining external reshape, Undo swap, Symmetrize, persistence/MemFile and grid_ensure callers before master attachment. H07-B01 runtime pointer clearing by itself does not certify serialization of live aliased payloads.
+
+## Native acceptance matrix
+
+Run first on disposable L2/L3 fixtures, with protected prior binaries and fixtures, then L5 if exact gates pass. For each enabled route compare legacy OFF and candidate ON using common stored input, actual registered operator and complete receipts. Require non-vacuous mutation, correct sparse/hidden semantics, exact expected geometry or existing documented oracle tolerance, source/retained-reader isolation, unchanged untouched page identities where promised, correct retirement, fault-before-publication no-op, validUndo/Redo plus independent save/reopen, protected file hashes. Inject refusal at first and last participating layer; specifically test that Bake to Base produces no partial base publication, and remap performs no partial descriptor transfer. Measure process private/working memory and allocation/copy counts independently, not summed avoided allocations as RAM saved.
+
+Status: **AUDIT_PARTIAL / NATIVE_C02_NOT_RUN / MASTER_ADMISSION_CLOSED**. No release promotion, no new compilation or test dispatch from this audit.
