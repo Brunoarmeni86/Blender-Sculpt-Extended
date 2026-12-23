@@ -160,3 +160,16 @@ PASS: [run 51372944574](https://github.com/Brunoarmeni86/BSE-Build-Infrastructur
 Earlier failures: 51361623176 campaign failed; 51364981528 corrected partition reached but Low Solve flag absent; 51369545056 terminal and Undo passed but historical post-MemFile marker expectation failed. P05 enabled Low Solve; P06 distinguishes terminal checkpoint sequence from legacy MemFile without relaxing snapshot checks.
 
 Scope: diagnostic corrected L3 fixture, one master, not general production admission or performance qualification. Keep flags opt-in. Remaining gates: save/reopen, representative L5, memory/time comparison, cumulative M05; change core only for reproduced blockers. All local operational material under C:\\BSE-Release.
+
+
+## Approved consolidated FINAL-QUAL campaign — 2026-12-23
+
+User approved a single coordinated qualification block in Instant mode, one workflow dispatch and one cumulative report. Status: planned, not implemented or executed. C02.5 and diagnostic C02.6 L3 are qualified as recorded above.
+
+1. C02.7: L3 save/reopen and exact geometry, layer, mask, visibility and persisted correction comparison.
+2. C02.8: representative L5 Separate, Undo/Redo and save/reopen. Preflight actual fixture and route eligibility; existing corrected terminal path is restricted to L3, so do not claim L5 support or bypass guards. Record any reproduced blocker.
+3. C02.9: five memory cycles; compare BUILD10 and candidate on identical inputs/settings, measuring peak/resident/residual RAM, operation time and copied payload bytes; report unavailable metrics explicitly.
+4. Cumulative M05 regression qualification, including outstanding native operation coverage; distinguish prior receipts from newly executed tests.
+5. Consolidated manifest: source and binary hashes, fixture hashes, commands, per-stage PASS/FAIL/BLOCKED, exactness witnesses, performance data, protection checks and remaining gaps.
+
+Use BRUNO-BSE-01 and C:\\BSE-Release exclusively for operational files. Reuse verified binary where compatible; preserve BUILD10, M05 and H05 candidates and original fixtures. Stop dependent stages on critical failures, retain diagnostics, restore checkout and verify protected hashes in finally. No feature expansion; core changes only for reproduced blockers. Diagnostic High admission remains opt-in and does not establish production-wide provenance or reader lifetime safety. No final release declaration until all required gates pass.
