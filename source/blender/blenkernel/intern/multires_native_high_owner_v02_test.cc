@@ -1387,4 +1387,127 @@ TEST(MultiresNativeHighOwnerV02, H07LegacyStructuralRefusalPrecedesStackMutation
   }
 }
 
+TEST(MultiresNativeHighOwnerV02, H07StackStructuralHandoffCopiesOnlySharedPages)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  MultiresSculptLayer a{}, b{}, reader{};
+  for (auto *layer : {&a, &b, &reader}) {
+    layer->level = 1;
+    layer->grids_num = 2;
+    layer->disps = MEM_new_array_zeroed<MDisps>(2, "H07 stack handoff descriptors");
+    for (int i = 0; i < 2; ++i) {
+      layer->disps[i] = {4, 1, nullptr, nullptr};
+    }
+  }
+  a.disps[0].disps = MEM_new_array_zeroed<float[3]>(6, "H07 shared capacity");
+  b.disps[0].disps = MEM_new_array_zeroed<float[3]>(4, "H07 exclusive page");
+  a.disps[0].disps[0][0] = 11.0f;
+  a.disps[0].disps[5][2] = 22.0f;
+  b.disps[0].disps[0][0] = 33.0f;
+  ASSERT_TRUE(Runtime::adopt(a));
+  ASSERT_TRUE(Runtime::adopt(b));
+  ASSERT_TRUE(Runtime::share_reader(a, reader));
+  const auto *old_shared = a.disps[0].disps;
+  const auto *old_exclusive = b.disps[0].disps;
+  const size_t extent = MEM_allocN_len(old_shared);
+
+  size_t copied = 123;
+  EXPECT_FALSE(Runtime::materialize_writable_stack({&a, &b}, extent - 1, copied));
+  EXPECT_EQ(copied, 123u);
+  EXPECT_EQ(a.disps[0].disps, old_shared);
+  EXPECT_EQ(b.disps[0].disps, old_exclusive);
+  EXPECT_FALSE(Runtime::materialize_writable_stack({&a, &a}, extent, copied));
+  EXPECT_FALSE(Runtime::materialize_writable_stack({&a, &b, &reader}, extent, copied));
+  EXPECT_TRUE(Runtime::attached(a));
+  EXPECT_TRUE(Runtime::attached(b));
+  EXPECT_EQ(a.disps[0].disps, old_shared);
+  EXPECT_EQ(b.disps[0].disps, old_exclusive);
+
+  ASSERT_TRUE(Runtime::materialize_writable_stack({&a, &b}, extent, copied));
+  EXPECT_EQ(copied, extent);
+  EXPECT_FALSE(Runtime::attached(a));
+  EXPECT_FALSE(Runtime::attached(b));
+  EXPECT_TRUE(Runtime::attached(reader));
+  EXPECT_NE(a.disps[0].disps, old_shared);
+  EXPECT_EQ(b.disps[0].disps, old_exclusive);
+  EXPECT_EQ(a.disps[0].disps[5][2], 22.0f);
+  EXPECT_EQ(MEM_allocN_len(a.disps[0].disps), extent);
+  EXPECT_EQ(a.disps[1].disps, nullptr);
+  EXPECT_EQ(b.disps[1].disps, nullptr);
+  a.disps[0].disps[0][0] = 44.0f;
+  EXPECT_EQ(reader.disps[0].disps, old_shared);
+  EXPECT_EQ(reader.disps[0].disps[0][0], 11.0f);
+  ASSERT_TRUE(Runtime::retire(reader));
+  for (auto *layer : {&a, &b}) {
+    high::legacy_release(layer->disps[0]);
+  }
+  for (auto *layer : {&a, &b, &reader}) {
+    MEM_delete(layer->disps);
+  }
+}
+
+TEST(MultiresNativeHighOwnerV02, H07StackStructuralHandoffRejectsLastLayerDrift)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  MultiresSculptLayer a{}, b{};
+  for (auto *layer : {&a, &b}) {
+    layer->level = 1;
+    layer->grids_num = 1;
+    layer->disps = MEM_new_array_zeroed<MDisps>(1, "H07 drift descriptors");
+    layer->disps[0] = {4, 1, MEM_new_array_zeroed<float[3]>(4, "H07 drift page"), nullptr};
+    ASSERT_TRUE(Runtime::adopt(*layer));
+  }
+  const auto *first = a.disps[0].disps;
+  const auto *last = b.disps[0].disps;
+  b.disps[0].level = 2;
+  size_t copied = 99;
+  EXPECT_FALSE(Runtime::materialize_writable_stack({&a, &b}, 0, copied));
+  EXPECT_FALSE(Runtime::materialize_writable_stack({&b, &a}, 0, copied));
+  EXPECT_EQ(copied, 99u);
+  EXPECT_TRUE(Runtime::attached(a));
+  EXPECT_TRUE(Runtime::attached(b));
+  EXPECT_EQ(a.disps[0].disps, first);
+  EXPECT_EQ(b.disps[0].disps, last);
+  b.disps[0].level = 1;
+  ASSERT_TRUE(Runtime::materialize_writable_stack({&a, &b}, 0, copied));
+  EXPECT_EQ(copied, 0u);
+  EXPECT_EQ(a.disps[0].disps, first);
+  EXPECT_EQ(b.disps[0].disps, last);
+  for (auto *layer : {&a, &b}) {
+    high::legacy_release(layer->disps[0]);
+    MEM_delete(layer->disps);
+  }
+}
+
+TEST(MultiresNativeHighOwnerV02, H07StructuralHandoffRejectsNewReaderAndStaleRegion)
+{
+  MDisps master{4, 1, MEM_new_array_zeroed<float[3]>(4, "H07 staged master"), nullptr};
+  MDisps reader{4, 1, nullptr, nullptr};
+  high::ScopedNativeHighOwner owner, snapshot;
+  ASSERT_TRUE(owner.adopt_exclusive(&master, 1));
+  high::ScopedNativeHighOwner::StructuralHandoff staged;
+  size_t bytes = 99;
+  ASSERT_TRUE(owner.prepare_structural_handoff(0, bytes, staged));
+  EXPECT_EQ(bytes, 0u);
+  ASSERT_TRUE(owner.share_read_only(snapshot, &reader, 1));
+  EXPECT_FALSE(owner.can_commit_structural_handoff(staged));
+  ASSERT_TRUE(snapshot.reset());
+  EXPECT_TRUE(owner.can_commit_structural_handoff(staged));
+
+  high::ScopedNativeHighOwner::RegionalWrite region;
+  ASSERT_TRUE(owner.prepare_region({0}, region));
+  auto *page = owner.staged_write(region, 0);
+  ASSERT_NE(page, nullptr);
+  page[0][0] = 51.0f;
+  ASSERT_TRUE(owner.publish_region(region));
+  EXPECT_FALSE(owner.can_commit_structural_handoff(staged));
+  ASSERT_TRUE(owner.prepare_structural_handoff(0, bytes, staged));
+  ASSERT_TRUE(owner.can_commit_structural_handoff(staged));
+  const auto *old_page = master.disps;
+  owner.commit_structural_handoff_prevalidated(staged);
+  EXPECT_EQ(master.disps, old_page);
+  EXPECT_EQ(master.disps[0][0], 51.0f);
+  high::legacy_release(master);
+}
+
 }  // namespace blender::bke::multires_layers::tests

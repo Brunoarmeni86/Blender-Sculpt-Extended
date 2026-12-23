@@ -7,6 +7,8 @@
 #include <functional>
 #include <memory>
 #include <exception>
+#include <new>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -414,6 +416,105 @@ class NativeHighDirectory {
     }
     identity_ = next_identity();
     return true;
+  }
+
+  /* H07-C02-B: stage all shared allocations without unlinking the bound
+   * native mirror. A stack can prepare every directory before committing
+   * any of them. Sparse slots stay sparse; exclusive allocations move.
+   * The budget covers allocated payload bytes, not control metadata. */
+  class BoundLegacyHandoff {
+    friend class NativeHighDirectory;
+    const NativeHighDirectory *directory_ = nullptr;
+    uint64_t identity_ = 0;
+    std::vector<SharedDisplacementPage> copies_;
+
+   public:
+    BoundLegacyHandoff() = default;
+    BoundLegacyHandoff(const BoundLegacyHandoff &) = delete;
+    BoundLegacyHandoff &operator=(const BoundLegacyHandoff &) = delete;
+    BoundLegacyHandoff(BoundLegacyHandoff &&) noexcept = default;
+    BoundLegacyHandoff &operator=(BoundLegacyHandoff &&) noexcept = default;
+  };
+
+  bool prepare_bound_legacy(const MDisps *destination,
+                            const size_t count,
+                            const size_t budget,
+                            size_t &r_bytes,
+                            BoundLegacyHandoff &handoff) const
+  {
+    if (!matches_private_reader(destination, count)) {
+      return false;
+    }
+    BoundLegacyHandoff staged;
+    staged.directory_ = this;
+    staged.identity_ = identity_;
+    staged.copies_.resize(count);
+    size_t bytes = 0;
+    for (size_t i = 0; i < count; ++i) {
+      if (!owners_[i].data() || owners_[i].is_exclusive()) {
+        continue;
+      }
+      const size_t extent = MEM_allocN_len(owners_[i].data());
+      if (extent > budget - bytes) {
+        return false;
+      }
+      staged.copies_[i] = SharedDisplacementPage::copy_allocation(
+          owners_[i].data(), grids_[i].totdisp);
+      if (!staged.copies_[i].data()) {
+        return false;
+      }
+      bytes += extent;
+    }
+    handoff = std::move(staged);
+    r_bytes = bytes;
+    return true;
+  }
+
+  bool can_commit_bound_legacy(const MDisps *destination,
+                               const size_t count,
+                               const BoundLegacyHandoff &handoff) const noexcept
+  {
+    if (handoff.directory_ != this || handoff.identity_ != identity_ ||
+        handoff.copies_.size() != count || !matches_private_reader(destination, count)) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      const auto &copy = handoff.copies_[i];
+      const auto &owner = owners_[i];
+      if (copy.data()) {
+        if (!owner.data() || !copy.is_exclusive() || copy.size() != owner.size()) {
+          return false;
+        }
+      }
+      else if (owner.data() && !owner.is_exclusive()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /* Only call after a successful whole-stack preflight under the same
+   * externally serialized reader-retirement boundary. No allocation,
+   * user callbacks or fallible operations occur during this publication. */
+  void commit_bound_legacy_prevalidated(MDisps *destination,
+                                        const size_t count,
+                                        BoundLegacyHandoff &handoff) noexcept
+  {
+    BLI_assert(can_commit_bound_legacy(destination, count, handoff));
+    for (size_t i = 0; i < count; ++i) {
+      auto &owner = owners_[i];
+      auto &selected = handoff.copies_[i].data() ? handoff.copies_[i] : owner;
+      destination[i].disps = nullptr;
+      if (selected.info_) {
+        auto *info = const_cast<SharedDisplacementPage::PageSharingInfo *>(selected.info_);
+        destination[i].disps = std::exchange(info->data, nullptr);
+        selected = {};
+      }
+      owner = {};
+      mirror(grids_[i], owner);
+    }
+    identity_ = next_identity();
+    handoff.directory_ = nullptr;
   }
 
   /* Bind a private legacy descriptor array to this retained directory.
@@ -1010,6 +1111,29 @@ class ScopedNativeHighOwner {
     return true;
   }
 
+  using StructuralHandoff = NativeHighDirectory::BoundLegacyHandoff;
+
+  bool prepare_structural_handoff(const size_t budget,
+                                  size_t &r_bytes,
+                                  StructuralHandoff &handoff) const
+  {
+    return mode_ == Mode::Writable && valid() &&
+           directory_.prepare_bound_legacy(slots_, count_, budget, r_bytes, handoff);
+  }
+
+  bool can_commit_structural_handoff(const StructuralHandoff &handoff) const noexcept
+  {
+    return mode_ == Mode::Writable &&
+           directory_.can_commit_bound_legacy(slots_, count_, handoff);
+  }
+
+  void commit_structural_handoff_prevalidated(StructuralHandoff &handoff) noexcept
+  {
+    BLI_assert(can_commit_structural_handoff(handoff));
+    directory_.commit_bound_legacy_prevalidated(slots_, count_, handoff);
+    clear_binding();
+  }
+
   /* A legacy writer, structural operator or persistence handoff must first
    * restore unique owners. Shared pages are copied, exclusive pages moved.
    * Refusal/exception restores the original readable mirror. */
@@ -1206,6 +1330,32 @@ template<typename Layer> class ScopedLayerHighOwner {
     return true;
   }
 
+  using StructuralHandoff = ScopedNativeHighOwner::StructuralHandoff;
+
+  bool prepare_structural_handoff(const Layer &layer,
+                                  const size_t budget,
+                                  size_t &r_bytes,
+                                  StructuralHandoff &handoff) const
+  {
+    return layer_ == &layer && matches() && extent_valid(layer) &&
+           owner_.prepare_structural_handoff(budget, r_bytes, handoff);
+  }
+
+  bool can_commit_structural_handoff(const Layer &layer,
+                                     const StructuralHandoff &handoff) const noexcept
+  {
+    return layer_ == &layer && matches() && extent_valid(layer) &&
+           owner_.can_commit_structural_handoff(handoff);
+  }
+
+  void commit_structural_handoff_prevalidated(Layer &layer,
+                                             StructuralHandoff &handoff) noexcept
+  {
+    BLI_assert(can_commit_structural_handoff(layer, handoff));
+    owner_.commit_structural_handoff_prevalidated(handoff);
+    clear_identity();
+  }
+
   /* H07-B01: a structural writer must regain exclusive legacy payload
    * ownership before replacing the native descriptor directory. Readers
    * that retained earlier pages remain independent and unchanged.
@@ -1318,6 +1468,74 @@ template<typename Layer> class LayerHighRuntime {
     layer.high_owner_runtime = nullptr;
     delete owner;
     return true;
+  }
+
+  /* Whole participating set, not a prefix of one-layer materializations.
+   * Caller must retire evaluation/CCG aliases, invalidate dependent caches
+   * and hold the existing serialized mutation boundary for this call and
+   * subsequent legacy writes. Unattached layers are left untouched.
+   * Reader attachments are refused, never implicitly promoted. */
+  static bool materialize_writable_stack(const std::vector<Layer *> &layers,
+                                        const size_t copy_budget,
+                                        size_t &r_copied_bytes)
+  try
+  {
+    struct Entry {
+      Layer *layer;
+      Owner *owner;
+      typename Owner::StructuralHandoff handoff;
+    };
+    std::vector<Layer *> unique(layers);
+    std::sort(unique.begin(), unique.end(), std::less<Layer *>{});
+    if (std::find(unique.begin(), unique.end(), nullptr) != unique.end() ||
+        std::adjacent_find(unique.begin(), unique.end()) != unique.end()) {
+      return false;
+    }
+    std::vector<Entry> staged;
+    staged.reserve(layers.size());
+    size_t total = 0;
+    for (Layer *layer : layers) {
+      auto *owner = static_cast<Owner *>(layer->high_owner_runtime);
+      if (!owner) {
+        continue;
+      }
+      Entry entry{layer, owner, {}};
+      size_t bytes = 0;
+      if (!owner->prepare_structural_handoff(
+              *layer, copy_budget - total, bytes, entry.handoff)) {
+        return false;
+      }
+      const std::less<const MDisps *> less;
+      for (const Entry &previous : staged) {
+        const Layer &other = *previous.layer;
+        if (previous.owner == owner ||
+            (less(layer->disps, other.disps + other.grids_num) &&
+             less(other.disps, layer->disps + layer->grids_num))) {
+          return false;
+        }
+      }
+      total += bytes;
+      staged.push_back(std::move(entry));
+    }
+    for (const Entry &entry : staged) {
+      if (entry.layer->high_owner_runtime != entry.owner ||
+          !entry.owner->can_commit_structural_handoff(*entry.layer, entry.handoff)) {
+        return false;
+      }
+    }
+    for (Entry &entry : staged) {
+      entry.owner->commit_structural_handoff_prevalidated(*entry.layer, entry.handoff);
+      entry.layer->high_owner_runtime = nullptr;
+      delete entry.owner;
+    }
+    r_copied_bytes = total;
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
   }
 
   static bool retire(Layer &layer) noexcept
