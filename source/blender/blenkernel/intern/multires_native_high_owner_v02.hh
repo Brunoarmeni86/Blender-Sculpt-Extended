@@ -295,9 +295,14 @@ class NativeHighDirectory {
   }
 
   /* Detached High-only transfer; Hidden stays in the source descriptors. */
-  bool take_exclusive_high(MDisps *source, const size_t count, const bool separate_hidden)
+  /* C02.5b-01: preparation owns metadata only; source remains untouched.
+   * Caller must preserve source identity/layout and exclusive access until commit. */
+  static bool prepare_exclusive_high(const MDisps *source,
+                                     const size_t count,
+                                     const bool separate_hidden,
+                                     NativeHighDirectory &prepared)
   {
-    if ((count && !source) || (source && source == grids_.data())) {
+    if ((count && !source) || (source && source == prepared.grids_.data())) {
       return false;
     }
     NativeHighDirectory candidate(count);
@@ -326,13 +331,34 @@ class NativeHighDirectory {
         return false;
       }
     }
-    for (size_t i = 0; i < count; ++i) {
+    prepared = std::move(candidate);
+    return true;
+  }
+
+  /* Internal commit: only after successful preparation, under the same
+   * exclusion boundary. No allocation or payload copy occurs here. */
+  static void commit_prepared_exclusive_high(MDisps *source,
+                                             NativeHighDirectory &prepared) noexcept
+  {
+    for (size_t i = 0; i < prepared.size(); ++i) {
       if (source[i].disps) {
-        candidate.owners_[i].commit_adoption(source[i].disps);
-        mirror(candidate.grids_[i], candidate.owners_[i]);
+        prepared.owners_[i].commit_adoption(source[i].disps);
+        mirror(prepared.grids_[i], prepared.owners_[i]);
       }
     }
-    *this = std::move(candidate);
+  }
+
+  bool take_exclusive_high(MDisps *source, const size_t count, const bool separate_hidden)
+  {
+    if (source && source == grids_.data()) {
+      return false;
+    }
+    NativeHighDirectory prepared(0);
+    if (!prepare_exclusive_high(source, count, separate_hidden, prepared)) {
+      return false;
+    }
+    commit_prepared_exclusive_high(source, prepared);
+    *this = std::move(prepared);
     return true;
   }
 
