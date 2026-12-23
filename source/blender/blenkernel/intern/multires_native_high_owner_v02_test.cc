@@ -3,6 +3,7 @@
 #include "testing/testing.h"
 #include "multires_native_high_owner_v02.hh"
 #include "BKE_multires_sculpt_layers.hh"
+#include "BKE_multires_separate_correction_plan.hh"
 #include "DNA_modifier_types.h"
 #include "BLI_listbase.h"
 
@@ -1698,6 +1699,46 @@ TEST(MultiresNativeHighOwnerV02, FinalA04ReaderRetirementPreservesMaster)
   EXPECT_TRUE(Runtime::retire(master));
   high::legacy_release(master.disps[0]);
   MEM_delete(master.disps);
+}
+
+TEST(MultiresNativeHighOwnerV02, FinalC02PayloadExchangeRetainsMasterLifetime)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  MultiresModifierData live{}, candidate{};
+  auto *master = MEM_new<MultiresSculptLayer>("FINAL-C02 master");
+  MultiresSculptLayer reader{};
+  for (auto *layer : {master, &reader}) {
+    layer->level = 1;
+    layer->grids_num = 1;
+    layer->disps = MEM_new_array_zeroed<MDisps>(1, "FINAL-C02 descriptors");
+    layer->disps[0] = {4, 1, nullptr, nullptr};
+  }
+  master->disps[0].disps = MEM_new_array_zeroed<float[3]>(4, "FINAL-C02 page");
+  master->disps[0].disps[0][1] = 37.0f;
+  BLI_addtail(&live.sculpt_layers, master);
+  ASSERT_TRUE(Runtime::ensure_writable_master(*master));
+  ASSERT_TRUE(Runtime::share_reader(*master, reader));
+  auto *binding = master->high_owner_runtime;
+  auto *page = master->disps[0].disps;
+  for (int cycle = 0; cycle < 2; ++cycle) {
+    multires_layer_residual::exchange_separate_companion_payload(live, candidate);
+    EXPECT_EQ(live.sculpt_layers.first, nullptr);
+    EXPECT_EQ(candidate.sculpt_layers.first, master);
+    EXPECT_EQ(master->high_owner_runtime, binding);
+    EXPECT_TRUE(Runtime::writable_binding(*master));
+    EXPECT_EQ(master->disps[0].disps, page);
+    if (cycle == 0) {
+      multires_layer_residual::exchange_separate_companion_payload(live, candidate);
+      EXPECT_EQ(live.sculpt_layers.first, master);
+      EXPECT_EQ(candidate.sculpt_layers.first, nullptr);
+      EXPECT_TRUE(Runtime::writable_binding(*master));
+    }
+  }
+  clear(candidate);
+  EXPECT_EQ(reader.disps[0].disps, page);
+  EXPECT_EQ(reader.disps[0].disps[0][1], 37.0f);
+  EXPECT_TRUE(Runtime::retire(reader));
+  MEM_delete(reader.disps);
 }
 
 TEST(MultiresNativeHighOwnerV02, FinalA01MasterAdmissionIsIdempotentAndRejectsReader)
