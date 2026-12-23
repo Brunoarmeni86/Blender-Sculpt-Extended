@@ -1270,6 +1270,28 @@ template<typename Layer> class LayerHighRuntime {
     return true;
   }
 
+  using RegionalWrite = typename Owner::RegionalWrite;
+
+  static bool prepare_region(Layer &layer,
+                             const std::vector<size_t> &indices,
+                             RegionalWrite &write)
+  {
+    auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
+    return owner && owner->prepare_region(indices, write);
+  }
+
+  static float (*staged_write(Layer &layer, RegionalWrite &write, size_t index))[3]
+  {
+    auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
+    return owner ? owner->staged_write(write, index) : nullptr;
+  }
+
+  static bool publish_region(Layer &layer, RegionalWrite &write) noexcept
+  {
+    auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
+    return owner && owner->publish_region(write);
+  }
+
   static bool materialize(Layer &layer)
   {
     auto *owner = static_cast<Owner *>(layer.high_owner_runtime);

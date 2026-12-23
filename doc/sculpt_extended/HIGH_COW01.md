@@ -92,3 +92,13 @@ Remaining release blockers: ordinary CoE still deep-copies High; master native P
 - Legacy allocation reuse refuses attached layers; clone/copy still creates independent storage. The raw grid_ensure boundary refuses attached mirrors until a regional transaction is wired in.
 - Added native tests for real detached clone/destruction and private-layer clear while an independent token survives.
 - **Not enabled:** ordinary master/depsgraph sharing, PERF02 regional publication, structural writers, Undo/Redo compatibility. No new native compilation, memory measurement or validated production saving at this checkpoint. BUILD10 untouched.
+
+
+## H07-C01 — PERF02 staged regional writer (not yet admitted on live masters)
+
+B01 native qualification workflow: BSE-Build-Infrastructure commit c1c4748415f5885f71dea486706427fdc3112542; run 51320770841, job 158543125756, pinned source d61cfe3e43fbaf15648d08b9ba931c1d5657732d. Running when recorded. This run does not include C01.
+
+- PERF02 can stage an attached writable layer's dirty region using the same H06 checked transaction; absent pages are initialized and existing allocation capacity is included in the existing budget. Old destination addresses are used only to validate identity, never to store after exchange.
+- Partial coverage retains untouched samples; refusal/injected rollback abandons staged pages before any live store. A reader attachment refuses regional preparation. Legacy unbound behavior is retained.
+- Added attached-region test for abandonment, sparse allocation, reader refusal, unchanged page identity and preserved untouched samples.
+- **Gate remains closed:** no code admits a writable live master; CCG/PBVH/evaluator reader exclusion and structural fallbacks remain mandatory. Not compiled or benchmarked.

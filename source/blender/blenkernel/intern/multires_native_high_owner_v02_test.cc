@@ -1285,4 +1285,53 @@ TEST(MultiresNativeHighOwnerV02, H07LayerRuntimeBindingRetiresWithNativeClear)
   EXPECT_EQ(tokens[0].data()[2][0], 73.0f);
 }
 
+TEST(MultiresNativeHighOwnerV02, H07AttachedRegionPreservesOtherPagesAndAbandonsStaging)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  MultiresSculptLayer master{}, reader{};
+  master.grids_num = reader.grids_num = 3;
+  master.disps = MEM_new_array_zeroed<MDisps>(3, "H07 regional master");
+  reader.disps = MEM_new_array_zeroed<MDisps>(3, "H07 regional reader");
+  for (int i = 0; i < 3; ++i) {
+    master.disps[i] = {4, 1, i == 2 ? nullptr :
+      MEM_new_array_zeroed<float[3]>(4, "H07 regional page"), nullptr};
+    reader.disps[i] = {4, 1, nullptr, nullptr};
+  }
+  master.disps[0].disps[0][0] = 17.0f;
+  master.disps[0].disps[1][1] = 19.0f;
+  ASSERT_TRUE(Runtime::adopt(master));
+  ASSERT_TRUE(Runtime::share_reader(master, reader));
+  {
+    Runtime::RegionalWrite abandoned;
+    ASSERT_TRUE(Runtime::prepare_region(master, {0, 2}, abandoned));
+    auto *p = Runtime::staged_write(master, abandoned, 0);
+    ASSERT_NE(p, nullptr);
+    p[0][0] = 91.0f;
+    ASSERT_NE(Runtime::staged_write(master, abandoned, 2), nullptr);
+  }
+  EXPECT_EQ(master.disps[0].disps, reader.disps[0].disps);
+  EXPECT_EQ(master.disps[0].disps[0][0], 17.0f);
+  EXPECT_EQ(master.disps[2].disps, nullptr);
+  Runtime::RegionalWrite write;
+  EXPECT_FALSE(Runtime::prepare_region(reader, {0}, write));
+  ASSERT_TRUE(Runtime::prepare_region(master, {0, 2}, write));
+  auto *dirty = Runtime::staged_write(master, write, 0);
+  auto *sparse = Runtime::staged_write(master, write, 2);
+  ASSERT_NE(dirty, nullptr);
+  ASSERT_NE(sparse, nullptr);
+  dirty[0][0] = 81.0f;
+  sparse[3][2] = 61.0f;
+  ASSERT_TRUE(Runtime::publish_region(master, write));
+  EXPECT_NE(master.disps[0].disps, reader.disps[0].disps);
+  EXPECT_EQ(master.disps[0].disps[1][1], 19.0f);
+  EXPECT_EQ(reader.disps[0].disps[0][0], 17.0f);
+  EXPECT_EQ(master.disps[1].disps, reader.disps[1].disps);
+  EXPECT_EQ(reader.disps[2].disps, nullptr);
+  EXPECT_EQ(master.disps[2].disps[3][2], 61.0f);
+  ASSERT_TRUE(Runtime::retire(master));
+  ASSERT_TRUE(Runtime::retire(reader));
+  MEM_delete(master.disps);
+  MEM_delete(reader.disps);
+}
+
 }  // namespace blender::bke::multires_layers::tests

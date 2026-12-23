@@ -3519,6 +3519,13 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
   const bool lower_level_commit = ccg.level < mmd.totlvl;
   const char *staged_env = BLI_getenv("BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02");
   const bool staged_publish = staged_env && std::strcmp(staged_env, "1") == 0;
+  using HighRuntime = bke::multires_layers::resident_high::LayerHighRuntime<MultiresSculptLayer>;
+  const bool managed_high = HighRuntime::attached(layer);
+  /* The legacy publisher may not mutate an attached mirror. Admission of
+   * a managed master remains a separate reader-retirement gate. */
+  if (managed_high && !staged_publish) {
+    return failure("high_cow_requires_staged_publish");
+  }
   if (staged_publish && (ccg.level != mmd.totlvl || !std::isfinite(layer.strength) ||
                          (mmd.sculpt_displacement_enabled && mmd.sculpt_displacement_texture)))
   {
@@ -4306,6 +4313,9 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           return failure("perf02_destination_extent");
         }
         ranges.push_back(range);
+        if (managed_high && !perf02_plan.reserve(1, MEM_allocN_len(dst.disps))) {
+          return failure("high_cow_detach_budget");
+        }
       }
       else if (!perf02_plan.reserve(size_t(area), sizeof(Grid))) {
         return not_applicable("perf02_replacement_budget");
@@ -9691,8 +9701,30 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
           [&](int i, uint64_t src) { copy_v3_v3(p[i], staged[int64_t(src)]); });
     };
     int allocated = 0;
+    HighRuntime::RegionalWrite high_region;
+    if (managed_high) {
+      /* Old destinations are identity checks only. Stage the complete
+       * dirty region (including sparse pages), never edit live aliases. */
+      std::vector<size_t> indices;
+      indices.reserve(grids.size());
+      for (const int g : grids) {
+        indices.push_back(size_t(g));
+      }
+      std::sort(indices.begin(), indices.end());
+      if (!HighRuntime::prepare_region(layer, indices, high_region)) {
+        return failure("high_cow_region_prepare");
+      }
+      for (const int dirty_i : grids.index_range()) {
+        Grid *p = HighRuntime::staged_write(layer, high_region, size_t(grids[dirty_i]));
+        if (!p) {
+          return failure("high_cow_region_stage");
+        }
+        allocated += destinations[dirty_i] == nullptr;
+        store_validated_grid(p, dirty_i);
+      }
+    }
     for (const int dirty_i : grids.index_range()) {
-      if (destinations[dirty_i]) {
+      if (managed_high || destinations[dirty_i]) {
         continue;
       }
       Grid *p = full_grid(dirty_i) ?
@@ -9708,7 +9740,7 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
     for (const int dirty_i : grids.index_range()) {
       const MDisps &dst = layer.disps[grids[dirty_i]];
       if (dst.disps != destinations[dirty_i] || dst.level != mmd.totlvl ||
-          dst.totdisp != area || (!dst.disps && !replacements[dirty_i]))
+          dst.totdisp != area || (!managed_high && !dst.disps && !replacements[dirty_i]))
       {
         return failure("perf02_destination_changed");
       }
@@ -9801,14 +9833,23 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
      * the transaction until the caller's existing boundary completes. */
     mesh.runtime->multires_master_writes.before_layer_payload_write();
     bke::multires_layers::weight_hot_delta_cache_invalidate(&layer);
-    for (const int dirty_i : grids.index_range()) {
-      const int g = grids[dirty_i];
-      if (replacements[dirty_i]) {
-        bke::multires_layers::resident_high::legacy_publish_missing(layer.disps[g],
-                                                                   replacements[dirty_i]);
+    if (managed_high) {
+      /* The checked exchange is all-or-nothing. The old destinations
+       * must never be dereferenced after publication. */
+      if (!HighRuntime::publish_region(layer, high_region)) {
+        return failure("high_cow_region_publish");
       }
-      else {
-        store_validated_grid(destinations[dirty_i], dirty_i);
+    }
+    else {
+      for (const int dirty_i : grids.index_range()) {
+        const int g = grids[dirty_i];
+        if (replacements[dirty_i]) {
+          bke::multires_layers::resident_high::legacy_publish_missing(layer.disps[g],
+                                                                     replacements[dirty_i]);
+        }
+        else {
+          store_validated_grid(destinations[dirty_i], dirty_i);
+        }
       }
     }
     perf02_plan.mark_published();
