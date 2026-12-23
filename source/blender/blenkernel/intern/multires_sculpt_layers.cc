@@ -6175,7 +6175,8 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
                       const bool omit_corrections = false,
                       const Span<bool> retained_corners = {},
                       SeparateCopyJournal *journal = nullptr,
-                      LegacyHighCopyReuse *reuse = nullptr)
+                      LegacyHighCopyReuse *reuse = nullptr,
+                      const bool share_managed_high = false)
 {
   const auto fixture_read = subdiv::displacement_lock_multires_fixture_read();
   static const bool trace = [] {
@@ -6229,6 +6230,13 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
   dst.sculpt_layer_recording = src.sculpt_layer_recording;
   dst.sculpt_layer_uid_high_water = src.sculpt_layer_uid_high_water;
   for (const MultiresSculptLayer &src_layer : src.sculpt_layers) {
+    if (share_managed_high && !omit_high && !omit_corrections &&
+        retained_corners.is_empty() && !journal && !reuse) {
+      if (MultiresSculptLayer *reader = clone_detached_high_reader(src_layer)) {
+        BLI_addtail(&dst.sculpt_layers, reader);
+        continue;
+      }
+    }
     auto *dst_layer = record_copy_allocation(MEM_new<MultiresSculptLayer>("multires sculpt layer copy"), journal);
     copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr,
                omit_high ? HighCopyPolicy::Omit : HighCopyPolicy::Deep, omit_corrections, retained_corners, journal, reuse);
