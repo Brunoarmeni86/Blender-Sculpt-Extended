@@ -1003,6 +1003,7 @@ class ScopedNativeHighOwner {
 
  public:
   bool binding_valid() const noexcept { return valid(); }
+  bool writable_binding() const noexcept { return mode_ == Mode::Writable && valid(); }
 
   ScopedNativeHighOwner() = default;
   ScopedNativeHighOwner(const ScopedNativeHighOwner &) = delete;
@@ -1271,6 +1272,11 @@ template<typename Layer> class ScopedLayerHighOwner {
     return owns_layer_identity(layer) && extent_valid(layer) && owner_.binding_valid();
   }
 
+  bool writable_layer_binding(const Layer &layer) const noexcept
+  {
+    return owns_layer_identity(layer) && extent_valid(layer) && owner_.writable_binding();
+  }
+
   ScopedLayerHighOwner() = default;
   ScopedLayerHighOwner(const ScopedLayerHighOwner &) = delete;
   ScopedLayerHighOwner &operator=(const ScopedLayerHighOwner &) = delete;
@@ -1439,6 +1445,18 @@ template<typename Layer> class LayerHighRuntime {
     if (!owner->adopt_detached(layer)) return false;
     layer.high_owner_runtime = owner.release();
     return true;
+  }
+
+  /* FINAL-A01: caller must prove exclusive legacy MEM ownership and retire
+   * borrowed CCG/evaluator aliases under serialized mutation. Repeated calls
+   * accept only a valid writable master, never an immutable reader. */
+  static bool ensure_writable_master(Layer &layer)
+  {
+    if (attached(layer)) {
+      const auto *owner = static_cast<const Owner *>(layer.high_owner_runtime);
+      return owner->writable_layer_binding(layer);
+    }
+    return adopt(layer);
   }
 
   static bool bind_reader(Layer &layer, NativeHighDirectory &&directory)
