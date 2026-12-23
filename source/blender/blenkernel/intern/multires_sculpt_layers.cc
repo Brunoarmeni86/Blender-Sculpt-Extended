@@ -3508,6 +3508,10 @@ static bool separate_collect_owned_pages(
     }
   }
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    /* FINAL-C02.4: a managed source must have valid writable authority. */
+    if (layer.high_owner_runtime && !NativeLayerHighRuntime::writable_binding(layer)) {
+      return false;
+    }
     if (!pages.add(&layer) || !pages.add(layer.base_deltas) ||
         !pages.add(layer.axis_stage) || !pages.add(layer.residual_stage) ||
         !disps(layer.disps, layer.grids_num))
