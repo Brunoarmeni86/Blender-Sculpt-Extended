@@ -87,3 +87,8 @@ Pinned C02-B review found that native subdivision does **not** go through `resam
 - Added real detached-layer native integration test `H07DetachedStackHandoffEnablesRemapResampleAndMerge`: C02-B two-layer batch handoff, one independently retained reader, transfer of exclusive page, actual remap with nontrivial reversed corners, resample to L2, actual merge, sparse preservation and exact numerical witness (4+9=13), original reader remains unchanged after source stack destruction. This invokes native layer functions on isolated stack data, not the registered UI subdivision or Conform operator, and not a real master attachment. Native test not yet run.
 
 Status: **C02-C partial implementation / live admission CLOSED**. Next work: qualify cumulative C02, prove full reader census and reader retirement, then admit explicitly bounded live routes. No claimed process-memory benefit or release-build promotion.
+
+
+### Cumulative C02-C qualification schedule
+
+Infrastructure commit `25deb3b5b923c859449901823f5add3580fe4026`, workflow [H07-C02-C native](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/workflows/high-cow01-h07-c02c-native.yml), pin `e4bf773b4d322722a017f0914a489c7668b5ba26`. Requires 86+ native tests and all four C02-B/C named cases in addition to C02-A. Workflow push trigger uses same non-cancelling local machine concurrency, isolated install and prior binary/fixture protection. New first step verifies the exact C01 run is completed SUCCESS before compiling C02; no C02 build on an unqualified C01. Prefer this cumulative campaign to separate C02-A/B manual builds. Observed run(s): 51324230327 (pending). No native C02 results asserted.
