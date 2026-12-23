@@ -3518,14 +3518,12 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
   const int storage_area = storage_side * storage_side;
   const bool lower_level_commit = ccg.level < mmd.totlvl;
   const char *staged_env = BLI_getenv("BLENDER_MULTIRES_LAYER_STAGED_PUBLISH_PERF02");
-  const bool staged_publish = staged_env && std::strcmp(staged_env, "1") == 0;
   using HighRuntime = bke::multires_layers::resident_high::LayerHighRuntime<MultiresSculptLayer>;
   const bool managed_high = HighRuntime::attached(layer);
-  /* The legacy publisher may not mutate an attached mirror. Admission of
-   * a managed master remains a separate reader-retirement gate. */
-  if (managed_high && !staged_publish) {
-    return failure("high_cow_requires_staged_publish");
-  }
+  /* Managed pages must use the transactional publisher regardless of the
+   * legacy diagnostic switch. Master admission remains a separate gate. */
+  const bool staged_publish = managed_high ||
+                              (staged_env && std::strcmp(staged_env, "1") == 0);
   if (staged_publish && (ccg.level != mmd.totlvl || !std::isfinite(layer.strength) ||
                          (mmd.sculpt_displacement_enabled && mmd.sculpt_displacement_texture)))
   {
