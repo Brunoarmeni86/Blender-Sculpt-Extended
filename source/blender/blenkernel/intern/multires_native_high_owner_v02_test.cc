@@ -1510,4 +1510,64 @@ TEST(MultiresNativeHighOwnerV02, H07StructuralHandoffRejectsNewReaderAndStaleReg
   high::legacy_release(master);
 }
 
+TEST(MultiresNativeHighOwnerV02, H07DetachedStackHandoffEnablesRemapResampleAndMerge)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  MultiresModifierData stack{};
+  stack.totlvl = 1;
+  auto *a = MEM_new<MultiresSculptLayer>("H07 first layer");
+  auto *b = MEM_new<MultiresSculptLayer>("H07 second layer");
+  auto *reader = MEM_new<MultiresSculptLayer>("H07 detached reader");
+  for (auto *layer : {a, b, reader}) {
+    layer->level = 1;
+    layer->grids_num = 2;
+    layer->strength = 1.0f;
+    layer->flag = MULTIRES_SCULPT_LAYER_VISIBLE;
+    layer->disps = MEM_new_array_zeroed<MDisps>(2, "H07 detached directories");
+    for (int i = 0; i < 2; ++i) {
+      layer->disps[i] = {4, 1, nullptr, nullptr};
+    }
+  }
+  a->disps[0].disps = MEM_new_array_zeroed<float[3]>(4, "H07 first page");
+  b->disps[0].disps = MEM_new_array_zeroed<float[3]>(4, "H07 second page");
+  a->disps[0].disps[0][0] = 4.0f;
+  b->disps[0].disps[0][0] = 9.0f;
+  BLI_addtail(&stack.sculpt_layers, a);
+  BLI_addtail(&stack.sculpt_layers, b);
+  ASSERT_TRUE(Runtime::adopt(*a));
+  ASSERT_TRUE(Runtime::adopt(*b));
+  ASSERT_TRUE(Runtime::share_reader(*a, *reader));
+  const auto *reader_page = reader->disps[0].disps;
+  const auto *exclusive_page = b->disps[0].disps;
+  const size_t budget = MEM_allocN_len(reader_page);
+  size_t copied = 0;
+  ASSERT_TRUE(Runtime::materialize_writable_stack({a, b}, budget, copied));
+  EXPECT_EQ(copied, budget);
+  EXPECT_EQ(b->disps[0].disps, exclusive_page);
+  EXPECT_NE(a->disps[0].disps, reader_page);
+
+  const int reversed[] = {1, 0};
+  ASSERT_TRUE(remap_surviving_corners(stack, 2, Span<int>(reversed, 2)));
+  EXPECT_EQ(a->disps[0].disps, nullptr);
+  EXPECT_EQ(b->disps[0].disps, nullptr);
+  EXPECT_EQ(b->disps[1].disps, exclusive_page);
+  ASSERT_TRUE(resample_all(stack, 2, 2));
+  stack.totlvl = 2;
+  EXPECT_EQ(a->level, 2);
+  EXPECT_EQ(b->level, 2);
+  EXPECT_EQ(a->disps[0].disps, nullptr);
+  EXPECT_EQ(b->disps[0].disps, nullptr);
+  ASSERT_TRUE(merge_down(stack));
+  ASSERT_EQ(stack.sculpt_layers.count(), 1);
+  auto *merged = active(stack);
+  ASSERT_NE(merged, nullptr);
+  EXPECT_EQ(merged->disps[0].disps, nullptr);
+  EXPECT_EQ(merged->disps[1].disps[0][0], 13.0f);
+  EXPECT_EQ(reader->disps[0].disps, reader_page);
+  EXPECT_EQ(reader->disps[0].disps[0][0], 4.0f);
+  clear(stack);
+  EXPECT_EQ(reader->disps[0].disps[0][0], 4.0f);
+  destroy_detached(*reader);
+}
+
 }  // namespace blender::bke::multires_layers::tests

@@ -20995,6 +20995,12 @@ static void multires_del_higher_impl(MultiresModifierData *mmd, Object *ob, cons
  * preflight while holding the reservation across native grid truncation. */
 static void multires_del_higher(MultiresModifierData *mmd, Object *ob, const int lvl)
 {
+  using HighRuntime = bke::multires_layers::resident_high::LayerHighRuntime<MultiresSculptLayer>;
+  if (!HighRuntime::legacy_stack_write_allowed(mmd->sculpt_layers)) {
+    BKE_modifier_set_error(ob, &mmd->modifier,
+                           "Managed High storage requires structural ownership handoff");
+    return;
+  }
   using namespace bke::multires_journal;
   UnboundNativeBoundary boundary(multires_native_boundary_gate(ob));
   if (!boundary) {
@@ -21005,6 +21011,11 @@ static void multires_del_higher(MultiresModifierData *mmd, Object *ob, const int
   if (!multires_force_sculpt_rebuild_impl(ob)) {
     BKE_modifier_set_error(ob, &mmd->modifier,
                            "Cannot truncate Multires levels while sculpt publication failed");
+    return;
+  }
+  if (!HighRuntime::legacy_stack_write_allowed(mmd->sculpt_layers)) {
+    BKE_modifier_set_error(ob, &mmd->modifier,
+                           "Cannot truncate managed High storage after Sculpt flush");
     return;
   }
   multires_del_higher_impl(mmd, ob, lvl);

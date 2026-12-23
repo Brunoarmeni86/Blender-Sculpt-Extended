@@ -53,6 +53,7 @@
 #include "DEG_depsgraph_query.hh"
 
 #include "multires_reshape.hh"
+#include "multires_native_high_owner_v02.hh"
 #include "multires_subdivide_flag_policy.hh"
 #ifdef _WIN32
 #  include "BLI_winstuff.h"
@@ -72,6 +73,9 @@
 #include "DNA_object_types.h"
 
 namespace blender {
+
+using StructuralHighRuntime =
+    bke::multires_layers::resident_high::LayerHighRuntime<MultiresSculptLayer>;
 
 namespace bke::multires_subdivide_policy {
 
@@ -2303,6 +2307,7 @@ static void multires_publish_subdivided_layer(MultiresSculptLayer &layer,
                                              MDisps *result,
                                              const int new_level)
 {
+  BLI_assert(StructuralHighRuntime::legacy_write_allowed(layer));
   for (int corner = 0; corner < layer.grids_num; corner++) {
     std::swap(layer.disps[corner], result[corner]);
   }
@@ -2340,6 +2345,7 @@ static bool multires_layer_can_keep_empty_subdivide(const MultiresSculptLayer &l
 static void multires_publish_empty_subdivided_layer(MultiresSculptLayer &layer,
                                                    const int new_level)
 {
+  BLI_assert(StructuralHighRuntime::legacy_write_allowed(layer));
   const int side = bke::subdiv::grid_size_from_level(new_level);
   for (int grid = 0; grid < layer.grids_num; grid++) {
     BLI_assert(layer.disps[grid].disps == nullptr && layer.disps[grid].hidden == nullptr);
@@ -2445,6 +2451,9 @@ static bool multires_subdivide_compact_layers(Object *object,
                                               const int top_level,
                                               const MultiresSubdivideModeType mode)
 {
+  if (!StructuralHighRuntime::legacy_stack_write_allowed(mmd->sculpt_layers)) {
+    return false;
+  }
   const double started = BLI_time_now_seconds();
   Mesh *mesh = id_cast<Mesh *>(object->data);
   MultiresSubdivisionPhaseTimer total_timer("compact_including_cleanup", "all", top_level, mesh->corners_num);
@@ -2564,7 +2573,8 @@ static bool multires_subdivide_compact_layers(Object *object,
   valid = valid && multires_force_sculpt_rebuild(object);
   }
   MultiresSubdivisionWriteTargets targets;
-  valid = valid && !multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED") &&
+  valid = valid && StructuralHighRuntime::legacy_stack_write_allowed(mmd->sculpt_layers) &&
+          !multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED") &&
           targets.prepare(*mesh, *base);
   if (valid) {
     MultiresSubdivisionPhaseTimer timer("publish_facesets", "all", top_level, mesh->corners_num);
@@ -2981,7 +2991,8 @@ struct MultiresL0SubdivisionLayers {
 
   bool prepare(MultiresModifierData &mmd, const Mesh &mesh, const int target)
   {
-    if (mmd.totlvl != 0 || target < 1 || target > 13 || mesh.corners_num <= 0) {
+    if (!StructuralHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers) ||
+        mmd.totlvl != 0 || target < 1 || target > 13 || mesh.corners_num <= 0) {
       return false;
     }
     for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
@@ -3009,6 +3020,7 @@ struct MultiresL0SubdivisionLayers {
   void publish()
   {
     for (auto &[layer, grids] : directories) {
+      BLI_assert(StructuralHighRuntime::legacy_write_allowed(*layer));
       BLI_assert(!layer->disps && layer->grids_num == 0 && layer->level == 0);
       bke::multires_layers::weight_hot_delta_cache_invalidate(layer);
       std::swap(layer->disps, grids);
@@ -3026,6 +3038,9 @@ static const char *multires_subdivide_admission_v01(const Mesh &mesh,
                                                    const int target,
                                                    const MultiresSubdivideModeType mode)
 {
+  if (!StructuralHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers)) {
+    return "Managed High storage requires structural ownership handoff before subdivision";
+  }
   if (target < 1 || target > 13 || mmd.totlvl < 0 || mmd.totlvl >= target ||
       mesh.corners_num <= 0 ||
       mesh.verts_num < 0 || mesh.edges_num < 0) {
@@ -5069,6 +5084,11 @@ void multiresModifier_subdivide_to_level(Object *object,
                            "Cannot subdivide: pending Sculpt publication failed");
     return;
   }
+  if (!StructuralHighRuntime::legacy_stack_write_allowed(mmd->sculpt_layers)) {
+    BKE_modifier_set_error(object, &mmd->modifier,
+                           "Cannot subdivide: managed High storage after Sculpt flush");
+    return;
+  }
 
   MultiresSubdivisionFaceSets face_sets;
   const auto prepare_face_sets = [&]() {
@@ -5208,7 +5228,8 @@ void multiresModifier_subdivide_to_level(Object *object,
   }
   valid = valid && multires_force_sculpt_rebuild(object);
   MultiresSubdivisionWriteTargets targets;
-  valid = valid && !multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED") &&
+  valid = valid && StructuralHighRuntime::legacy_stack_write_allowed(mmd->sculpt_layers) &&
+          !multires_subdivide_flag_v01("BLENDER_SCULPT_SUBDIVIDE_BASE_REJECT_STAGED") &&
           targets.prepare(*mesh, *base);
   if (valid) {
     /* before_layout_change() was recorded by targets.prepare(). */
@@ -6116,12 +6137,15 @@ const char *multiresModifier_conform_layers(Object *object,
                                            MultiresModifierData *mmd,
                                            const bool include_visible_layers)
 {
-  printf("[CONFORM_TRACE] CORE ENTER layers=%d\n", BLI_listbase_count(&mmd->sculpt_layers));
-  fflush(stdout);
   using namespace bke::multires_layers::conform;
   if (!object || !mmd || object->mode != OB_MODE_OBJECT) {
     return "Layer-aware Conform currently requires Object Mode";
   }
+  if (!StructuralHighRuntime::legacy_stack_write_allowed(mmd->sculpt_layers)) {
+    return "Managed High storage requires structural ownership handoff before Conform";
+  }
+  printf("[CONFORM_TRACE] CORE ENTER layers=%d\n", BLI_listbase_count(&mmd->sculpt_layers));
+  fflush(stdout);
   Mesh *mesh = id_cast<Mesh *>(object->data);
   if (mesh->key || ID_REAL_USERS(&mesh->id) > 1 ||
       CustomData_external_test(&mesh->corner_data, CD_MDISPS))
@@ -6401,6 +6425,9 @@ const char *multiresModifier_conform_layers(Object *object,
       (unsigned long long)conform_layer_samples);
   fflush(stdout);
 
+  if (!StructuralHighRuntime::legacy_stack_write_allowed(mmd->sculpt_layers)) {
+    return "Managed High storage changed during Conform staging; original data retained";
+  }
   printf("[CONFORM_TRACE] VALIDATION PASSED\n");
   fflush(stdout);
 
