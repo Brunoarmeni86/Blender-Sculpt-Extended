@@ -8120,7 +8120,7 @@ try
     const bool qualified = allow_high_transfer && masters > 0 && masters == eligible &&
                            high_stack_transfer_allowed(*mmd);
     std::fprintf(stderr,
-                 "[BSE_HIGH_C025_SEPARATE] qualified=%d masters=%zu eligible=%zu\\n",
+                 "[BSE_HIGH_C025_SEPARATE] qualified=%d masters=%zu eligible=%zu\n",
                  int(qualified), masters, eligible);
     if (!qualified) {
       return false;
