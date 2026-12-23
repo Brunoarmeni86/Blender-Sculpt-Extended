@@ -1361,6 +1361,17 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
       }
     }
   }
+  /* C02.6-A: disposable diagnostic fixtures only. Never admit MemFile Undo
+   * here: its allocation provenance and reader lifetime are not qualified. */
+  const char *admit_high = std::getenv("BLENDER_MULTIRES_HIGH_SEPARATE_ADOPT_C025");
+  if (admit_high && std::strcmp(admit_high, "1") == 0 &&
+      !BLO_read_data_is_undo(reader)) {
+    size_t masters = 0;
+    const bool admitted = !compact_load &&
+                          bke::multires_layers::adopt_high_stack_for_native(*mmd, masters);
+    std::fprintf(stderr, "[BSE_HIGH_C025_LOAD] admitted=%d masters=%zu undo=0\\n",
+                 int(admitted), masters);
+  }
   if (memory_audit_m04_enabled()) {
     memory_audit_m04(*mmd, BLO_read_data_is_undo(reader) ? "UNDO_READ" : "FILE_READ", 0);
   }
