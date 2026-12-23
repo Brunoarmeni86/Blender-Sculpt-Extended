@@ -1369,7 +1369,7 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
     size_t masters = 0;
     const bool admitted = !compact_load &&
                           bke::multires_layers::adopt_high_stack_for_native(*mmd, masters);
-    std::fprintf(stderr, "[BSE_HIGH_C025_LOAD] admitted=%d masters=%zu undo=0\\n",
+    std::fprintf(stderr, "[BSE_HIGH_C025_LOAD] admitted=%d masters=%zu undo=0\n",
                  int(admitted), masters);
   }
   if (memory_audit_m04_enabled()) {
