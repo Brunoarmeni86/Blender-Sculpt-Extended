@@ -164,7 +164,8 @@ def main():
         require(m.total_levels > 0 and m.levels == m.total_levels and len(m.sculpt_layers) > 0,
                 "top-level layered seed required")
         require(not obj.animation_data and not obj.data.shape_keys and
-                all(l.residual_stage_count == 0 for l in m.sculpt_layers), "ordinary layers only")
+                (any(l.residual_stage_count > 0 for l in m.sculpt_layers) if high else
+                 all(l.residual_stage_count == 0 for l in m.sculpt_layers)), "lane-specific residual layout required")
         chosen = {int(i) for i in args.faces.split(",") if i}
         require(chosen and min(chosen) >= 0 and max(chosen) < len(obj.data.polygons)
                 and len(chosen) < len(obj.data.polygons), "proper face subset required")
