@@ -5100,6 +5100,24 @@ MultiresSculptLayer *add(MultiresModifierData &mmd,
   layer->group_flag = 0;
   layer->group_name[0] = '\0';
   allocate_layer_grids(*layer, level, grids_num);
+  /* FINAL-A02: experimental admission only for a freshly allocated, private
+   * layer. Existing masters and evaluated copies are never adopted here.
+   * Keep disabled until downstream initialization and legacy writers qualify. */
+  static const bool adopt_new_high = [] {
+    const char *value = std::getenv("BLENDER_MULTIRES_HIGH_ADOPT_NEW_FINAL_A");
+    return value && std::strcmp(value, "1") == 0;
+  }();
+  if (adopt_new_high && layer->disps && layer->grids_num > 0) {
+    try {
+      NativeLayerHighRuntime::ensure_writable_master(*layer);
+    }
+    catch (const std::bad_alloc &) {
+      /* Admission allocation failure preserves the private legacy owner. */
+    }
+    catch (const std::length_error &) {
+      /* Unsupported directory extent: retain legacy ownership. */
+    }
+  }
   assign_new_layer_uid(mmd, *layer);
   if (SubdivCCG::absolute_observation_enabled()) {
     weight_absolute_composition_invalidate();
