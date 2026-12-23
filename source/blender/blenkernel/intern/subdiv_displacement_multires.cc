@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 
@@ -355,6 +356,13 @@ static bool rc2_install_high_leases(MultiresModifierData &dst,
   return true;
 }
 
+struct HighSampleLayerRelease {
+  void operator()(MultiresSculptLayer *layer) const
+  {
+    if (layer) multires_layers::destroy_detached(*layer);
+  }
+};
+
 struct MultiresDisplacementData {
   /* Destruction order: release the borrowed vectors/spans first, then
    * the private descriptor stack and cage. Only RC2 corrected fixtures
@@ -385,6 +393,7 @@ struct MultiresDisplacementData {
   Span<int> face_ptex_offset = {};
   /* Layers that can actually contribute to displacement evaluation.
    * Filtering this list once avoids checking hidden/zero-strength layers for every sample. */
+  std::vector<std::unique_ptr<MultiresSculptLayer, HighSampleLayerRelease>> high_sample_layers;
   Vector<const MultiresSculptLayer *> sampled_layers;
   /* Sanity check, is used in debug builds.
    * Controls that initialize() was called prior to eval_displacement(). */
@@ -1237,6 +1246,43 @@ static void displacement_init_data(Displacement &displacement,
   displacement_data_init_mapping(displacement, mesh);
 }
 
+/* H08: private retained views only. No adoption of a live or evaluated legacy master.
+ * Stage every descriptor before replacing the borrowed list. The base mesh/CCG
+ * still follows its existing lifetime contract. Caller must serialize the source. */
+static void displacement_try_high_sample_snapshot(MultiresDisplacementData &data,
+                                                  const Mesh &mesh,
+                                                  const MultiresModifierData &mmd)
+try
+{
+  const char *enabled = std::getenv("BLENDER_MULTIRES_HIGH_READ_SNAPSHOT_H08");
+  if (!enabled || std::strcmp(enabled, "1") != 0 ||
+      std::strcmp(mmd.modifier.name, "RC2_Q09_CORRECTED_FIXTURE") == 0 ||
+      multires_layers::correction_stage_present(mmd) || data.texture.active ||
+      mmd.sculpt_shrinkwrap_enabled || data.sampled_layers.is_empty() ||
+      CustomData_external_test(const_cast<CustomData *>(&mesh.corner_data), CD_MDISPS)) {
+    return;
+  }
+  decltype(data.high_sample_layers) staged;
+  staged.reserve(data.sampled_layers.size());
+  for (const MultiresSculptLayer *source : data.sampled_layers) {
+    if (source->grids_num != mesh.corners_num || source->level != mmd.totlvl) return;
+    std::unique_ptr<MultiresSculptLayer, HighSampleLayerRelease> reader(
+        multires_layers::clone_detached_high_reader(*source));
+    if (!reader) return;
+    staged.push_back(std::move(reader));
+  }
+  data.high_sample_layers = std::move(staged);
+  for (int i = 0; i < data.sampled_layers.size(); ++i) {
+    data.sampled_layers[i] = data.high_sample_layers[size_t(i)].get();
+  }
+}
+catch (const std::bad_alloc &) {
+  /* No borrowed pointer was replaced. */
+}
+catch (const std::length_error &) {
+  /* No borrowed pointer was replaced. */
+}
+
 static void displacement_init_functions(Displacement *displacement)
 {
   displacement->initialize = initialize;
@@ -1262,6 +1308,7 @@ static Displacement *displacement_build_multires_binding(
       MEM_new<MultiresDisplacementData>("multires displacement data"), destroy_data);
   binding->user_data = data.get();
   displacement_init_data(*binding, subdiv, mesh, mmd);
+  displacement_try_high_sample_snapshot(*data, mesh, mmd);
   data->texture_matrix = texture_matrix;
   displacement_init_functions(binding.get());
   rc2_refresh_reader_census(*data);
@@ -1613,6 +1660,7 @@ bool displacement_bind_staged_corrections(Subdiv &subdiv,
   const auto &data = *static_cast<const MultiresDisplacementData *>(binding->user_data);
   if (data.is_initialized || data.subdiv != &subdiv || data.mesh != &mesh ||
       data.mmd != &mmd || data.borrowed_native_shadow || data.texture.active ||
+      !data.high_sample_layers.empty() ||
       !data.axis_shadow.is_empty() || subdiv.rc2_force_scalar) return false;
   const int side = grid_size_from_level(mmd.totlvl);
   const int area = side * side;
@@ -1790,7 +1838,7 @@ bool displacement_retarget_staged_corrections(Subdiv &subdiv,
   if (!data.is_initialized || !data.staged_binding_complete ||
       data.borrowed_native_shadow || data.texture.active ||
       data.subdiv!=&subdiv || data.mesh!=&mesh || data.mmd!=&source ||
-      data.rc2_owned_cage || data.rc2_owned_layers ||
+      data.rc2_owned_cage || data.rc2_owned_layers || !data.high_sample_layers.empty() ||
       data.top_level!=source.totlvl ||
       data.grid_size!=grid_size_from_level(source.totlvl) ||
       !data.mdisps ||
@@ -2171,6 +2219,7 @@ bool displacement_matches_shape_key_binding(const Subdiv &subdiv,
   const Span<int> offsets = subdiv.cache_.face_ptex_offset;
   if (!data.is_initialized) return reject("not_initialized");
   if (data.borrowed_native_shadow) return reject("native_shadow");
+  if (!data.high_sample_layers.empty()) return reject("retained_high_snapshot");
   if (data.subdiv != &subdiv) return reject("subdiv_identity");
   if (data.mesh != &mesh) return reject("mesh_identity");
   if (data.mmd != &mmd) return reject("modifier_identity");

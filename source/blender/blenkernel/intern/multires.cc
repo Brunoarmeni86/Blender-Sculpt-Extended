@@ -19149,6 +19149,12 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       }
       return true;
     }
+    /* H10: the legacy global solver exchanges raw native pointers. It may
+     * not follow a refused managed regional transaction. */
+    if (layer->high_owner_runtime) {
+      std::fprintf(stderr, "[HIGH_COW01] global commit refused: managed layer\n");
+      return fail();
+    }
     /* The independent precommit reference is normally retired here.
      * F22-F1: keep only old canonical positions in a separately requested
      * bounded fallback observation. No publication permission. */
@@ -19899,6 +19905,7 @@ static bool multires_flush_sculpt_updates_impl(Object *object, bool *r_local_sur
       }
     }
     /* All participating storage was acquired and validated above. */
+    if (layer->high_owner_runtime) return fail();
     mesh->runtime->multires_master_writes.before_layer_payload_write();
     int kept_implicit_grids = 0;
     int kept_exact_grids = 0;
@@ -20443,6 +20450,10 @@ bool multires_symmetry_legacy_transfer(Object &object,
   /* Recheck AFTER the editor's Undo preparation, and retain the same
    * optional native reservation through staging, store and retirement.
    * The transfer owns candidate staging; never flush an unrelated stroke. */
+  if (!bke::multires_layers::legacy_high_stack_write_allowed(mmd)) {
+    error = "Multires symmetry: managed High stack requires a structural handoff";
+    return false;
+  }
   if (!multires_symmetry_legacy_ready(object, mmd, base_surface, error)) return false;
   const auto transfer=base_surface ? bke::multires_layers::symmetrize_multires_base :
                                      bke::multires_layers::symmetrize_active_detail;

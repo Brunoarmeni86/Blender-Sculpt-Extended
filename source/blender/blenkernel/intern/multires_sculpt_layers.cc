@@ -6104,6 +6104,34 @@ MultiresSculptLayer *clone_detached(const MultiresSculptLayer &source)
   return layer;
 }
 
+MultiresSculptLayer *clone_detached_high_reader(const MultiresSculptLayer &source)
+try
+{
+  if (!NativeLayerHighRuntime::valid_binding(source) || correction_stage_present(source) ||
+      source.base_deltas || source.base_verts_num) {
+    return nullptr;
+  }
+  const auto release = [](MultiresSculptLayer *layer) { destroy_detached(*layer); };
+  std::unique_ptr<MultiresSculptLayer, decltype(release)> reader(
+      MEM_new<MultiresSculptLayer>("multires immutable High reader"), release);
+  copy_layer(*reader, source, nullptr, HighCopyPolicy::Omit);
+  if (!NativeLayerHighRuntime::share_reader(source, *reader)) {
+    return nullptr;
+  }
+  return reader.release();
+}
+catch (const std::bad_alloc &) {
+  return nullptr;
+}
+catch (const std::length_error &) {
+  return nullptr;
+}
+
+bool legacy_high_stack_write_allowed(const MultiresModifierData &mmd)
+{
+  return NativeLayerHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers);
+}
+
 void destroy_detached(MultiresSculptLayer &layer)
 {
   free_layer(layer);

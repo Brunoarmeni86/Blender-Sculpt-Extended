@@ -309,6 +309,12 @@ bool group_toggle_collapsed(MultiresModifierData &mmd, int group_id);
 MultiresSculptLayer *duplicate(MultiresModifierData &mmd, const MultiresSculptLayer &source);
 /** Detached deep copy used by focused editor Undo snapshots. */
 MultiresSculptLayer *clone_detached(const MultiresSculptLayer &source);
+/** Detached immutable High reader; only an already managed, uncorrected source is admitted.
+ * Caller must hold the existing descriptor mutation/retirement exclusion during cloning.
+ * The result owns its descriptors and retains High pages independently; free via destroy_detached. */
+MultiresSculptLayer *clone_detached_high_reader(const MultiresSculptLayer &source);
+/** Raw structural and Undo writers must refuse managed layer stacks. */
+bool legacy_high_stack_write_allowed(const MultiresModifierData &mmd);
 /* Q07E3b: dormant bounded storage, no evaluator consumption/publication.
  * Set accepts an EMPTY detached owner only. Structural validation does not
  * certify the corner binding or actual high payload; caller must do that. */

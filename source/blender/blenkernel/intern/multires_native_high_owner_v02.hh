@@ -1002,6 +1002,8 @@ class ScopedNativeHighOwner {
   }
 
  public:
+  bool binding_valid() const noexcept { return valid(); }
+
   ScopedNativeHighOwner() = default;
   ScopedNativeHighOwner(const ScopedNativeHighOwner &) = delete;
   ScopedNativeHighOwner &operator=(const ScopedNativeHighOwner &) = delete;
@@ -1255,6 +1257,16 @@ template<typename Layer> class ScopedLayerHighOwner {
   }
 
  public:
+  bool owns_layer_identity(const Layer &layer) const noexcept
+  {
+    return layer_ == &layer && matches();
+  }
+
+  bool valid_layer_binding(const Layer &layer) const noexcept
+  {
+    return owns_layer_identity(layer) && extent_valid(layer) && owner_.binding_valid();
+  }
+
   ScopedLayerHighOwner() = default;
   ScopedLayerHighOwner(const ScopedLayerHighOwner &) = delete;
   ScopedLayerHighOwner &operator=(const ScopedLayerHighOwner &) = delete;
@@ -1410,6 +1422,12 @@ template<typename Layer> class LayerHighRuntime {
     return true;
   }
 
+  static bool valid_binding(const Layer &layer) noexcept
+  {
+    const auto *owner = static_cast<const Owner *>(layer.high_owner_runtime);
+    return owner && owner->valid_layer_binding(layer);
+  }
+
   static bool adopt(Layer &layer)
   {
     if (attached(layer)) return false;
@@ -1430,7 +1448,7 @@ template<typename Layer> class LayerHighRuntime {
 
   static bool share_reader(const Layer &source, Layer &destination)
   {
-    if (!attached(source) || attached(destination)) return false;
+    if (!valid_binding(source) || attached(destination)) return false;
     const auto *source_owner = static_cast<const Owner *>(source.high_owner_runtime);
     auto owner = std::make_unique<Owner>();
     if (!source_owner->share_detached_reader(*owner, destination)) return false;
@@ -1445,25 +1463,26 @@ template<typename Layer> class LayerHighRuntime {
                              RegionalWrite &write)
   {
     auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
-    return owner && owner->prepare_region(indices, write);
+    return owner && owner->owns_layer_identity(layer) && owner->prepare_region(indices, write);
   }
 
   static float (*staged_write(Layer &layer, RegionalWrite &write, size_t index))[3]
   {
     auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
-    return owner ? owner->staged_write(write, index) : nullptr;
+    return owner && owner->owns_layer_identity(layer) ? owner->staged_write(write, index) : nullptr;
   }
 
   static bool publish_region(Layer &layer, RegionalWrite &write) noexcept
   {
     auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
-    return owner && owner->publish_region(write);
+    return owner && owner->owns_layer_identity(layer) && owner->publish_region(write);
   }
 
   static bool materialize(Layer &layer)
   {
     auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
     if (!owner) return true;
+    if (!owner->owns_layer_identity(layer)) return false;
     if (!owner->materialize_for_structural_write() && !owner->materialize_reader()) return false;
     layer.high_owner_runtime = nullptr;
     delete owner;
@@ -1542,7 +1561,7 @@ template<typename Layer> class LayerHighRuntime {
   {
     auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
     if (!owner) return true;
-    if (!owner->retire_before_descriptor_release()) return false;
+    if (!owner->owns_layer_identity(layer) || !owner->retire_before_descriptor_release()) return false;
     layer.high_owner_runtime = nullptr;
     delete owner;
     return true;

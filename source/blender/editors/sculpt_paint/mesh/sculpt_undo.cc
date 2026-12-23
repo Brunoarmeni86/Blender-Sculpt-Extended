@@ -2895,6 +2895,8 @@ static bool sculpt_layer_undo_persistent_payload_swap(
 try
 {
   if (recovery_failed) { *recovery_failed = false; }
+  /* H11: swap/decode below requires individually owned legacy allocations. */
+  if (layer.high_owner_runtime) return false;
   undo_data.ensure_compression_complete();
   if (!undo_data.sculpt_layer_undo || undo_data.sculpt_layer_grid_area <= 0 ||
       undo_data.compressed_layer_disps.size() != undo_data.compressed_indices.size() ||
@@ -3378,6 +3380,21 @@ static bool sculpt_layer_undo_persistent_frame_matches(const MultiresModifierDat
 static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
     bContext *C, Depsgraph *depsgraph, Object &object, StepData &step_data)
 {
+  /* H11: refuse before a lower-level deferred swap or legacy persistent exchange.
+   * Do not promote a read-only attachment and do not enter the fallback path. */
+  if (step_data.type == Type::Position && !step_data.layer_frame.is_empty()) {
+    for (const ModifierData &md : object.modifiers) {
+      if (md.type == eModifierType_Multires && md.name == step_data.layer_frame_modifier) {
+        const auto &mmd = reinterpret_cast<const MultiresModifierData &>(md);
+        if (!bke::multires_layers::legacy_high_stack_write_allowed(mmd)) {
+          step_data.position_restore_rejected = true;
+          std::fprintf(stderr, "[LAYER_UNDO_TRANSACTION] rejected=MANAGED_HIGH_STACK\n");
+          return SculptLayerPersistentRestoreResult::Refreshed;
+        }
+        break;
+      }
+    }
+  }
   /* Lower-level CCG Undo does not need (and must not be gated by) a top-level
    * persistent snapshot. Route it before the persistent-only eligibility guard.
    * The unchanged frame is restored by native coordinate exchange, then a normal

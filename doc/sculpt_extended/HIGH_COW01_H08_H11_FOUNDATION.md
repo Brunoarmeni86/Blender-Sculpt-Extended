@@ -1,0 +1,14 @@
+# HIGH-COW01 H08–H11 foundation — 2026-12-23
+
+Parent eef1330affa11c3aecd0afc4e254f8727b304f83. BUILD10 and the M05 candidate remain protected; no merge or release.
+
+| Stage | Implemented in this checkpoint | Still required |
+| --- | --- | --- |
+| H08 | Explicit detached immutable reader retains already-managed High pages; validates layer identity; optional ordinary Subdiv snapshot (BLENDER_MULTIRES_HIGH_READ_SNAPSHOT_H08=1, default off). Stages all sampled descriptors before changing the binding; no corrected RC2 or external storage. | Native evaluation oracle, source/mesh retirement and invalidation barriers, evaluator/CCG lifetime and concurrency proof. |
+| H09 | Reusable detached read-copy API and identity refusal; ordinary modifier copy remains deep, no automatic master/evaluated sharing. | Safe live master admission, evaluated copy/CCG transitions and production ownership propagation. |
+| H10 | Managed active layer blocks global legacy Commit fallback and final raw exchange; legacy symmetry rejects a managed stack. Previous H07 regional/structural handoff remains. | Full writer matrix, transaction correctness, structural handoff integration in live paths. |
+| H11 | Persistent position Undo/Redo legacy raw exchange blocked for managed layers, including early deferred route; existing deep Undo clones and transient runtime serialization behavior unchanged. | Real managed Undo/Redo transactions, MemFile save/reopen, group/symmetry/Separate, Shape Keys, Draw Transport qualification. |
+
+Scope: read-copy only for already managed uncorrected layers with no base payload; optional evaluator snapshot only for all sampled, top-level layers. No implicit live ownership adoption, no reader promotion, no new concurrency mechanism. Snapshot admission failure preserves existing borrowed evaluation; it does not certify retirement. Base cage, mesh, CCG and texture storage are not retained by this feature. Pointer-identity reuse and correction binding cannot treat the new snapshot as the live modifier. H08 native tests exercise read-copy retention across source COW and disposal and foreign-runtime refusal; not evidence of evaluator integration or production memory gains. Existing source-exclusion contract still applies.
+
+Native compilation, 88-test suite (86 previous plus 2 new), exact private A/B and optional L5 copy diagnostics pending. The user manually launches benchmarks. No native results claimed from this source, no productive COW enabled.

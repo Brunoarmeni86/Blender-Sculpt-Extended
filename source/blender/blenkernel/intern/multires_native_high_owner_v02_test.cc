@@ -1570,4 +1570,72 @@ TEST(MultiresNativeHighOwnerV02, H07DetachedStackHandoffEnablesRemapResampleAndM
   destroy_detached(*reader);
 }
 
+TEST(MultiresNativeHighOwnerV02, H08DetachedImmutableReaderRetainsHighAfterSourceRelease)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  auto *master = MEM_new<MultiresSculptLayer>("H08 source");
+  master->level = 1;
+  master->grids_num = 2;
+  master->strength = 0.75f;
+  master->flag = MULTIRES_SCULPT_LAYER_VISIBLE;
+  master->sculpt_uid = 17;
+  master->disps = MEM_new_array_zeroed<MDisps>(2, "H08 source descriptors");
+  master->disps[0] = {4, 1, MEM_new_array_zeroed<float[3]>(4, "H08 source page"), nullptr};
+  master->disps[1] = {4, 1, nullptr, nullptr};
+  master->disps[0].disps[1][2] = 17.0f;
+  EXPECT_EQ(clone_detached_high_reader(*master), nullptr);
+  ASSERT_TRUE(Runtime::adopt(*master));
+  auto *reader = clone_detached_high_reader(*master);
+  ASSERT_NE(reader, nullptr);
+  EXPECT_TRUE(Runtime::valid_binding(*reader));
+  EXPECT_NE(reader->disps, master->disps);
+  EXPECT_EQ(reader->disps[0].disps, master->disps[0].disps);
+  EXPECT_EQ(reader->strength, 0.75f);
+  EXPECT_EQ(reader->sculpt_uid, 17);
+  EXPECT_EQ(reader->disps[1].disps, nullptr);
+  EXPECT_EQ(grid_ensure(*reader, 0), nullptr);
+  Runtime::RegionalWrite region;
+  ASSERT_TRUE(Runtime::prepare_region(*master, {0}, region));
+  auto *page = Runtime::staged_write(*master, region, 0);
+  ASSERT_NE(page, nullptr);
+  page[1][2] = 21.0f;
+  ASSERT_TRUE(Runtime::publish_region(*master, region));
+  EXPECT_NE(reader->disps[0].disps, master->disps[0].disps);
+  EXPECT_EQ(master->disps[0].disps[1][2], 21.0f);
+  destroy_detached(*master);
+  EXPECT_TRUE(Runtime::valid_binding(*reader));
+  EXPECT_EQ(reader->disps[0].disps[1][2], 17.0f);
+  destroy_detached(*reader);
+}
+
+TEST(MultiresNativeHighOwnerV02, H08ForeignRuntimeSlotRefusesAllTransitions)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  MultiresSculptLayer a{}, b{}, reader{};
+  for (auto *layer : {&a, &b, &reader}) {
+    layer->level = 1;
+    layer->grids_num = 1;
+    layer->disps = MEM_new_array_zeroed<MDisps>(1, "H08 identity descriptors");
+    layer->disps[0] = {4, 1, nullptr, nullptr};
+  }
+  a.disps[0].disps = MEM_new_array_zeroed<float[3]>(4, "H08 identity page");
+  ASSERT_TRUE(Runtime::adopt(a));
+  b.high_owner_runtime = a.high_owner_runtime;
+  EXPECT_FALSE(Runtime::valid_binding(b));
+  EXPECT_FALSE(Runtime::share_reader(b, reader));
+  EXPECT_EQ(clone_detached_high_reader(b), nullptr);
+  Runtime::RegionalWrite region;
+  EXPECT_FALSE(Runtime::prepare_region(b, {0}, region));
+  EXPECT_EQ(Runtime::staged_write(b, region, 0), nullptr);
+  EXPECT_FALSE(Runtime::publish_region(b, region));
+  EXPECT_FALSE(Runtime::materialize(b));
+  EXPECT_FALSE(Runtime::retire(b));
+  EXPECT_TRUE(Runtime::valid_binding(a));
+  b.high_owner_runtime = nullptr;
+  ASSERT_TRUE(Runtime::retire(a));
+  for (auto *layer : {&a, &b, &reader}) {
+    MEM_delete(layer->disps);
+  }
+}
+
 }  // namespace blender::bke::multires_layers::tests
