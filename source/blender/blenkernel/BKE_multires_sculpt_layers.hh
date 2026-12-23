@@ -317,6 +317,9 @@ MultiresSculptLayer *clone_detached_high_reader(const MultiresSculptLayer &sourc
 bool legacy_high_stack_write_allowed(const MultiresModifierData &mmd);
 /** Authority check only; does not establish evaluator quiescence. */
 bool high_stack_transfer_allowed(const MultiresModifierData &mmd);
+/* Diagnostic admission: caller guarantees exclusive allocations and quiescence. */
+bool adopt_high_stack_for_native(MultiresModifierData &mmd, size_t &r_masters);
+
 
 /** Transactional structural handoff. Caller must retire borrowed CCG/evaluator
  * aliases, invalidate dependent caches and serialize the subsequent mutation.
