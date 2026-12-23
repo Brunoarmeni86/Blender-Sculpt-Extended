@@ -146,8 +146,17 @@ def main():
     report = dict(result="INCOMPLETE", cycles=[], original_id_survived=False,
                   scope="background automatic WM Edit Separate, evaluated preview")
     try:
-        require(os.environ.get("BLENDER_MULTIRES_SEPARATE_MEMFILE_V01") == "1",
-                "MemFile opt-in required")
+        high = os.environ.get("BLENDER_MULTIRES_HIGH_SEPARATE_ADOPT_C025") == "1"
+        if high:
+            require(all(os.environ.get("BLENDER_MULTIRES_SEPARATE_" + flag) == "1"
+                        for flag in ("PREPARED_V01", "CHECKPOINT_V01", "LIVE_MAIN_V01", "TERMINAL_V01")),
+                    "High terminal opt-in required")
+            require(os.environ.get("BLENDER_MULTIRES_SEPARATE_MEMFILE_V01") != "1",
+                    "legacy MemFile route forbidden in High lane")
+        else:
+            require(os.environ.get("BLENDER_MULTIRES_SEPARATE_MEMFILE_V01") == "1",
+                    "MemFile opt-in required")
+        report["high_terminal_requested"] = high
         require(len(bpy.context.scene.objects) == 1, "one-object seed required")
         obj = bpy.data.objects[args.object]
         m = modifier(obj)
