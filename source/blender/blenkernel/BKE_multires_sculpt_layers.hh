@@ -346,7 +346,8 @@ void clear(MultiresModifierData &mmd);
 void copy(MultiresModifierData &dst, const MultiresModifierData &src);
 /** Generic copy callback must retire destination readers, clear owned data and shallow-copy DNA. */
 void copy_after_generic(MultiresModifierData &dst, const MultiresModifierData &src,
-                        bool reuse_high, FunctionRef<void()> generic_copy);
+                        bool reuse_high, FunctionRef<void()> generic_copy,
+                        bool share_managed_high = false);
 /** RC2 private reader construction only. Copy native metadata and companions
  * but leave High page slots null. The caller must install an independent
  * immutable reader lease in every materialized slot before binding.
