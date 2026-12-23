@@ -1334,4 +1334,57 @@ TEST(MultiresNativeHighOwnerV02, H07AttachedRegionPreservesOtherPagesAndAbandons
   MEM_delete(reader.disps);
 }
 
+TEST(MultiresNativeHighOwnerV02, H07LegacyStructuralRefusalPrecedesStackMutation)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  for (const bool managed_first : {false, true}) {
+    MultiresModifierData stack{};
+    stack.totlvl = 1;
+    auto *legacy = MEM_new<MultiresSculptLayer>("H07 legacy layer");
+    auto *managed = MEM_new<MultiresSculptLayer>("H07 managed layer");
+    for (auto *layer : {legacy, managed}) {
+      layer->level = 1;
+      layer->grids_num = 1;
+      layer->strength = 1.0f;
+      layer->flag = MULTIRES_SCULPT_LAYER_VISIBLE;
+      layer->disps = MEM_new_array_zeroed<MDisps>(1, "H07 structural descriptors");
+      layer->disps[0] = {4, 1, MEM_new_array_zeroed<float[3]>(4, "H07 structural page"), nullptr};
+    }
+    legacy->disps[0].disps[0][0] = 4.0f;
+    managed->disps[0].disps[0][0] = 9.0f;
+    BLI_addtail(&stack.sculpt_layers, managed_first ? managed : legacy);
+    BLI_addtail(&stack.sculpt_layers, managed_first ? legacy : managed);
+    ASSERT_TRUE(Runtime::adopt(*managed));
+    const auto *legacy_page = legacy->disps[0].disps;
+    const auto *managed_page = managed->disps[0].disps;
+    const auto *legacy_directory = legacy->disps;
+    const auto *managed_directory = managed->disps;
+
+    EXPECT_FALSE(Runtime::legacy_stack_write_allowed(stack.sculpt_layers));
+    EXPECT_FALSE(resample_all(stack, 2, 1));
+    const int identity[] = {0};
+    EXPECT_FALSE(remap_surviving_corners(stack, 1, Span<int>(identity, 1)));
+    EXPECT_FALSE(merge_down(stack));
+    EXPECT_EQ(stack.sculpt_layers.count(), 2);
+    EXPECT_EQ(legacy->level, 1);
+    EXPECT_EQ(managed->level, 1);
+    EXPECT_EQ(legacy->disps, legacy_directory);
+    EXPECT_EQ(managed->disps, managed_directory);
+    EXPECT_EQ(legacy->disps[0].disps, legacy_page);
+    EXPECT_EQ(managed->disps[0].disps, managed_page);
+    EXPECT_EQ(legacy->disps[0].disps[0][0], 4.0f);
+    EXPECT_EQ(managed->disps[0].disps[0][0], 9.0f);
+    EXPECT_TRUE(Runtime::attached(*managed));
+
+    ASSERT_TRUE(Runtime::materialize(*managed));
+    EXPECT_TRUE(Runtime::legacy_stack_write_allowed(stack.sculpt_layers));
+    ASSERT_TRUE(resample_all(stack, 2, 1));
+    EXPECT_EQ(legacy->level, 2);
+    EXPECT_EQ(managed->level, 2);
+    EXPECT_EQ(legacy->disps[0].disps[0][0], 4.0f);
+    EXPECT_EQ(managed->disps[0].disps[0][0], 9.0f);
+    clear(stack);
+  }
+}
+
 }  // namespace blender::bke::multires_layers::tests

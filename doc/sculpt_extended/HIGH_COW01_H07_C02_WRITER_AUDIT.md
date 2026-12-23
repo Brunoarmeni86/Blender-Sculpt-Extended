@@ -40,3 +40,19 @@ The C01 patch introduces a managed-only path inside multires_sculpt_layer_commit
 Run first on disposable L2/L3 fixtures, with protected prior binaries and fixtures, then L5 if exact gates pass. For each enabled route compare legacy OFF and candidate ON using common stored input, actual registered operator and complete receipts. Require non-vacuous mutation, correct sparse/hidden semantics, exact expected geometry or existing documented oracle tolerance, source/retained-reader isolation, unchanged untouched page identities where promised, correct retirement, fault-before-publication no-op, validUndo/Redo plus independent save/reopen, protected file hashes. Inject refusal at first and last participating layer; specifically test that Bake to Base produces no partial base publication, and remap performs no partial descriptor transfer. Measure process private/working memory and allocation/copy counts independently, not summed avoided allocations as RAM saved.
 
 Status: **AUDIT_PARTIAL / NATIVE_C02_NOT_RUN / MASTER_ADMISSION_CLOSED**. No release promotion, no new compilation or test dispatch from this audit.
+
+
+## C02-A — fail-closed implementation checkpoint (2026-12-23)
+
+Implemented a read-only common `LayerHighRuntime::legacy_write_allowed` / `legacy_stack_write_allowed` predicate. An attached owner is refused regardless of reader/writer mode; this is intentionally a containment step, not an automatic materialization or a synchronization primitive. The stack scan does not materialize any layer, so first/last-layer refusal cannot detach a prefix.
+
+- Legacy zero-payload compaction skips attached mirrors (both single-grid and stack routines).
+- Resample rejects the affected stack before touching layer payloads or cache.
+- HR Merge/Bake to Base rejects an attached visible participant before the first base displacement publication.
+- Corner remap public entry, preflight, raw transfer and tracked Separate transfer reject an attached stack before their publication; retain journal-only cleanup ownership.
+- Merge/group flatten excludes attached participants before destination stores.
+- Shrinkwrap and texture-displacement bake refuse attached active destinations before computing/publishing their candidate.
+- Delete Higher checks the whole layer stack before flushing sculpt edits and again at descriptor validation before truncation, covering the public entry and the native payload mutation boundary.
+- Added real layer-stack gtest `H07LegacyStructuralRefusalPrecedesStackMutation`: managed layer first/last, resample/remap/merge refusal, unchanged descriptors and payload values, successful legacy resample after explicit owner materialization. Requires native execution; not a passed native test yet.
+
+Limitations: this is guard coverage of the audited functions, NOT completed C02 migration. Outer subdivision caller ordering, CCG reader retirement, remaining raw writers, Undo/MemFile/serialization, full operation-level rollback and master-wide admission remain open. No automatic handoff inserted, no master adoption enabled, no default change, no measured memory improvement. Source review only; B01/C01 were already queued on BRUNO-BSE-01 and this tranche must be qualified on its own source pin later. BUILD10 untouched.

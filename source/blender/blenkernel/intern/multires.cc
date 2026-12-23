@@ -21017,7 +21017,9 @@ static bool multires_delete_higher_validate(const MultiresModifierData &mmd,
                                            const Mesh &mesh,
                                            const int level)
 {
-  if (mmd.totlvl < 1 || mmd.totlvl > 13 || level < 0 || level >= mmd.totlvl ||
+  using HighRuntime = bke::multires_layers::resident_high::LayerHighRuntime<MultiresSculptLayer>;
+  if (!HighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers) ||
+      mmd.totlvl < 1 || mmd.totlvl > 13 || level < 0 || level >= mmd.totlvl ||
       !bke::multires_layers::compatible(mmd, mesh))
   {
     return false;
@@ -21147,6 +21149,12 @@ void multiresModifier_del_levels(MultiresModifierData *mmd,
   const int lvl = multires_get_level(scene, ob, mmd, false, true);
   if (direction != 1 || lvl < 0 || lvl >= mmd->totlvl) {
     BKE_modifier_set_error(ob, &mmd->modifier, "No higher Multires levels to delete");
+    return;
+  }
+  using HighRuntime = bke::multires_layers::resident_high::LayerHighRuntime<MultiresSculptLayer>;
+  if (!HighRuntime::legacy_stack_write_allowed(mmd->sculpt_layers)) {
+    BKE_modifier_set_error(ob, &mmd->modifier,
+                           "Managed High storage requires structural ownership handoff");
     return;
   }
   /* Do not truncate a lattice that still owns unresolved correction keys.

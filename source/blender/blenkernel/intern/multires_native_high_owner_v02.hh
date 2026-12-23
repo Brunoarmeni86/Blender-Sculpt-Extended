@@ -1242,6 +1242,24 @@ template<typename Layer> class LayerHighRuntime {
     return layer.high_owner_runtime != nullptr;
   }
 
+  /* Legacy structural writers must not release or replace managed mirrors.
+   * This admission check is read-only and requires the caller's existing
+   * serialized mutation boundary; it is not a reader-retirement barrier. */
+  static bool legacy_write_allowed(const Layer &layer) noexcept
+  {
+    return !attached(layer);
+  }
+
+  template<typename Range> static bool legacy_stack_write_allowed(const Range &layers)
+  {
+    for (const Layer &layer : layers) {
+      if (!legacy_write_allowed(layer)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   static bool adopt(Layer &layer)
   {
     if (attached(layer)) return false;

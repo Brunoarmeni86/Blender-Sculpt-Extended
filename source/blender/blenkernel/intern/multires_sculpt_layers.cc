@@ -110,6 +110,8 @@
 
 namespace blender::bke::multires_layers {
 
+using NativeLayerHighRuntime = resident_high::LayerHighRuntime<MultiresSculptLayer>;
+
 /* The registry has an explicit CCG destruction hook. Its entries borrow only
  * that CCG's topology, never original/evaluated Mesh, Object or layer pointers. */
 struct SmoothL0Reference {
@@ -349,7 +351,8 @@ void payload_index_invalidate(const MultiresSculptLayer *layer)
 int64_t compact_legacy_zero_grid(MultiresSculptLayer &layer, const int grid_index)
 {
   const char *env = BLI_getenv("BLENDER_SCULPT_LAYER_LEGACY_COMPACT");
-  if (correction_stage_present(layer) || env == nullptr || env[0] != '1' || env[1] != '\0' ||
+  if (!NativeLayerHighRuntime::legacy_write_allowed(layer) ||
+      correction_stage_present(layer) || env == nullptr || env[0] != '1' || env[1] != '\0' ||
       layer.disps == nullptr ||
       grid_index < 0 || grid_index >= layer.grids_num ||
       layer.level <= 0 || layer.level > 13 ||
@@ -401,7 +404,8 @@ int64_t compact_legacy_zero_payloads(MultiresModifierData &mmd, int *r_compacted
   const double start = BLI_time_now_seconds();
 
   for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
-    if (correction_stage_present(layer) || layer.disps == nullptr ||
+    if (!NativeLayerHighRuntime::legacy_write_allowed(layer) ||
+        correction_stage_present(layer) || layer.disps == nullptr ||
         layer.grids_num <= 0 || layer.level <= 0 ||
         layer.level > 13 ||
         MEM_allocN_len(layer.disps) < size_t(layer.grids_num) * sizeof(MDisps))
@@ -2551,6 +2555,9 @@ bool compatible(const MultiresModifierData &mmd, const Mesh &mesh)
 
 bool resample_all(MultiresModifierData &mmd, const int new_level, const int grids_num)
 {
+  if (!NativeLayerHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers)) {
+    return false;
+  }
   /* SUBDIV_PROFILE_V1: opt-in; no per-grid clock calls. */
   const char *profile_path = BLI_getenv("BLENDER_SUBDIV_PROFILE_LOG");
   const bool profile = profile_path && profile_path[0];
@@ -2732,6 +2739,9 @@ const char *merge_visible_to_base(MultiresModifierData &mmd, Mesh &mesh,
     if (!(layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE) ||
         (layer.group_flag & MULTIRES_SCULPT_LAYER_GROUP_HIDDEN)) {
       continue;
+    }
+    if (!NativeLayerHighRuntime::legacy_write_allowed(layer)) {
+      return "Managed High storage requires structural ownership handoff before merge";
     }
     visible.append(&layer);
     if (!is_effective(layer) || !layer.base_deltas) {
@@ -3829,7 +3839,8 @@ static bool remap_surviving_corners_preflight(const MultiresModifierData &mmd,
                             const int old_corners_num,
                             const Span<int> new_to_old)
 {
-  if (correction_stage_present(mmd) || old_corners_num < 0 ||
+  if (!NativeLayerHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers) ||
+      correction_stage_present(mmd) || old_corners_num < 0 ||
       new_to_old.size() > INT_MAX || mmd.totlvl < 1 || mmd.totlvl > 13)
   {
     return false;
@@ -3933,6 +3944,9 @@ static bool remap_surviving_corners_preflight(const MultiresModifierData &mmd,
 static bool remap_surviving_corners_prevalidated(MultiresModifierData &mmd,
                                                 const Span<int> new_to_old)
 {
+  if (!NativeLayerHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers)) {
+    return false;
+  }
   const int side = subdiv::grid_size_from_level(mmd.totlvl);
   const int area = side * side;
   /* Raw directory allocations remain individually owned until the
@@ -4153,7 +4167,8 @@ static bool remap_separate_corners_tracked(
 try
 {
   multires_layer_residual::SeparateOwnedPages seen;
-  if (new_to_old.is_empty() || !separate_collect_modifier_ledger_graph(mmd, ledger, seen)) {
+  if (!NativeLayerHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers) ||
+      new_to_old.is_empty() || !separate_collect_modifier_ledger_graph(mmd, ledger, seen)) {
     return false;
   }
   size_t fail_after = 0;
@@ -4481,7 +4496,8 @@ bool remap_after_topology_edit(MultiresModifierData &mmd,
                               multires_layer_residual::SeparateAllocationLedger *separate_ledger,
                               const multires_layer_residual::SeparateOwnedPages *protected_pages)
 {
-  if (bool(separate_ledger) != bool(protected_pages) || (separate_ledger && !exact_detached_subset)) {
+  if (!NativeLayerHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers) ||
+      bool(separate_ledger) != bool(protected_pages) || (separate_ledger && !exact_detached_subset)) {
     return false;
   }
   if (separate_ledger) {
@@ -5158,7 +5174,8 @@ static bool merge_layers_validated(MultiresModifierData &mmd,
   const int area = side * side;
   int base_count = 0;
   for (const MultiresSculptLayer *layer : layers) {
-    if (!layer || correction_stage_present(*layer) || !std::isfinite(layer->strength) ||
+    if (!layer || !NativeLayerHighRuntime::legacy_write_allowed(*layer) ||
+        correction_stage_present(*layer) || !std::isfinite(layer->strength) ||
         !(layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) ||
         (layer->group_flag & MULTIRES_SCULPT_LAYER_GROUP_HIDDEN) ||
         layer->level != level || layer->grids_num != grids_num ||
@@ -6407,7 +6424,8 @@ try
     return false;
   }
   MultiresSculptLayer *layer = active(*mmd);
-  if (!layer || !(layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) ||
+  if (!layer || !NativeLayerHighRuntime::legacy_write_allowed(*layer) ||
+      !(layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) ||
       !std::isfinite(layer->strength) || std::abs(layer->strength) < 1e-8f) {
     return false;
   }
@@ -6639,7 +6657,8 @@ try
   }
 
   MultiresSculptLayer *layer = active(*mmd);
-  if (!layer || (layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) == 0 ||
+  if (!layer || !NativeLayerHighRuntime::legacy_write_allowed(*layer) ||
+      (layer->flag & MULTIRES_SCULPT_LAYER_VISIBLE) == 0 ||
       layer->disps == nullptr || layer->grids_num != mesh->corners_num ||
       layer->grids_num <= 0 || layer->level < 1 || layer->level > 13 ||
       !std::isfinite(layer->strength) || std::abs(layer->strength) <= 1e-8f ||
