@@ -7,6 +7,7 @@
  */
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -8657,6 +8658,15 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
      * ordinary layered Selection Separate. Corrected companions still
      * refuse in the earlier preflight; diagnostics never reach this block.
      * Restrict to a top-level single-object partial face partition. */
+    const char *profile_env = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_PROFILE_V01");
+    const bool profile = profile_env && std::strcmp(profile_env, "1") == 0;
+    const auto phase = [profile](const char *name, std::chrono::steady_clock::time_point start) {
+      if (profile) {
+        const double seconds = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - start).count();
+        std::fprintf(stderr, "[BSE_HIGH_SEPARATE_PROFILE] phase=%s seconds=%.9f\n", name, seconds);
+      }
+    };
     const char *memfile = BLI_getenv("BLENDER_MULTIRES_SEPARATE_MEMFILE_V01");
     if (memfile && memfile[0] == '1' && memfile[1] == '\0') {
       bool has_companions = false;
@@ -8692,6 +8702,7 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
               BKE_report(op->reports, RPT_ERROR, "High Separate rebind idle gate refused");
               return OPERATOR_CANCELLED;
             }
+            const auto materialize_start = std::chrono::steady_clock::now();
             size_t copied = 0;
             /* Zero-copy-only first qualification: do not allocate copied pages
              * until reader retirement and a memory budget are qualified. */
@@ -8700,9 +8711,11 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
               BKE_report(op->reports, RPT_ERROR, "High Separate rebind materialization refused");
               return OPERATOR_CANCELLED;
             }
+            phase("materialize", materialize_start);
             std::fprintf(stderr, "[BSE_HIGH_SEPARATE_REBIND] materialized=1 copied=%zu\n", copied);
           }
         }
+        const auto checkpoint_start = std::chrono::steady_clock::now();
         BMEditMesh *em = BKE_editmesh_from_object(original);
         if (!em || !em->bm || em->bm->totfacesel <= 0 ||
             em->bm->totfacesel >= em->bm->totface ||
@@ -8711,6 +8724,7 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
           BKE_report(op->reports, RPT_ERROR, "Separate could not establish the pre-mutation MemFile checkpoint");
           return OPERATOR_CANCELLED;
         }
+        phase("pre_checkpoint", checkpoint_start);
         /* MemFile encoding can flush the edit cage. Reacquire the bases
          * and validate the persistent source before using any pointers. */
         bases = BKE_view_layer_array_from_bases_in_edit_mode_unique_data(
@@ -8744,6 +8758,7 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
       }
 
       /* editmode separate */
+      const auto separate_start = std::chrono::steady_clock::now();
       bool changed = false;
       switch (type) {
         case MESH_SEPARATE_SELECTED:
@@ -8760,12 +8775,15 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
           break;
       }
 
+      phase("partition", separate_start);
       if (changed) {
+        const auto update_start = std::chrono::steady_clock::now();
         EDBMUpdate_Params params{};
         params.calc_looptris = true;
         params.calc_normals = false;
         params.is_destructive = true;
         EDBM_update(id_cast<Mesh *>(base->object->data), &params);
+        phase("editmesh_update", update_start);
       }
       changed_multi |= changed;
     }
