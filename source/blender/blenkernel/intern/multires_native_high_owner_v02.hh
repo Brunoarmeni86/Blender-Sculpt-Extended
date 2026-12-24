@@ -306,6 +306,53 @@ class NativeHighDirectory {
     return false;
   }
 
+  /* PERF02-P02B: prepare every layer before publishing either detached stack.
+   * Each source directory uses the same verified corner partition. No live
+   * native binding is changed. Outputs must be detached, not source owners. */
+  static bool prepare_partition_stack(
+      const std::vector<const NativeHighDirectory *> &sources,
+      const std::vector<size_t> &first_indices,
+      const std::vector<size_t> &second_indices,
+      std::vector<NativeHighDirectory> &first,
+      std::vector<NativeHighDirectory> &second)
+  try {
+    if (&first == &second || sources.empty()) {
+      return false;
+    }
+    for (size_t i = 0; i < sources.size(); ++i) {
+      const auto *source = sources[i];
+      if (!source || std::find(sources.begin(), sources.begin() + i, source) !=
+                         sources.begin() + i) {
+        return false;
+      }
+      for (const auto &directory : first) {
+        if (source == &directory) return false;
+      }
+      for (const auto &directory : second) {
+        if (source == &directory) return false;
+      }
+    }
+    std::vector<NativeHighDirectory> a, b;
+    a.reserve(sources.size());
+    b.reserve(sources.size());
+    for (const auto *source : sources) {
+      a.emplace_back(0);
+      b.emplace_back(0);
+      if (!source->prepare_partition(first_indices, second_indices, a.back(), b.back())) {
+        return false;
+      }
+    }
+    first.swap(a);
+    second.swap(b);
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
+  }
+
   /* Retain an immutable token per native descriptor without copying bytes.
    * The layout must be private and empty; hidden remains separately owned.
    * Reject the entire candidate before publication on a mismatch. */
