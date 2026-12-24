@@ -6092,8 +6092,13 @@ static void copy_layer(MultiresSculptLayer &dst,
                        const Span<bool> retained_corners = {},
                        SeparateCopyJournal *journal = nullptr,
                        LegacyHighCopyReuse *reuse = nullptr,
-                       const Span<int> compact_order = {})
+                       const Span<int> compact_order = {},
+                       const bool retain_managed_high = false)
 {
+  if (retain_managed_high && (!journal || reuse || compact_order.is_empty() ||
+                              high_policy != HighCopyPolicy::Deep)) {
+    throw std::bad_alloc();
+  }
   /* Explicit field copy leaves ownership with the original layer. */
   BLI_assert(dst.high_owner_runtime == nullptr);
   BLI_strncpy(dst.name, src.name, sizeof(dst.name));
@@ -6146,7 +6151,13 @@ static void copy_layer(MultiresSculptLayer &dst,
     /* Compact Separate copies route each descriptor directly to its final slot. */
     const bool retained = retained_corners.is_empty() || retained_corners[old];
     if (retained && high_policy == HighCopyPolicy::Deep && src.disps[old].disps != nullptr) {
-      if (!reuse || !reuse->copy(dst.disps[i], src.disps[old], payload_bytes)) {
+      if (retain_managed_high && NativeLayerHighRuntime::valid_binding(src)) {
+        if (!NativeLayerHighRuntime::retain_separate_corner(
+                src, size_t(old), dst.disps[i], journal->ledger, journal->protected_pages)) {
+          throw std::bad_alloc();
+        }
+      }
+      else if (!reuse || !reuse->copy(dst.disps[i], src.disps[old], payload_bytes)) {
         resident_high::legacy_copy_high(
             dst.disps[i], src.disps[old], payload_bytes,
             [journal](float (*address)[3]) { return record_copy_allocation(address, journal); });
