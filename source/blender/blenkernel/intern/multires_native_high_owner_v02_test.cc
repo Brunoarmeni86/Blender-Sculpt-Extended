@@ -2022,4 +2022,60 @@ TEST_F(C025Stack, P02F2RejectInvalidPartition)
   EXPECT_TRUE(Runtime::writable_binding(b));
 }
 
+
+TEST_F(C025Stack, P02F2SnapshotSurvivesPartitionRollback)
+{
+  ASSERT_TRUE(adopt());
+  auto *snapshot = clone_detached_high_reader(a);
+  ASSERT_NE(snapshot, nullptr);
+  auto *page = a.disps[0].disps;
+  unsigned char bytes[4 * sizeof(float[3])];
+  std::memcpy(bytes, page, sizeof(bytes));
+  EXPECT_TRUE(Runtime::probe_detached_partition_stack({&a, &b}, {0}, {1}));
+  EXPECT_TRUE(Runtime::probe_detached_partition_stack({&a, &b}, {1}, {0}, 2));
+  EXPECT_TRUE(Runtime::valid_binding(*snapshot));
+  EXPECT_EQ(snapshot->disps[0].disps, page);
+  EXPECT_EQ(a.disps[0].disps, page);
+  EXPECT_EQ(std::memcmp(bytes, page, sizeof(bytes)), 0);
+  destroy_detached(*snapshot);
+}
+
+TEST(MultiresNativeHighOwnerV02, P02F2TenLayerRollback)
+{
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
+  MultiresModifierData stack{};
+  std::vector<MultiresSculptLayer *> layers;
+  std::vector<float (*)[3]> pages;
+  for (int i = 0; i < 10; ++i) {
+    auto *layer = MEM_new<MultiresSculptLayer>("F2 ten layer");
+    layer->level = 1;
+    layer->grids_num = 2;
+    layer->disps = MEM_new_array_zeroed<MDisps>(2, "F2 descriptors");
+    layer->disps[0] = {4, 1, MEM_new_array_zeroed<float[3]>(4, "F2 page"), nullptr};
+    layer->disps[1] = {4, 1, nullptr, nullptr};
+    layer->disps[0].disps[0][0] = float(i + 1);
+    BLI_addtail(&stack.sculpt_layers, layer);
+    layers.push_back(layer);
+    pages.push_back(layer->disps[0].disps);
+  }
+  if (Runtime::adopt_writable_stack(layers)) {
+    EXPECT_TRUE(Runtime::probe_detached_partition_stack(layers, {1}, {0}));
+    for (size_t fault = 1; fault <= layers.size(); ++fault) {
+      EXPECT_TRUE(Runtime::probe_detached_partition_stack(layers, {0}, {1}, fault));
+    }
+    for (size_t i = 0; i < layers.size(); ++i) {
+      EXPECT_TRUE(Runtime::writable_binding(*layers[i]));
+      EXPECT_EQ(layers[i]->disps[0].disps, pages[i]);
+      float expected[4][3] = {};
+      expected[0][0] = float(i + 1);
+      EXPECT_EQ(std::memcmp(expected, pages[i], sizeof(expected)), 0);
+      EXPECT_EQ(layers[i]->disps[1].disps, nullptr);
+    }
+  }
+  else {
+    ADD_FAILURE() << "Ten-layer master adoption failed";
+  }
+  clear(stack);
+}
+
 }  // namespace blender::bke::multires_layers::tests
