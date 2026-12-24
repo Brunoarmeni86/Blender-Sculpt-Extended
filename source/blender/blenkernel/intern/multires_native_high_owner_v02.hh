@@ -1751,6 +1751,50 @@ template<typename Layer> class LayerHighRuntime {
     return true;
   }
 
+  /* P02C2: bind two detached destinations as readers, not masters.
+   * Their descriptor allocations must be independent, live and empty.
+   * Source authority is retained; retiring both readers rolls back staging.
+   * Caller must serialize the complete operation and descriptor lifetimes. */
+  static bool bind_partition_readers(const Layer &source,
+                                     Layer &first,
+                                     Layer &second,
+                                     const std::vector<size_t> &first_indices,
+                                     const std::vector<size_t> &second_indices)
+  try {
+    if (&source == &first || &source == &second || &first == &second ||
+        attached(first) || attached(second) || !writable_binding(source) ||
+        !Owner::adoption_extent_valid(first) || !Owner::adoption_extent_valid(second)) {
+      return false;
+    }
+    const auto overlaps = [](const Layer &a, const Layer &b) {
+      const std::less<const MDisps *> less;
+      return less(a.disps, b.disps + b.grids_num) &&
+             less(b.disps, a.disps + a.grids_num);
+    };
+    if (overlaps(source, first) || overlaps(source, second) || overlaps(first, second)) {
+      return false;
+    }
+    NativeHighDirectory a(0), b(0);
+    if (!prepare_partition(source, first_indices, second_indices, a, b)) {
+      return false;
+    }
+    auto first_owner = std::make_unique<Owner>();
+    auto second_owner = std::make_unique<Owner>();
+    if (!first_owner->bind_detached_reader(std::move(a), first) ||
+        !second_owner->bind_detached_reader(std::move(b), second)) {
+      return false;
+    }
+    first.high_owner_runtime = first_owner.release();
+    second.high_owner_runtime = second_owner.release();
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
+  }
+
   static bool share_reader(const Layer &source, Layer &destination)
   {
     if (!valid_binding(source) || attached(destination)) return false;
