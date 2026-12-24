@@ -8179,11 +8179,35 @@ try
     if (!f5_ownership(child_index, *part, candidate)) {
       return "F5 ordinary private rebase ownership refused";
     }
-    if (const char *error = multiresModifier_rebaseAfterSeparate(
-            &source_before, mmd, &destination, &candidate,
-            f5_single, child_index == 0 ? f5_fail_grid : 0))
+    /* F5-C04: the second detached child is eligible for the managed writer
+     * only after the first child has completed its rebase and both candidate
+     * companion graphs pass the pair-wide ledger provenance witness.
+     * Keep the first child on the existing fault-injectable path. The
+     * managed path is opt-in until native cumulative qualification passes. */
+    const char *managed_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_MANAGED");
+    const bool managed_second = f5_single && child_index == 1 && managed_flag &&
+                                std::strcmp(managed_flag, "1") == 0;
+    if (managed_second &&
+        !separate_modifier_pair_provenance_valid(first_candidate, second_candidate,
+                                                 candidate_ledger))
     {
-      return error;
+      return "F5 managed Separate pair provenance refused before rebase";
+    }
+    const char *rebase_error = managed_second ?
+        multiresModifier_rebaseAfterSeparateManaged(
+            &source_before, mmd, &destination, &candidate, first_candidate,
+            candidate_ledger, live_pages) :
+        multiresModifier_rebaseAfterSeparate(
+            &source_before, mmd, &destination, &candidate,
+            f5_single, child_index == 0 ? f5_fail_grid : 0);
+    if (rebase_error) {
+      return rebase_error;
+    }
+    if (managed_second &&
+        !separate_modifier_pair_provenance_valid(first_candidate, second_candidate,
+                                                 candidate_ledger))
+    {
+      return "F5 managed Separate pair provenance refused after rebase";
     }
     f5_phase("rebase", child_index, f5_start);
     f5_start = std::chrono::steady_clock::now();
