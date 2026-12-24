@@ -7516,11 +7516,28 @@ try
                                               first_map, second_map)) {
       return "Separate direct High staging refused partition";
     }
-    if (!probe_high_separate_partition(*mmd, first_map, second_map)) {
+    size_t fail_before_layer = 0;
+    if (const char *fault = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_STAGE_FAIL")) {
+      for (const char *digit = fault; *digit; ++digit) {
+        if (*digit < '0' || *digit > '9' ||
+            fail_before_layer > (size_t(1000000) - size_t(*digit - '0')) / 10) {
+          return "Separate direct High staging fault index invalid";
+        }
+        fail_before_layer = fail_before_layer * 10 + size_t(*digit - '0');
+      }
+      if (!fail_before_layer) return "Separate direct High staging fault index must be positive";
+    }
+    const auto started = std::chrono::steady_clock::now();
+    const size_t baseline = MEM_get_memory_in_use();
+    MEM_reset_peak_memory();
+    if (!probe_high_separate_partition(*mmd, first_map, second_map, fail_before_layer)) {
       return "Separate direct High staging refused master stack";
     }
-    std::fprintf(stderr, "[BSE_HIGH_SEPARATE_DIRECT_STAGE] first=%zu second=%zu rollback=1 publish=0 order=live_face\\n",
-                 first_map.size(), second_map.size());
+    const double seconds = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - started).count();
+    std::fprintf(stderr, "[BSE_HIGH_SEPARATE_DIRECT_STAGE] first=%zu second=%zu rollback=1 publish=0 order=live_face fault=%zu seconds=%.6f baseline=%zu peak=%zu end=%zu\n",
+                 first_map.size(), second_map.size(), fail_before_layer, seconds,
+                 baseline, MEM_get_peak_memory(), MEM_get_memory_in_use());
     return "Separate direct High diagnostic completed without publication";
   }
 
