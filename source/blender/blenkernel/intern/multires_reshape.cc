@@ -5418,12 +5418,22 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
    * Run the identical publication pass once; a numeric error must destroy
    * the entire candidate before any live exchange or checkpoint. */
   int completed_grids = 0;
+  /* Reuse one small pointer scratch directory for the entire operation.
+   * Sparse High pages never enter the per-sample layer loop. */
+  std::vector<float (*)[3]> materialized_layers;
+  materialized_layers.reserve(destination_mmd->sculpt_layers.count());
   for (const bool publish : {false, true}) {
     if (discardable_destination && !publish) {
       continue;
     }
     for (const int destination_corner : destination_to_source.index_range()) {
       const int source_corner = destination_to_source[destination_corner];
+      materialized_layers.clear();
+      for (MultiresSculptLayer &layer : destination_mmd->sculpt_layers) {
+        if (layer.disps[destination_corner].disps) {
+          materialized_layers.push_back(layer.disps[destination_corner].disps);
+        }
+      }
       for (int y = 0; y < side; y++) {
         for (int x = 0; x < side; x++) {
           const int sample = y * side + x;
@@ -5436,23 +5446,42 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
           if (!make_mapping(before, after, mapping)) {
             return "Degenerate tangent frame at separated Multires boundary";
           }
+          /* Do not approximate unchanged frames or bypass singularity checks.
+           * The old solve is still the numerical oracle. Only a strictly
+           * identity mapping on bit-identical frames can skip the arithmetic
+           * for normal components (zero and subnormal cases use the oracle). */
+          bool exact_identity = discardable_destination && fail_after_grid == 0 &&
+                                std::memcmp(&before, &after, sizeof(Frame)) == 0;
+          if (exact_identity) {
+            for (int r = 0; r < 3; r++) {
+              exact_identity &= mapping.offset[r] == 0.0;
+              for (int c = 0; c < 3; c++) {
+                exact_identity &= mapping.linear[r][c] == (r == c ? 1.0 : 0.0);
+              }
+            }
+          }
+          const auto unchanged = [&](const float *sample_values) {
+            return exact_identity && std::isnormal(sample_values[0]) &&
+                   std::isnormal(sample_values[1]) && std::isnormal(sample_values[2]);
+          };
           float rebased[3];
           float *native_sample = destination_base[destination_corner].disps[sample];
-          if (!rebase(mapping, native_sample, true, rebased) ||
-              !preserves(before, after, native_sample, rebased, true))
-          {
-            return "Native Multires preservation failed after separation";
-          }
-          if (publish) {
-            std::copy_n(rebased, 3, native_sample);
+          if (!unchanged(native_sample)) {
+            if (!rebase(mapping, native_sample, true, rebased) ||
+                !preserves(before, after, native_sample, rebased, true))
+            {
+              return "Native Multires preservation failed after separation";
+            }
+            if (publish) {
+              std::copy_n(rebased, 3, native_sample);
+            }
           }
 
-          for (MultiresSculptLayer &layer : destination_mmd->sculpt_layers) {
-            MDisps &grid = layer.disps[destination_corner];
-            if (!grid.disps) {
+          for (float (*page)[3] : materialized_layers) {
+            float *layer_sample = page[sample];
+            if (unchanged(layer_sample)) {
               continue;
             }
-            float *layer_sample = grid.disps[sample];
             if (!rebase(mapping, layer_sample, false, rebased) ||
                 !preserves(before, after, layer_sample, rebased, false))
             {

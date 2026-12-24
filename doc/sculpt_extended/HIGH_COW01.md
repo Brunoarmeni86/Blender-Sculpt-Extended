@@ -240,3 +240,9 @@ Qualification required: compare F5 off/on on the same binary and fixtures, inclu
 - Both ordinary and corrected detached Separate callers supply the converted child Mesh. The copy maps the child's actual corner identities to source descriptor indices and proves exact selected-ID coverage before allocating.
 - Sculpt Layer High/hidden, active and inactive Polypaint, Face Sets and persistent binding are constructed directly in child order, using the existing allocation journal. No second directory allocation is needed on the identity remap route; retained native base and corner orientation/metadata validation is mandatory. Source corner-ID high-water is preserved. Remap fault injection keeps the legacy staging route.
 - Private High payloads are still deep-copied; F5-C/D/E remain open. No native compile, regressions or performance results claimed. F4, BUILD10, M05 and H05 are untouched. Qualify cumulatively on BRUNO-BSE-01 under C:\\BSE-Release.
+
+### PERF02 F5-D/E — first numeric hot-loop reduction (2026-12-24)
+
+- Reuse one small scratch list of materialized layer page pointers per corner instead of traversing the modifier layer list at every sample (including sparse slots).
+- In the discardable single-pass route only, after the unchanged frame bits and the strictly identity computed mapping are both proven, normal float components bypass identical arithmetic and writes. Nonidentity frames/mappings, zero/subnormal/nonfinite inputs and injected failure runs retain the existing numerical oracle and validation. No tolerance or approximate frame equality. No claim that entire invariant regions avoid frame evaluation yet.
+- F5-C still needs early managed ownership integration: current private ledger and native pre-publication census insist on distinct pages. F5-D/E partial; full regional frame reuse, elimination of preparation High copies and REC warning audit pending. No measured improvement, no compilation/actions in this tranche.
