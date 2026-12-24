@@ -1992,6 +1992,59 @@ template<typename Layer> class LayerHighRuntime {
     return false;
   }
 
+  /* PERF02-F2: reversible High-only staging witness. Caller owns detached
+   * descriptors and holds structural exclusion throughout. Never adopt a
+   * legacy source or promote a reader here. */
+  static bool probe_partition_reader_stack(
+      const std::vector<Layer *> &sources,
+      const std::vector<Layer *> &first,
+      const std::vector<Layer *> &second,
+      const std::vector<size_t> &first_indices,
+      const std::vector<size_t> &second_indices,
+      const size_t fail_after_layers = 0)
+  {
+    if (!bind_partition_reader_stack(sources, first, second, first_indices, second_indices)) {
+      return false;
+    }
+    struct Rollback {
+      const std::vector<Layer *> &first;
+      const std::vector<Layer *> &second;
+      ~Rollback()
+      {
+        for (size_t i = first.size(); i > 0; --i) {
+          if (!LayerHighRuntime::retire(*second[i - 1]) ||
+              !LayerHighRuntime::retire(*first[i - 1])) {
+            std::terminate();
+          }
+        }
+      }
+    } rollback{first, second};
+    for (size_t i = 0; i < sources.size(); ++i) {
+      if (!writable_binding(*sources[i]) || !valid_binding(*first[i]) ||
+          !valid_binding(*second[i]) || writable_binding(*first[i]) ||
+          writable_binding(*second[i])) {
+        return false;
+      }
+      const auto check = [&](const Layer &dst, const std::vector<size_t> &indices) {
+        if (size_t(dst.grids_num) != indices.size()) return false;
+        for (size_t j = 0; j < indices.size(); ++j) {
+          if (indices[j] >= size_t(sources[i]->grids_num)) return false;
+          const MDisps &a = sources[i]->disps[indices[j]];
+          const MDisps &b = dst.disps[j];
+          if (a.disps != b.disps || a.level != b.level || a.totdisp != b.totdisp) {
+            return false;
+          }
+        }
+        return true;
+      };
+      if (!check(*first[i], first_indices) || !check(*second[i], second_indices) ||
+          (fail_after_layers && i + 1 == fail_after_layers)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /* Terminal High-only handoff. The caller must complete all fallible
    * topology work and retire native aliases before entering this boundary. */
   static bool commit_partition_stack(
