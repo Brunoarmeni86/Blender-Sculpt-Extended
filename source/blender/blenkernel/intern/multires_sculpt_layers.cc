@@ -7034,6 +7034,50 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
                                    protected_pages, ledger, final_mesh, true);
 }
 
+/* F5-C04-B3c: pair admission is atomic with respect to the detached
+ * companion graphs. The caller must discard both detached meshes on failure.
+ * No legacy destruction or rebase is permitted before this gate succeeds. */
+[[maybe_unused]] static bool copy_separate_managed_pair(
+    MultiresModifierData &first, MultiresModifierData &second,
+    const MultiresModifierData &source,
+    const std::vector<int> &first_ids, const std::vector<int> &second_ids,
+    const bool omit_corrections,
+    const multires_layer_residual::SeparateOwnedPages &protected_pages,
+    multires_layer_residual::SeparateAllocationLedger &ledger,
+    Mesh *first_mesh, Mesh *second_mesh)
+{
+  const auto empty = [](const MultiresModifierData &mmd) {
+    return mmd.sculpt_layers.is_empty() && mmd.sculpt_color_attributes.is_empty() &&
+           !mmd.sculpt_color_grids && !mmd.sculpt_face_set_grids &&
+           !mmd.sculpt_corner_ids && !mmd.sculpt_color_grids_num &&
+           !mmd.sculpt_face_set_grids_num && !mmd.sculpt_corner_ids_num;
+  };
+  if (&first == &second || &first == &source || &second == &source ||
+      !first_mesh || !second_mesh || first_mesh == second_mesh ||
+      ledger.size() || ledger.shared_size() || !empty(first) || !empty(second) ||
+      source.sculpt_corner_ids_num <= 0 ||
+      first_ids.size() > size_t(source.sculpt_corner_ids_num) ||
+      second_ids.size() != size_t(source.sculpt_corner_ids_num) - first_ids.size()) {
+    return false;
+  }
+  try {
+    if (copy_separate_managed_subset(first, source, first_ids, omit_corrections,
+                                     protected_pages, ledger, first_mesh) &&
+        copy_separate_managed_subset(second, source, second_ids, omit_corrections,
+                                     protected_pages, ledger, second_mesh) &&
+        separate_managed_pair_provenance_valid(first, second, ledger)) {
+      return true;
+    }
+  }
+  catch (...) {
+    /* The ledger remains the sole cleanup authority. */
+  }
+  multires_layer_residual::forget_borrowed_separate_companions(first);
+  multires_layer_residual::forget_borrowed_separate_companions(second);
+  ledger.dispose_all();
+  return false;
+}
+
 bool copy_separate_private_full(MultiresModifierData &dst,
                                 const MultiresModifierData &src,
                                 const multires_layer_residual::SeparateOwnedPages &protected_pages,
