@@ -1984,4 +1984,42 @@ TEST_F(C025Stack, T12Retirement)
   }
 }
 
+
+TEST_F(C025Stack, P02F2SparseOrderedPartitionRollback)
+{
+  ASSERT_TRUE(adopt());
+  auto *first = a.disps[0].disps;
+  auto *last = b.disps[0].disps;
+  ASSERT_TRUE(Runtime::probe_detached_partition_stack({&a, &b}, {1}, {0}));
+  EXPECT_EQ(a.disps[0].disps, first);
+  EXPECT_EQ(b.disps[0].disps, last);
+  EXPECT_EQ(a.disps[1].disps, nullptr);
+  EXPECT_EQ(b.disps[1].disps, nullptr);
+  EXPECT_EQ(first[0][1], 17.0f);
+  EXPECT_EQ(last[0][1], 17.0f);
+}
+
+TEST_F(C025Stack, P02F2PartialAdoptionFaultRollback)
+{
+  ASSERT_TRUE(adopt());
+  auto *first = a.disps[0].disps;
+  auto *last = b.disps[0].disps;
+  ASSERT_TRUE(Runtime::probe_detached_partition_stack({&a, &b}, {0}, {1}, 2));
+  EXPECT_TRUE(Runtime::writable_binding(a));
+  EXPECT_TRUE(Runtime::writable_binding(b));
+  EXPECT_EQ(a.disps[0].disps, first);
+  EXPECT_EQ(b.disps[0].disps, last);
+  EXPECT_FALSE(Runtime::probe_detached_partition_stack({&a, &b}, {0}, {1}, 3));
+}
+
+TEST_F(C025Stack, P02F2RejectInvalidPartition)
+{
+  ASSERT_TRUE(adopt());
+  EXPECT_FALSE(Runtime::probe_detached_partition_stack({&a, &b}, {0}, {0}));
+  EXPECT_FALSE(Runtime::probe_detached_partition_stack({&a, &b}, {0}, {2}));
+  EXPECT_FALSE(Runtime::probe_detached_partition_stack({&a, &a}, {0}, {1}));
+  EXPECT_TRUE(Runtime::writable_binding(a));
+  EXPECT_TRUE(Runtime::writable_binding(b));
+}
+
 }  // namespace blender::bke::multires_layers::tests
