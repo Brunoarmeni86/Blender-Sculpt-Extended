@@ -2195,4 +2195,94 @@ TEST_F(C025Stack, P02F3VisibilityPreparationFaultPreservesMaster)
   MEM_delete(hidden);
 }
 
+TEST_F(C025Stack, P02F4JournalRollbackExact)
+{
+  ASSERT_TRUE(adopt());
+  Runtime::DetachedPartitionLayer a0, a1, b0, b1;
+  ASSERT_TRUE(a0.initialize(a, {0}));
+  ASSERT_TRUE(a1.initialize(a, {1}));
+  ASSERT_TRUE(b0.initialize(b, {0}));
+  ASSERT_TRUE(b1.initialize(b, {1}));
+  const std::vector<MultiresSculptLayer *> source{&a, &b};
+  const std::vector<MultiresSculptLayer *> first{&a0.layer(), &b0.layer()};
+  const std::vector<MultiresSculptLayer *> second{&a1.layer(), &b1.layer()};
+  ASSERT_TRUE(Runtime::bind_partition_reader_stack(source, first, second, {0}, {1}));
+  auto *page_a = a.disps[0].disps;
+  auto *page_b = b.disps[0].disps;
+  auto *owner_a = a.high_owner_runtime;
+  auto *owner_b = b.high_owner_runtime;
+  unsigned char bytes[4 * sizeof(float[3])];
+  std::memcpy(bytes, page_a, sizeof(bytes));
+  {
+    Runtime::PartitionJournal journal;
+    EXPECT_FALSE(Runtime::begin_partition_journal(source, first, second, {0}, {0}, journal));
+    EXPECT_FALSE(journal.pending());
+    EXPECT_TRUE(Runtime::writable_binding(a));
+    ASSERT_TRUE(Runtime::begin_partition_journal(source, first, second, {0}, {1}, journal));
+    EXPECT_TRUE(journal.pending());
+    for (const auto *group : {&source, &first, &second}) {
+      for (auto *layer : *group) {
+        EXPECT_TRUE(Runtime::valid_binding(*layer));
+        EXPECT_FALSE(Runtime::writable_binding(*layer));
+        EXPECT_FALSE(Runtime::retire(*layer));
+        EXPECT_FALSE(Runtime::materialize(*layer));
+      }
+    }
+    EXPECT_FALSE(Runtime::begin_partition_journal(source, first, second, {0}, {1}, journal));
+    journal.rollback();
+    EXPECT_FALSE(journal.pending());
+    ASSERT_TRUE(Runtime::begin_partition_journal(source, first, second, {0}, {1}, journal));
+    /* Simulate the enclosing Undo operation returning failure: destructor rollback. */
+  }
+  EXPECT_TRUE(Runtime::writable_binding(a));
+  EXPECT_TRUE(Runtime::writable_binding(b));
+  EXPECT_EQ(a.high_owner_runtime, owner_a);
+  EXPECT_EQ(b.high_owner_runtime, owner_b);
+  EXPECT_EQ(a.disps[0].disps, page_a);
+  EXPECT_EQ(b.disps[0].disps, page_b);
+  EXPECT_EQ(std::memcmp(bytes, page_a, sizeof(bytes)), 0);
+  EXPECT_EQ(std::memcmp(bytes, page_b, sizeof(bytes)), 0);
+  EXPECT_EQ(a0.layer().disps[0].disps, page_a);
+  EXPECT_EQ(b0.layer().disps[0].disps, page_b);
+  EXPECT_EQ(a1.layer().disps[0].disps, nullptr);
+  EXPECT_EQ(b1.layer().disps[0].disps, nullptr);
+  for (auto *layer : first) EXPECT_FALSE(Runtime::writable_binding(*layer));
+  for (auto *layer : second) EXPECT_FALSE(Runtime::writable_binding(*layer));
+}
+
+TEST_F(C025Stack, P02F4JournalPublishRetainsOriginal)
+{
+  ASSERT_TRUE(adopt());
+  Runtime::DetachedPartitionLayer a0, a1, b0, b1;
+  ASSERT_TRUE(a0.initialize(a, {0}));
+  ASSERT_TRUE(a1.initialize(a, {1}));
+  ASSERT_TRUE(b0.initialize(b, {0}));
+  ASSERT_TRUE(b1.initialize(b, {1}));
+  const std::vector<MultiresSculptLayer *> source{&a, &b};
+  const std::vector<MultiresSculptLayer *> first{&a0.layer(), &b0.layer()};
+  const std::vector<MultiresSculptLayer *> second{&a1.layer(), &b1.layer()};
+  ASSERT_TRUE(Runtime::bind_partition_reader_stack(source, first, second, {0}, {1}));
+  auto *page_a = a.disps[0].disps;
+  auto *page_b = b.disps[0].disps;
+  Runtime::PartitionJournal journal;
+  ASSERT_TRUE(Runtime::begin_partition_journal(source, first, second, {0}, {1}, journal));
+  journal.publish();
+  EXPECT_FALSE(journal.pending());
+  journal.rollback();  /* Already irrevocable. */
+  for (auto *layer : source) {
+    EXPECT_TRUE(Runtime::valid_binding(*layer));
+    EXPECT_FALSE(Runtime::writable_binding(*layer));
+  }
+  for (auto *layer : first) EXPECT_TRUE(Runtime::writable_binding(*layer));
+  for (auto *layer : second) EXPECT_TRUE(Runtime::writable_binding(*layer));
+  EXPECT_EQ(a.disps[0].disps, page_a);
+  EXPECT_EQ(b.disps[0].disps, page_b);
+  ASSERT_TRUE(Runtime::retire(a));
+  ASSERT_TRUE(Runtime::retire(b));
+  EXPECT_EQ(a0.layer().disps[0].disps, page_a);
+  EXPECT_EQ(b0.layer().disps[0].disps, page_b);
+  EXPECT_EQ(page_a[0][1], 17.0f);
+  EXPECT_EQ(page_b[0][1], 17.0f);
+}
+
 }  // namespace blender::bke::multires_layers::tests

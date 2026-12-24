@@ -1138,7 +1138,7 @@ class PrivateHighReaderBinding {
  * publishing a regional transaction. Hidden is always independently owned.
  */
 class ScopedNativeHighOwner {
-  enum class Mode { Empty, Writable, Reader };
+  enum class Mode { Empty, Writable, Reader, PendingSource, PendingChild };
   Mode mode_ = Mode::Empty;
   NativeHighDirectory directory_{0};
   MDisps *slots_ = nullptr;
@@ -1289,10 +1289,8 @@ class ScopedNativeHighOwner {
     return true;
   }
 
-  /* P02D3: validate every participating native owner before any retirement.
-   * Caller holds exclusive structural access across the entire stack.
-   * No allocations or callbacks after the preflight. */
-  static bool commit_partition_stack(
+  /* Shared whole-stack preflight: validate all owners before changing authority. */
+  static bool partition_stack_matches(
       const std::vector<ScopedNativeHighOwner *> &sources,
       const std::vector<ScopedNativeHighOwner *> &first,
       const std::vector<ScopedNativeHighOwner *> &second,
@@ -1318,6 +1316,27 @@ class ScopedNativeHighOwner {
       if (!sources[i]->partition_matches(*first[i], *second[i],
                                          first_indices, second_indices)) return false;
     }
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
+  }
+
+  /* P02D3: existing terminal handoff, for callers that already own the
+   * complete structural boundary. */
+  static bool commit_partition_stack(
+      const std::vector<ScopedNativeHighOwner *> &sources,
+      const std::vector<ScopedNativeHighOwner *> &first,
+      const std::vector<ScopedNativeHighOwner *> &second,
+      const std::vector<size_t> &first_indices,
+      const std::vector<size_t> &second_indices)
+  {
+    if (!partition_stack_matches(sources, first, second, first_indices, second_indices)) {
+      return false;
+    }
     for (auto *source : sources) {
       if (!source->reset()) std::terminate();
     }
@@ -1327,12 +1346,75 @@ class ScopedNativeHighOwner {
     }
     return true;
   }
-  catch (const std::bad_alloc &) {
-    return false;
-  }
-  catch (const std::length_error &) {
-    return false;
-  }
+
+  /* P02-F4-A: reversible authority journal. All allocation and partition
+   * validation precede freezing. The original owner and its exact native
+   * mirror stay alive until the enclosing scene/Undo transaction succeeds.
+   * Neither branch nor source is writable while pending. The caller must
+   * hold exclusive structural access, retire external mutable aliases and
+   * keep all layers, runtime owners and descriptor arrays alive throughout.
+   * This is not a reader lease and does not journal REC or topology. */
+  class PartitionJournal {
+    std::vector<ScopedNativeHighOwner *> sources_, first_, second_;
+    bool pending_ = false;
+
+    void resolve(const bool publish) noexcept
+    {
+      if (!pending_) return;
+      for (size_t i = 0; i < sources_.size(); ++i) {
+        if (sources_[i]->mode_ != Mode::PendingSource ||
+            first_[i]->mode_ != Mode::PendingChild ||
+            second_[i]->mode_ != Mode::PendingChild ||
+            !sources_[i]->valid() || !first_[i]->valid() || !second_[i]->valid()) {
+          /* A structural lifetime or exclusion contract was violated. */
+          std::terminate();
+        }
+      }
+      for (size_t i = 0; i < sources_.size(); ++i) {
+        sources_[i]->mode_ = publish ? Mode::Reader : Mode::Writable;
+        first_[i]->mode_ = publish ? Mode::Writable : Mode::Reader;
+        second_[i]->mode_ = publish ? Mode::Writable : Mode::Reader;
+      }
+      pending_ = false;
+    }
+
+   public:
+    PartitionJournal() = default;
+    PartitionJournal(const PartitionJournal &) = delete;
+    PartitionJournal &operator=(const PartitionJournal &) = delete;
+    ~PartitionJournal() { resolve(false); }
+
+    bool pending() const noexcept { return pending_; }
+
+    bool begin(std::vector<ScopedNativeHighOwner *> sources,
+               std::vector<ScopedNativeHighOwner *> first,
+               std::vector<ScopedNativeHighOwner *> second,
+               const std::vector<size_t> &first_indices,
+               const std::vector<size_t> &second_indices)
+    {
+      if (pending_ || !partition_stack_matches(sources, first, second,
+                                              first_indices, second_indices)) {
+        return false;
+      }
+      sources_.swap(sources);
+      first_.swap(first);
+      second_.swap(second);
+      for (size_t i = 0; i < sources_.size(); ++i) {
+        sources_[i]->mode_ = Mode::PendingSource;
+        first_[i]->mode_ = Mode::PendingChild;
+        second_[i]->mode_ = Mode::PendingChild;
+      }
+      pending_ = true;
+      return true;
+    }
+
+    void rollback() noexcept { resolve(false); }
+
+    /* The old source becomes a retained reader, not an empty legacy
+     * descriptor array. Its normal owner destruction can retire it later.
+     * Call only after the encompassing transaction is irrevocable. */
+    void publish() noexcept { resolve(true); }
+  };
 
   /* Consume an immutable token directory for an evaluator-owned reader. */
   bool bind_read_only(NativeHighDirectory &&candidate, MDisps *slots, const size_t count)
@@ -1350,7 +1432,8 @@ class ScopedNativeHighOwner {
 
   bool share_read_only(ScopedNativeHighOwner &reader, MDisps *slots, const size_t count) const
   {
-    if (&reader == this || reader.mode_ != Mode::Empty || !valid() || !slots ||
+    if (&reader == this || reader.mode_ != Mode::Empty || !valid() ||
+        mode_ == Mode::PendingSource || mode_ == Mode::PendingChild || !slots ||
         count != count_) {
       return false;
     }
@@ -1523,6 +1606,9 @@ class ScopedNativeHighOwner {
     if (mode_ == Mode::Empty) {
       return true;
     }
+    if (mode_ == Mode::PendingSource || mode_ == Mode::PendingChild) {
+      return false;
+    }
     if (!directory_.unbind_private_reader(slots_, count_) &&
         (mode_ != Mode::Reader || !directory_.recover_private_reader(slots_, count_))) {
       return false;
@@ -1680,6 +1766,36 @@ template<typename Layer> class ScopedLayerHighOwner {
     }
     for (auto *source : sources) source->clear_identity();
     return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
+  }
+
+  using PartitionJournal = ScopedNativeHighOwner::PartitionJournal;
+
+  static bool begin_partition_journal(
+      const std::vector<ScopedLayerHighOwner *> &sources,
+      const std::vector<ScopedLayerHighOwner *> &first,
+      const std::vector<ScopedLayerHighOwner *> &second,
+      const std::vector<size_t> &first_indices,
+      const std::vector<size_t> &second_indices,
+      PartitionJournal &journal)
+  try {
+    std::vector<ScopedNativeHighOwner *> a, b, c;
+    const auto collect = [](const auto &group, auto &out) {
+      out.reserve(group.size());
+      for (auto *owner : group) {
+        if (!owner || !owner->matches() || !extent_valid(*owner->layer_)) return false;
+        out.push_back(&owner->owner_);
+      }
+      return true;
+    };
+    return collect(sources, a) && collect(first, b) && collect(second, c) &&
+           journal.begin(std::move(a), std::move(b), std::move(c),
+                         first_indices, second_indices);
   }
   catch (const std::bad_alloc &) {
     return false;
@@ -2387,6 +2503,35 @@ template<typename Layer> class LayerHighRuntime {
       }
     }
     return true;
+  }
+
+  using PartitionJournal = typename Owner::PartitionJournal;
+
+  static bool begin_partition_journal(
+      const std::vector<Layer *> &sources,
+      const std::vector<Layer *> &first,
+      const std::vector<Layer *> &second,
+      const std::vector<size_t> &first_indices,
+      const std::vector<size_t> &second_indices,
+      PartitionJournal &journal)
+  try {
+    std::vector<Owner *> a, b, c;
+    const auto collect = [](const auto &group, auto &out) {
+      out.reserve(group.size());
+      for (Layer *layer : group) {
+        if (!layer || !valid_binding(*layer)) return false;
+        out.push_back(static_cast<Owner *>(layer->high_owner_runtime));
+      }
+      return true;
+    };
+    return collect(sources, a) && collect(first, b) && collect(second, c) &&
+           Owner::begin_partition_journal(a, b, c, first_indices, second_indices, journal);
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
   }
 
   /* Terminal High-only handoff. The caller must complete all fallible
