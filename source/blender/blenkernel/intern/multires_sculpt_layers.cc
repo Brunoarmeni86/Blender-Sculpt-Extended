@@ -6154,6 +6154,40 @@ bool legacy_high_stack_write_allowed(const MultiresModifierData &mmd)
   return NativeLayerHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers);
 }
 
+/* F3-B: build the existing REC plan from ordered HIGH grid indices.
+ * Diagnostic only: no destination storage or authority is published. */
+bool probe_high_separate_correction_plan(
+    const MultiresModifierData &mmd,
+    const Mesh &mesh,
+    const std::vector<size_t> &first,
+    const std::vector<size_t> &second)
+try
+{
+  if (!mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != mesh.corners_num ||
+      mesh.corners_num <= 0 ||
+      MEM_allocN_len(mmd.sculpt_corner_ids) < size_t(mesh.corners_num) * sizeof(int)) {
+    return false;
+  }
+  std::vector<int> first_ids, second_ids;
+  const auto resolve = [&](const std::vector<size_t> &indices, std::vector<int> &ids) {
+    ids.reserve(indices.size());
+    for (const size_t index : indices) {
+      if (index >= size_t(mesh.corners_num)) return false;
+      ids.push_back(mmd.sculpt_corner_ids[index]);
+    }
+    return true;
+  };
+  if (!resolve(first, first_ids) || !resolve(second, second_ids)) return false;
+  std::vector<multires_layer_residual::SeparateLayerPlan> candidate;
+  return separate_correction_storage_plan(mmd, mesh, first_ids, second_ids, candidate);
+}
+catch (const std::bad_alloc &) {
+  return false;
+}
+catch (const std::length_error &) {
+  return false;
+}
+
 bool probe_high_separate_partition(MultiresModifierData &mmd,
                                    const std::vector<size_t> &first,
                                    const std::vector<size_t> &second,
