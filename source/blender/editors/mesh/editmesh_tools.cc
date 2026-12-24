@@ -7530,6 +7530,44 @@ try
     const auto started = std::chrono::steady_clock::now();
     const size_t baseline = MEM_get_memory_in_use();
     MEM_reset_peak_memory();
+    /* F3-C: independently stage native masks and base visibility in partition
+     * order. No CustomData ownership is published by this diagnostic. */
+    struct CompanionPages {
+      std::vector<void *> pages;
+      ~CompanionPages()
+      {
+        for (void *page : pages) MEM_freeN(page);
+      }
+      bool copy(const void *source, const size_t bytes)
+      {
+        if (!source) return true;
+        if (MEM_allocN_len(source) < bytes) return false;
+        void *page = MEM_mallocN(bytes, "High Separate companion");
+        if (!page) return false;
+        pages.push_back(page); /* capacity reserved before allocation */
+        std::memcpy(page, source, bytes);
+        return std::memcmp(page, source, bytes) == 0;
+      }
+    } companions;
+    companions.pages.reserve(size_t(mesh->corners_num) * 2);
+    for (const auto *indices : {&first_map, &second_map}) {
+      for (const size_t index : *indices) {
+        if (index >= size_t(mesh->corners_num) ||
+            !companions.copy(source_base[index].hidden, hidden_bytes)) {
+          return "Separate direct High staging refused native visibility";
+        }
+        if (source_masks && source_masks[index].data) {
+          const GridPaintMask &mask = source_masks[index];
+          if (mask.level < 1 || mask.level > unsigned(mmd->totlvl)) {
+            return "Separate direct High staging refused native mask level";
+          }
+          const size_t side = (size_t(1) << (mask.level - 1)) + 1;
+          if (!companions.copy(mask.data, side * side * sizeof(float))) {
+            return "Separate direct High staging refused native mask";
+          }
+        }
+      }
+    }
     if (!probe_high_separate_partition_with_rec(*mmd, *mesh, first_map, second_map,
                                                   fail_before_layer)) {
       return "Separate direct High staging refused REC binding or master stack";
