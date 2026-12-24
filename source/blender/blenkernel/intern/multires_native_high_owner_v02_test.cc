@@ -2078,4 +2078,64 @@ TEST(MultiresNativeHighOwnerV02, P02F2TenLayerRollback)
   clear(stack);
 }
 
+TEST_F(C025Stack, P02F3ExclusiveReturnExact)
+{
+  auto *first = a.disps[0].disps;
+  auto *last = b.disps[0].disps;
+  unsigned char bytes[sizeof(float[3]) * 4];
+  std::memcpy(bytes, first, sizeof(bytes));
+  ASSERT_TRUE(adopt());
+  const std::vector<MultiresSculptLayer *> layers{&a, &b};
+  ASSERT_TRUE(Runtime::restore_exclusive_stack(layers));
+  EXPECT_FALSE(Runtime::attached(a));
+  EXPECT_FALSE(Runtime::attached(b));
+  EXPECT_EQ(a.disps[0].disps, first);
+  EXPECT_EQ(b.disps[0].disps, last);
+  EXPECT_EQ(std::memcmp(bytes, first, sizeof(bytes)), 0);
+  EXPECT_EQ(std::memcmp(bytes, last, sizeof(bytes)), 0);
+  EXPECT_EQ(a.disps[1].disps, nullptr);
+  EXPECT_EQ(a.disps[0].totdisp, 4);
+  EXPECT_EQ(a.disps[0].level, 1);
+  EXPECT_EQ(a.strength, 0.75f);
+}
+
+TEST_F(C025Stack, P02F3SharedLastRefusesEntireStack)
+{
+  ASSERT_TRUE(adopt());
+  auto *snapshot = clone_detached_high_reader(b);
+  ASSERT_NE(snapshot, nullptr);
+  auto *first = a.disps[0].disps;
+  auto *last = b.disps[0].disps;
+  const std::vector<MultiresSculptLayer *> layers{&a, &b};
+  EXPECT_FALSE(Runtime::restore_exclusive_stack(layers));
+  EXPECT_TRUE(Runtime::writable_binding(a));
+  EXPECT_TRUE(Runtime::writable_binding(b));
+  EXPECT_EQ(a.disps[0].disps, first);
+  EXPECT_EQ(b.disps[0].disps, last);
+  EXPECT_EQ(snapshot->disps[0].disps, last);
+  destroy_detached(*snapshot);
+  EXPECT_TRUE(Runtime::restore_exclusive_stack(layers));
+}
+
+TEST_F(C025Stack, P02F3DuplicateAndNullRefused)
+{
+  ASSERT_TRUE(adopt());
+  EXPECT_FALSE(Runtime::restore_exclusive_stack({&a, &a}));
+  EXPECT_FALSE(Runtime::restore_exclusive_stack({&a, nullptr}));
+  EXPECT_TRUE(Runtime::writable_binding(a));
+  EXPECT_TRUE(Runtime::writable_binding(b));
+}
+
+TEST_F(C025Stack, P02F3ExistingMasterUntouched)
+{
+  ASSERT_TRUE(adopt());
+  auto *runtime = a.high_owner_runtime;
+  auto *page = a.disps[0].disps;
+  ASSERT_TRUE(Runtime::restore_exclusive_stack({&b}));
+  EXPECT_TRUE(Runtime::writable_binding(a));
+  EXPECT_EQ(a.high_owner_runtime, runtime);
+  EXPECT_EQ(a.disps[0].disps, page);
+  EXPECT_FALSE(Runtime::attached(b));
+}
+
 }  // namespace blender::bke::multires_layers::tests
