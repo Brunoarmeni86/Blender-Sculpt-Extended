@@ -4159,8 +4159,8 @@ static T *separate_track_new(T *address,
 }
 
 /* Exact subset only: the preceding no-discard admission guarantees every
- * materialized page is retained. Stage final-order directories, then retire
- * only the old raw directories. The same ledger continues to own all pages,
+ * materialized page is retained. Stage each final-order directory, then retire
+ * its old raw directory. The same ledger continues to own all pages,
  * both old and newly allocated directories on interruption, and list nodes.
  * Never invoke recursive layer/color/Face Set clear on this graph. */
 static bool remap_separate_corners_tracked(
@@ -4197,39 +4197,31 @@ try
     }
     return next;
   };
-  std::vector<std::pair<MultiresSculptLayer *, MDisps *>> layers;
-  std::vector<std::pair<MultiresColorAttribute *, MultiresColorGrid *>> attributes;
-  layers.reserve(mmd.sculpt_layers.count());
-  attributes.reserve(mmd.sculpt_color_attributes.count());
-  for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
-    layers.emplace_back(&layer, stage(layer.disps, "Separate tracked High directory"));
-  }
-  for (MultiresColorAttribute &attribute : mmd.sculpt_color_attributes) {
-    if (attribute.grids) {
-      attributes.emplace_back(&attribute, stage(attribute.grids, "Separate tracked color directory"));
-    }
-  }
-  auto *color = stage(mmd.sculpt_color_grids, "Separate tracked active color directory");
-  auto *facesets = stage(mmd.sculpt_face_set_grids, "Separate tracked Face Set directory");
-
-  /* All potentially throwing work has finished. The old directories contain
-   * only borrowed descriptor values; raw deletion must not traverse pages. */
+  /* F5-B: this graph is disposable and the ledger is the sole cleanup
+   * authority. Replace each directory immediately after staging it, rather
+   * than retaining every old and new directory until the end. On any fault
+   * the caller must discard both children; no live owner is modified. */
   weight_hot_delta_cache_invalidate();
-  const auto publish = [&](auto *&directory, int &count, auto *next) {
+  const auto replace = [&](auto *&directory, int &count, const char *name) {
     auto *old = directory;
+    auto *next = stage(old, name);
     directory = next;
     count = next ? int(new_to_old.size()) : 0;
     return !old || ledger.dispose(old);
   };
-  for (const auto &[layer, next] : layers) {
-    if (!publish(layer->disps, layer->grids_num, next)) return false;
+  for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (!replace(layer.disps, layer.grids_num, "Separate tracked High directory")) return false;
   }
-  for (const auto &[attribute, next] : attributes) {
-    if (!publish(attribute->grids, attribute->grids_num, next)) return false;
+  for (MultiresColorAttribute &attribute : mmd.sculpt_color_attributes) {
+    if (attribute.grids &&
+        !replace(attribute.grids, attribute.grids_num, "Separate tracked color directory")) {
+      return false;
+    }
   }
-  if (!publish(mmd.sculpt_color_grids, mmd.sculpt_color_grids_num, color) ||
-      !publish(mmd.sculpt_face_set_grids, mmd.sculpt_face_set_grids_num, facesets))
-  {
+  if (!replace(mmd.sculpt_color_grids, mmd.sculpt_color_grids_num,
+               "Separate tracked active color directory") ||
+      !replace(mmd.sculpt_face_set_grids, mmd.sculpt_face_set_grids_num,
+               "Separate tracked Face Set directory")) {
     return false;
   }
   if (!ledger.dispose(mmd.sculpt_corner_ids)) return false;
