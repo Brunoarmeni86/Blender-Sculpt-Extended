@@ -7714,11 +7714,19 @@ try
       return "Separate High corner mapping refused";
     }
     if (stage) {
+      size_t fail_before_layer = 0;
+      if (const char *fault = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_STAGE_FAIL")) {
+        if (fault[0] < '1' || fault[0] > '9' || fault[1] != '\0') {
+          return "Separate High staging fault index must be 1 through 9";
+        }
+        fail_before_layer = size_t(fault[0] - '0');
+      }
       if (!mesh_separate_checkpoint_idle(C, object) || !high_stack_transfer_allowed(*mmd) ||
-          !probe_high_separate_partition(*mmd, first_map, second_map)) {
+          !probe_high_separate_partition(*mmd, first_map, second_map, fail_before_layer)) {
         return "Separate High detached staging refused";
       }
-      std::fprintf(stderr, "[BSE_HIGH_SEPARATE_STAGE] rollback=1 publish=0\n");
+      std::fprintf(stderr, "[BSE_HIGH_SEPARATE_STAGE] rollback=1 publish=0 fault=%zu\n",
+                   fail_before_layer);
     }
     std::fprintf(stderr, "[BSE_HIGH_SEPARATE_MAP] first=%zu second=%zu publish=0\n",
                  first_map.size(), second_map.size());
