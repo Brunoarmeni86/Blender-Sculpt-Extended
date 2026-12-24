@@ -6173,8 +6173,7 @@ try
     const std::vector<MultiresSculptLayer *> &layers;
     ~RestoreLegacy()
     {
-      size_t copied = 0;
-      if (!NativeLayerHighRuntime::materialize_writable_stack(layers, 0, copied) || copied != 0) {
+      if (!NativeLayerHighRuntime::restore_exclusive_stack(layers)) {
         std::terminate();
       }
     }
