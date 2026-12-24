@@ -317,6 +317,10 @@ MultiresSculptLayer *clone_detached_high_reader(const MultiresSculptLayer &sourc
 bool legacy_high_stack_write_allowed(const MultiresModifierData &mmd);
 /** Authority check only; does not establish evaluator quiescence. */
 bool high_stack_transfer_allowed(const MultiresModifierData &mmd);
+/** Diagnostic only: caller must guarantee structural exclusion and evaluator quiescence. */
+bool probe_high_separate_partition(MultiresModifierData &mmd,
+                                   const std::vector<size_t> &first,
+                                   const std::vector<size_t> &second);
 /* Diagnostic admission: caller guarantees exclusive allocations and quiescence. */
 bool adopt_high_stack_for_native(MultiresModifierData &mmd, size_t &r_masters);
 
