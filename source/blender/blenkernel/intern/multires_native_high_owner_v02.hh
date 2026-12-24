@@ -1971,20 +1971,38 @@ template<typename Layer> class LayerHighRuntime {
       if (!writable_binding(*sources[i]) || attached(*first[i]) ||
           attached(*second[i])) return false;
     }
+    std::vector<NativeHighDirectory> a, b;
+    if (!prepare_partition_reader_directories(sources, first_indices, second_indices, a, b)) {
+      return false;
+    }
     size_t completed = 0;
-    for (; completed < sources.size(); ++completed) {
-      if ((fail_before_layer && completed + 1 == fail_before_layer) ||
-          !bind_partition_readers(*sources[completed], *first[completed],
-                                  *second[completed], first_indices, second_indices)) {
+    struct PrefixRollback {
+      const std::vector<Layer *> &first;
+      const std::vector<Layer *> &second;
+      size_t &completed;
+      bool armed = true;
+      ~PrefixRollback()
+      {
+        if (!armed) return;
         while (completed) {
           --completed;
-          if (!retire(*second[completed]) || !retire(*first[completed])) {
-            std::terminate();
-          }
+          if (!LayerHighRuntime::retire(*second[completed]) ||
+              !LayerHighRuntime::retire(*first[completed])) std::terminate();
         }
+      }
+    } rollback{first, second, completed};
+    for (; completed < sources.size(); ++completed) {
+      if (fail_before_layer && completed + 1 == fail_before_layer) return false;
+      auto first_owner = std::make_unique<Owner>();
+      auto second_owner = std::make_unique<Owner>();
+      if (!first_owner->bind_detached_reader(std::move(a[completed]), *first[completed]) ||
+          !second_owner->bind_detached_reader(std::move(b[completed]), *second[completed])) {
         return false;
       }
+      first[completed]->high_owner_runtime = first_owner.release();
+      second[completed]->high_owner_runtime = second_owner.release();
     }
+    rollback.armed = false;
     return true;
   }
   catch (const std::bad_alloc &) {
