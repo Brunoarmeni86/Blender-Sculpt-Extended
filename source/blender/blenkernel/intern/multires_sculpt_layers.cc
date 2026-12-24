@@ -4145,7 +4145,7 @@ static bool separate_collect_modifier_ledger_graph(
 
 /* Detached managed census only. Not a publication authorization: legacy
  * handoff and remap must continue to use the private-only witness. */
-[[maybe_unused]] static bool separate_managed_pair_provenance_valid(
+bool separate_managed_pair_provenance_valid(
     const MultiresModifierData &first,
     const MultiresModifierData &second,
     const multires_layer_residual::SeparateAllocationLedger &ledger)
