@@ -312,8 +312,9 @@ namespace bke::multires_layers {
  * correction is conservatively marked for numeric response validation.
  * No modifier, Mesh or evaluator publication on success or refusal. */
 /* Detached Separate only, after verified source census and exact partition.
- * Old-order directories contain routed High/hidden/color/Face Set pages;
- * discarded color/Face Set slots use valid empty/uniform descriptors.
+ * When final_mesh is supplied, allocate routed companion directories and the
+ * binding directly in its corner order. Legacy remap fault probes retain the
+ * old-order route; the detached Mesh is discarded on any refusal.
  * With omit_corrections, Axis/Low must be independently reconstructed.
  * Source extents must have been validated by the native source census.
  * Destination must be a disarmed, empty owner. Remap before evaluation.
@@ -324,7 +325,8 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
                                   const std::vector<int> &selected_ids,
                                   bool omit_corrections,
                                   const multires_layer_residual::SeparateOwnedPages &protected_pages,
-                                  multires_layer_residual::SeparateAllocationLedger &ledger);
+                                  multires_layer_residual::SeparateAllocationLedger &ledger,
+                                  Mesh *final_mesh = nullptr);
 
 /* Bounded native qualification only: clone the complete old modifier into a
  * disarmed descriptor under a separate ledger, for replacement/rollback tests.

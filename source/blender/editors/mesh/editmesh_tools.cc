@@ -8071,7 +8071,7 @@ try
        * allocating two full copies of Axis/Low just to discard them. */
       auto f5_start = std::chrono::steady_clock::now();
       if (!copy_separate_private_subset(candidate, *mmd,
-                                        child_index == 0 ? first_ids : second_ids, true, live_pages, candidate_ledger)) {
+                                        child_index == 0 ? first_ids : second_ids, true, live_pages, candidate_ledger, part)) {
         return "Separate corrected subset copy refused";
       }
       f5_phase("subset_copy", child_index, f5_start);
@@ -8156,7 +8156,7 @@ try
     MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;
     auto f5_start = std::chrono::steady_clock::now();
     if (!copy_separate_private_subset(candidate, *mmd,
-                                      child_index == 0 ? first_ids : second_ids, false, live_pages, candidate_ledger)) {
+                                      child_index == 0 ? first_ids : second_ids, false, live_pages, candidate_ledger, part)) {
       return "Separate ordinary subset copy refused";
     }
     f5_phase("subset_copy", child_index, f5_start);
