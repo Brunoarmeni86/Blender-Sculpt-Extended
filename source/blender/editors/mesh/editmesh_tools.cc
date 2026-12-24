@@ -7817,11 +7817,26 @@ try
       }
       return true;
     };
-    if (src_order.size() != size_t(mesh->corners_num) ||
+    if (!mmd->sculpt_corner_ids ||
+        src_order.size() != size_t(mesh->corners_num) ||
         !std::equal(src_order.begin(), src_order.end(), mmd->sculpt_corner_ids) ||
         !orientation_matches(*first, first_map) ||
         !orientation_matches(*second, second_map)) {
       return "Separate High converted Mesh orientation refused";
+    }
+    /* Negative witness: reversing a face with at least three corners must
+     * fail the same validator used by the positive converted-Mesh path. */
+    for (const auto *part : {first.get(), second.get()}) {
+      const auto &mapping = part == first.get() ? first_map : second_map;
+      for (const IndexRange face : part->faces()) {
+        if (face.size() < 3) continue;
+        auto reversed = mapping;
+        std::swap(reversed[face.start()], reversed[face.start() + 1]);
+        if (orientation_matches(*part, reversed)) {
+          return "Separate High orientation negative witness failed";
+        }
+        break;
+      }
     }
     if (stage) {
       size_t fail_before_layer = 0;
