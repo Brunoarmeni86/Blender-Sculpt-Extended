@@ -2117,7 +2117,8 @@ template<typename Layer> class LayerHighRuntime {
       if (layer_.disps) MEM_delete(layer_.disps);
     }
 
-    bool initialize(const Layer &source, const std::vector<size_t> &indices)
+    bool initialize(const Layer &source, const std::vector<size_t> &indices,
+                    const size_t fail_before_visibility = 0)
     {
       if (layer_.disps || indices.empty() ||
           indices.size() > size_t(source.grids_num) ||
@@ -2131,6 +2132,7 @@ template<typename Layer> class LayerHighRuntime {
       }
       visibility_.resize(indices.size());
       for (size_t j = 0; j < indices.size(); ++j) {
+        if (fail_before_visibility == j + 1) return false;
         const MDisps &src = source.disps[indices[j]];
         MDisps &dst = visibility_[j];
         dst.level = src.level;
@@ -2148,6 +2150,18 @@ template<typename Layer> class LayerHighRuntime {
 
     Layer &layer() { return layer_; }
   };
+
+  /* Deterministic failure witness for companion preparation. The detached
+   * owner must release every earlier allocation on scope exit. */
+  static bool probe_visibility_preparation_fault(
+      const Layer &source, const std::vector<size_t> &indices, const size_t fault)
+  {
+    if (!fault || fault > indices.size()) return false;
+    DetachedPartitionLayer control;
+    if (!control.initialize(source, indices)) return false;
+    DetachedPartitionLayer failed;
+    return !failed.initialize(source, indices, fault);
+  }
 
   /* Diagnostic stack owns every detached descriptor until rollback ends. */
   static bool probe_detached_partition_stack(
