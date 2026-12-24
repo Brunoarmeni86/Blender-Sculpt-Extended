@@ -36,6 +36,7 @@
 #include <stdexcept>
 #include <limits>
 #include <cerrno>
+#include <chrono>
 #include <unordered_map>
 #include <unordered_set>
 #include <memory>
@@ -5302,9 +5303,20 @@ static const char *rebase_after_separate_with_ownership(Object *source,
   if (!source || !source_mmd || !destination || !destination_mmd) {
     return "Missing Multires separation source or destination";
   }
-  if (ledger && (peer == source_mmd ||
-      !bke::multires_layers::separate_managed_pair_provenance_valid(
-          *destination_mmd, *peer, *ledger))) {
+  using Clock = std::chrono::steady_clock;
+  double census_ms = 0.0, detach_ms = 0.0;
+  size_t census_calls = 0, detached_pages = 0, detached_bytes = 0;
+  const char *audit_flag = ledger ? BLI_getenv("BLENDER_MULTIRES_SEPARATE_FULL_DETACH_AUDIT") : nullptr;
+  const bool full_detach_audit = audit_flag && std::strcmp(audit_flag, "1") == 0;
+  const auto census = [&]() {
+    const auto start = Clock::now();
+    const bool valid = bke::multires_layers::separate_managed_pair_provenance_valid(
+        *destination_mmd, *peer, *ledger);
+    census_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    ++census_calls;
+    return valid;
+  };
+  if (ledger && (peer == source_mmd || !census())) {
     return "Invalid managed Separate pair provenance before rebase";
   }
   Mesh *source_mesh = id_cast<Mesh *>(source->data);
@@ -5438,7 +5450,11 @@ static const char *rebase_after_separate_with_ownership(Object *source,
   int completed_grids = 0;
   /* Reuse one small pointer scratch directory for the entire operation.
    * Sparse High pages never enter the per-sample layer loop. */
-  std::vector<MDisps *> materialized_layers;
+  struct MaterializedLayer {
+    MDisps *grid;
+    bool writable;
+  };
+  std::vector<MaterializedLayer> materialized_layers;
   materialized_layers.reserve(destination_mmd->sculpt_layers.count());
   for (const bool publish : {false, true}) {
     if (discardable_destination && !publish) {
@@ -5449,7 +5465,10 @@ static const char *rebase_after_separate_with_ownership(Object *source,
       materialized_layers.clear();
       for (MultiresSculptLayer &layer : destination_mmd->sculpt_layers) {
         if (layer.disps[destination_corner].disps) {
-          materialized_layers.push_back(&layer.disps[destination_corner]);
+          MDisps &grid = layer.disps[destination_corner];
+          /* The complete pair census established exclusive membership. Only
+           * a retained page requires a transition at its first changed sample. */
+          materialized_layers.push_back({&grid, !ledger || ledger->contains(grid.disps)});
         }
       }
       for (int y = 0; y < side; y++) {
@@ -5495,7 +5514,8 @@ static const char *rebase_after_separate_with_ownership(Object *source,
             }
           }
 
-          for (MDisps *grid : materialized_layers) {
+          for (MaterializedLayer &entry : materialized_layers) {
+            MDisps *grid = entry.grid;
             const float *layer_sample = grid->disps[sample];
             if (unchanged(layer_sample)) {
               continue;
@@ -5510,16 +5530,39 @@ static const char *rebase_after_separate_with_ownership(Object *source,
              * must be installed here before shared candidates are admitted. */
             if (publish && (!discardable_destination || fail_after_grid != 0 ||
                             std::memcmp(rebased, layer_sample, sizeof(rebased)) != 0)) {
-              if (ledger) {
-                const bool shared = ledger->contains_shared(grid->disps);
+              if (ledger && !entry.writable) {
+                const auto start = Clock::now();
+                const auto *old = grid->disps;
+                const size_t private_count = ledger->size();
+                const size_t shared_count = ledger->shared_size();
+                if (!shared_count || !ledger->contains_shared(old) || ledger->contains(old) ||
+                    !protected_pages->contains(old)) {
+                  return "Invalid shared HIGH page before detach";
+                }
+                const size_t extent = MEM_allocN_len(old);
+                const int level = grid->level, samples = grid->totdisp;
                 if (!bke::multires_layers::resident_high::detach_separate_high(
                         *grid, *ledger, *protected_pages)) {
                   return "Could not detach shared HIGH page before rebase";
                 }
-                if (shared && !bke::multires_layers::separate_managed_pair_provenance_valid(
-                                  *destination_mmd, *peer, *ledger)) {
+                /* Inductive provenance witness: the initial census established a
+                 * bijection; the only mutation replaces exactly one registered
+                 * token with a fresh private page in this same descriptor. */
+                if (!grid->disps || grid->disps == old || grid->level != level ||
+                    grid->totdisp != samples || MEM_allocN_len(grid->disps) != extent ||
+                    protected_pages->contains(grid->disps) || !ledger->contains(grid->disps) ||
+                    ledger->contains_shared(grid->disps) || ledger->contains(old) ||
+                    ledger->contains_shared(old) || ledger->size() != private_count + 1 ||
+                    ledger->shared_size() != shared_count - 1) {
+                  return "Invalid managed Separate provenance after HIGH detach";
+                }
+                ++detached_pages;
+                detached_bytes += extent;
+                detach_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+                if (full_detach_audit && !census()) {
                   return "Invalid managed Separate pair provenance after HIGH detach";
                 }
+                entry.writable = true;
               }
               std::copy_n(rebased, 3, grid->disps[sample]);
             }
@@ -5531,6 +5574,16 @@ static const char *rebase_after_separate_with_ownership(Object *source,
         return "F5 injected failure after private rebase writes";
       }
     }
+  }
+  if (ledger) {
+    if (!census()) {
+      return "Invalid managed Separate pair provenance after rebase";
+    }
+    std::fprintf(stderr,
+                 "[BSE_F5_MANAGED_REBASE] full_audit=%d census_calls=%zu census_ms=%.3f "
+                 "detached_pages=%zu detached_bytes=%zu detach_ms=%.3f remaining_shared_pages=%zu publish=0\n",
+                 int(full_detach_audit), census_calls, census_ms, detached_pages,
+                 detached_bytes, detach_ms, ledger->shared_size());
   }
   destination_mesh->tag_positions_changed();
   if (discardable_destination) {

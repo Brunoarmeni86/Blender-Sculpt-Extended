@@ -799,6 +799,16 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* Selected-slot witness after full binding admission by the serialized caller.
+   * Check both the external DNA mirror and the private token on every retain. */
+  bool matches_private_reader_slot(const MDisps *slots, size_t count, size_t index) const noexcept
+  {
+    return slots && slots != grids_.data() && count == size() && index < count &&
+           matches(slots[index], owners_[index]) &&
+           slots[index].level == grids_[index].level &&
+           slots[index].totdisp == grids_[index].totdisp;
+  }
+
   /* Unlink all borrowed pointers before ordinary descriptor destruction.
    * Refuse a changed binding without modifying any destination slot. */
   bool unbind_private_reader(MDisps *destination, const size_t count) const noexcept
@@ -1518,8 +1528,15 @@ class ScopedNativeHighOwner {
   bool retain_separate_corner(size_t index, MDisps &destination,
                               Ledger &ledger, const ProtectedPages &protected_pages) const
   {
-    return valid() && mode_ != Mode::PendingSource && mode_ != Mode::PendingChild &&
-           directory_.retain_separate_corner(index, destination, ledger, protected_pages);
+    if (mode_ == Mode::Empty || mode_ == Mode::PendingSource || mode_ == Mode::PendingChild ||
+        !directory_.matches_private_reader_slot(slots_, count_, index)) {
+      return false;
+    }
+    const std::less<const MDisps *> less;
+    if (!less(&destination, slots_) && less(&destination, slots_ + count_)) {
+      return false;
+    }
+    return directory_.retain_separate_corner(index, destination, ledger, protected_pages);
   }
 
   bool share_read_only(ScopedNativeHighOwner &reader, MDisps *slots, const size_t count) const
@@ -1808,7 +1825,7 @@ template<typename Layer> class ScopedLayerHighOwner {
   bool retain_separate_corner(const Layer &source, size_t index, MDisps &destination,
                               Ledger &ledger, const ProtectedPages &protected_pages) const
   {
-    return valid_layer_binding(source) &&
+    return owns_layer_identity(source) && extent_valid(source) &&
            owner_.retain_separate_corner(index, destination, ledger, protected_pages);
   }
 
@@ -2695,9 +2712,19 @@ template<typename Layer> class LayerHighRuntime {
   static bool retain_separate_corner(const Layer &source, size_t index, MDisps &destination,
                                      Ledger &ledger, const ProtectedPages &protected_pages)
   {
-    if (!valid_binding(source)) return false;
+    return valid_binding(source) &&
+           retain_separate_corner_prevalidated(source, index, destination, ledger, protected_pages);
+  }
+
+  /* Only under the same serialized scope as one successful full layer census.
+   * Each selected external mirror and destination alias is still checked. */
+  template<typename Ledger, typename ProtectedPages>
+  static bool retain_separate_corner_prevalidated(const Layer &source, size_t index,
+                                                  MDisps &destination, Ledger &ledger,
+                                                  const ProtectedPages &protected_pages)
+  {
     const auto *owner = static_cast<const Owner *>(source.high_owner_runtime);
-    return owner->retain_separate_corner(source, index, destination, ledger, protected_pages);
+    return owner && owner->retain_separate_corner(source, index, destination, ledger, protected_pages);
   }
 
   static bool share_reader(const Layer &source, Layer &destination)

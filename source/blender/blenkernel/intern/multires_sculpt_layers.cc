@@ -6142,6 +6142,10 @@ static void copy_layer(MultiresSculptLayer &dst,
   if (src.disps == nullptr || src.grids_num == 0) {
     return;
   }
+  const bool retain_layer = retain_managed_high && NativeLayerHighRuntime::attached(src);
+  if (retain_layer && !NativeLayerHighRuntime::valid_binding(src)) {
+    throw std::bad_alloc(); /* Never deep-copy through a broken managed binding. */
+  }
   dst.grids_num = compact_order.is_empty() ? src.grids_num : int(compact_order.size());
   dst.disps = record_copy_allocation(MEM_new_array_zeroed<MDisps>(dst.grids_num, "multires sculpt layer copy"), journal);
   for (int i = 0; i < dst.grids_num; i++) {
@@ -6151,8 +6155,8 @@ static void copy_layer(MultiresSculptLayer &dst,
     /* Compact Separate copies route each descriptor directly to its final slot. */
     const bool retained = retained_corners.is_empty() || retained_corners[old];
     if (retained && high_policy == HighCopyPolicy::Deep && src.disps[old].disps != nullptr) {
-      if (retain_managed_high && NativeLayerHighRuntime::valid_binding(src)) {
-        if (!NativeLayerHighRuntime::retain_separate_corner(
+      if (retain_layer) {
+        if (!NativeLayerHighRuntime::retain_separate_corner_prevalidated(
                 src, size_t(old), dst.disps[i], journal->ledger, journal->protected_pages)) {
           throw std::bad_alloc();
         }
@@ -7055,12 +7059,21 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
   if (&first == &second || &first == &source || &second == &source ||
       !first_mesh || !second_mesh || first_mesh == second_mesh ||
       ledger.size() || ledger.shared_size() || !empty(first) || !empty(second) ||
-      source.sculpt_corner_ids_num <= 0 ||
+      !source.sculpt_corner_ids || source.sculpt_corner_ids_num <= 0 ||
+      size_t(source.sculpt_corner_ids_num) > MEM_allocN_len(source.sculpt_corner_ids) / sizeof(int) ||
       first_ids.size() > size_t(source.sculpt_corner_ids_num) ||
       second_ids.size() != size_t(source.sculpt_corner_ids_num) - first_ids.size()) {
     return false;
   }
   try {
+    std::vector<int> source_ids(source.sculpt_corner_ids,
+                                source.sculpt_corner_ids + source.sculpt_corner_ids_num);
+    auto first_partition = first_ids;
+    auto second_partition = second_ids;
+    if (!multires_layer_residual::separate_corner_partition_valid(
+            source_ids, first_partition, second_partition)) {
+      return false;
+    }
     if (copy_separate_managed_subset(first, source, first_ids, omit_corrections,
                                      protected_pages, ledger, first_mesh) &&
         copy_separate_managed_subset(second, source, second_ids, omit_corrections,
