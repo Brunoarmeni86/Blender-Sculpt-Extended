@@ -6154,6 +6154,26 @@ bool legacy_high_stack_write_allowed(const MultiresModifierData &mmd)
   return NativeLayerHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers);
 }
 
+bool probe_high_separate_partition(MultiresModifierData &mmd,
+                                   const std::vector<size_t> &first,
+                                   const std::vector<size_t> &second)
+try
+{
+  std::vector<MultiresSculptLayer *> sources;
+  for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (!layer.disps && layer.grids_num == 0 && !layer.high_owner_runtime) continue;
+    if (!NativeLayerHighRuntime::writable_binding(layer)) return false;
+    sources.push_back(&layer);
+  }
+  return NativeLayerHighRuntime::probe_detached_partition_stack(sources, first, second);
+}
+catch (const std::bad_alloc &) {
+  return false;
+}
+catch (const std::length_error &) {
+  return false;
+}
+
 bool high_stack_transfer_allowed(const MultiresModifierData &mmd)
 {
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
