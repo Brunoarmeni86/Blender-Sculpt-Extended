@@ -1174,6 +1174,16 @@ class ScopedNativeHighOwner {
     return true;
   }
 
+  /* Detached partition staging from a validated writable master. */
+  bool prepare_partition(const std::vector<size_t> &first_indices,
+                         const std::vector<size_t> &second_indices,
+                         NativeHighDirectory &first,
+                         NativeHighDirectory &second) const
+  {
+    return writable_binding() &&
+           directory_.prepare_partition(first_indices, second_indices, first, second);
+  }
+
   /* Consume an immutable token directory for an evaluator-owned reader. */
   bool bind_read_only(NativeHighDirectory &&candidate, MDisps *slots, const size_t count)
   {
@@ -1473,6 +1483,16 @@ template<typename Layer> class ScopedLayerHighOwner {
     return true;
   }
 
+  bool prepare_partition(const Layer &layer,
+                         const std::vector<size_t> &first_indices,
+                         const std::vector<size_t> &second_indices,
+                         NativeHighDirectory &first,
+                         NativeHighDirectory &second) const
+  {
+    return writable_layer_binding(layer) &&
+           owner_.prepare_partition(first_indices, second_indices, first, second);
+  }
+
   using RegionalWrite = ScopedNativeHighOwner::RegionalWrite;
   bool prepare_region(const std::vector<size_t> &indices, RegionalWrite &write) const
   {
@@ -1739,6 +1759,17 @@ template<typename Layer> class LayerHighRuntime {
     if (!source_owner->share_detached_reader(*owner, destination)) return false;
     destination.high_owner_runtime = owner.release();
     return true;
+  }
+
+  /* Stage High-only partitions without changing live layer bindings. */
+  static bool prepare_partition(const Layer &layer,
+                                const std::vector<size_t> &first_indices,
+                                const std::vector<size_t> &second_indices,
+                                NativeHighDirectory &first,
+                                NativeHighDirectory &second)
+  {
+    const auto *owner = static_cast<const Owner *>(layer.high_owner_runtime);
+    return owner && owner->prepare_partition(layer, first_indices, second_indices, first, second);
   }
 
   using RegionalWrite = typename Owner::RegionalWrite;
