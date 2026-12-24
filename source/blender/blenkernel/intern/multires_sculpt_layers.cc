@@ -6156,7 +6156,8 @@ bool legacy_high_stack_write_allowed(const MultiresModifierData &mmd)
 
 bool probe_high_separate_partition(MultiresModifierData &mmd,
                                    const std::vector<size_t> &first,
-                                   const std::vector<size_t> &second)
+                                   const std::vector<size_t> &second,
+                                   const size_t fail_before_layer)
 try
 {
   std::vector<MultiresSculptLayer *> sources;
@@ -6165,7 +6166,7 @@ try
     if (!NativeLayerHighRuntime::writable_binding(layer)) return false;
     sources.push_back(&layer);
   }
-  return NativeLayerHighRuntime::probe_detached_partition_stack(sources, first, second);
+  return NativeLayerHighRuntime::probe_detached_partition_stack(sources, first, second, fail_before_layer);
 }
 catch (const std::bad_alloc &) {
   return false;
