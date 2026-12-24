@@ -1223,6 +1223,36 @@ class ScopedNativeHighOwner {
     return false;
   }
 
+  /* P02D2: caller must retire native evaluator aliases and hold exclusive
+   * structural access. Only a verified complete partition can acquire
+   * writable authority. The old native slots become sparse on success.
+   * Independent retained snapshots continue to pin their original pages.
+   * This is a terminal handoff, not a reversible topology transaction. */
+  bool commit_partition(ScopedNativeHighOwner &first,
+                        ScopedNativeHighOwner &second,
+                        const std::vector<size_t> &first_indices,
+                        const std::vector<size_t> &second_indices)
+  {
+    if (!partition_matches(first, second, first_indices, second_indices)) {
+      return false;
+    }
+    const std::less<const MDisps *> less;
+    const auto overlaps = [&](const ScopedNativeHighOwner &a,
+                              const ScopedNativeHighOwner &b) {
+      return less(a.slots_, b.slots_ + b.count_) &&
+             less(b.slots_, a.slots_ + a.count_);
+    };
+    if (overlaps(*this, first) || overlaps(*this, second) || overlaps(first, second)) {
+      return false;
+    }
+    if (!reset()) {
+      return false;
+    }
+    first.mode_ = Mode::Writable;
+    second.mode_ = Mode::Writable;
+    return true;
+  }
+
   /* Consume an immutable token directory for an evaluator-owned reader. */
   bool bind_read_only(NativeHighDirectory &&candidate, MDisps *slots, const size_t count)
   {
