@@ -2083,17 +2083,33 @@ template<typename Layer> class LayerHighRuntime {
       storage.push_back(std::move(a));
       storage.push_back(std::move(b));
     }
+    /* Streaming byte fingerprint: bounded memory, not a proof of bitwise equality. */
+    const auto fingerprint = [](const Layer &layer) {
+      uint64_t hash = 14695981039346656037ULL;
+      for (int j = 0; j < layer.grids_num; ++j) {
+        const MDisps &slot = layer.disps[j];
+        if (!slot.disps) continue;
+        const auto *bytes = reinterpret_cast<const unsigned char *>(slot.disps);
+        const size_t count = MEM_allocN_len(slot.disps);
+        for (size_t k = 0; k < count; ++k) {
+          hash ^= bytes[k];
+          hash *= 1099511628211ULL;
+        }
+      }
+      return hash;
+    };
     struct MasterWitness {
       Layer *layer;
       const void *runtime;
       const MDisps *slots;
       std::vector<MDisps> metadata;
+      uint64_t payload_hash;
     };
     std::vector<MasterWitness> witnesses;
     for (Layer *source : sources) {
       witnesses.push_back({source, source->high_owner_runtime, source->disps,
                            std::vector<MDisps>(source->disps,
-                                               source->disps + source->grids_num)});
+                                               source->disps + source->grids_num), fingerprint(*source)});
     }
     const auto masters_unchanged = [&]() {
       for (const auto &w : witnesses) {
@@ -2105,6 +2121,7 @@ template<typename Layer> class LayerHighRuntime {
           if (a.disps != b.disps || a.hidden != b.hidden ||
               a.level != b.level || a.totdisp != b.totdisp) return false;
         }
+        if (fingerprint(*w.layer) != w.payload_hash) return false;
       }
       return true;
     };
