@@ -2083,8 +2083,26 @@ template<typename Layer> class LayerHighRuntime {
       storage.push_back(std::move(a));
       storage.push_back(std::move(b));
     }
+    /* Exercise failure during adoption, not merely after full binding. */
+    if (fail_after_layers) {
+      if (fail_after_layers > sources.size()) return false;
+      if (bind_partition_reader_stack(
+              sources, first, second, first_indices, second_indices, fail_after_layers)) {
+        return false;
+      }
+      for (size_t i = 0; i < sources.size(); ++i) {
+        if (attached(*first[i]) || attached(*second[i]) ||
+            !writable_binding(*sources[i])) return false;
+        for (const Layer *dst : {first[i], second[i]}) {
+          for (int j = 0; j < dst->grids_num; ++j) {
+            if (dst->disps[j].disps || dst->disps[j].hidden) return false;
+          }
+        }
+      }
+      return true;
+    }
     return probe_partition_reader_stack(
-        sources, first, second, first_indices, second_indices, fail_after_layers);
+        sources, first, second, first_indices, second_indices);
   }
   catch (const std::bad_alloc &) {
     return false;
