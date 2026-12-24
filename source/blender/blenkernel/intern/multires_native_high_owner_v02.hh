@@ -2083,6 +2083,31 @@ template<typename Layer> class LayerHighRuntime {
       storage.push_back(std::move(a));
       storage.push_back(std::move(b));
     }
+    struct MasterWitness {
+      Layer *layer;
+      const void *runtime;
+      const MDisps *slots;
+      std::vector<MDisps> metadata;
+    };
+    std::vector<MasterWitness> witnesses;
+    for (Layer *source : sources) {
+      witnesses.push_back({source, source->high_owner_runtime, source->disps,
+                           std::vector<MDisps>(source->disps,
+                                               source->disps + source->grids_num)});
+    }
+    const auto masters_unchanged = [&]() {
+      for (const auto &w : witnesses) {
+        if (!writable_binding(*w.layer) || w.layer->high_owner_runtime != w.runtime ||
+            w.layer->disps != w.slots ||
+            size_t(w.layer->grids_num) != w.metadata.size()) return false;
+        for (size_t j = 0; j < w.metadata.size(); ++j) {
+          const MDisps &a = w.metadata[j], &b = w.slots[j];
+          if (a.disps != b.disps || a.hidden != b.hidden ||
+              a.level != b.level || a.totdisp != b.totdisp) return false;
+        }
+      }
+      return true;
+    };
     /* Exercise failure during adoption, not merely after full binding. */
     if (fail_after_layers) {
       if (fail_after_layers > sources.size()) return false;
@@ -2099,10 +2124,11 @@ template<typename Layer> class LayerHighRuntime {
           }
         }
       }
-      return true;
+      return masters_unchanged();
     }
-    return probe_partition_reader_stack(
+    const bool staged = probe_partition_reader_stack(
         sources, first, second, first_indices, second_indices);
+    return masters_unchanged() && staged;
   }
   catch (const std::bad_alloc &) {
     return false;
