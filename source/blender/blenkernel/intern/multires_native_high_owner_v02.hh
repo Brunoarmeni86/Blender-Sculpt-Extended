@@ -277,6 +277,34 @@ class NativeHighDirectory {
   size_t size() const { return grids_.size(); }
   const MDisps *data() const { return grids_.data(); }
 
+  /* F5-C04-B1: acquire a real managed token for a selected detached corner.
+   * The destination descriptor must be independent and initially sparse.
+   * The caller owns its directory and must disarm it before ledger cleanup.
+   * No live runtime binding is installed by this operation. */
+  template<typename Ledger, typename ProtectedPages>
+  bool retain_separate_corner(const size_t index,
+                              MDisps &destination,
+                              Ledger &ledger,
+                              const ProtectedPages &protected_pages) const
+  {
+    if (index >= size() || destination.disps ||
+        destination.level != grids_[index].level ||
+        destination.totdisp != grids_[index].totdisp) {
+      return false;
+    }
+    const std::less<const MDisps *> less;
+    if (!less(&destination, grids_.data()) &&
+        less(&destination, grids_.data() + size())) {
+      return false;
+    }
+    if (!retain_separate_high(grids_[index], owners_[index], ledger, protected_pages)) {
+      return false;
+    }
+    mirror(destination, owners_[index]);
+    return true;
+  }
+
+
   /* Copy legacy bytes, never adopt an allocation of unknown provenance.
    * Build the entire candidate before exchanging the current directory. */
   bool initialize_from_legacy(const MDisps *source, const size_t count)
