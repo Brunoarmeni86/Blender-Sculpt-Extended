@@ -1948,8 +1948,10 @@ template<typename Layer> class LayerHighRuntime {
       const std::vector<Layer *> &second,
       const std::vector<size_t> &first_indices,
       const std::vector<size_t> &second_indices,
-      const size_t fail_before_layer = 0)
+      const size_t fail_before_layer = 0,
+      bool *fault_reached = nullptr)
   try {
+    if (fault_reached) *fault_reached = false;
     if (sources.empty() || first.size() != sources.size() ||
         second.size() != sources.size()) {
       return false;
@@ -2008,7 +2010,10 @@ template<typename Layer> class LayerHighRuntime {
       }
     } rollback{first, second, completed};
     for (; completed < sources.size(); ++completed) {
-      if (fail_before_layer && completed + 1 == fail_before_layer) return false;
+      if (fail_before_layer && completed + 1 == fail_before_layer) {
+        if (fault_reached) *fault_reached = true;
+        return false;
+      }
       auto first_owner = std::make_unique<Owner>();
       auto second_owner = std::make_unique<Owner>();
       if (!first_owner->bind_detached_reader(std::move(a[completed]), *first[completed]) ||
@@ -2128,8 +2133,10 @@ template<typename Layer> class LayerHighRuntime {
     /* Exercise failure during adoption, not merely after full binding. */
     if (fail_after_layers) {
       if (fail_after_layers > sources.size()) return false;
+      bool fault_reached = false;
       if (bind_partition_reader_stack(
-              sources, first, second, first_indices, second_indices, fail_after_layers)) {
+              sources, first, second, first_indices, second_indices, fail_after_layers,
+              &fault_reached) || !fault_reached) {
         return false;
       }
       for (size_t i = 0; i < sources.size(); ++i) {
