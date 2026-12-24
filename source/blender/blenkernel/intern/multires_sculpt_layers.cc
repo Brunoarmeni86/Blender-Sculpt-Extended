@@ -6221,6 +6221,16 @@ catch (const std::length_error &) {
   return false;
 }
 
+bool probe_high_separate_partition_with_rec(MultiresModifierData &mmd,
+                                            const Mesh &mesh,
+                                            const std::vector<size_t> &first,
+                                            const std::vector<size_t> &second,
+                                            const size_t fail_before_layer)
+{
+  if (!probe_high_separate_correction_plan(mmd, mesh, first, second)) return false;
+  return probe_high_separate_partition(mmd, first, second, fail_before_layer);
+}
+
 bool high_stack_transfer_allowed(const MultiresModifierData &mmd)
 {
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
