@@ -1607,6 +1607,36 @@ template<typename Layer> class ScopedLayerHighOwner {
            owner_.prepare_partition(first_indices, second_indices, first, second);
   }
 
+  static bool commit_partition_stack(
+      const std::vector<ScopedLayerHighOwner *> &sources,
+      const std::vector<ScopedLayerHighOwner *> &first,
+      const std::vector<ScopedLayerHighOwner *> &second,
+      const std::vector<size_t> &first_indices,
+      const std::vector<size_t> &second_indices)
+  try {
+    std::vector<ScopedNativeHighOwner *> a, b, c;
+    const auto collect = [](const auto &group, auto &out) {
+      out.reserve(group.size());
+      for (auto *owner : group) {
+        if (!owner || !owner->matches() || !extent_valid(*owner->layer_)) return false;
+        out.push_back(&owner->owner_);
+      }
+      return true;
+    };
+    if (!collect(sources, a) || !collect(first, b) || !collect(second, c) ||
+        !ScopedNativeHighOwner::commit_partition_stack(a, b, c, first_indices, second_indices)) {
+      return false;
+    }
+    for (auto *source : sources) source->clear_identity();
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
+  }
+
   using RegionalWrite = ScopedNativeHighOwner::RegionalWrite;
   bool prepare_region(const std::vector<size_t> &indices, RegionalWrite &write) const
   {
@@ -1952,6 +1982,41 @@ template<typename Layer> class LayerHighRuntime {
         }
         return false;
       }
+    }
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
+  }
+
+  /* Terminal High-only handoff. The caller must complete all fallible
+   * topology work and retire native aliases before entering this boundary. */
+  static bool commit_partition_stack(
+      const std::vector<Layer *> &sources,
+      const std::vector<Layer *> &first,
+      const std::vector<Layer *> &second,
+      const std::vector<size_t> &first_indices,
+      const std::vector<size_t> &second_indices)
+  try {
+    std::vector<Owner *> a, b, c;
+    const auto collect = [](const auto &group, auto &out) {
+      out.reserve(group.size());
+      for (Layer *layer : group) {
+        if (!layer || !valid_binding(*layer)) return false;
+        out.push_back(static_cast<Owner *>(layer->high_owner_runtime));
+      }
+      return true;
+    };
+    if (!collect(sources, a) || !collect(first, b) || !collect(second, c) ||
+        !Owner::commit_partition_stack(a, b, c, first_indices, second_indices)) {
+      return false;
+    }
+    for (size_t i = 0; i < sources.size(); ++i) {
+      sources[i]->high_owner_runtime = nullptr;
+      delete a[i];
     }
     return true;
   }
