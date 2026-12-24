@@ -140,6 +140,13 @@ class SeparateAllocationLedger {
 
  private:
   std::unordered_map<void *, Release> entries_;
+  /* F5-C01: independently retained ownership tokens, never raw page deleters.
+   * Dormant until the regional writer and publication census are integrated. */
+  struct SharedReference {
+    void *token;
+    Release release_token;
+  };
+  std::unordered_map<const void *, SharedReference> shared_;
 
  public:
   SeparateAllocationLedger() = default;
@@ -150,12 +157,42 @@ class SeparateAllocationLedger {
   bool track_fresh(void *address, Release release, const SeparateOwnedPages &protected_pages) noexcept
   {
     try {
-      return address && release && !protected_pages.contains(address) &&
+      return address && release && !protected_pages.contains(address) && !contains_shared(address) &&
              entries_.emplace(address, release).second;
     }
     catch (...) {
       return false; /* Caller retains its allocation guard on refusal. */
     }
+  }
+
+  /* On success the ledger takes one already-acquired token. On refusal the
+   * caller retains it. The token must pin the page until released. */
+  bool track_shared(const void *page, void *token, Release release_token,
+                    const SeparateOwnedPages &protected_pages) noexcept
+  {
+    if (!page || !token || !release_token || !protected_pages.contains(page) ||
+        contains(page)) {
+      return false;
+    }
+    try {
+      return shared_.emplace(page, SharedReference{token, release_token}).second;
+    }
+    catch (...) {
+      return false;
+    }
+  }
+
+  bool contains_shared(const void *page) const { return shared_.find(page) != shared_.end(); }
+  size_t shared_size() const noexcept { return shared_.size(); }
+
+  bool release_shared(const void *page) noexcept
+  {
+    const auto found = shared_.find(page);
+    if (found == shared_.end()) return false;
+    const SharedReference reference = found->second;
+    shared_.erase(found);
+    reference.release_token(reference.token);
+    return true;
   }
 
   /* Transfer ownership away without freeing. Unknown addresses never free. */
@@ -176,6 +213,9 @@ class SeparateAllocationLedger {
     while (!entries_.empty()) {
       dispose(entries_.begin()->first);
     }
+    while (!shared_.empty()) {
+      release_shared(shared_.begin()->first);
+    }
   }
 
   bool contains(const void *address) const { return entries_.find(const_cast<void *>(address)) != entries_.end(); }
@@ -183,6 +223,8 @@ class SeparateAllocationLedger {
   /* Handoff only after complete detached construction. The descriptor now
    * owns all registered allocations; never use on a partial copy. */
   void release_all_to_owner() noexcept { entries_.clear(); }
+  /* Existing private handoff deliberately does not transfer shared tokens.
+   * A future managed handoff must explicitly consume them before publication. */
 
   size_t size() const noexcept { return entries_.size(); }
 };
