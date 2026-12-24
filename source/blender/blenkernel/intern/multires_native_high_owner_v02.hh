@@ -2047,7 +2047,7 @@ template<typename Layer> class LayerHighRuntime {
       if (LayerHighRuntime::attached(layer_) && !LayerHighRuntime::retire(layer_)) {
         std::terminate();
       }
-      if (layer_.disps) MEM_freeN(layer_.disps);
+      if (layer_.disps) MEM_delete(layer_.disps);
     }
 
     bool initialize(const Layer &source, const std::vector<size_t> &indices)
@@ -2056,8 +2056,8 @@ template<typename Layer> class LayerHighRuntime {
           indices.size() > size_t(source.grids_num) ||
           source.grids_num <= 0) return false;
       layer_.grids_num = decltype(layer_.grids_num)(indices.size());
-      layer_.disps = static_cast<MDisps *>(MEM_callocN(
-          indices.size() * sizeof(MDisps), "High detached partition slots"));
+      layer_.disps = MEM_new_array_zeroed<MDisps>(
+          indices.size(), "High detached partition slots");
       if (!layer_.disps) return false;
       return LayerHighRuntime::prepare_detached_partition_slots(source, indices, layer_);
     }
