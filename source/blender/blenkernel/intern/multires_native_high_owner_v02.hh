@@ -145,6 +145,62 @@ inline float (*ensure_mutable(MDisps &grid, SharedDisplacementPage &owner))[3]
   return data;
 }
 
+/* F5-C02: retain an existing managed page in a detached Separate ledger.
+ * No raw allocation adoption, descriptor mutation or production activation.
+ * Ledger owns the token only after successful registration. */
+template<typename Ledger, typename ProtectedPages>
+inline bool retain_separate_high(const MDisps &source,
+                                 const SharedDisplacementPage &owner,
+                                 Ledger &ledger,
+                                 const ProtectedPages &protected_pages)
+{
+  if (!matches(source, owner)) return false;
+  if (!source.disps) return true;
+  try {
+    auto token = std::make_unique<SharedDisplacementPage>(owner);
+    const auto release_token = [](void *p) noexcept {
+      delete static_cast<SharedDisplacementPage *>(p);
+    };
+    if (!ledger.track_shared(source.disps, token.get(), release_token, protected_pages)) {
+      return false;
+    }
+    token.release();
+    return true;
+  }
+  catch (...) {
+    return false;
+  }
+}
+
+/* Regional write preparation for a borrowed Separate descriptor. Allocate
+ * and register the entire legacy extent before changing the mirror.
+ * The source remains pinned until the independent replacement is published.
+ * Caller must serialize the descriptor and disarm it before ledger cleanup.
+ * Sparse slots are intentionally not materialized by this operation. */
+template<typename Ledger, typename ProtectedPages>
+inline bool detach_separate_high(MDisps &grid,
+                                 Ledger &ledger,
+                                 const ProtectedPages &protected_pages)
+{
+  if (!layout_valid(grid)) return false;
+  if (!grid.disps) return true;
+  if (ledger.contains(grid.disps)) return true;
+  if (!ledger.contains_shared(grid.disps)) return false;
+  auto *old = grid.disps;
+  auto *copy = static_cast<float (*)[3]>(MEM_dupalloc(old));
+  if (!copy) return false;
+  const auto release_copy = [](void *p) noexcept {
+    MEM_delete(static_cast<float (*)[3]>(p));
+  };
+  if (!ledger.track_fresh(copy, release_copy, protected_pages)) {
+    release_copy(copy);
+    return false;
+  }
+  grid.disps = copy;
+  ledger.release_shared(old);
+  return true;
+}
+
 /* Publication of a completed independent replacement, or explicit sparse
  * removal. The previous owner remains live only while another token pins it.
  * The caller must finish its native invalidation before calling this. */
