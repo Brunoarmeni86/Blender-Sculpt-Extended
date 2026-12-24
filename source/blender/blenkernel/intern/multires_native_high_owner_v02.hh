@@ -1971,6 +1971,22 @@ template<typename Layer> class LayerHighRuntime {
       if (!writable_binding(*sources[i]) || attached(*first[i]) ||
           attached(*second[i])) return false;
     }
+    /* Refuse every occupied destination before binding any reader. */
+    for (size_t i = 0; i < sources.size(); ++i) {
+      const auto empty_layout = [&](const Layer &dst, const std::vector<size_t> &indices) {
+        if (size_t(dst.grids_num) != indices.size()) return false;
+        for (size_t j = 0; j < indices.size(); ++j) {
+          if (indices[j] >= size_t(sources[i]->grids_num)) return false;
+          const MDisps &src = sources[i]->disps[indices[j]];
+          const MDisps &slot = dst.disps[j];
+          if (slot.disps || slot.hidden || slot.level != src.level ||
+              slot.totdisp != src.totdisp) return false;
+        }
+        return true;
+      };
+      if (!empty_layout(*first[i], first_indices) ||
+          !empty_layout(*second[i], second_indices)) return false;
+    }
     std::vector<NativeHighDirectory> a, b;
     if (!prepare_partition_reader_directories(sources, first_indices, second_indices, a, b)) {
       return false;
