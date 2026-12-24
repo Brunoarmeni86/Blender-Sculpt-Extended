@@ -6179,7 +6179,19 @@ try
   };
   if (!resolve(first, first_ids) || !resolve(second, second_ids)) return false;
   std::vector<multires_layer_residual::SeparateLayerPlan> candidate;
-  return separate_correction_storage_plan(mmd, mesh, first_ids, second_ids, candidate);
+  if (!separate_correction_storage_plan(mmd, mesh, first_ids, second_ids, candidate)) {
+    return false;
+  }
+  /* Negative REC binding witness: a duplicate persistent corner must never
+   * be accepted as a complete disjoint partition. Keep the valid plan intact. */
+  if (first_ids.empty() || second_ids.empty()) return false;
+  auto invalid_second = second_ids;
+  invalid_second.front() = first_ids.front();
+  std::vector<multires_layer_residual::SeparateLayerPlan> rejected;
+  if (separate_correction_storage_plan(mmd, mesh, first_ids, invalid_second, rejected)) {
+    return false;
+  }
+  return true;
 }
 catch (const std::bad_alloc &) {
   return false;
