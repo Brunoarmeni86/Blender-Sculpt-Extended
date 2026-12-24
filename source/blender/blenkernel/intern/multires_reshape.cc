@@ -5278,6 +5278,12 @@ static bke::multires_layers::conform::Frame multires_conform_frame(
   return frame;
 }
 
+namespace bke::multires_layers {
+bool separate_managed_pair_provenance_valid(
+    const MultiresModifierData &, const MultiresModifierData &,
+    const multires_layer_residual::SeparateAllocationLedger &);
+}
+
 static const char *rebase_after_separate_with_ownership(Object *source,
                                                  MultiresModifierData *source_mmd,
                                                  Object *destination,
@@ -5285,15 +5291,21 @@ static const char *rebase_after_separate_with_ownership(Object *source,
                                                  const bool discardable_destination,
                                                  const int fail_after_grid,
                                                  bke::multires_layer_residual::SeparateAllocationLedger *ledger,
-                                                 const bke::multires_layer_residual::SeparateOwnedPages *protected_pages)
+                                                 const bke::multires_layer_residual::SeparateOwnedPages *protected_pages,
+                                                 const MultiresModifierData *peer = nullptr)
 {
   using namespace bke::multires_layers::conform;
   if ((ledger == nullptr) != (protected_pages == nullptr) ||
-      (ledger && !discardable_destination)) {
+      (ledger && (!discardable_destination || !peer)) || (!ledger && peer)) {
     return "Invalid detached HIGH write ownership context";
   }
   if (!source || !source_mmd || !destination || !destination_mmd) {
     return "Missing Multires separation source or destination";
+  }
+  if (ledger && (peer == source_mmd ||
+      !bke::multires_layers::separate_managed_pair_provenance_valid(
+          *destination_mmd, *peer, *ledger))) {
+    return "Invalid managed Separate pair provenance before rebase";
   }
   Mesh *source_mesh = id_cast<Mesh *>(source->data);
   Mesh *destination_mesh = id_cast<Mesh *>(destination->data);
@@ -5498,9 +5510,16 @@ static const char *rebase_after_separate_with_ownership(Object *source,
              * must be installed here before shared candidates are admitted. */
             if (publish && (!discardable_destination || fail_after_grid != 0 ||
                             std::memcmp(rebased, layer_sample, sizeof(rebased)) != 0)) {
-              if (ledger && !bke::multires_layers::resident_high::detach_separate_high(
-                                *grid, *ledger, *protected_pages)) {
-                return "Could not detach shared HIGH page before rebase";
+              if (ledger) {
+                const bool shared = ledger->contains_shared(grid->disps);
+                if (!bke::multires_layers::resident_high::detach_separate_high(
+                        *grid, *ledger, *protected_pages)) {
+                  return "Could not detach shared HIGH page before rebase";
+                }
+                if (shared && !bke::multires_layers::separate_managed_pair_provenance_valid(
+                                  *destination_mmd, *peer, *ledger)) {
+                  return "Invalid managed Separate pair provenance after HIGH detach";
+                }
               }
               std::copy_n(rebased, 3, grid->disps[sample]);
             }
@@ -5533,6 +5552,18 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
   return rebase_after_separate_with_ownership(source, source_mmd, destination,
                                             destination_mmd, discardable_destination,
                                             fail_after_grid, nullptr, nullptr);
+}
+
+const char *multiresModifier_rebaseAfterSeparateManaged(
+    Object *source, MultiresModifierData *source_mmd,
+    Object *destination, MultiresModifierData *destination_mmd,
+    const MultiresModifierData &peer,
+    bke::multires_layer_residual::SeparateAllocationLedger &ledger,
+    const bke::multires_layer_residual::SeparateOwnedPages &protected_pages)
+{
+  return rebase_after_separate_with_ownership(source, source_mmd, destination,
+                                            destination_mmd, true, 0,
+                                            &ledger, &protected_pages, &peer);
 }
 
 /* SEP09G5: the native correction solver owns only newly allocated lanes.
