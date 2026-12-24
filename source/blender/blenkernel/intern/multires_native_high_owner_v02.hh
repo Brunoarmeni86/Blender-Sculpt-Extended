@@ -2060,6 +2060,39 @@ template<typename Layer> class LayerHighRuntime {
     Layer &layer() { return layer_; }
   };
 
+  /* Diagnostic stack owns every detached descriptor until rollback ends. */
+  static bool probe_detached_partition_stack(
+      const std::vector<Layer *> &sources,
+      const std::vector<size_t> &first_indices,
+      const std::vector<size_t> &second_indices,
+      const size_t fail_after_layers = 0)
+  try {
+    if (sources.empty()) return false;
+    std::vector<std::unique_ptr<DetachedPartitionLayer>> storage;
+    std::vector<Layer *> first, second;
+    first.reserve(sources.size());
+    second.reserve(sources.size());
+    for (Layer *source : sources) {
+      if (!source || !writable_binding(*source)) return false;
+      auto a = std::make_unique<DetachedPartitionLayer>();
+      auto b = std::make_unique<DetachedPartitionLayer>();
+      if (!a->initialize(*source, first_indices) ||
+          !b->initialize(*source, second_indices)) return false;
+      first.push_back(&a->layer());
+      second.push_back(&b->layer());
+      storage.push_back(std::move(a));
+      storage.push_back(std::move(b));
+    }
+    return probe_partition_reader_stack(
+        sources, first, second, first_indices, second_indices, fail_after_layers);
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
+  }
+
   /* Build descriptor metadata only. The caller owns the destination array
    * and must keep it alive until every attached reader has been retired. */
   static bool prepare_detached_partition_slots(
