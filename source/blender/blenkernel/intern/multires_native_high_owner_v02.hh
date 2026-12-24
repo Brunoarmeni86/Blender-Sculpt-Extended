@@ -2028,6 +2028,29 @@ template<typename Layer> class LayerHighRuntime {
     return false;
   }
 
+  /* Build descriptor metadata only. The caller owns the destination array
+   * and must keep it alive until every attached reader has been retired. */
+  static bool prepare_detached_partition_slots(
+      const Layer &source, const std::vector<size_t> &indices, Layer &destination)
+  {
+    if (&source == &destination || !writable_binding(source) ||
+        attached(destination) || !Owner::adoption_extent_valid(destination) ||
+        size_t(destination.grids_num) != indices.size()) return false;
+    const std::less<const MDisps *> less;
+    if (less(source.disps, destination.disps + destination.grids_num) &&
+        less(destination.disps, source.disps + source.grids_num)) return false;
+    for (size_t j = 0; j < indices.size(); ++j) {
+      if (indices[j] >= size_t(source.grids_num) ||
+          destination.disps[j].disps || destination.disps[j].hidden ||
+          source.disps[indices[j]].hidden) return false;
+    }
+    for (size_t j = 0; j < indices.size(); ++j) {
+      destination.disps[j].level = source.disps[indices[j]].level;
+      destination.disps[j].totdisp = source.disps[indices[j]].totdisp;
+    }
+    return true;
+  }
+
   /* PERF02-F2: prepare all detached directories from existing writable
    * masters. No legacy adoption, native binding or payload copy. */
   static bool prepare_partition_reader_directories(
