@@ -1947,7 +1947,8 @@ template<typename Layer> class LayerHighRuntime {
       const std::vector<Layer *> &first,
       const std::vector<Layer *> &second,
       const std::vector<size_t> &first_indices,
-      const std::vector<size_t> &second_indices)
+      const std::vector<size_t> &second_indices,
+      const size_t fail_before_layer = 0)
   try {
     if (sources.empty() || first.size() != sources.size() ||
         second.size() != sources.size()) {
@@ -1972,7 +1973,8 @@ template<typename Layer> class LayerHighRuntime {
     }
     size_t completed = 0;
     for (; completed < sources.size(); ++completed) {
-      if (!bind_partition_readers(*sources[completed], *first[completed],
+      if ((fail_before_layer && completed + 1 == fail_before_layer) ||
+          !bind_partition_readers(*sources[completed], *first[completed],
                                   *second[completed], first_indices, second_indices)) {
         while (completed) {
           --completed;
