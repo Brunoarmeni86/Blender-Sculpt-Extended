@@ -7244,8 +7244,10 @@ catch (...) {
  * live topology. BM_mesh_copy can refresh source index caches, but no
  * authoritative geometry, selection or layer payload is changed here.
  * Candidates are discarded even on success: this is not publication. */
+static bool mesh_separate_checkpoint_idle(const bContext *C, const Object &object);
+
 static const char *mesh_separate_prepare_selected_probe(
-    Object &object, BMesh &live_bm, Main &main,
+    bContext *C, Object &object, BMesh &live_bm, Main &main,
     std::unique_ptr<SeparatePreparedPair> *prepared = nullptr)
 try
 {
@@ -7700,7 +7702,9 @@ try
   /* Opt-in mapping witness only: do not change native ownership here.
    * Re-read Mesh order because the existing partition witness may sort IDs. */
   const char *high_map_flag = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_MAP_V01");
-  if (high_map_flag && high_map_flag[0] == '1' && high_map_flag[1] == '\0') {
+  const char *stage_flag = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_STAGE_V01");
+  const bool stage = stage_flag && std::strcmp(stage_flag, "1") == 0;
+  if (stage || (high_map_flag && high_map_flag[0] == '1' && high_map_flag[1] == '\0')) {
     std::vector<int> src_order, first_order, second_order;
     std::vector<size_t> first_map, second_map;
     if (!corner_ids(*source_mesh, src_order) || !corner_ids(*first, first_order) ||
@@ -7708,6 +7712,13 @@ try
         !mesh_separate_high_partition_indices(
             src_order, first_order, second_order, first_map, second_map)) {
       return "Separate High corner mapping refused";
+    }
+    if (stage) {
+      if (!mesh_separate_checkpoint_idle(C, object) || !high_stack_transfer_allowed(*mmd) ||
+          !probe_high_separate_partition(*mmd, first_map, second_map)) {
+        return "Separate High detached staging refused";
+      }
+      std::fprintf(stderr, "[BSE_HIGH_SEPARATE_STAGE] rollback=1 publish=0\n");
     }
     std::fprintf(stderr, "[BSE_HIGH_SEPARATE_MAP] first=%zu second=%zu publish=0\n",
                  first_map.size(), second_map.size());
@@ -8669,7 +8680,7 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
         if (em->bm->totfacesel > 0) {
           std::unique_ptr<SeparatePreparedPair> prepared;
           if (const char *error = mesh_separate_prepare_selected_probe(
-                  *base->object, *em->bm, *bmain, handoff ? &prepared : nullptr)) {
+                  C, *base->object, *em->bm, *bmain, handoff ? &prepared : nullptr)) {
             BKE_report(op->reports, RPT_ERROR, error);
             return OPERATOR_CANCELLED;
           }
