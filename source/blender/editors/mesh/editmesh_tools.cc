@@ -7192,6 +7192,53 @@ static bool mesh_separate_copy_disconnected_probe(BMesh &source,
   return true;
 }
 
+/* PERF02-F1: translate persistent corner identities to source directory
+ * indices in destination Mesh order. Unlike sorted partition witnesses,
+ * these indices preserve the actual native descriptor order. */
+static bool mesh_separate_high_partition_indices(
+    const std::vector<int> &source,
+    const std::vector<int> &first,
+    const std::vector<int> &second,
+    std::vector<size_t> &r_first,
+    std::vector<size_t> &r_second)
+try
+{
+  if (&r_first == &r_second || first.empty() || second.empty() ||
+      first.size() > source.size() || second.size() != source.size() - first.size()) {
+    return false;
+  }
+  std::vector<std::pair<int, size_t>> lookup;
+  lookup.reserve(source.size());
+  for (size_t i = 0; i < source.size(); ++i) {
+    if (source[i] <= 0) return false;
+    lookup.emplace_back(source[i], i);
+  }
+  std::sort(lookup.begin(), lookup.end());
+  for (size_t i = 1; i < lookup.size(); ++i) {
+    if (lookup[i - 1].first == lookup[i].first) return false;
+  }
+  std::vector<unsigned char> seen(source.size(), 0);
+  std::vector<size_t> a, b;
+  const auto map = [&](const std::vector<int> &ids, std::vector<size_t> &out) {
+    out.reserve(ids.size());
+    for (const int id : ids) {
+      const auto it = std::lower_bound(lookup.begin(), lookup.end(),
+                                       std::make_pair(id, size_t(0)));
+      if (it == lookup.end() || it->first != id || seen[it->second]) return false;
+      seen[it->second] = 1;
+      out.push_back(it->second);
+    }
+    return true;
+  };
+  if (!map(first, a) || !map(second, b)) return false;
+  r_first.swap(a);
+  r_second.swap(b);
+  return true;
+}
+catch (...) {
+  return false;
+}
+
 /* SEP06: opt-in, bounded detached preparation experiment for Selection.
  * Run before the ordinary operator allocates a Main object or deletes any
  * live topology. BM_mesh_copy can refresh source index caches, but no
@@ -7648,6 +7695,22 @@ try
           original_ids, first_ids, second_ids))
   {
     return "Separate private candidates do not partition the source corner identities";
+  }
+
+  /* Opt-in mapping witness only: do not change native ownership here.
+   * Re-read Mesh order because the existing partition witness may sort IDs. */
+  const char *high_map_flag = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_MAP_V01");
+  if (high_map_flag && high_map_flag[0] == '1' && high_map_flag[1] == '\0') {
+    std::vector<int> src_order, first_order, second_order;
+    std::vector<size_t> first_map, second_map;
+    if (!corner_ids(*source_mesh, src_order) || !corner_ids(*first, first_order) ||
+        !corner_ids(*second, second_order) ||
+        !mesh_separate_high_partition_indices(
+            src_order, first_order, second_order, first_map, second_map)) {
+      return "Separate High corner mapping refused";
+    }
+    std::fprintf(stderr, "[BSE_HIGH_SEPARATE_MAP] first=%zu second=%zu publish=0\n",
+                 first_map.size(), second_map.size());
   }
 
   /* After remap/rebase, the actual child must still contain exactly its
