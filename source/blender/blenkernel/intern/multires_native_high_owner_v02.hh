@@ -1514,6 +1514,14 @@ class ScopedNativeHighOwner {
     return true;
   }
 
+  template<typename Ledger, typename ProtectedPages>
+  bool retain_separate_corner(size_t index, MDisps &destination,
+                              Ledger &ledger, const ProtectedPages &protected_pages) const
+  {
+    return valid() && mode_ != Mode::PendingSource && mode_ != Mode::PendingChild &&
+           directory_.retain_separate_corner(index, destination, ledger, protected_pages);
+  }
+
   bool share_read_only(ScopedNativeHighOwner &reader, MDisps *slots, const size_t count) const
   {
     if (&reader == this || reader.mode_ != Mode::Empty || !valid() ||
@@ -1794,6 +1802,14 @@ template<typename Layer> class ScopedLayerHighOwner {
     }
     bind_identity(layer);
     return true;
+  }
+
+  template<typename Ledger, typename ProtectedPages>
+  bool retain_separate_corner(const Layer &source, size_t index, MDisps &destination,
+                              Ledger &ledger, const ProtectedPages &protected_pages) const
+  {
+    return valid_layer_binding(source) &&
+           owner_.retain_separate_corner(index, destination, ledger, protected_pages);
   }
 
   bool share_detached_reader(ScopedLayerHighOwner &reader, Layer &layer) const
@@ -2671,6 +2687,17 @@ template<typename Layer> class LayerHighRuntime {
   }
   catch (const std::length_error &) {
     return false;
+  }
+
+  /* F5-C04-B2: controlled access to a selected managed corner, without
+   * exposing the owner directory or granting mutable source access. */
+  template<typename Ledger, typename ProtectedPages>
+  static bool retain_separate_corner(const Layer &source, size_t index, MDisps &destination,
+                                     Ledger &ledger, const ProtectedPages &protected_pages)
+  {
+    if (!valid_binding(source)) return false;
+    const auto *owner = static_cast<const Owner *>(source.high_owner_runtime);
+    return owner->retain_separate_corner(source, index, destination, ledger, protected_pages);
   }
 
   static bool share_reader(const Layer &source, Layer &destination)
