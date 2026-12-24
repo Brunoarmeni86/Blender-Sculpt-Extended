@@ -2028,6 +2028,38 @@ template<typename Layer> class LayerHighRuntime {
     return false;
   }
 
+  /* Diagnostic-only detached layer. Never insert into a DNA layer list.
+   * Retirement precedes descriptor release, including exceptional exits. */
+  class DetachedPartitionLayer {
+    Layer layer_{};
+
+   public:
+    DetachedPartitionLayer() = default;
+    DetachedPartitionLayer(const DetachedPartitionLayer &) = delete;
+    DetachedPartitionLayer &operator=(const DetachedPartitionLayer &) = delete;
+    ~DetachedPartitionLayer()
+    {
+      if (LayerHighRuntime::attached(layer_) && !LayerHighRuntime::retire(layer_)) {
+        std::terminate();
+      }
+      if (layer_.disps) MEM_freeN(layer_.disps);
+    }
+
+    bool initialize(const Layer &source, const std::vector<size_t> &indices)
+    {
+      if (layer_.disps || indices.empty() ||
+          indices.size() > size_t(source.grids_num) ||
+          source.grids_num <= 0) return false;
+      layer_.grids_num = decltype(layer_.grids_num)(indices.size());
+      layer_.disps = static_cast<MDisps *>(MEM_callocN(
+          indices.size() * sizeof(MDisps), "High detached partition slots"));
+      if (!layer_.disps) return false;
+      return LayerHighRuntime::prepare_detached_partition_slots(source, indices, layer_);
+    }
+
+    Layer &layer() { return layer_; }
+  };
+
   /* Build descriptor metadata only. The caller owns the destination array
    * and must keep it alive until every attached reader has been retired. */
   static bool prepare_detached_partition_slots(
