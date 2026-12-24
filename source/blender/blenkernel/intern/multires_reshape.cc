@@ -5278,14 +5278,20 @@ static bke::multires_layers::conform::Frame multires_conform_frame(
   return frame;
 }
 
-const char *multiresModifier_rebaseAfterSeparate(Object *source,
+static const char *rebase_after_separate_with_ownership(Object *source,
                                                  MultiresModifierData *source_mmd,
                                                  Object *destination,
                                                  MultiresModifierData *destination_mmd,
                                                  const bool discardable_destination,
-                                                 const int fail_after_grid)
+                                                 const int fail_after_grid,
+                                                 bke::multires_layer_residual::SeparateAllocationLedger *ledger,
+                                                 const bke::multires_layer_residual::SeparateOwnedPages *protected_pages)
 {
   using namespace bke::multires_layers::conform;
+  if ((ledger == nullptr) != (protected_pages == nullptr) ||
+      (ledger && !discardable_destination)) {
+    return "Invalid detached HIGH write ownership context";
+  }
   if (!source || !source_mmd || !destination || !destination_mmd) {
     return "Missing Multires separation source or destination";
   }
@@ -5492,6 +5498,10 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
              * must be installed here before shared candidates are admitted. */
             if (publish && (!discardable_destination || fail_after_grid != 0 ||
                             std::memcmp(rebased, layer_sample, sizeof(rebased)) != 0)) {
+              if (ledger && !bke::multires_layers::resident_high::detach_separate_high(
+                                *grid, *ledger, *protected_pages)) {
+                return "Could not detach shared HIGH page before rebase";
+              }
               std::copy_n(rebased, 3, grid->disps[sample]);
             }
           }
@@ -5511,6 +5521,18 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
                  static_cast<unsigned long long>(completed_grids) * area);
   }
   return nullptr;
+}
+
+const char *multiresModifier_rebaseAfterSeparate(Object *source,
+                                                 MultiresModifierData *source_mmd,
+                                                 Object *destination,
+                                                 MultiresModifierData *destination_mmd,
+                                                 const bool discardable_destination,
+                                                 const int fail_after_grid)
+{
+  return rebase_after_separate_with_ownership(source, source_mmd, destination,
+                                            destination_mmd, discardable_destination,
+                                            fail_after_grid, nullptr, nullptr);
 }
 
 /* SEP09G5: the native correction solver owns only newly allocated lanes.
