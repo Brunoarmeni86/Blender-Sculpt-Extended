@@ -2099,6 +2099,7 @@ template<typename Layer> class LayerHighRuntime {
    * Retirement precedes descriptor release, including exceptional exits. */
   class DetachedPartitionLayer {
     Layer layer_{};
+    std::vector<MDisps> visibility_;
 
    public:
     DetachedPartitionLayer() = default;
@@ -2108,6 +2109,9 @@ template<typename Layer> class LayerHighRuntime {
     {
       if (LayerHighRuntime::attached(layer_) && !LayerHighRuntime::retire(layer_)) {
         std::terminate();
+      }
+      for (MDisps &slot : visibility_) {
+        if (slot.hidden) MEM_delete(slot.hidden);
       }
       if (layer_.disps) MEM_delete(layer_.disps);
     }
@@ -2121,7 +2125,24 @@ template<typename Layer> class LayerHighRuntime {
       layer_.disps = MEM_new_array_zeroed<MDisps>(
           indices.size(), "High detached partition slots");
       if (!layer_.disps) return false;
-      return LayerHighRuntime::prepare_detached_partition_slots(source, indices, layer_);
+      if (!LayerHighRuntime::prepare_detached_partition_slots(source, indices, layer_)) {
+        return false;
+      }
+      visibility_.resize(indices.size());
+      for (size_t j = 0; j < indices.size(); ++j) {
+        const MDisps &src = source.disps[indices[j]];
+        MDisps &dst = visibility_[j];
+        dst.level = src.level;
+        dst.totdisp = src.totdisp;
+        if (!LayerHighRuntime::copy_partition_hidden(src, dst)) return false;
+        if (src.hidden &&
+            (dst.hidden == src.hidden ||
+             MEM_allocN_len(dst.hidden) != MEM_allocN_len(src.hidden) ||
+             std::memcmp(dst.hidden, src.hidden, MEM_allocN_len(src.hidden)) != 0)) {
+          return false;
+        }
+      }
+      return true;
     }
 
     Layer &layer() { return layer_; }
@@ -2255,8 +2276,7 @@ template<typename Layer> class LayerHighRuntime {
         less(destination.disps, source.disps + source.grids_num)) return false;
     for (size_t j = 0; j < indices.size(); ++j) {
       if (indices[j] >= size_t(source.grids_num) ||
-          destination.disps[j].disps || destination.disps[j].hidden ||
-          source.disps[indices[j]].hidden) return false;
+          destination.disps[j].disps || destination.disps[j].hidden) return false;
     }
     for (size_t j = 0; j < indices.size(); ++j) {
       destination.disps[j].level = source.disps[indices[j]].level;
