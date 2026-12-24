@@ -4080,10 +4080,21 @@ static bool remap_surviving_corners_prevalidated(MultiresModifierData &mmd,
 static bool separate_collect_modifier_ledger_graph(
     const MultiresModifierData &mmd,
     const multires_layer_residual::SeparateAllocationLedger &ledger,
-    multires_layer_residual::SeparateOwnedPages &seen)
+    multires_layer_residual::SeparateOwnedPages &seen,
+    const bool allow_managed_high = false)
 {
   const auto add = [&](const void *p) {
     return !p || (ledger.contains(p) && seen.add(p));
+  };
+  /* F5-C04-A: only HIGH displacement slots may refer to a retained
+   * managed page. All other allocations must remain private. A single
+   * census across both children still rejects duplicate addresses. */
+  const auto add_high = [&](const MDisps &g) {
+    if (!g.disps || ledger.contains(g.disps)) return add(g.disps);
+    return allow_managed_high && ledger.contains_shared(g.disps) &&
+           resident_high::layout_valid(g) &&
+           MEM_allocN_len(g.disps) / sizeof(float[3]) >= size_t(g.totdisp) &&
+           seen.add(g.disps);
   };
   const auto directory = [&](const auto *p, const int count, const auto &visit) {
     if (count < 0 || bool(p) != (count > 0) || !add(p)) return false;
@@ -4111,7 +4122,7 @@ static bool separate_collect_modifier_ledger_graph(
     if (!add(layer) || MEM_allocN_len(layer) < sizeof(*layer) || layer->prev != previous ||
         !add(layer->base_deltas) || !add(layer->axis_stage) || !add(layer->residual_stage) ||
         !directory(layer->disps, layer->grids_num,
-                   [&](const MDisps &g) { return add(g.disps) && add(g.hidden); }))
+                   [&](const MDisps &g) { return add_high(g) && add(g.hidden); }))
     {
       return false;
     }
@@ -4130,6 +4141,20 @@ static bool separate_collect_modifier_ledger_graph(
     previous_color = attribute;
   }
   return previous_color == mmd.sculpt_color_attributes.last;
+}
+
+/* Detached managed census only. Not a publication authorization: legacy
+ * handoff and remap must continue to use the private-only witness. */
+[[maybe_unused]] static bool separate_managed_pair_provenance_valid(
+    const MultiresModifierData &first,
+    const MultiresModifierData &second,
+    const multires_layer_residual::SeparateAllocationLedger &ledger)
+{
+  multires_layer_residual::SeparateOwnedPages seen;
+  return &first != &second &&
+         separate_collect_modifier_ledger_graph(first, ledger, seen, true) &&
+         separate_collect_modifier_ledger_graph(second, ledger, seen, true) &&
+         seen.size() == ledger.size() + ledger.shared_size();
 }
 
 bool separate_modifier_pair_provenance_valid(
