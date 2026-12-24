@@ -6161,11 +6161,24 @@ bool probe_high_separate_partition(MultiresModifierData &mmd,
 try
 {
   std::vector<MultiresSculptLayer *> sources;
+  std::vector<MultiresSculptLayer *> temporary;
   for (MultiresSculptLayer &layer : mmd.sculpt_layers) {
     if (!layer.disps && layer.grids_num == 0 && !layer.high_owner_runtime) continue;
-    if (!NativeLayerHighRuntime::writable_binding(layer)) return false;
+    if (layer.high_owner_runtime && !NativeLayerHighRuntime::writable_binding(layer)) return false;
     sources.push_back(&layer);
+    if (!layer.high_owner_runtime) temporary.push_back(&layer);
   }
+  if (sources.empty() || !NativeLayerHighRuntime::adopt_writable_stack(sources)) return false;
+  struct RestoreLegacy {
+    const std::vector<MultiresSculptLayer *> &layers;
+    ~RestoreLegacy()
+    {
+      size_t copied = 0;
+      if (!NativeLayerHighRuntime::materialize_writable_stack(layers, 0, copied) || copied != 0) {
+        std::terminate();
+      }
+    }
+  } restore{temporary};
   return NativeLayerHighRuntime::probe_detached_partition_stack(sources, first, second, fail_before_layer);
 }
 catch (const std::bad_alloc &) {
