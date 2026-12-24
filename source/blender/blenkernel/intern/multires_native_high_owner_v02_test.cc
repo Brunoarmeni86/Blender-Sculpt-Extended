@@ -2172,4 +2172,27 @@ TEST_F(C025Stack, P02F3HiddenCompanionRejectMetadata)
   EXPECT_FALSE(Runtime::copy_partition_hidden(source, source));
 }
 
+TEST_F(C025Stack, P02F3VisibilityPreparationFaultPreservesMaster)
+{
+  ASSERT_TRUE(adopt());
+  auto *page = a.disps[0].disps;
+  unsigned char original[4 * sizeof(float[3])];
+  std::memcpy(original, page, sizeof(original));
+  auto *hidden = MEM_new_array_zeroed<std::remove_pointer_t<decltype(a.disps[0].hidden)>>(
+      1, "F3 fault visibility");
+  ASSERT_NE(hidden, nullptr);
+  std::memset(hidden, 0x05, MEM_allocN_len(hidden));
+  a.disps[0].hidden = hidden;
+  for (size_t fault = 1; fault <= 2; ++fault) {
+    EXPECT_TRUE(Runtime::probe_visibility_preparation_fault(a, {0, 1}, fault));
+    EXPECT_TRUE(Runtime::writable_binding(a));
+    EXPECT_EQ(a.disps[0].disps, page);
+    EXPECT_EQ(a.disps[0].hidden, hidden);
+    EXPECT_EQ(std::memcmp(original, page, sizeof(original)), 0);
+    EXPECT_EQ(reinterpret_cast<unsigned char *>(hidden)[0], 0x05);
+  }
+  a.disps[0].hidden = nullptr;
+  MEM_delete(hidden);
+}
+
 }  // namespace blender::bke::multires_layers::tests
