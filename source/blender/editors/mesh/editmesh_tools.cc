@@ -7530,8 +7530,9 @@ try
     const auto started = std::chrono::steady_clock::now();
     const size_t baseline = MEM_get_memory_in_use();
     MEM_reset_peak_memory();
-    if (!probe_high_separate_partition(*mmd, first_map, second_map, fail_before_layer)) {
-      return "Separate direct High staging refused master stack";
+    if (!probe_high_separate_partition_with_rec(*mmd, *mesh, first_map, second_map,
+                                                  fail_before_layer)) {
+      return "Separate direct High staging refused REC binding or master stack";
     }
     const double seconds = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - started).count();
