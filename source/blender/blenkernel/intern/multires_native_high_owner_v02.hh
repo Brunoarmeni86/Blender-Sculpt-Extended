@@ -2223,6 +2223,25 @@ template<typename Layer> class LayerHighRuntime {
     return false;
   }
 
+  /* F3-C: independently owned visibility companion. Keep it detached
+   * from HIGH reader descriptors until their binding has been validated.
+   * The caller owns the returned allocation and releases it with MEM_delete. */
+  static bool copy_partition_hidden(const MDisps &source, MDisps &destination)
+  {
+    if (&source == &destination || destination.hidden ||
+        destination.level != source.level || destination.totdisp != source.totdisp) {
+      return false;
+    }
+    if (!source.hidden) return true;
+    if (source.totdisp <= 0) return false;
+    const size_t bytes = MEM_allocN_len(source.hidden);
+    const size_t required = (size_t(source.totdisp) + 7) / 8;
+    if (bytes < required) return false;
+    destination.hidden = static_cast<decltype(destination.hidden)>(
+        MEM_dupallocN(source.hidden));
+    return destination.hidden != nullptr;
+  }
+
   /* Build descriptor metadata only. The caller owns the destination array
    * and must keep it alive until every attached reader has been retired. */
   static bool prepare_detached_partition_slots(
