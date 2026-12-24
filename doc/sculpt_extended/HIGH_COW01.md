@@ -182,3 +182,12 @@ Source qualified: f337cb54bedd96bbd7ced4ffcf58c627caa6bc38. Infrastructure 31305
 This is diagnostic qualification, not productive Separate admission. Live-face order is not destination Mesh order; real payload fingerprints are not exhaustive bitwise comparison. L3/L4 direct qualification and comparative memory/time measurements remain open. No performance gain claimed.
 
 F3-A audit: LayerHighRuntime::materialize_writable_stack allocates staging vectors and structural handoff entries. Temporary legacy admission restoration currently calls this fallible path with zero copy budget and terminates on failure. Required: prevalidated exclusive-page transfer with no allocation during rollback, preserving original descriptors, addresses, payloads and existing masters. No F3-A implementation yet. F3-B REC, F3-C masks/visibility, F3-D orientation and destination ordering follow; F4 transactional publication only after these gates. P03 regional remapping follows F4. Keep cumulative compilation policy, protected builds and C:/BSE-Release root. No merge or release.
+
+
+## P02-F3 — diagnostic implementation checkpoint (2026-12-24)
+
+Source checkpoint b7bdda6cd28a7964a3d56a2ae23c2371fd8e675e. F3-A exclusive rollback (be1e34a, 9c6b9c5, 57a6cc8, 2f012da); F3-B REC plan and negative identity witness (8fa78c8, e7b6541, ce657ff, 9232af3, b7bdda6); F3-C detached visibility/mask companions and fault tests (512d8fe, 9b44935, 34498c6, 53cafed, f245f92, f6cf70e, 4fb4586); F3-D converted Mesh orientation witness (d1b378e, 5480fcf).
+
+Status: implementation only; no F3 build, qualification or measured benefit. Expected native suite 106 tests (verify discovery). Direct path still uses BMesh order; converted Mesh witness is separate. REC plan does not transfer destination payloads. Visibility and masks are temporary companions, not published CustomData. Fault injection is deterministic, not actual allocator exhaustion. No production Separate authority.
+
+Qualification gate: native regression, L3/L4/L5 fixtures, normal and per-layer fault cases, exact source addresses/content, REC identity, masks/visibility, orientation, snapshot lifetime, private peak RAM, residual time and copied bytes. Preserve BUILD10 and prior qualified source; all runner work under C:\\BSE-Release. No merge or release. F2 baseline remains qualified only for its documented diagnostic scope.
