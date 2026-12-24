@@ -2452,9 +2452,9 @@ template<typename Layer> class LayerHighRuntime {
     return false;
   }
 
-  /* PERF02-F2: reversible High-only staging witness. Caller owns detached
-   * descriptors and holds structural exclusion throughout. Never adopt a
-   * legacy source or promote a reader here. */
+  /* PERF02-F2/F4: reversible High-only staging witness. Caller owns detached
+   * descriptors and holds structural exclusion throughout. Freeze authority
+   * briefly and restore it before retiring readers; never publish here. */
   static bool probe_partition_reader_stack(
       const std::vector<Layer *> &sources,
       const std::vector<Layer *> &first,
@@ -2499,6 +2499,26 @@ template<typename Layer> class LayerHighRuntime {
       };
       if (!check(*first[i], first_indices) || !check(*second[i], second_indices) ||
           (fail_after_layers && i + 1 == fail_after_layers)) {
+        return false;
+      }
+    }
+    /* Exercise the same pending authority boundary on real detached
+     * partitions. The journal must be destroyed before the outer reader
+     * retirement guard, including any early return. Never publish here. */
+    PartitionJournal journal;
+    if (!begin_partition_journal(sources, first, second, first_indices, second_indices, journal)) {
+      return false;
+    }
+    for (const auto *group : {&sources, &first, &second}) {
+      for (Layer *layer : *group) {
+        if (!valid_binding(*layer) || writable_binding(*layer)) return false;
+      }
+    }
+    journal.rollback();
+    for (size_t i = 0; i < sources.size(); ++i) {
+      if (!writable_binding(*sources[i]) || !valid_binding(*first[i]) ||
+          !valid_binding(*second[i]) || writable_binding(*first[i]) ||
+          writable_binding(*second[i])) {
         return false;
       }
     }
