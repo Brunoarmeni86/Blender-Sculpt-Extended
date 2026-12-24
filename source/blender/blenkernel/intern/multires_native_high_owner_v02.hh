@@ -1184,6 +1184,45 @@ class ScopedNativeHighOwner {
            directory_.prepare_partition(first_indices, second_indices, first, second);
   }
 
+  /* Validate a detached partition against the current authoritative pages.
+   * This is a read-only preflight, not a promotion or retirement barrier. */
+  bool partition_matches(const ScopedNativeHighOwner &first,
+                         const ScopedNativeHighOwner &second,
+                         const std::vector<size_t> &first_indices,
+                         const std::vector<size_t> &second_indices) const
+  try {
+    if (!writable_binding() || &first == this || &second == this ||
+        &first == &second || first.mode_ != Mode::Reader ||
+        second.mode_ != Mode::Reader || !first.valid() || !second.valid() ||
+        first_indices.empty() || second_indices.empty() ||
+        first_indices.size() > count_ ||
+        second_indices.size() != count_ - first_indices.size() ||
+        first.count_ != first_indices.size() || second.count_ != second_indices.size()) {
+      return false;
+    }
+    std::vector<unsigned char> seen(count_, 0);
+    const auto check = [&](const ScopedNativeHighOwner &dst,
+                           const std::vector<size_t> &indices) {
+      for (size_t i = 0; i < indices.size(); ++i) {
+        const size_t j = indices[i];
+        if (j >= count_ || seen[j]) return false;
+        const auto &src = directory_.data()[j];
+        const auto &target = dst.directory_.data()[i];
+        if (src.disps != target.disps || src.level != target.level ||
+            src.totdisp != target.totdisp) return false;
+        seen[j] = 1;
+      }
+      return true;
+    };
+    return check(first, first_indices) && check(second, second_indices);
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
+  }
+
   /* Consume an immutable token directory for an evaluator-owned reader. */
   bool bind_read_only(NativeHighDirectory &&candidate, MDisps *slots, const size_t count)
   {
