@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <exception>
@@ -2259,7 +2260,7 @@ template<typename Layer> class LayerHighRuntime {
     const size_t required = (size_t(source.totdisp) + 7) / 8;
     if (bytes < required) return false;
     destination.hidden = static_cast<decltype(destination.hidden)>(
-        MEM_dupallocN(source.hidden));
+        MEM_dupalloc(source.hidden));
     return destination.hidden != nullptr;
   }
 
