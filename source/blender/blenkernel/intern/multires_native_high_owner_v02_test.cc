@@ -2138,4 +2138,38 @@ TEST_F(C025Stack, P02F3ExistingMasterUntouched)
   EXPECT_FALSE(Runtime::attached(b));
 }
 
+TEST_F(C025Stack, P02F3HiddenCompanionExact)
+{
+  MDisps source{}, destination{};
+  source.level = destination.level = 1;
+  source.totdisp = destination.totdisp = 4;
+  source.hidden = MEM_new_array_zeroed<std::remove_pointer_t<decltype(source.hidden)>>(
+      1, "F3 visibility");
+  ASSERT_NE(source.hidden, nullptr);
+  std::memset(source.hidden, 0x05, MEM_allocN_len(source.hidden));
+  EXPECT_TRUE(Runtime::copy_partition_hidden(source, destination));
+  EXPECT_NE(source.hidden, destination.hidden);
+  if (destination.hidden) {
+    EXPECT_EQ(MEM_allocN_len(source.hidden), MEM_allocN_len(destination.hidden));
+    EXPECT_EQ(std::memcmp(source.hidden, destination.hidden,
+                          MEM_allocN_len(source.hidden)), 0);
+    EXPECT_FALSE(Runtime::copy_partition_hidden(source, destination));
+    MEM_delete(destination.hidden);
+  }
+  MEM_delete(source.hidden);
+}
+
+TEST_F(C025Stack, P02F3HiddenCompanionRejectMetadata)
+{
+  MDisps source{}, destination{};
+  source.level = 1;
+  destination.level = 2;
+  EXPECT_FALSE(Runtime::copy_partition_hidden(source, destination));
+  EXPECT_EQ(destination.hidden, nullptr);
+  destination.level = 1;
+  EXPECT_TRUE(Runtime::copy_partition_hidden(source, destination));
+  EXPECT_EQ(destination.hidden, nullptr);
+  EXPECT_FALSE(Runtime::copy_partition_hidden(source, source));
+}
+
 }  // namespace blender::bke::multires_layers::tests
