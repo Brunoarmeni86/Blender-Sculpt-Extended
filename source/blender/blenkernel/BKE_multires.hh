@@ -339,6 +339,20 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
                                                  bool discardable_destination = false,
                                                  int fail_after_grid = 0);
 
+namespace bke::multires_layer_residual {
+class SeparateAllocationLedger;
+class SeparateOwnedPages;
+}
+
+/* Detached pair only. On any refusal the caller must discard both candidates
+ * through their ledger; this entry point does not publish ownership. */
+const char *multiresModifier_rebaseAfterSeparateManaged(
+    Object *source, MultiresModifierData *source_mmd,
+    Object *destination, MultiresModifierData *destination_mmd,
+    const MultiresModifierData &peer,
+    bke::multires_layer_residual::SeparateAllocationLedger &ledger,
+    const bke::multires_layer_residual::SeparateOwnedPages &protected_pages);
+
 /* Subdivide multi-res displacement once. */
 
 enum class MultiresSubdivideModeType : int8_t {
