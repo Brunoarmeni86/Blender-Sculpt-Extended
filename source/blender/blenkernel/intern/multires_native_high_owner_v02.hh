@@ -1994,6 +1994,42 @@ template<typename Layer> class LayerHighRuntime {
     return false;
   }
 
+  /* PERF02-F2: prepare all detached directories from existing writable
+   * masters. No legacy adoption, native binding or payload copy. */
+  static bool prepare_partition_reader_directories(
+      const std::vector<Layer *> &sources,
+      const std::vector<size_t> &first_indices,
+      const std::vector<size_t> &second_indices,
+      std::vector<NativeHighDirectory> &first,
+      std::vector<NativeHighDirectory> &second)
+  try {
+    if (&first == &second || sources.empty()) return false;
+    std::vector<NativeHighDirectory> a, b;
+    a.reserve(sources.size());
+    b.reserve(sources.size());
+    for (size_t i = 0; i < sources.size(); ++i) {
+      Layer *source = sources[i];
+      if (!source || !writable_binding(*source) ||
+          std::find(sources.begin(), sources.begin() + i, source) != sources.begin() + i) {
+        return false;
+      }
+      a.emplace_back(0);
+      b.emplace_back(0);
+      if (!prepare_partition(*source, first_indices, second_indices, a.back(), b.back())) {
+        return false;
+      }
+    }
+    first.swap(a);
+    second.swap(b);
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
+  }
+
   /* PERF02-F2: reversible High-only staging witness. Caller owns detached
    * descriptors and holds structural exclusion throughout. Never adopt a
    * legacy source or promote a reader here. */
