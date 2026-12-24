@@ -8410,6 +8410,11 @@ try
   const char *high_transfer_flag = std::getenv("BLENDER_MULTIRES_HIGH_SEPARATE_FINAL_C");
   const bool allow_high_transfer = high_transfer_flag &&
                                    std::strcmp(high_transfer_flag, "1") == 0;
+  const char *reuse_flag = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_TRANSACTION_V01");
+  const bool reuse_requested = reuse_flag && std::strcmp(reuse_flag, "1") == 0;
+  if (reuse_requested && (!terminal || !allow_high_transfer)) {
+    return false;
+  }
   const char *require_high = std::getenv("BLENDER_MULTIRES_HIGH_SEPARATE_ADOPT_C025");
   if (require_high && std::strcmp(require_high, "1") == 0) {
     size_t masters = 0;
@@ -8637,9 +8642,18 @@ try
     }
   } tx{*main, *collection, object, *child, *mesh, *pair.first, *pair.second,
        *mmd, child_mod, pair.first_payload, pair.second_payload, old_edit, old_flags, child, pair.second};
+  /* Declared after tx: unwind HIGH first, then restore native Main owners.
+   * Actual source/child layer nodes outlive both scoped transactions. */
+  std::unique_ptr<SeparateHighReuse> high_reuse;
   /* All expected failures share a real rollback and full byte comparison.
    * Keep source IDs and native edit wrapper, not just equivalent new IDs. */
   const auto finish = [&](int step) {
+    if (high_reuse) {
+      high_reuse->rollback();
+      std::fprintf(stderr,
+                   "[BSE_HIGH_SEPARATE_TRANSACTION] rollback=1 publish=0 step=%d\n", step);
+      high_reuse.reset();
+    }
     const bool restored = tx.rollback();
     if (!(child->id.tag & ID_TAG_NO_MAIN) || !(pair.second->id.tag & ID_TAG_NO_MAIN)) {
       if (!(child->id.tag & ID_TAG_NO_MAIN)) child.release();
@@ -8720,6 +8734,29 @@ try
   DEG_id_tag_update(&pair.second->id, ID_RECALC_GEOMETRY);
   DEG_id_tag_update(&child->id, ID_RECALC_GEOMETRY);
   DEG_relations_tag_update(main);
+  /* F4: join the actual terminal MemFile boundary only after the existing
+   * private rebase, corrected response, ownership census and byte witnesses
+   * have passed. Keep the legacy child pages escrowed until writer success.
+   * Both forced MemFile flushes must see a clean Edit wrapper; the only
+   * other Main object is the detached, now linked Object-mode child. */
+  if (reuse_requested) {
+    if (DEG_is_evaluating(graph) || object.mode != OB_MODE_EDIT ||
+        child->mode != OB_MODE_OBJECT || !mesh->runtime ||
+        mesh->runtime->edit_mesh != new_edit || new_edit->needs_flush_to_id != 0 ||
+        main->objects.count() != 2 || !high_identity(pair.first_payload)) {
+      return finish(-8) && false;
+    }
+    high_reuse = begin_separate_high_reuse(
+        *pair.first, pair.first_payload, *mesh, *mmd, *pair.second, child_mod);
+    if (!high_reuse) {
+      std::fprintf(stderr,
+                   "[BSE_HIGH_SEPARATE_TRANSACTION] refused=nonidentical_or_unqualified_high publish=0\n");
+      return finish(-8) && false;
+    }
+    std::fprintf(stderr,
+                 "[BSE_HIGH_SEPARATE_TRANSACTION] pending=1 exact_high=1 reused_bytes=%zu publish=0\n",
+                 high_reuse->reused_bytes());
+  }
   if (!ED_undo_layered_separate_commit(C, "Separate", inject_late_failure)) {
     const bool restored = finish(7);
     return restored;
@@ -8728,6 +8765,12 @@ try
    * after the post-state has entered history. The prepared pair will
    * destroy the parked original geometry and companion payloads. */
   tx.finished = true;
+  if (high_reuse) {
+    high_reuse->publish();
+    std::fprintf(stderr,
+                 "[BSE_HIGH_SEPARATE_TRANSACTION] committed=1 reused_bytes=%zu publish=1\n",
+                 high_reuse->reused_bytes());
+  }
   cow_retirement.committed = true;
   pair.remaining.release();
   pair.second.release();

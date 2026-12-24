@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include "BLI_array.hh"
@@ -333,6 +334,28 @@ bool prepare_separate_rec_proposal(
     const multires_layer_residual::SeparateCorrectionPlan &plan,
     MultiresSculptLayer &first,
     MultiresSculptLayer &second);
+
+/** Bounded terminal Separate bridge. Caller retains the original modifier
+ * and both validated/rebased destination owners until this journal resolves.
+ * No writable authority while pending. The caller must guarantee serialized
+ * Main/MemFile access, a clean Edit flush and retired mutable aliases.
+ * No post-commit allocation; destruction without publish restores the exact
+ * original child page addresses. */
+class SeparateHighReuse {
+ public:
+  virtual ~SeparateHighReuse() = default;
+  virtual size_t reused_bytes() const noexcept = 0;
+  virtual void rollback() noexcept = 0;
+  virtual void publish() noexcept = 0;
+};
+
+std::unique_ptr<SeparateHighReuse> begin_separate_high_reuse(
+    const Mesh &source_mesh,
+    MultiresModifierData &source,
+    const Mesh &first_mesh,
+    MultiresModifierData &first,
+    const Mesh &second_mesh,
+    MultiresModifierData &second);
 
 /** REC-aware diagnostic; no publication. Same exclusion contract as HIGH probe. */
 bool probe_high_separate_partition_with_rec(MultiresModifierData &mmd,

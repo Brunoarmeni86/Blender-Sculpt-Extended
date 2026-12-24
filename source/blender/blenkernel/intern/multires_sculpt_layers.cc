@@ -6416,6 +6416,148 @@ bool probe_high_separate_partition_with_rec(MultiresModifierData &mmd,
   return probe_high_separate_partition(mmd, first, second, fail_before_layer);
 }
 
+/* F4 terminal experiment: the expensive independent rebase/REC oracle has
+ * already run. Substitute only byte-identical HIGH pages at the last
+ * reversible boundary; never use this to avoid numerical validation. */
+namespace {
+class ExactSeparateHighReuse final : public SeparateHighReuse {
+ public:
+  struct ParkedPage {
+    MDisps *slot;
+    float (*page)[3];
+  };
+  std::vector<MultiresSculptLayer *> source, first, second;
+  std::vector<ParkedPage> parked;
+  NativeLayerHighRuntime::PartitionJournal journal;
+  size_t bytes = 0;
+  bool armed = false;
+
+  ~ExactSeparateHighReuse() override { rollback(); }
+
+  size_t reused_bytes() const noexcept override { return bytes; }
+
+  void rollback() noexcept override
+  {
+    if (!armed) return;
+    journal.rollback();
+    for (const auto *group : {&first, &second}) {
+      for (auto *layer : *group) {
+        if (!NativeLayerHighRuntime::retire(*layer)) std::terminate();
+      }
+    }
+    for (const auto &entry : parked) {
+      if (entry.slot->disps) std::terminate();
+      entry.slot->disps = entry.page;
+    }
+    armed = false;
+  }
+
+  void publish() noexcept override
+  {
+    if (!armed || !journal.pending()) std::terminate();
+    journal.publish();
+    /* The independent pre-rebase/rebase candidates are no longer needed.
+     * Keep each parked allocation until the actual post-MemFile commit. */
+    for (const auto &entry : parked) {
+      if (entry.page) MEM_delete(entry.page);
+    }
+    armed = false;
+  }
+};
+}  // namespace
+
+std::unique_ptr<SeparateHighReuse> begin_separate_high_reuse(
+    const Mesh &source_mesh,
+    MultiresModifierData &source,
+    const Mesh &first_mesh,
+    MultiresModifierData &first,
+    const Mesh &second_mesh,
+    MultiresModifierData &second)
+try
+{
+  if (&source == &first || &source == &second || &first == &second ||
+      source.totlvl != 3 || source_mesh.corners_num != 32 || source_mesh.faces_num != 8 ||
+      first_mesh.corners_num != 16 || first_mesh.faces_num != 4 ||
+      second_mesh.corners_num != 16 || second_mesh.faces_num != 4 ||
+      !source.sculpt_layers.is_single() || !correction_stage_present(source) ||
+      !separate_pair_ownership_valid(source_mesh, source, first_mesh, first, second_mesh, second) ||
+      !separate_channel_subset_matches(source_mesh, source, first_mesh, first) ||
+      !separate_channel_subset_matches(source_mesh, source, second_mesh, second)) {
+    return nullptr;
+  }
+  std::unordered_map<int, size_t> by_id;
+  for (int i = 0; i < source_mesh.corners_num; ++i) {
+    if (source.sculpt_corner_ids[i] <= 0 ||
+        !by_id.emplace(source.sculpt_corner_ids[i], size_t(i)).second) return nullptr;
+  }
+  std::vector<unsigned char> seen(size_t(source_mesh.corners_num), 0);
+  std::vector<size_t> first_map, second_map;
+  const auto map = [&](const MultiresModifierData &child, std::vector<size_t> &out) {
+    out.reserve(child.sculpt_corner_ids_num);
+    for (int i = 0; i < child.sculpt_corner_ids_num; ++i) {
+      const auto it = by_id.find(child.sculpt_corner_ids[i]);
+      if (it == by_id.end() || seen[it->second]) return false;
+      seen[it->second] = 1;
+      out.push_back(it->second);
+    }
+    return true;
+  };
+  if (!map(first, first_map) || !map(second, second_map) ||
+      std::find(seen.begin(), seen.end(), 0) != seen.end()) return nullptr;
+
+  auto reuse = std::make_unique<ExactSeparateHighReuse>();
+  auto *a = static_cast<MultiresSculptLayer *>(first.sculpt_layers.first);
+  auto *b = static_cast<MultiresSculptLayer *>(second.sculpt_layers.first);
+  auto *src = static_cast<MultiresSculptLayer *>(source.sculpt_layers.first);
+  if (!src || !a || !b || !NativeLayerHighRuntime::writable_binding(*src) ||
+      NativeLayerHighRuntime::attached(*a) || NativeLayerHighRuntime::attached(*b)) {
+    return nullptr;
+  }
+  reuse->source.push_back(src);
+  reuse->first.push_back(a);
+  reuse->second.push_back(b);
+  reuse->parked.reserve(first_map.size() + second_map.size());
+  const auto park_plan = [&](MultiresSculptLayer &child, const std::vector<size_t> &indices) {
+    if (!child.disps || size_t(child.grids_num) != indices.size()) return false;
+    for (size_t i = 0; i < indices.size(); ++i) {
+      const MDisps &old = src->disps[indices[i]];
+      MDisps &dst = child.disps[i];
+      /* Layer visibility is not yet a qualified persistence lane. Native
+       * Mesh visibility and masks remain in their independently verified
+       * CustomData allocations. Never discard an existing hidden page. */
+      if (old.hidden || dst.hidden || old.level != 3 || dst.level != old.level ||
+          old.totdisp != 25 || dst.totdisp != old.totdisp ||
+          bool(old.disps) != bool(dst.disps)) return false;
+      if (old.disps) {
+        constexpr size_t logical = 25 * sizeof(float[3]);
+        if (old.disps == dst.disps || MEM_allocN_len(old.disps) < logical ||
+            MEM_allocN_len(dst.disps) < logical ||
+            std::memcmp(old.disps, dst.disps, logical) != 0) return false;
+        reuse->bytes += logical;
+      }
+      reuse->parked.push_back({&dst, dst.disps});
+    }
+    return true;
+  };
+  if (!park_plan(*a, first_map) || !park_plan(*b, second_map) || !reuse->bytes) {
+    return nullptr;
+  }
+  /* No changes above this boundary. On any refusal below, the scoped
+   * owner restores the original legacy child addresses. */
+  for (const auto &entry : reuse->parked) entry.slot->disps = nullptr;
+  reuse->armed = true;
+  if (!NativeLayerHighRuntime::bind_partition_reader_stack(
+          reuse->source, reuse->first, reuse->second, first_map, second_map) ||
+      !NativeLayerHighRuntime::begin_partition_journal(
+          reuse->source, reuse->first, reuse->second, first_map, second_map, reuse->journal)) {
+    return nullptr;
+  }
+  return reuse;
+}
+catch (...) {
+  return nullptr;
+}
+
 bool high_stack_transfer_allowed(const MultiresModifierData &mmd)
 {
   for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
