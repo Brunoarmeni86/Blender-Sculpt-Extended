@@ -7253,7 +7253,9 @@ try
 {
   using namespace bke::multires_layers;
   const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_PREPARE_V01");
-  if (!flag || flag[0] != '1' || flag[1] != '\0') {
+  const char *direct_high_flag = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_DIRECT_STAGE_V01");
+  const bool direct_high = direct_high_flag && std::strcmp(direct_high_flag, "1") == 0;
+  if (!direct_high && (!flag || flag[0] != '1' || flag[1] != '\0')) {
     return nullptr;
   }
   auto *mmd = reinterpret_cast<MultiresModifierData *>(
@@ -7294,8 +7296,8 @@ try
   /* Explicitly bound this additional diagnostic copy; not a hard RSS cap. */
   const int64_t side = (int64_t(1) << (mmd->totlvl - 1)) + 1;
   if (mesh->corners_num <= 0 ||
-      int64_t(mesh->corners_num) * side * side > 1048576 ||
-      mmd->sculpt_layers.count() > 8)
+      (!direct_high && (int64_t(mesh->corners_num) * side * side > 1048576 ||
+                        mmd->sculpt_layers.count() > 8)))
   {
     return "Separate preparation exceeds the diagnostic fixture scope";
   }
@@ -7428,6 +7430,7 @@ try
   const auto faces = mesh->faces();
   Array<bool> seen_corners(mesh->corners_num, false);
   bke::multires_layer_residual::SeparateOwnedPages live_pages;
+  std::vector<int> selected_ids, remaining_ids;
   BMFace *face;
   BM_ITER_MESH (face, &iter, &live_bm, BM_FACES_OF_MESH) {
     BMLoop *loop = BM_FACE_FIRST_LOOP(face);
@@ -7493,8 +7496,32 @@ try
           }
         }
       }
+      if (direct_high) {
+        (BM_elem_flag_test(face, BM_ELEM_SELECT) ? selected_ids : remaining_ids).push_back(id);
+      }
       seen_corners[corner] = true;
     } while ((loop = loop->next) != first_loop);
+  }
+
+  if (direct_high) {
+    if (prepared || !mesh_separate_checkpoint_idle(C, object) ||
+        !high_stack_transfer_allowed(*mmd) ||
+        !separate_source_ownership_valid(*mesh, *mmd, &live_pages)) {
+      return "Separate direct High staging refused source authority";
+    }
+    std::vector<int> source_ids(mmd->sculpt_corner_ids,
+                                mmd->sculpt_corner_ids + mesh->corners_num);
+    std::vector<size_t> first_map, second_map;
+    if (!mesh_separate_high_partition_indices(source_ids, selected_ids, remaining_ids,
+                                              first_map, second_map)) {
+      return "Separate direct High staging refused partition";
+    }
+    if (!probe_high_separate_partition(*mmd, first_map, second_map)) {
+      return "Separate direct High staging refused master stack";
+    }
+    std::fprintf(stderr, "[BSE_HIGH_SEPARATE_DIRECT_STAGE] first=%zu second=%zu rollback=1 publish=0 order=live_face\\n",
+                 first_map.size(), second_map.size());
+    return "Separate direct High diagnostic completed without publication";
   }
 
   uint64_t payload_bytes = 0;
