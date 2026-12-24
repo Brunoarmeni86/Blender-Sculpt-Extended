@@ -8674,6 +8674,35 @@ static wmOperatorStatus edbm_separate_exec(bContext *C, wmOperator *op)
           return OPERATOR_CANCELLED;
         }
         Object *const original = bases[0]->object;
+        /* FIX02-B: diagnostic bridge, restricted to one ordinary Edit Mesh.
+         * No legacy writer is admitted until the existing idle gate succeeds.
+         * Materialization is representation-only; the topology is unchanged. */
+        const char *rebind = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_REBIND_V01");
+        if (rebind && std::strcmp(rebind, "1") == 0) {
+          using namespace bke::multires_layers;
+          auto *mmd = reinterpret_cast<MultiresModifierData *>(
+              BKE_modifiers_findby_type(original, eModifierType_Multires));
+          BMEditMesh *initial_edit = BKE_editmesh_from_object(original);
+          if (mmd && !legacy_high_stack_write_allowed(*mmd)) {
+            if (original->modifiers.count() != 1 || !initial_edit || !initial_edit->bm ||
+                initial_edit->bm->totfacesel <= 0 ||
+                initial_edit->bm->totfacesel >= initial_edit->bm->totface ||
+                !mesh_separate_checkpoint_idle(C, *original) ||
+                !high_stack_transfer_allowed(*mmd)) {
+              BKE_report(op->reports, RPT_ERROR, "High Separate rebind idle gate refused");
+              return OPERATOR_CANCELLED;
+            }
+            size_t copied = 0;
+            /* Zero-copy-only first qualification: do not allocate copied pages
+             * until reader retirement and a memory budget are qualified. */
+            if (!materialize_high_stack_for_legacy(*mmd, 0, copied) ||
+                !legacy_high_stack_write_allowed(*mmd)) {
+              BKE_report(op->reports, RPT_ERROR, "High Separate rebind materialization refused");
+              return OPERATOR_CANCELLED;
+            }
+            std::fprintf(stderr, "[BSE_HIGH_SEPARATE_REBIND] materialized=1 copied=%zu\n", copied);
+          }
+        }
         BMEditMesh *em = BKE_editmesh_from_object(original);
         if (!em || !em->bm || em->bm->totfacesel <= 0 ||
             em->bm->totfacesel >= em->bm->totface ||
