@@ -6893,14 +6893,20 @@ void copy_after_generic(MultiresModifierData &dst,
   }
 }
 
-bool copy_separate_private_subset(MultiresModifierData &dst,
+static bool copy_separate_subset_impl(MultiresModifierData &dst,
                                   const MultiresModifierData &src,
                                   const std::vector<int> &selected_ids,
                                   const bool omit_corrections,
                                   const multires_layer_residual::SeparateOwnedPages &protected_pages,
                                   multires_layer_residual::SeparateAllocationLedger &ledger,
-                                  Mesh *final_mesh)
+                                  Mesh *final_mesh,
+                                  const bool retain_managed_high)
 {
+  if (retain_managed_high && (!final_mesh ||
+      std::getenv("BLENDER_MULTIRES_SEPARATE_REMAP_FAIL_AFTER") ||
+      std::getenv("BLENDER_MULTIRES_SEPARATE_COPY_FAIL_AFTER"))) {
+    return false;
+  }
   /* Only after source census and exact two-child identity partition. The
    * caller owns a disarmed destination; no writes on admission failure. */
   if (&dst == &src || !dst.sculpt_layers.is_empty() ||
@@ -6986,7 +6992,7 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
       }
       if (!source_index.empty()) return false;
       copy_impl(dst, src, false, false, omit_corrections, {}, &journal, nullptr, false,
-                order.as_span());
+                order.as_span(), retain_managed_high);
       /* Preserve the source high-water mark even if the child omits the largest ID.
        * The Mesh is detached; any later refusal discards it together with the pair. */
       corner_id_counter_set(*final_mesh, max_source_id);
@@ -7002,6 +7008,30 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
     return false;
   }
   return true; /* The pair-wide journal remains the only cleanup authority. */
+}
+
+bool copy_separate_private_subset(MultiresModifierData &dst,
+                                  const MultiresModifierData &src,
+                                  const std::vector<int> &selected_ids,
+                                  const bool omit_corrections,
+                                  const multires_layer_residual::SeparateOwnedPages &protected_pages,
+                                  multires_layer_residual::SeparateAllocationLedger &ledger,
+                                  Mesh *final_mesh)
+{
+  return copy_separate_subset_impl(dst, src, selected_ids, omit_corrections,
+                                   protected_pages, ledger, final_mesh, false);
+}
+
+/* Managed candidates remain detached and ledger-owned. Do not pass them to
+ * legacy remap or destruction until the managed handoff is installed. */
+[[maybe_unused]] static bool copy_separate_managed_subset(
+    MultiresModifierData &dst, const MultiresModifierData &src,
+    const std::vector<int> &selected_ids, const bool omit_corrections,
+    const multires_layer_residual::SeparateOwnedPages &protected_pages,
+    multires_layer_residual::SeparateAllocationLedger &ledger, Mesh *final_mesh)
+{
+  return copy_separate_subset_impl(dst, src, selected_ids, omit_corrections,
+                                   protected_pages, ledger, final_mesh, true);
 }
 
 bool copy_separate_private_full(MultiresModifierData &dst,
