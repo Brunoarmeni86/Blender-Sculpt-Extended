@@ -139,6 +139,7 @@ def main():
     parser.add_argument("--object", required=True)
     parser.add_argument("--faces", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--save-reopen", type=Path)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     out = args.output.resolve()
     require(bpy.data.filepath and out != Path(bpy.data.filepath).resolve()
@@ -231,6 +232,15 @@ def main():
             done(bpy.ops.ed.redo(), "Redo")
             compare_restored(report, after, "Redo", index)
             report["cycles"].append(dict(cycle=index + 1, undo="PASS", redo="PASS"))
+        if args.save_reopen:
+            target = args.save_reopen.resolve()
+            require(not target.exists() and target != Path(bpy.data.filepath).resolve()
+                    and target != out, "new persistence output required")
+            done(bpy.ops.object.mode_set(mode="OBJECT"), "leave Edit for persistence")
+            report["persisted_expected"] = snapshot()
+            bpy.context.preferences.filepaths.save_version = 0
+            done(bpy.ops.wm.save_as_mainfile(filepath=str(target)), "save separated result")
+            require(target.is_file(), "missing persisted result")
         report["result"] = "PASS_AUTOMATIC_EDIT_MEMFILE"
     except Exception as exc:
         report.update(result="FAIL", error=f"{type(exc).__name__}: {exc}")
