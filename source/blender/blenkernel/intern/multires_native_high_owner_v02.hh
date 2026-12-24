@@ -1795,6 +1795,59 @@ template<typename Layer> class LayerHighRuntime {
     return false;
   }
 
+  /* P02C3: bind all detached layer pairs or roll back the entire prefix.
+   * All participating descriptor arrays must be independent. No promotion
+   * to writable authority occurs here. */
+  static bool bind_partition_reader_stack(
+      const std::vector<Layer *> &sources,
+      const std::vector<Layer *> &first,
+      const std::vector<Layer *> &second,
+      const std::vector<size_t> &first_indices,
+      const std::vector<size_t> &second_indices)
+  try {
+    if (sources.empty() || first.size() != sources.size() ||
+        second.size() != sources.size()) {
+      return false;
+    }
+    std::vector<Layer *> all;
+    for (const auto *group : {&sources, &first, &second}) {
+      for (Layer *layer : *group) {
+        if (!layer || !Owner::adoption_extent_valid(*layer)) return false;
+        const std::less<const MDisps *> less;
+        for (const Layer *other : all) {
+          if (layer == other ||
+              (less(layer->disps, other->disps + other->grids_num) &&
+               less(other->disps, layer->disps + layer->grids_num))) return false;
+        }
+        all.push_back(layer);
+      }
+    }
+    for (size_t i = 0; i < sources.size(); ++i) {
+      if (!writable_binding(*sources[i]) || attached(*first[i]) ||
+          attached(*second[i])) return false;
+    }
+    size_t completed = 0;
+    for (; completed < sources.size(); ++completed) {
+      if (!bind_partition_readers(*sources[completed], *first[completed],
+                                  *second[completed], first_indices, second_indices)) {
+        while (completed) {
+          --completed;
+          if (!retire(*second[completed]) || !retire(*first[completed])) {
+            std::terminate();
+          }
+        }
+        return false;
+      }
+    }
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
+  }
+
   static bool share_reader(const Layer &source, Layer &destination)
   {
     if (!valid_binding(source) || attached(destination)) return false;
