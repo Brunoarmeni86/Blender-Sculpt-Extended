@@ -322,6 +322,12 @@ bool probe_high_separate_partition(MultiresModifierData &mmd,
                                    const std::vector<size_t> &first,
                                    const std::vector<size_t> &second,
                                    size_t fail_before_layer = 0);
+/** REC-aware diagnostic; no publication. Same exclusion contract as HIGH probe. */
+bool probe_high_separate_partition_with_rec(MultiresModifierData &mmd,
+                                            const Mesh &mesh,
+                                            const std::vector<size_t> &first,
+                                            const std::vector<size_t> &second,
+                                            size_t fail_before_layer = 0);
 /* Diagnostic admission: caller guarantees exclusive allocations and quiescence. */
 bool adopt_high_stack_for_native(MultiresModifierData &mmd, size_t &r_masters);
 
