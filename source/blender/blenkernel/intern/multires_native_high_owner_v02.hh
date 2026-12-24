@@ -1253,6 +1253,51 @@ class ScopedNativeHighOwner {
     return true;
   }
 
+  /* P02D3: validate every participating native owner before any retirement.
+   * Caller holds exclusive structural access across the entire stack.
+   * No allocations or callbacks after the preflight. */
+  static bool commit_partition_stack(
+      const std::vector<ScopedNativeHighOwner *> &sources,
+      const std::vector<ScopedNativeHighOwner *> &first,
+      const std::vector<ScopedNativeHighOwner *> &second,
+      const std::vector<size_t> &first_indices,
+      const std::vector<size_t> &second_indices)
+  try {
+    if (sources.empty() || first.size() != sources.size() ||
+        second.size() != sources.size()) return false;
+    std::vector<ScopedNativeHighOwner *> all;
+    const std::less<const MDisps *> less;
+    for (const auto *group : {&sources, &first, &second}) {
+      for (auto *owner : *group) {
+        if (!owner || !owner->valid()) return false;
+        for (const auto *other : all) {
+          if (owner == other ||
+              (less(owner->slots_, other->slots_ + other->count_) &&
+               less(other->slots_, owner->slots_ + owner->count_))) return false;
+        }
+        all.push_back(owner);
+      }
+    }
+    for (size_t i = 0; i < sources.size(); ++i) {
+      if (!sources[i]->partition_matches(*first[i], *second[i],
+                                         first_indices, second_indices)) return false;
+    }
+    for (auto *source : sources) {
+      if (!source->reset()) std::terminate();
+    }
+    for (size_t i = 0; i < sources.size(); ++i) {
+      first[i]->mode_ = Mode::Writable;
+      second[i]->mode_ = Mode::Writable;
+    }
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
+  }
+
   /* Consume an immutable token directory for an evaluator-owned reader. */
   bool bind_read_only(NativeHighDirectory &&candidate, MDisps *slots, const size_t count)
   {
