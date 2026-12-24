@@ -7990,6 +7990,16 @@ try
   std::unique_ptr<MultiresModifierData, decltype(clear_candidate)> second_owner(
       &second_candidate, clear_candidate);
 
+  const char *f5_profile_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_PROFILE");
+  const bool f5_profile = f5_profile_flag && std::strcmp(f5_profile_flag, "1") == 0;
+  const auto f5_phase = [f5_profile](const char *name, int child,
+                                     std::chrono::steady_clock::time_point start) {
+    if (f5_profile) {
+      std::fprintf(stderr, "[BSE_F5_PHASE] phase=%s child=%d seconds=%.9f\n",
+                   name, child, std::chrono::duration<double>(
+                       std::chrono::steady_clock::now() - start).count());
+    }
+  };
   if (corrected) {
     /* SEP07A: bind actual persisted records to the private topology pair.
      * All keys need a numeric response witness; generic remap would free
@@ -8033,15 +8043,20 @@ try
       MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;
       /* The validated original record partition remains in plans; avoid
        * allocating two full copies of Axis/Low just to discard them. */
+      auto f5_start = std::chrono::steady_clock::now();
       if (!copy_separate_private_subset(candidate, *mmd,
                                         child_index == 0 ? first_ids : second_ids, true, live_pages, candidate_ledger)) {
         return "Separate corrected subset copy refused";
       }
+      f5_phase("subset_copy", child_index, f5_start);
+      f5_start = std::chrono::steady_clock::now();
       candidate.sculpt_layer_recording = 0;
       if (!remap_after_topology_edit(candidate, *part, nullptr, {}, true, &candidate_ledger, &live_pages) || !compatible(candidate, *part) ||
           !child_binding_matches(*part, candidate, child_index == 0 ? first_ids : second_ids)) {
         return "Separate Low solve probe failed private High remap or identity witness";
       }
+      f5_phase("remap_binding", child_index, f5_start);
+      f5_start = std::chrono::steady_clock::now();
       Object destination = dna::shallow_copy(object);
       destination.data = &part->id;
       if (const char *error = multiresModifier_rebaseAfterSeparate(
@@ -8049,6 +8064,8 @@ try
       {
         return error;
       }
+      f5_phase("rebase", child_index, f5_start);
+      f5_start = std::chrono::steady_clock::now();
       if (carry) {
         if (!separate_corrected_carry_probe(
                 *source_mesh, *mmd, *part, candidate, plans, child_index == 0, candidate_ledger))
@@ -8066,6 +8083,7 @@ try
           !separate_channel_subset_matches(*mesh, *mmd, *part, candidate)) {
         return "Separate Low solve probe refused HR channel ownership or payload mismatch";
       }
+      f5_phase("numeric_and_channels", child_index, f5_start);
       std::fprintf(stderr,
                    "[BSE_SEPARATE] %s_child=%d full_exact=1 muted_exact=1 channels_exact=1 publish=0\n",
                    carry ? "carry" : "low_solve", child_index);
@@ -8106,10 +8124,13 @@ try
   for (int child_index = 0; child_index < 2; child_index++) {
     Mesh *part = child_index == 0 ? first.get() : second.get();
     MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;
+    auto f5_start = std::chrono::steady_clock::now();
     if (!copy_separate_private_subset(candidate, *mmd,
                                       child_index == 0 ? first_ids : second_ids, false, live_pages, candidate_ledger)) {
       return "Separate ordinary subset copy refused";
     }
+    f5_phase("subset_copy", child_index, f5_start);
+    f5_start = std::chrono::steady_clock::now();
     candidate.sculpt_layer_recording = 0;
     if (!remap_after_topology_edit(candidate, *part, nullptr, {}, true, &candidate_ledger, &live_pages) || !compatible(candidate, *part) ||
         !child_binding_matches(*part, candidate, child_index == 0 ? first_ids : second_ids)) {
@@ -8121,6 +8142,8 @@ try
     {
       return "Separate private companion binding failed";
     }
+    f5_phase("remap_binding", child_index, f5_start);
+    f5_start = std::chrono::steady_clock::now();
     Object destination = dna::shallow_copy(object);
     destination.data = &part->id;
     if (const char *error = multiresModifier_rebaseAfterSeparate(
@@ -8128,10 +8151,13 @@ try
     {
       return error;
     }
+    f5_phase("rebase", child_index, f5_start);
+    f5_start = std::chrono::steady_clock::now();
     if (!child_binding_matches(*part, candidate, child_index == 0 ? first_ids : second_ids) ||
         !separate_channel_subset_matches(*mesh, *mmd, *part, candidate)) {
       return "Separate private HR channel ownership or payload mismatch";
     }
+    f5_phase("channels", child_index, f5_start);
   }
   if (!separate_modifier_pair_provenance_valid(first_candidate, second_candidate, candidate_ledger)) {
     return "Separate ordinary pair companion provenance mismatch";
