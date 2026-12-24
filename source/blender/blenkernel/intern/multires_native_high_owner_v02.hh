@@ -542,6 +542,17 @@ class NativeHighDirectory {
    * native mirror. A stack can prepare every directory before committing
    * any of them. Sparse slots stay sparse; exclusive allocations move.
    * The budget covers allocated payload bytes, not control metadata. */
+  /* Only after exclusive return: all payload tokens have been released.
+   * Clear existing storage without constructing a replacement directory. */
+  void clear_after_exclusive_return() noexcept
+  {
+    BLI_assert(std::all_of(owners_.begin(), owners_.end(),
+                           [](const auto &owner) { return !owner.data(); }));
+    owners_.clear();
+    grids_.clear();
+    identity_ = next_identity();
+  }
+
   bool can_return_bound_exclusive(const MDisps *destination, size_t count) const noexcept
   {
     if (!matches_private_reader(destination, count)) return false;
@@ -1417,7 +1428,10 @@ class ScopedNativeHighOwner {
   {
     BLI_assert(can_return_exclusive());
     directory_.return_bound_exclusive_prevalidated(slots_, count_);
-    clear_binding();
+    slots_ = nullptr;
+    count_ = 0;
+    mode_ = Mode::Empty;
+    directory_.clear_after_exclusive_return();
   }
 
   using StructuralHandoff = NativeHighDirectory::BoundLegacyHandoff;
