@@ -173,3 +173,12 @@ User approved a single coordinated qualification block in Instant mode, one work
 5. Consolidated manifest: source and binary hashes, fixture hashes, commands, per-stage PASS/FAIL/BLOCKED, exactness witnesses, performance data, protection checks and remaining gaps.
 
 Use BRUNO-BSE-01 and C:\\BSE-Release exclusively for operational files. Reuse verified binary where compatible; preserve BUILD10, M05 and H05 candidates and original fixtures. Stop dependent stages on critical failures, retain diagnostics, restore checkout and verify protected hashes in finally. No feature expansion; core changes only for reproduced blockers. Diagnostic High admission remains opt-in and does not establish production-wide provenance or reader lifetime safety. No final release declaration until all required gates pass.
+
+
+## 2026-12-24 — PERF02 F2 QUAL02 checkpoint and F3 continuation
+
+Source qualified: f337cb54bedd96bbd7ced4ffcf58c627caa6bc38. Infrastructure 31305281504255541a22b375db560ae7403ff59d. Run 51619809463 / job 159552567207 SUCCESS: 99/99 native tests, 11/11 LionSculpt L5 direct diagnostic cases (normal plus fault before each of ten layer bindings). All Python topology/identity/metadata checks and native rollback=1 publish=0 receipts passed. BUILD10, M05, H05, FIX02-B and fixture hashes protected; original checkout restored. Artifact 17783311563, 24 files. Master ledger infrastructure commit 7d08cd8f911c0cc558cedb6a53a6085d88018ebd.
+
+This is diagnostic qualification, not productive Separate admission. Live-face order is not destination Mesh order; real payload fingerprints are not exhaustive bitwise comparison. L3/L4 direct qualification and comparative memory/time measurements remain open. No performance gain claimed.
+
+F3-A audit: LayerHighRuntime::materialize_writable_stack allocates staging vectors and structural handoff entries. Temporary legacy admission restoration currently calls this fallible path with zero copy budget and terminates on failure. Required: prevalidated exclusive-page transfer with no allocation during rollback, preserving original descriptors, addresses, payloads and existing masters. No F3-A implementation yet. F3-B REC, F3-C masks/visibility, F3-D orientation and destination ordering follow; F4 transactional publication only after these gates. P03 regional remapping follows F4. Keep cumulative compilation policy, protected builds and C:/BSE-Release root. No merge or release.
