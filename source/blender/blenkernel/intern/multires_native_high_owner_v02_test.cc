@@ -2285,4 +2285,96 @@ TEST_F(C025Stack, P02F4JournalPublishRetainsOriginal)
   EXPECT_EQ(page_b[0][1], 17.0f);
 }
 
+class F4RecProposal : public testing::Test {
+ protected:
+  using Plan = multires_layer_residual::SeparateCorrectionPlan;
+  MultiresSculptLayer source{}, first{}, second{};
+  Plan plan;
+
+  void SetUp() override
+  {
+    namespace storage = multires_layer_residual;
+    for (auto *layer : {&source, &first, &second}) {
+      layer->sculpt_uid = 7;
+      layer->level = 2;
+    }
+    MultiresLayerAxisStage axis[2]{};
+    MultiresLayerResidualStage low[2]{};
+    for (int i = 0; i < 2; ++i) {
+      axis[i].corner_id = low[i].corner_id = 11 + i * 10;
+      axis[i].sample = 4;
+      axis[i].high[0] = -0.0f;
+      axis[i].tangent_z = float(i + 1);
+      low[i].sample = 0;
+      low[i].high[0] = float(i + 2);
+      low[i].low[2] = -0.125f;
+      storage::AxisRecord ar{7, axis[i].corner_id, 2, 4};
+      storage::Record lr{7, low[i].corner_id, 2, 0};
+      std::memcpy(ar.expected_high.data(), axis[i].high, sizeof(axis[i].high));
+      std::memcpy(&ar.tangent_z, &axis[i].tangent_z, sizeof(ar.tangent_z));
+      std::memcpy(lr.expected_high.data(), low[i].high, sizeof(low[i].high));
+      std::memcpy(lr.low.data(), low[i].low, sizeof(low[i].low));
+      auto &target = i == 0 ? plan.first : plan.second;
+      target.axis.push_back(ar);
+      target.low.push_back(lr);
+    }
+    ASSERT_TRUE(axis_stage_set_detached(source, Span<MultiresLayerAxisStage>(axis, 2)));
+    ASSERT_TRUE(residual_stage_set_detached(source, Span<MultiresLayerResidualStage>(low, 2)));
+  }
+
+  void TearDown() override
+  {
+    for (auto *layer : {&source, &first, &second}) {
+      MEM_SAFE_DELETE(layer->axis_stage);
+      MEM_SAFE_DELETE(layer->residual_stage);
+    }
+  }
+};
+
+TEST_F(F4RecProposal, P02F4RecNativeRowsIndependent)
+{
+  ASSERT_TRUE(prepare_separate_rec_proposal(source, plan, first, second));
+  ASSERT_EQ(first.axis_stage_num, 1);
+  ASSERT_EQ(second.axis_stage_num, 1);
+  ASSERT_EQ(first.residual_stage_num, 1);
+  ASSERT_EQ(second.residual_stage_num, 1);
+  EXPECT_NE(first.axis_stage, source.axis_stage);
+  EXPECT_NE(second.axis_stage, source.axis_stage);
+  EXPECT_NE(first.axis_stage, second.axis_stage);
+  EXPECT_NE(first.residual_stage, second.residual_stage);
+  EXPECT_NE(first.residual_stage, source.residual_stage);
+  EXPECT_NE(second.residual_stage, source.residual_stage);
+  for (int i = 0; i < 2; ++i) {
+    auto &dst = i == 0 ? first : second;
+    EXPECT_EQ(dst.axis_stage[0].corner_id, source.axis_stage[i].corner_id);
+    EXPECT_EQ(std::memcmp(dst.axis_stage[0].high, source.axis_stage[i].high,
+                          sizeof(float[3])), 0);
+    EXPECT_EQ(dst.axis_stage[0].tangent_z, source.axis_stage[i].tangent_z);
+    EXPECT_EQ(dst.residual_stage[0].corner_id, source.residual_stage[i].corner_id);
+    EXPECT_EQ(std::memcmp(dst.residual_stage[0].low, source.residual_stage[i].low,
+                          sizeof(float[3])), 0);
+  }
+  EXPECT_FALSE(prepare_separate_rec_proposal(source, plan, first, second));
+  EXPECT_EQ(source.axis_stage_num, 2);
+  EXPECT_EQ(source.residual_stage_num, 2);
+}
+
+TEST_F(F4RecProposal, P02F4RecMutationAndDuplicateRefused)
+{
+  auto invalid = plan;
+  invalid.second.low.front() = invalid.first.low.front();
+  EXPECT_FALSE(prepare_separate_rec_proposal(source, invalid, first, second));
+  invalid = plan;
+  invalid.second.axis.front().expected_high[0] ^= 1u;
+  EXPECT_FALSE(prepare_separate_rec_proposal(source, invalid, first, second));
+  invalid = plan;
+  invalid.first.low.clear();
+  EXPECT_FALSE(prepare_separate_rec_proposal(source, invalid, first, second));
+  EXPECT_FALSE(correction_stage_present(first));
+  EXPECT_FALSE(correction_stage_present(second));
+  EXPECT_TRUE(axis_stage_valid(source));
+  EXPECT_TRUE(residual_stage_valid(source));
+  EXPECT_TRUE(prepare_separate_rec_proposal(source, plan, first, second));
+}
+
 }  // namespace blender::bke::multires_layers::tests

@@ -7255,6 +7255,11 @@ try
   const char *flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_PREPARE_V01");
   const char *direct_high_flag = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_DIRECT_STAGE_V01");
   const bool direct_high = direct_high_flag && std::strcmp(direct_high_flag, "1") == 0;
+  const char *converted_only_flag = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_CONVERTED_STAGE_ONLY");
+  const bool converted_only = converted_only_flag && std::strcmp(converted_only_flag, "1") == 0;
+  if (converted_only && (direct_high || !flag || std::strcmp(flag, "1") != 0)) {
+    return "Separate converted-stage-only requires private preparation without direct live-face staging";
+  }
   if (!direct_high && (!flag || flag[0] != '1' || flag[1] != '\0')) {
     return nullptr;
   }
@@ -7787,6 +7792,9 @@ try
   const char *high_map_flag = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_MAP_V01");
   const char *stage_flag = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_STAGE_V01");
   const bool stage = stage_flag && std::strcmp(stage_flag, "1") == 0;
+  if (converted_only && (!stage || prepared)) {
+    return "Separate converted-stage-only requires the detached staging diagnostic";
+  }
   if (stage || (high_map_flag && high_map_flag[0] == '1' && high_map_flag[1] == '\0')) {
     std::vector<int> src_order, first_order, second_order;
     std::vector<size_t> first_map, second_map;
@@ -7803,13 +7811,37 @@ try
       if (mapping.size() != size_t(part.corners_num)) return false;
       const auto source_faces = mesh->faces();
       const auto source_corner_faces = mesh->corner_to_face_map();
+      const auto source_corner_verts = mesh->corner_verts();
+      const auto part_corner_verts = part.corner_verts();
+      const auto part_positions = part.vert_positions();
+      const auto part_vertex_reader = part.attributes().lookup<int>(
+          vertex_id_attribute, bke::AttrDomain::Point);
+      if (!part_vertex_reader || source_corner_faces.size() != mesh->corners_num ||
+          source_corner_verts.size() != mesh->corners_num ||
+          part_corner_verts.size() != part.corners_num ||
+          part_positions.size() != part.verts_num) {
+        return false;
+      }
+      const VArraySpan<int> part_vertex_ids(part_vertex_reader.varray);
+      if (part_vertex_ids.size() != part.verts_num) return false;
       for (const int face_index : part.faces().index_range()) {
         const IndexRange face = part.faces()[face_index];
         for (const int corner : face) {
           const size_t src = mapping[corner];
           if (src >= size_t(mesh->corners_num)) return false;
-          const IndexRange original = source_faces[source_corner_faces[src]];
-          if (original.size() != face.size()) return false;
+          const int source_face_index = source_corner_faces[src];
+          const int old_vert = source_corner_verts[src];
+          const int new_vert = part_corner_verts[corner];
+          if (!source_faces.index_range().contains(source_face_index) ||
+              old_vert < 0 || old_vert >= mesh->verts_num ||
+              new_vert < 0 || new_vert >= part.verts_num ||
+              part_vertex_ids[new_vert] != old_vert + 1 ||
+              std::memcmp(&part_positions[new_vert][0], &positions[old_vert][0],
+                          sizeof(float[3])) != 0) {
+            return false;
+          }
+          const IndexRange original = source_faces[source_face_index];
+          if (!original.contains(int(src)) || original.size() != face.size()) return false;
           const int next = corner == face.last() ? face.start() : corner + 1;
           const size_t expected = src == size_t(original.last()) ?
                                       size_t(original.start()) : src + 1;
@@ -7864,6 +7896,62 @@ try
     }
     std::fprintf(stderr, "[BSE_HIGH_SEPARATE_MAP] first=%zu second=%zu publish=0\n",
                  first_map.size(), second_map.size());
+    if (converted_only) {
+      /* Check the actual converted CustomData, not temporary companion
+       * buffers. One census catches aliases across both destinations and
+       * any live source/BMesh owner. These are pre-rebase bytes only. */
+      bke::multires_layer_residual::SeparateOwnedPages converted_pages;
+      const auto independent = [&](const void *ptr) {
+        return !live_pages.contains(ptr) && converted_pages.add(ptr);
+      };
+      const auto page_matches = [&](const void *original, const void *copy, size_t bytes) {
+        if (!original || !copy) return original == copy;
+        return independent(copy) && MEM_allocN_len(original) >= bytes &&
+               MEM_allocN_len(copy) >= bytes && std::memcmp(original, copy, bytes) == 0;
+      };
+      const auto converted_channels_match = [&](const Mesh &part,
+                                                const std::vector<size_t> &mapping) {
+        const auto *base = static_cast<const MDisps *>(
+            CustomData_get_layer(&part.corner_data, CD_MDISPS));
+        const auto *masks = static_cast<const GridPaintMask *>(
+            CustomData_get_layer(&part.corner_data, CD_GRID_PAINT_MASK));
+        if (!base || mapping.size() != size_t(part.corners_num) ||
+            !independent(base) || MEM_allocN_len(base) < mapping.size() * sizeof(MDisps) ||
+            bool(masks) != bool(source_masks) ||
+            (masks && (!independent(masks) ||
+                       MEM_allocN_len(masks) < mapping.size() * sizeof(GridPaintMask)))) {
+          return false;
+        }
+        for (size_t i = 0; i < mapping.size(); ++i) {
+          const size_t j = mapping[i];
+          if (j >= size_t(mesh->corners_num) ||
+              base[i].level != source_base[j].level ||
+              base[i].totdisp != source_base[j].totdisp ||
+              !page_matches(source_base[j].disps, base[i].disps, page_bytes) ||
+              !page_matches(source_base[j].hidden, base[i].hidden, hidden_bytes)) {
+            return false;
+          }
+          if (masks) {
+            if (masks[i].level != source_masks[j].level ||
+                (masks[i].data && (masks[i].level < 1 ||
+                                   masks[i].level > unsigned(mmd->totlvl)))) return false;
+            const size_t mask_side = masks[i].data ?
+                (size_t(1) << (masks[i].level - 1)) + 1 : 0;
+            if (!page_matches(source_masks[j].data, masks[i].data,
+                              mask_side * mask_side * sizeof(float))) return false;
+          }
+        }
+        return true;
+      };
+      if (!converted_channels_match(*first, first_map) ||
+          !converted_channels_match(*second, second_map)) {
+        return "Separate converted Mesh native mask/visibility/base ownership refused";
+      }
+      std::fprintf(stderr,
+                   "[BSE_HIGH_SEPARATE_CONVERTED_STAGE] first=%zu second=%zu vertex_ids=1 positions_exact=1 orientation=1 channels_exact=1 rollback=1 publish=0\n",
+                   first_map.size(), second_map.size());
+      return "Separate converted Mesh staging completed without publication";
+    }
   }
 
   /* After remap/rebase, the actual child must still contain exactly its

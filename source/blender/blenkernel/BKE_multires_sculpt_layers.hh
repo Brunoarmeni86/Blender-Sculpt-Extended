@@ -39,6 +39,7 @@ struct ToMeshSettings;
 namespace bke::multires_layer_residual {
 class SeparateOwnedPages;
 class SeparateAllocationLedger;
+struct SeparateCorrectionPlan;
 }
 
 namespace bke::multires_transaction {
@@ -322,6 +323,17 @@ bool probe_high_separate_partition(MultiresModifierData &mmd,
                                    const std::vector<size_t> &first,
                                    const std::vector<size_t> &second,
                                    size_t fail_before_layer = 0);
+/** Stage the exact Axis/Low DNA rows of a validated REC proposal into two
+ * empty, detached metadata-only layers with matching UID and level.
+ * No numeric response or native frame validation is implied: the caller
+ * must retain the rebase dependencies from plan. Not a publishing API.
+ * On refusal neither destination nor source is changed. */
+bool prepare_separate_rec_proposal(
+    const MultiresSculptLayer &source,
+    const multires_layer_residual::SeparateCorrectionPlan &plan,
+    MultiresSculptLayer &first,
+    MultiresSculptLayer &second);
+
 /** REC-aware diagnostic; no publication. Same exclusion contract as HIGH probe. */
 bool probe_high_separate_partition_with_rec(MultiresModifierData &mmd,
                                             const Mesh &mesh,

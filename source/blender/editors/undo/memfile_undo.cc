@@ -719,8 +719,33 @@ bool ED_memfile_separate_commit(bContext *C, const char *name, bool inject_late_
       !ob || ob->mode != OB_MODE_EDIT || ob->type != OB_MESH || !ob->data ||
       !ob->id.session_uid || !ob->data->session_uid || !BKE_object_is_in_editmode(ob) ||
       separate_pending_edit_mark.object_uid) return false;
+  /* F4-D: the paired pre-state must really be the active checkpoint of
+   * these same persistent IDs, never a merely compatible MemFile step. */
+  const auto &pre = *reinterpret_cast<const MemFileUndoStep *>(stack->step_active);
+  if (!pre.data || stack->step_active_memfile != stack->step_active ||
+      pre.separate_edit_object_uid != ob->id.session_uid ||
+      pre.separate_edit_mesh_uid != ob->data->session_uid) {
+    std::fprintf(stderr, "[BSE_SEPARATE_POST_PREFLIGHT] paired_ids=0 publish=0\n");
+    return false;
+  }
+  /* Opt-in exact history witness also for real, non-injected rejection.
+   * Keep the existing 32 MiB diagnostic budget; refuse before encoding
+   * when a complete witness cannot be captured. */
+  const char *history_flag = std::getenv("BLENDER_MULTIRES_HIGH_SEPARATE_HISTORY_V01");
+  const bool verify_history = inject_late_failure ||
+                              (history_flag && std::strcmp(history_flag, "1") == 0);
   SeparatePostHistoryWitness before, after;
-  if (inject_late_failure && !before.capture(*stack)) return false;
+  if (verify_history) {
+    try {
+      if (!before.capture(*stack)) {
+        std::fprintf(stderr, "[BSE_SEPARATE_POST_PREFLIGHT] history_capture=0 publish=0\n");
+        return false;
+      }
+    }
+    catch (...) {
+      return false;
+    }
+  }
   struct ScopedMark {
     ~ScopedMark() { separate_pending_edit_mark = {}; }
   } mark;
@@ -741,7 +766,7 @@ bool ED_memfile_separate_commit(bContext *C, const char *name, bool inject_late_
     main->use_memfile_full_barrier = old_barrier;
     main->is_memfile_undo_flush_needed = true;
     bool exact = false;
-    if (inject_late_failure) {
+    if (verify_history) {
       try {
         exact = after.capture(*stack) && before.fields == after.fields &&
                 before.bytes == after.bytes;

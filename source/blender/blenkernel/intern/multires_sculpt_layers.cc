@@ -6154,13 +6154,153 @@ bool legacy_high_stack_write_allowed(const MultiresModifierData &mmd)
   return NativeLayerHighRuntime::legacy_stack_write_allowed(mmd.sculpt_layers);
 }
 
-/* F3-B: build the existing REC plan from ordered HIGH grid indices.
- * Diagnostic only: no destination storage or authority is published. */
-bool probe_high_separate_correction_plan(
+/* F4-B: retain actual detached DNA arrays, not just abstract keys. The
+ * original High and native correction arrays remain authoritative. */
+namespace {
+struct DetachedSeparateRecPair {
+  MultiresSculptLayer first{}, second{};
+  std::vector<multires_layer_residual::ResidualKey> first_rebase, second_rebase;
+  ~DetachedSeparateRecPair()
+  {
+    for (MultiresSculptLayer *layer : {&first, &second}) {
+      MEM_SAFE_DELETE(layer->axis_stage);
+      MEM_SAFE_DELETE(layer->residual_stage);
+    }
+  }
+};
+}  // namespace
+
+bool prepare_separate_rec_proposal(
+    const MultiresSculptLayer &source,
+    const multires_layer_residual::SeparateCorrectionPlan &plan,
+    MultiresSculptLayer &first,
+    MultiresSculptLayer &second)
+try
+{
+  namespace storage = multires_layer_residual;
+  const auto empty = [&](const MultiresSculptLayer &dst) {
+    return &dst != &source && dst.sculpt_uid == source.sculpt_uid &&
+           dst.level == source.level && !dst.next && !dst.prev &&
+           !dst.disps && !dst.grids_num && !dst.high_owner_runtime &&
+           !dst.base_deltas && !dst.base_verts_num && !correction_stage_present(dst);
+  };
+  if (&first == &second || source.sculpt_uid <= 0 ||
+      source.level < 1 || source.level > 13 ||
+      !axis_stage_valid(source) || !residual_stage_valid(source) ||
+      !empty(first) || !empty(second)) {
+    return false;
+  }
+  /* Merge both ordered child lists against the original native array.
+   * Check every field and both coverage directions before allocating DNA.
+   * A duplicate, omission, changed bits or unexpected UID fails atomically. */
+  const auto bits = [](const float *value) {
+    storage::Bits result{};
+    std::memcpy(result.data(), value, sizeof(float[3]));
+    return result;
+  };
+  const auto axis_equal = [&](const MultiresLayerAxisStage &native,
+                              const storage::AxisRecord &record) {
+    uint32_t tangent;
+    std::memcpy(&tangent, &native.tangent_z, sizeof(tangent));
+    return record.layer_uid == source.sculpt_uid && record.level == source.level &&
+           record.corner_id == native.corner_id && record.sample == uint32_t(native.sample) &&
+           bits(native.high) == record.expected_high && tangent == record.tangent_z;
+  };
+  const auto low_equal = [&](const MultiresLayerResidualStage &native,
+                             const storage::Record &record) {
+    return record.layer_uid == source.sculpt_uid && record.level == source.level &&
+           record.corner_id == native.corner_id && record.sample == uint32_t(native.sample) &&
+           bits(native.high) == record.expected_high && bits(native.low) == record.low;
+  };
+  const auto split = [](const auto *native, const int count,
+                        const auto &a, const auto &b, auto equal,
+                        auto &out_a, auto &out_b) {
+    if (count < 0 || a.size() > size_t(count) || b.size() != size_t(count) - a.size()) {
+      return false;
+    }
+    out_a.reserve(a.size());
+    out_b.reserve(b.size());
+    size_t i = 0, j = 0;
+    for (int k = 0; k < count; ++k) {
+      const auto &row = native[k];
+      const bool in_a = i < a.size() && equal(row, a[i]);
+      const bool in_b = j < b.size() && equal(row, b[j]);
+      if (in_a == in_b) return false;
+      if (in_a) {
+        out_a.push_back(row);
+        ++i;
+      }
+      else {
+        out_b.push_back(row);
+        ++j;
+      }
+    }
+    return i == a.size() && j == b.size();
+  };
+  std::vector<MultiresLayerAxisStage> axis_a, axis_b;
+  std::vector<MultiresLayerResidualStage> low_a, low_b;
+  if (!split(source.axis_stage, source.axis_stage_num, plan.first.axis, plan.second.axis,
+             axis_equal, axis_a, axis_b) ||
+      !split(source.residual_stage, source.residual_stage_num, plan.first.low, plan.second.low,
+             low_equal, low_a, low_b)) {
+    return false;
+  }
+
+  DetachedSeparateRecPair staged;
+  for (auto *dst : {&staged.first, &staged.second}) {
+    dst->level = source.level;
+    dst->sculpt_uid = source.sculpt_uid;
+  }
+  const auto fill = [](MultiresSculptLayer &dst, const auto &axis, const auto &low) {
+    return (axis.empty() || axis_stage_set_detached(
+                dst, Span<MultiresLayerAxisStage>(axis.data(), axis.size()))) &&
+           (low.empty() || residual_stage_set_detached(
+                dst, Span<MultiresLayerResidualStage>(low.data(), low.size()))) &&
+           axis_stage_valid(dst) && residual_stage_valid(dst);
+  };
+  if (!fill(staged.first, axis_a, low_a) || !fill(staged.second, axis_b, low_b)) {
+    return false;
+  }
+  const auto matches = [&](const MultiresSculptLayer &dst,
+                           const storage::CorrectionState &expected) {
+    if (size_t(dst.axis_stage_num) != expected.axis.size() ||
+        size_t(dst.residual_stage_num) != expected.low.size()) return false;
+    for (int i = 0; i < dst.axis_stage_num; ++i) {
+      if (!axis_equal(dst.axis_stage[i], expected.axis[i])) return false;
+    }
+    for (int i = 0; i < dst.residual_stage_num; ++i) {
+      if (!low_equal(dst.residual_stage[i], expected.low[i])) return false;
+    }
+    return true;
+  };
+  if (!matches(staged.first, plan.first) || !matches(staged.second, plan.second)) {
+    return false;
+  }
+  /* Independent owners, exact record fields and no allocations during
+   * the two-destination transfer. These are still unresolved proposals. */
+  const auto exchange = [](MultiresSculptLayer &dst, MultiresSculptLayer &src) noexcept {
+    using std::swap;
+    swap(dst.axis_stage, src.axis_stage);
+    swap(dst.axis_stage_num, src.axis_stage_num);
+    swap(dst.residual_stage, src.residual_stage);
+    swap(dst.residual_stage_num, src.residual_stage_num);
+  };
+  exchange(first, staged.first);
+  exchange(second, staged.second);
+  return true;
+}
+catch (...) {
+  return false;
+}
+
+/* Prepare and retain both native REC proposals through the detached HIGH
+ * probe. Every record remains an unresolved numeric dependency. */
+static bool prepare_high_separate_correction_proposals(
     const MultiresModifierData &mmd,
     const Mesh &mesh,
     const std::vector<size_t> &first,
-    const std::vector<size_t> &second)
+    const std::vector<size_t> &second,
+    std::vector<std::unique_ptr<DetachedSeparateRecPair>> &out)
 try
 {
   if (!mmd.sculpt_corner_ids || mmd.sculpt_corner_ids_num != mesh.corners_num ||
@@ -6191,6 +6331,36 @@ try
   if (separate_correction_storage_plan(mmd, mesh, first_ids, invalid_second, rejected)) {
     return false;
   }
+  std::vector<std::unique_ptr<DetachedSeparateRecPair>> prepared;
+  prepared.reserve(candidate.size());
+  size_t axis_count = 0, low_count = 0, rebase_count = 0;
+  size_t plan_index = 0;
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    if (!correction_stage_present(layer)) continue;
+    if (plan_index >= candidate.size() || candidate[plan_index].uid != layer.sculpt_uid) {
+      return false;
+    }
+    const auto &plan = candidate[plan_index++].split;
+    auto pair = std::make_unique<DetachedSeparateRecPair>();
+    for (auto *dst : {&pair->first, &pair->second}) {
+      dst->sculpt_uid = layer.sculpt_uid;
+      dst->level = layer.level;
+    }
+    if (!prepare_separate_rec_proposal(layer, plan, pair->first, pair->second)) return false;
+    axis_count += size_t(pair->first.axis_stage_num) + size_t(pair->second.axis_stage_num);
+    low_count += size_t(pair->first.residual_stage_num) + size_t(pair->second.residual_stage_num);
+    pair->first_rebase = plan.first_rebase;
+    pair->second_rebase = plan.second_rebase;
+    rebase_count += pair->first_rebase.size() + pair->second_rebase.size();
+    prepared.push_back(std::move(pair));
+  }
+  if (plan_index != candidate.size()) return false;
+  out.swap(prepared);
+  std::fprintf(stderr,
+               "[BSE_HIGH_SEPARATE_REC_STAGE] layers=%zu axis=%zu low=%zu rebase=%zu copied_bytes=%zu publish=0\n",
+               out.size(), axis_count, low_count, rebase_count,
+               axis_count * sizeof(MultiresLayerAxisStage) +
+                   low_count * sizeof(MultiresLayerResidualStage));
   return true;
 }
 catch (const std::bad_alloc &) {
@@ -6239,7 +6409,10 @@ bool probe_high_separate_partition_with_rec(MultiresModifierData &mmd,
                                             const std::vector<size_t> &second,
                                             const size_t fail_before_layer)
 {
-  if (!probe_high_separate_correction_plan(mmd, mesh, first, second)) return false;
+  std::vector<std::unique_ptr<DetachedSeparateRecPair>> proposals;
+  if (!prepare_high_separate_correction_proposals(mmd, mesh, first, second, proposals)) {
+    return false;
+  }
   return probe_high_separate_partition(mmd, first, second, fail_before_layer);
 }
 
