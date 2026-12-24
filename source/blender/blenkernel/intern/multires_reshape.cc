@@ -5281,7 +5281,9 @@ static bke::multires_layers::conform::Frame multires_conform_frame(
 const char *multiresModifier_rebaseAfterSeparate(Object *source,
                                                  MultiresModifierData *source_mmd,
                                                  Object *destination,
-                                                 MultiresModifierData *destination_mmd)
+                                                 MultiresModifierData *destination_mmd,
+                                                 const bool discardable_destination,
+                                                 const int fail_after_grid)
 {
   using namespace bke::multires_layers::conform;
   if (!source || !source_mmd || !destination || !destination_mmd) {
@@ -5299,6 +5301,19 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
       bke::multires_layers::correction_stage_present(*destination_mmd))
   {
     return "Compensated Multires separation requires a correction-aware rebase";
+  }
+  if (discardable_destination &&
+      (source_mesh == destination_mesh || source_mmd == destination_mmd ||
+       !(destination_mesh->id.tag & ID_TAG_NO_MAIN) ||
+       !(destination_mesh->id.tag & ID_TAG_NO_USER_REFCOUNT)))
+  {
+    return "F5 single-pass rebase requires a detached destination";
+  }
+  if (fail_after_grid < 0 ||
+      (fail_after_grid && (!discardable_destination ||
+                           fail_after_grid > destination_mesh->corners_num)))
+  {
+    return "F5 rebase fault index is invalid";
   }
   if (destination_mesh->corners_num == 0) {
     return nullptr;
@@ -5398,8 +5413,15 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
    * the numerical transformation of every sample before writing any of
    * them. Re-evaluate the same immutable frames in the publication pass;
    * this avoids a second dense copy of the complete layer stack.
-   * This is a local payload dry-run, not a topology rollback. */
+   * This is a local payload dry-run, not a topology rollback.
+   * F5: a privately owned candidate has an outer discard transaction instead.
+   * Run the identical publication pass once; a numeric error must destroy
+   * the entire candidate before any live exchange or checkpoint. */
+  int completed_grids = 0;
   for (const bool publish : {false, true}) {
+    if (discardable_destination && !publish) {
+      continue;
+    }
     for (const int destination_corner : destination_to_source.index_range()) {
       const int source_corner = destination_to_source[destination_corner];
       for (int y = 0; y < side; y++) {
@@ -5442,9 +5464,19 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
           }
         }
       }
+      if (discardable_destination && ++completed_grids == fail_after_grid) {
+        std::fprintf(stderr, "[BSE_F5_REBASE] fault_after_grid=%d publish=0\n", completed_grids);
+        return "F5 injected failure after private rebase writes";
+      }
     }
   }
   destination_mesh->tag_positions_changed();
+  if (discardable_destination) {
+    std::fprintf(stderr,
+                 "[BSE_F5_REBASE] passes=1 grids=%d samples=%llu publish=0\n",
+                 completed_grids,
+                 static_cast<unsigned long long>(completed_grids) * area);
+  }
   return nullptr;
 }
 

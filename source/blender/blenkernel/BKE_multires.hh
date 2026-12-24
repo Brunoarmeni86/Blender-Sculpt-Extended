@@ -328,11 +328,16 @@ bool multiresModifier_reshapeFromCCG(int tot_level, Mesh *coarse_mesh, SubdivCCG
 bool multiresModifier_reshapeFromCCG_disposable(int tot_level, Mesh &scratch, SubdivCCG &ccg);
 
 /** Preserve native and Sculpt Layer displacement when Edit Mode separation
- * changes the Multires limit-surface tangent frames at the new boundary. */
+ * changes the Multires limit-surface tangent frames at the new boundary.
+ * discardable_destination is exclusively for independently owned, detached
+ * candidates that the caller destroys on ANY error (including partial writes).
+ * The default live-object path always validates before writing. */
 const char *multiresModifier_rebaseAfterSeparate(Object *source,
                                                  MultiresModifierData *source_mmd,
                                                  Object *destination,
-                                                 MultiresModifierData *destination_mmd);
+                                                 MultiresModifierData *destination_mmd,
+                                                 bool discardable_destination = false,
+                                                 int fail_after_grid = 0);
 
 /* Subdivide multi-res displacement once. */
 

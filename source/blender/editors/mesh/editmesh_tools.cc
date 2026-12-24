@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -7990,6 +7991,31 @@ try
   std::unique_ptr<MultiresModifierData, decltype(clear_candidate)> second_owner(
       &second_candidate, clear_candidate);
 
+  /* The F5 path may write a partially rebased child on error. Both Mesh
+   * owners and the pair-wide ledger above are still private; every refusal
+   * exits this function before handing a candidate to any publisher. */
+  const char *f5_single_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_SINGLE_PASS");
+  const bool f5_single = f5_single_flag && std::strcmp(f5_single_flag, "1") == 0;
+  int f5_fail_grid = 0;
+  if (const char *fault = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_FAIL_AFTER_GRID")) {
+    char *end = nullptr;
+    const long count = std::strtol(fault, &end, 10);
+    if (!f5_single || end == fault || *end != '\0' || count < 1 ||
+        count > first->corners_num) {
+      return "F5 private rebase fault index is invalid";
+    }
+    f5_fail_grid = int(count);
+  }
+  const auto f5_ownership = [&](const int child_index, const Mesh &part,
+                                const MultiresModifierData &candidate) {
+    if (!f5_single) return true;
+    /* Do not change the protected live census used by the allocation ledger.
+     * Prove base CustomData and all companion pages are distinct from the
+     * live graph and, for the second child, the first prepared child. */
+    auto pages = live_pages;
+    return (child_index == 0 || separate_source_ownership_valid(*first, first_candidate, &pages)) &&
+           separate_source_ownership_valid(part, candidate, &pages);
+  };
   const char *f5_profile_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_PROFILE");
   const bool f5_profile = f5_profile_flag && std::strcmp(f5_profile_flag, "1") == 0;
   const auto f5_phase = [f5_profile](const char *name, int child,
@@ -8059,8 +8085,12 @@ try
       f5_start = std::chrono::steady_clock::now();
       Object destination = dna::shallow_copy(object);
       destination.data = &part->id;
+      if (!f5_ownership(child_index, *part, candidate)) {
+        return "F5 corrected private rebase ownership refused";
+      }
       if (const char *error = multiresModifier_rebaseAfterSeparate(
-              &source_before, &source_frames, &destination, &candidate))
+              &source_before, &source_frames, &destination, &candidate,
+              f5_single, child_index == 0 ? f5_fail_grid : 0))
       {
         return error;
       }
@@ -8146,8 +8176,12 @@ try
     f5_start = std::chrono::steady_clock::now();
     Object destination = dna::shallow_copy(object);
     destination.data = &part->id;
+    if (!f5_ownership(child_index, *part, candidate)) {
+      return "F5 ordinary private rebase ownership refused";
+    }
     if (const char *error = multiresModifier_rebaseAfterSeparate(
-            &source_before, mmd, &destination, &candidate))
+            &source_before, mmd, &destination, &candidate,
+            f5_single, child_index == 0 ? f5_fail_grid : 0))
     {
       return error;
     }
