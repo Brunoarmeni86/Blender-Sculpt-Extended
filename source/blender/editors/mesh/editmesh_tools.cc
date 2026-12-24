@@ -7796,6 +7796,33 @@ try
             src_order, first_order, second_order, first_map, second_map)) {
       return "Separate High corner mapping refused";
     }
+    /* F3-D: certify cyclic corner orientation in the converted Mesh,
+     * not the iteration order of the source BMesh. */
+    const auto orientation_matches = [&](const Mesh &part,
+                                         const std::vector<size_t> &mapping) {
+      if (mapping.size() != size_t(part.corners_num)) return false;
+      const auto source_faces = mesh->faces();
+      const auto source_corner_faces = mesh->corner_to_face_map();
+      for (const IndexRange face : part.faces()) {
+        for (const int corner : face) {
+          const size_t src = mapping[corner];
+          if (src >= size_t(mesh->corners_num)) return false;
+          const IndexRange original = source_faces[source_corner_faces[src]];
+          if (original.size() != face.size()) return false;
+          const int next = corner == face.last() ? face.start() : corner + 1;
+          const size_t expected = src == size_t(original.last()) ?
+                                      size_t(original.start()) : src + 1;
+          if (mapping[next] != expected) return false;
+        }
+      }
+      return true;
+    };
+    if (src_order.size() != size_t(mesh->corners_num) ||
+        !std::equal(src_order.begin(), src_order.end(), mmd->sculpt_corner_ids) ||
+        !orientation_matches(*first, first_map) ||
+        !orientation_matches(*second, second_map)) {
+      return "Separate High converted Mesh orientation refused";
+    }
     if (stage) {
       size_t fail_before_layer = 0;
       if (const char *fault = BLI_getenv("BLENDER_MULTIRES_HIGH_SEPARATE_STAGE_FAIL")) {
@@ -7809,7 +7836,8 @@ try
         if (!fail_before_layer) return "Separate High staging fault index must be positive";
       }
       if (!mesh_separate_checkpoint_idle(C, object) || !high_stack_transfer_allowed(*mmd) ||
-          !probe_high_separate_partition(*mmd, first_map, second_map, fail_before_layer)) {
+          !probe_high_separate_partition_with_rec(*mmd, *mesh, first_map, second_map,
+                                                  fail_before_layer)) {
         return "Separate High detached staging refused";
       }
       std::fprintf(stderr, "[BSE_HIGH_SEPARATE_STAGE] rollback=1 publish=0 fault=%zu\n",
