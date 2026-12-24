@@ -542,6 +542,30 @@ class NativeHighDirectory {
    * native mirror. A stack can prepare every directory before committing
    * any of them. Sparse slots stay sparse; exclusive allocations move.
    * The budget covers allocated payload bytes, not control metadata. */
+  bool can_return_bound_exclusive(const MDisps *destination, size_t count) const noexcept
+  {
+    if (!matches_private_reader(destination, count)) return false;
+    for (const auto &owner : owners_) {
+      if (owner.data() && !owner.is_exclusive()) return false;
+    }
+    return true;
+  }
+
+  void return_bound_exclusive_prevalidated(MDisps *destination, size_t count) noexcept
+  {
+    BLI_assert(can_return_bound_exclusive(destination, count));
+    for (size_t i = 0; i < count; ++i) {
+      auto &owner = owners_[i];
+      if (owner.info_) {
+        auto *info = const_cast<SharedDisplacementPage::PageSharingInfo *>(owner.info_);
+        destination[i].disps = std::exchange(info->data, nullptr);
+        owner = {};
+        mirror(grids_[i], owner);
+      }
+    }
+    identity_ = next_identity();
+  }
+
   class BoundLegacyHandoff {
     friend class NativeHighDirectory;
     const NativeHighDirectory *directory_ = nullptr;
@@ -1384,6 +1408,18 @@ class ScopedNativeHighOwner {
     return true;
   }
 
+  bool can_return_exclusive() const noexcept
+  {
+    return mode_ == Mode::Writable && directory_.can_return_bound_exclusive(slots_, count_);
+  }
+
+  void return_exclusive_prevalidated() noexcept
+  {
+    BLI_assert(can_return_exclusive());
+    directory_.return_bound_exclusive_prevalidated(slots_, count_);
+    clear_binding();
+  }
+
   using StructuralHandoff = NativeHighDirectory::BoundLegacyHandoff;
 
   bool prepare_structural_handoff(const size_t budget,
@@ -1674,6 +1710,18 @@ template<typename Layer> class ScopedLayerHighOwner {
     }
     clear_identity();
     return true;
+  }
+
+  bool can_return_exclusive(const Layer &layer) const noexcept
+  {
+    return layer_ == &layer && matches() && extent_valid(layer) && owner_.can_return_exclusive();
+  }
+
+  void return_exclusive_prevalidated(Layer &layer) noexcept
+  {
+    BLI_assert(can_return_exclusive(layer));
+    owner_.return_exclusive_prevalidated();
+    clear_identity();
   }
 
   using StructuralHandoff = ScopedNativeHighOwner::StructuralHandoff;
@@ -2367,6 +2415,33 @@ template<typename Layer> class LayerHighRuntime {
    * and hold the existing serialized mutation boundary for this call and
    * subsequent legacy writes. Unattached layers are left untouched.
    * Reader attachments are refused, never implicitly promoted. */
+  /* Rollback of temporary admissions only. Caller excludes readers and
+   * writers throughout. Validate every participant before releasing any. */
+  static bool restore_exclusive_stack(const std::vector<Layer *> &layers) noexcept
+  {
+    const std::less<const MDisps *> less;
+    for (size_t i = 0; i < layers.size(); ++i) {
+      Layer *layer = layers[i];
+      if (!layer) return false;
+      auto *owner = static_cast<Owner *>(layer->high_owner_runtime);
+      if (!owner || !owner->can_return_exclusive(*layer)) return false;
+      for (size_t j = 0; j < i; ++j) {
+        const Layer *other = layers[j];
+        if (layer == other || layer->high_owner_runtime == other->high_owner_runtime ||
+            (layer->grids_num && other->grids_num &&
+             less(layer->disps, other->disps + other->grids_num) &&
+             less(other->disps, layer->disps + layer->grids_num))) return false;
+      }
+    }
+    for (Layer *layer : layers) {
+      auto *owner = static_cast<Owner *>(layer->high_owner_runtime);
+      owner->return_exclusive_prevalidated(*layer);
+      layer->high_owner_runtime = nullptr;
+      delete owner;
+    }
+    return true;
+  }
+
   static bool materialize_writable_stack(const std::vector<Layer *> &layers,
                                         const size_t copy_budget,
                                         size_t &r_copied_bytes)
