@@ -7533,16 +7533,16 @@ try
     /* F3-C: independently stage native masks and base visibility in partition
      * order. No CustomData ownership is published by this diagnostic. */
     struct CompanionPages {
-      std::vector<void *> pages;
+      std::vector<unsigned char *> pages;
       ~CompanionPages()
       {
-        for (void *page : pages) MEM_freeN(page);
+        for (unsigned char *page : pages) MEM_delete(page);
       }
       bool copy(const void *source, const size_t bytes)
       {
         if (!source) return true;
         if (MEM_allocN_len(source) < bytes) return false;
-        void *page = MEM_mallocN(bytes, "High Separate companion");
+        unsigned char *page = MEM_new_array_uninitialized<unsigned char>(bytes, "High Separate companion");
         if (!page) return false;
         pages.push_back(page); /* capacity reserved before allocation */
         std::memcpy(page, source, bytes);
@@ -7803,7 +7803,8 @@ try
       if (mapping.size() != size_t(part.corners_num)) return false;
       const auto source_faces = mesh->faces();
       const auto source_corner_faces = mesh->corner_to_face_map();
-      for (const IndexRange face : part.faces()) {
+      for (const int face_index : part.faces().index_range()) {
+        const IndexRange face = part.faces()[face_index];
         for (const int corner : face) {
           const size_t src = mapping[corner];
           if (src >= size_t(mesh->corners_num)) return false;
@@ -7828,7 +7829,8 @@ try
      * fail the same validator used by the positive converted-Mesh path. */
     for (const auto *part : {first.get(), second.get()}) {
       const auto &mapping = part == first.get() ? first_map : second_map;
-      for (const IndexRange face : part->faces()) {
+      for (const int face_index : part->faces().index_range()) {
+        const IndexRange face = part->faces()[face_index];
         if (face.size() < 3) continue;
         auto reversed = mapping;
         std::swap(reversed[face.start()], reversed[face.start() + 1]);
