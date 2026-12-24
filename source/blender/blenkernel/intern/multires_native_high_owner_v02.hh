@@ -259,6 +259,53 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* PERF02-P02A: prepare two detached High-only directories from a complete
+   * disjoint partition. Retain tokens, never copy payload bytes. The source
+   * remains authoritative until the caller commits its native transaction.
+   * Hidden, correction and native descriptor bindings are outside this API.
+   * Caller serializes access and supplies the verified corner mapping. */
+  bool prepare_partition(const std::vector<size_t> &first_indices,
+                         const std::vector<size_t> &second_indices,
+                         NativeHighDirectory &first,
+                         NativeHighDirectory &second) const
+  try {
+    if (&first == this || &second == this || &first == &second ||
+        first_indices.empty() || second_indices.empty() ||
+        first_indices.size() > size() ||
+        second_indices.size() != size() - first_indices.size()) {
+      return false;
+    }
+    std::vector<unsigned char> seen(size(), 0);
+    NativeHighDirectory a(first_indices.size()), b(second_indices.size());
+    const auto stage = [&](const std::vector<size_t> &indices, NativeHighDirectory &dst) {
+      for (size_t i = 0; i < indices.size(); ++i) {
+        const size_t j = indices[i];
+        if (j >= size() || seen[j] || grids_[j].hidden ||
+            !matches(grids_[j], owners_[j])) {
+          return false;
+        }
+        seen[j] = 1;
+        dst.grids_[i].level = grids_[j].level;
+        dst.grids_[i].totdisp = grids_[j].totdisp;
+        dst.owners_[i] = owners_[j];
+        mirror(dst.grids_[i], dst.owners_[i]);
+      }
+      return true;
+    };
+    if (!stage(first_indices, a) || !stage(second_indices, b)) {
+      return false;
+    }
+    first = std::move(a);
+    second = std::move(b);
+    return true;
+  }
+  catch (const std::bad_alloc &) {
+    return false;
+  }
+  catch (const std::length_error &) {
+    return false;
+  }
+
   /* Retain an immutable token per native descriptor without copying bytes.
    * The layout must be private and empty; hidden remains separately owned.
    * Reject the entire candidate before publication on a mismatch. */
