@@ -5420,7 +5420,7 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
   int completed_grids = 0;
   /* Reuse one small pointer scratch directory for the entire operation.
    * Sparse High pages never enter the per-sample layer loop. */
-  std::vector<float (*)[3]> materialized_layers;
+  std::vector<MDisps *> materialized_layers;
   materialized_layers.reserve(destination_mmd->sculpt_layers.count());
   for (const bool publish : {false, true}) {
     if (discardable_destination && !publish) {
@@ -5431,7 +5431,7 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
       materialized_layers.clear();
       for (MultiresSculptLayer &layer : destination_mmd->sculpt_layers) {
         if (layer.disps[destination_corner].disps) {
-          materialized_layers.push_back(layer.disps[destination_corner].disps);
+          materialized_layers.push_back(&layer.disps[destination_corner]);
         }
       }
       for (int y = 0; y < side; y++) {
@@ -5477,8 +5477,8 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
             }
           }
 
-          for (float (*page)[3] : materialized_layers) {
-            float *layer_sample = page[sample];
+          for (MDisps *grid : materialized_layers) {
+            const float *layer_sample = grid->disps[sample];
             if (unchanged(layer_sample)) {
               continue;
             }
@@ -5487,8 +5487,12 @@ const char *multiresModifier_rebaseAfterSeparate(Object *source,
             {
               return "Sculpt Layer preservation failed after separation";
             }
-            if (publish) {
-              std::copy_n(rebased, 3, layer_sample);
+            /* F5-C03: retain the descriptor, not a cached payload address.
+             * Identical output needs no write. The managed detach boundary
+             * must be installed here before shared candidates are admitted. */
+            if (publish && (!discardable_destination || fail_after_grid != 0 ||
+                            std::memcmp(rebased, layer_sample, sizeof(rebased)) != 0)) {
+              std::copy_n(rebased, 3, grid->disps[sample]);
             }
           }
         }
