@@ -6712,8 +6712,13 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
                       SeparateCopyJournal *journal = nullptr,
                       LegacyHighCopyReuse *reuse = nullptr,
                       const bool share_managed_high = false,
-                      const Span<int> compact_order = {})
+                      const Span<int> compact_order = {},
+                      const bool retain_separate_high = false)
 {
+  if (retain_separate_high && (!journal || omit_high || share_managed_high ||
+                               reuse || compact_order.is_empty())) {
+    throw std::bad_alloc();
+  }
   const auto fixture_read = subdiv::displacement_lock_multires_fixture_read();
   static const bool trace = [] {
     const char *fixture = std::getenv("T1539_AUDIT11_FIXTURE");
@@ -6790,7 +6795,8 @@ static void copy_impl(MultiresModifierData &dst, const MultiresModifierData &src
     }
     auto *dst_layer = record_copy_allocation(MEM_new<MultiresSculptLayer>("multires sculpt layer copy"), journal);
     copy_layer(*dst_layer, src_layer, trace ? &layer_bytes : nullptr,
-               omit_high ? HighCopyPolicy::Omit : HighCopyPolicy::Deep, omit_corrections, retained_corners, journal, reuse, compact_order);
+               omit_high ? HighCopyPolicy::Omit : HighCopyPolicy::Deep, omit_corrections, retained_corners, journal, reuse, compact_order,
+               retain_separate_high);
     BLI_addtail(&dst.sculpt_layers, dst_layer);
   }
   if (!omit_color_faceset && src.sculpt_color_grids && src.sculpt_color_grids_num > 0) {
