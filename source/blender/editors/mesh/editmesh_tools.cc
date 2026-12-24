@@ -7820,6 +7820,8 @@ try
     };
     if (!mmd->sculpt_corner_ids ||
         src_order.size() != size_t(mesh->corners_num) ||
+        mmd->sculpt_corner_ids_num != mesh->corners_num ||
+        MEM_allocN_len(mmd->sculpt_corner_ids) < src_order.size() * sizeof(int) ||
         !std::equal(src_order.begin(), src_order.end(), mmd->sculpt_corner_ids) ||
         !orientation_matches(*first, first_map) ||
         !orientation_matches(*second, second_map)) {
