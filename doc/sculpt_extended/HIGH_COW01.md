@@ -354,3 +354,8 @@ Commit 41e74a4a. Mixed runtime diagnostic now requires writable native binding A
 ### F5-C06-F1B — detached per-grid writer admission
 
 Commit ccbe9481. Managed rebase now explicitly admits each materialized grid only if exactly one ledger ownership class applies, shared status matches protected source membership, and no runtime owner is attached. Admission is outside the sample loop; existing first-change detach and incremental witness remain intact. This is local writer hardening, not a global legacy call-site audit. No build or Action dispatched.
+
+
+### F5-C06-F1C1 — early detached authority gate
+
+Commit fcc28ea0. Managed rebase refuses source modifier aliases and attached runtime owners in either candidate before evaluator creation, including sparse layers. Per-grid ledger admission remains in place. This is an early entry gate, not a global legacy writer barrier; detached candidate isolation remains required. Pending broader call-site audit and detach verification. No build or Action dispatched.
