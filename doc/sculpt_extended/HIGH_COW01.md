@@ -439,3 +439,8 @@ Commit 71649da7. Under existing opt-in MemFile audit, census raw HIGH payload ad
 ### F5-C06-F1E3E3E — diagnostic exception containment
 
 Commit b6fc7e85. Catch exceptions within optional reconstructed HIGH inventory and alias census; emit incomplete=1 and retain quarantine. Do not unwind a successful Main decode due to diagnostic metadata allocation failure. Exact payload reference and undo history reconciliation remain pending. No native build or Action.
+
+
+### F5-C06-F1E3E3F — checkpoint HIGH fingerprint
+
+Commit e9c50c9b. Existing opt-in audit captures a 64-bit FNV-1a logical HIGH payload fingerprint after successful MemFile encode and compares after decode. Includes traversal order, object/mesh names, layer/grid extent and sparse presence. No payload copies; linear byte scan, constant fingerprint storage per step. Diagnostic only: collisions, traversal ordering, incomplete identity coverage and serialization equivalence remain limitations. Missing reference or exceptions refuse comparability. Quarantine unchanged; native build pending. No Action.
