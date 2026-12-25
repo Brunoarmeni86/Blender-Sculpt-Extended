@@ -7036,6 +7036,20 @@ void copy_after_generic(MultiresModifierData &dst,
                         const bool share_managed_high)
 {
   const auto fixture_read = subdiv::displacement_lock_multires_fixture_read();
+  /* H04 diagnostic: distinguish a never-populated evaluated destination from
+   * one containing layer descriptors but no resident HIGH pages. Read only:
+   * never resurrect pages or change the lifetime of evaluated data here. */
+  const int destination_layers_before = dst.sculpt_layers.count();
+  const int source_layers_before = src.sculpt_layers.count();
+  uint64_t destination_resident_pages_before = 0;
+  for (const MultiresSculptLayer &layer : dst.sculpt_layers) {
+    if (layer.disps && layer.grids_num > 0) {
+      for (int i = 0; i < layer.grids_num; ++i) {
+        destination_resident_pages_before += uint64_t(layer.disps[i].disps != nullptr);
+      }
+    }
+  }
+  const bool destination_runtime_before = dst.modifier.runtime != nullptr;
   LegacyHighCopyReuse pool;
   bool admitted = false;
   if (reuse_high) {
@@ -7056,13 +7070,18 @@ void copy_after_generic(MultiresModifierData &dst,
   if (reuse_high) {
     std::printf("[HIGH_COW01_EXCLUSIVE_REUSE] admitted=%d pages=%llu bytes=%llu aliases=0 "
                 "reason=%s matched_layers=%llu matched_pages=%llu "
-                "rejected_layers=%llu rejected_pages=%llu\n",
+                "rejected_layers=%llu rejected_pages=%llu "
+                "dst_layers_before=%d dst_pages_before=%llu src_layers_before=%d "
+                "dst_runtime_before=%d\n",
                 int(admitted), static_cast<unsigned long long>(pool.pages),
                 static_cast<unsigned long long>(pool.bytes), pool.rejection,
                 static_cast<unsigned long long>(pool.matching_layers),
                 static_cast<unsigned long long>(pool.matching_pages),
                 static_cast<unsigned long long>(pool.rejected_layer_layout),
-                static_cast<unsigned long long>(pool.rejected_page_layout));
+                static_cast<unsigned long long>(pool.rejected_page_layout),
+                destination_layers_before,
+                static_cast<unsigned long long>(destination_resident_pages_before),
+                source_layers_before, int(destination_runtime_before));
     std::fflush(stdout);
   }
 }
