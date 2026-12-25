@@ -4157,6 +4157,34 @@ bool separate_managed_pair_provenance_valid(
          seen.size() == ledger.size() + ledger.shared_size();
 }
 
+/* Detached end-to-end diagnostic. Runtime owners never escape this scope. */
+bool separate_mixed_runtime_probe(
+    MultiresModifierData &first, MultiresModifierData &second,
+    multires_layer_residual::SeparateAllocationLedger &ledger,
+    const multires_layer_residual::SeparateOwnedPages &protected_pages)
+try {
+  if (!separate_managed_pair_provenance_valid(first, second, ledger)) return false;
+  std::vector<MultiresSculptLayer *> layers;
+  for (auto *modifier : {&first, &second}) {
+    for (auto *layer = static_cast<MultiresSculptLayer *>(modifier->sculpt_layers.first);
+         layer; layer = layer->next) {
+      if (layer->disps && layer->grids_num > 0) layers.push_back(layer);
+    }
+  }
+  NativeLayerHighRuntime::MixedSeparateDiscardScope<
+      multires_layer_residual::SeparateAllocationLedger> scope(ledger);
+  if (!scope.adopt(layers, protected_pages)) return false;
+  bool valid = ledger.shared_size() == 0;
+  for (const auto *layer : layers) {
+    valid = valid && NativeLayerHighRuntime::writable_binding(*layer);
+  }
+  if (!scope.discard()) std::terminate();
+  return valid && separate_managed_pair_provenance_valid(first, second, ledger);
+}
+catch (...) {
+  return false;
+}
+
 bool separate_modifier_pair_provenance_valid(
     const MultiresModifierData &first,
     const MultiresModifierData &second,
