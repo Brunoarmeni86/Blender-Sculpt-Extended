@@ -524,52 +524,58 @@ static void memfile_undosys_step_decode(
    * Do not change cursor semantics after Main has already been replaced. */
   const char *high_audit = std::getenv("BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT");
   if (decoded && high_audit && high_audit[0] == '1' && high_audit[1] == '\0') {
-    size_t checked = 0, rejected = 0;
-    size_t duplicate_pages = 0;
-    std::unordered_set<const void *> high_pages;
-    for (const Object &object : bmain->objects) {
-      if (object.type != OB_MESH || !object.data) {
-        continue;
-      }
-      const Mesh &mesh = *id_cast<const Mesh *>(object.data);
-      for (const ModifierData &md : object.modifiers) {
-        if (md.type != eModifierType_Multires) {
+    try {
+      size_t checked = 0, rejected = 0;
+      size_t duplicate_pages = 0;
+      std::unordered_set<const void *> high_pages;
+      for (const Object &object : bmain->objects) {
+        if (object.type != OB_MESH || !object.data) {
           continue;
         }
-        const auto &mmd = reinterpret_cast<const MultiresModifierData &>(md);
-        if (mmd.sculpt_layers.is_empty()) {
-          continue;
-        }
-        ++checked;
-        const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh, true);
-        if (inventory.rejected ||
-            inventory.binding != bke::multires_owner::Binding::Matched ||
-            !bke::multires_layers::legacy_high_stack_write_allowed(mmd)) {
-          ++rejected;
-          continue;
-        }
-        for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
-          if (!layer.disps) {
+        const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+        for (const ModifierData &md : object.modifiers) {
+          if (md.type != eModifierType_Multires) {
             continue;
           }
-          if (layer.grids_num < 0 ||
-              MEM_allocN_len(layer.disps) / sizeof(MDisps) < size_t(layer.grids_num)) {
+          const auto &mmd = reinterpret_cast<const MultiresModifierData &>(md);
+          if (mmd.sculpt_layers.is_empty()) {
+            continue;
+          }
+          ++checked;
+          const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh, true);
+          if (inventory.rejected ||
+              inventory.binding != bke::multires_owner::Binding::Matched ||
+              !bke::multires_layers::legacy_high_stack_write_allowed(mmd)) {
             ++rejected;
             continue;
           }
-          for (int i = 0; i < layer.grids_num; ++i) {
-            const MDisps &grid = layer.disps[i];
-            if (grid.disps && !high_pages.insert(grid.disps).second) {
-              ++duplicate_pages;
+          for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+            if (!layer.disps) {
+              continue;
+            }
+            if (layer.grids_num < 0 ||
+                MEM_allocN_len(layer.disps) / sizeof(MDisps) < size_t(layer.grids_num)) {
+              ++rejected;
+              continue;
+            }
+            for (int i = 0; i < layer.grids_num; ++i) {
+              const MDisps &grid = layer.disps[i];
+              if (grid.disps && !high_pages.insert(grid.disps).second) {
+                ++duplicate_pages;
+              }
             }
           }
         }
       }
+      std::fprintf(stderr, "[BSE_MEMFILE_HIGH_ALIAS] unique=%zu duplicates=%zu quarantine_clear=0\n",
+                   high_pages.size(), duplicate_pages);
+      std::fprintf(stderr, "[BSE_MEMFILE_HIGH_AUDIT] checked=%zu rejected=%zu quarantine_clear=0\n",
+                   checked, rejected);
     }
-    std::fprintf(stderr, "[BSE_MEMFILE_HIGH_ALIAS] unique=%zu duplicates=%zu quarantine_clear=0\n",
-                 high_pages.size(), duplicate_pages);
-    std::fprintf(stderr, "[BSE_MEMFILE_HIGH_AUDIT] checked=%zu rejected=%zu quarantine_clear=0\n",
-                 checked, rejected);
+    catch (...) {
+      /* Optional diagnostics must never unwind an already committed Main decode. */
+      std::fprintf(stderr, "[BSE_MEMFILE_HIGH_AUDIT] incomplete=1 quarantine_clear=0\n");
+    }
   }
 
   if (is_final && us->symmetry_sculpt_object_uid) {
