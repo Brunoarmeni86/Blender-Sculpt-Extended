@@ -2438,6 +2438,56 @@ template<typename Layer> class LayerHighRuntime {
     return false;
   }
 
+  /* Detached pair admission: allocate every runtime owner before consuming
+   * any ledger entry. Caller supplies both complete child stacks, proves
+   * companion provenance and excludes all readers/writers. No Main publish. */
+  template<typename Ledger, typename ProtectedPages>
+  static bool adopt_mixed_separate_stack(
+      const std::vector<Layer *> &layers, Ledger &ledger,
+      const ProtectedPages &protected_pages,
+      const size_t preparation_limit = size_t(-1))
+  {
+    struct Entry {
+      Layer *layer;
+      std::unique_ptr<Owner> owner;
+      NativeHighDirectory prepared{0};
+    };
+    std::vector<Entry> staged;
+    std::vector<NativeHighDirectory::MixedSeparateEntry> transaction;
+    try {
+      if (layers.empty() || layers.size() > preparation_limit) return false;
+      std::vector<Layer *> unique(layers);
+      std::sort(unique.begin(), unique.end(), std::less<Layer *>{});
+      if (std::find(unique.begin(), unique.end(), nullptr) != unique.end() ||
+          std::adjacent_find(unique.begin(), unique.end()) != unique.end()) return false;
+      staged.reserve(layers.size());
+      transaction.reserve(layers.size());
+      for (Layer *layer : layers) {
+        if (attached(*layer) || !Owner::adoption_extent_valid(*layer)) return false;
+        staged.push_back({layer, std::make_unique<Owner>(), NativeHighDirectory(0)});
+      }
+      for (auto &entry : staged) {
+        transaction.push_back({entry.layer->disps, size_t(entry.layer->grids_num),
+                               &entry.prepared, {}});
+      }
+      if (!NativeHighDirectory::prepare_mixed_separate_stack(
+              transaction, ledger, protected_pages)) return false;
+    }
+    catch (...) {
+      return false;
+    }
+    if (!NativeHighDirectory::commit_mixed_separate_stack(transaction, ledger)) return false;
+    /* No fallible allocation beyond this boundary. Binding refusal indicates
+     * a broken exclusion/preflight contract, not a recoverable refusal. */
+    for (auto &entry : staged) {
+      if (!entry.owner->bind_committed_mixed(*entry.layer, entry.prepared)) std::terminate();
+    }
+    for (auto &entry : staged) {
+      entry.layer->high_owner_runtime = entry.owner.release();
+    }
+    return true;
+  }
+
   static bool bind_reader(Layer &layer, NativeHighDirectory &&directory)
   {
     if (attached(layer)) return false;
