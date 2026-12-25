@@ -3362,13 +3362,19 @@ try
         }
       }
     }
+    /* A receipt is complete only if every captured original has a matching
+     * post-publication custodian. This does not certify allocator lifetime. */
+    const bool custody_complete = binding_valid &&
+                                  receipt_index == page_prepublication.size() &&
+                                  original_identity_mismatched == 0 &&
+                                  mismatched == 0;
     std::fprintf(stderr,
-                 "[LAYER_UNDO_PAGE_RECEIPT] binding_valid=%d slots=%zu matched=%zu "
+                 "[LAYER_UNDO_PAGE_RECEIPT] custody_complete=%d binding_valid=%d slots=%zu matched=%zu "
                  "mismatched=%zu retired=%zu original_matched=%zu original_mismatched=%zu "
                  "lifetime_verified=0 "
                  "generation_verified=0 quarantine_clear=0\n",
-                 int(binding_valid), slots, matched, mismatched, retired_pages,
-                 original_identity_matched, original_identity_mismatched);
+                 int(custody_complete), int(binding_valid), slots, matched, mismatched,
+                 retired_pages, original_identity_matched, original_identity_mismatched);
   }
   if (!binding_valid) {
     if (recovery_failed) { *recovery_failed = true; }
