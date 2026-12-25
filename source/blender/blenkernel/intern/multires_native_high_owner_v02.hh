@@ -533,6 +533,54 @@ class NativeHighDirectory {
     return true;
   }
 
+  /* Mixed detached staging: retain shared tokens, prepare metadata for
+   * private allocations, and preserve sparse slots. No ledger entry is
+   * consumed here. Caller must preserve descriptor identity and exclusion. */
+  template<typename Ledger, typename ProtectedPages>
+  static bool prepare_mixed_separate_high(const MDisps *source,
+                                          const size_t count,
+                                          const Ledger &ledger,
+                                          const ProtectedPages &protected_pages,
+                                          NativeHighDirectory &prepared)
+  try {
+    if (!source || !count || source == prepared.grids_.data()) return false;
+    NativeHighDirectory candidate(count);
+    std::vector<const float (*)[3]> addresses;
+    addresses.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+      const auto &src = source[i];
+      if (!layout_valid(src)) return false;
+      auto &dst = candidate.grids_[i];
+      dst.level = src.level;
+      dst.totdisp = src.totdisp;
+      if (!src.disps) continue;
+      addresses.push_back(src.disps);
+      if (ledger.contains_shared(src.disps)) {
+        if (!protected_pages.contains(src.disps) ||
+            !acquire_separate_high_token(src, ledger, candidate.owners_[i])) {
+          return false;
+        }
+        mirror(dst, candidate.owners_[i]);
+      }
+      else {
+        if (!ledger.contains(src.disps) || protected_pages.contains(src.disps) ||
+            MEM_allocN_len(src.disps) / sizeof(float[3]) < size_t(src.totdisp) ||
+            !candidate.owners_[i].prepare_adoption(src.totdisp)) {
+          return false;
+        }
+      }
+    }
+    std::sort(addresses.begin(), addresses.end(), std::less<const float (*)[3]>{});
+    if (std::adjacent_find(addresses.begin(), addresses.end()) != addresses.end()) {
+      return false;
+    }
+    prepared = std::move(candidate);
+    return true;
+  }
+  catch (...) {
+    return false;
+  }
+
   /* Internal commit: only after successful preparation, under the same
    * exclusion boundary. No allocation or payload copy occurs here. */
   static void commit_prepared_exclusive_high(MDisps *source,
