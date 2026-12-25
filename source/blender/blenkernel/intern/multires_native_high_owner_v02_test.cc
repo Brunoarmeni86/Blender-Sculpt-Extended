@@ -851,6 +851,41 @@ TEST(MultiresNativeHighOwnerV02, ReorderedDestinationLayersReuseByUniqueUid)
   clear(src);
 }
 
+TEST(MultiresNativeHighOwnerV02, EmptyDestinationUsesManagedCoWFallback)
+{
+  using Runtime = resident_high::Runtime;
+  MultiresModifierData src{}, dst{};
+  auto *master = MEM_new<MultiresSculptLayer>("H04 managed empty source");
+  master->sculpt_uid = 81;
+  master->level = 1;
+  master->grids_num = 1;
+  master->disps = MEM_new_array_zeroed<MDisps>(1, "H04 managed source directory");
+  master->disps[0] = {4, 1, MEM_new_array_zeroed<float[3]>(4, "H04 managed source page"), nullptr};
+  master->disps[0].disps[0][0] = 81.0f;
+  BLI_addtail(&src.sculpt_layers, master);
+  ASSERT_TRUE(Runtime::adopt(*master));
+  auto *source_page = master->disps[0].disps;
+  /* H02 cannot reuse an empty destination, but explicit managed sharing
+   * can create a detached CoW reader without copying the HIGH payload. */
+  copy_after_generic(dst, src, true, [&]() { clear(dst); }, true);
+  auto *reader = static_cast<MultiresSculptLayer *>(dst.sculpt_layers.first);
+  ASSERT_NE(reader, nullptr);
+  ASSERT_TRUE(Runtime::valid_binding(*reader));
+  EXPECT_EQ(reader->disps[0].disps, source_page);
+  EXPECT_EQ(reader->disps[0].disps[0][0], 81.0f);
+  Runtime::RegionalWrite region;
+  ASSERT_TRUE(Runtime::prepare_region(*master, {0}, region));
+  auto *write = Runtime::staged_write(*master, region, 0);
+  ASSERT_NE(write, nullptr);
+  write[0][0] = 99.0f;
+  ASSERT_TRUE(Runtime::publish_region(*master, region));
+  EXPECT_NE(master->disps[0].disps, reader->disps[0].disps);
+  EXPECT_EQ(reader->disps[0].disps[0][0], 81.0f);
+  EXPECT_EQ(master->disps[0].disps[0][0], 99.0f);
+  clear(dst);
+  clear(src);
+}
+
 TEST(MultiresNativeHighOwnerV02, PopulatedDestinationCopyABMeasurement)
 {
   /* This is a bounded native microbenchmark, not an L5 scene benchmark.
