@@ -8177,6 +8177,14 @@ try
     if (!separate_retained_mesh_pair_valid(*first, *second, live_pages, candidate_ledger)) {
       return "F5 retained base Mesh ownership refused";
     }
+    const char *ab_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_RETAIN_AB");
+    const bool compare_ab = ab_flag && std::strcmp(ab_flag, "1") == 0;
+    MeshOwner reference_first(nullptr, free_mesh), reference_second(nullptr, free_mesh);
+    if (compare_ab) {
+      reference_first.reset(BKE_mesh_copy_for_eval(*first));
+      reference_second.reset(BKE_mesh_copy_for_eval(*second));
+      if (!reference_first || !reference_second) return "F5 AB reference Mesh copy refused";
+    }
     const char *writer_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_RETAIN_REBASE");
     if (writer_flag && std::strcmp(writer_flag, "1") == 0) {
       for (int child = 0; child < 2; ++child) {
@@ -8212,6 +8220,41 @@ try
           !separate_retained_channel_subset_matches(*source_mesh, *mmd, *second,
                                                      second_candidate, candidate_ledger)) {
         return "F5 retained channel subset mismatch";
+      }
+      if (compare_ab) {
+        bke::multires_layer_residual::SeparateAllocationLedger reference_ledger;
+        MultiresModifierData a = dna::shallow_copy(*mmd), b = dna::shallow_copy(*mmd);
+        bke::multires_layer_residual::forget_borrowed_separate_companions(a);
+        bke::multires_layer_residual::forget_borrowed_separate_companions(b);
+        std::unique_ptr<MultiresModifierData, decltype(clear_candidate)> a_guard(&a, clear_candidate);
+        std::unique_ptr<MultiresModifierData, decltype(clear_candidate)> b_guard(&b, clear_candidate);
+        auto reference_protected = live_pages;
+        for (int child = 0; child < 2; ++child) {
+          Mesh &part = child == 0 ? *reference_first : *reference_second;
+          auto &ref = child == 0 ? a : b;
+          const auto &ids = child == 0 ? first_ids : second_ids;
+          if (!copy_separate_private_subset(ref, *mmd, ids, false,
+                                            reference_protected, reference_ledger, &part)) {
+            return "F5 AB private subset refused";
+          }
+          ref.sculpt_layer_recording = 0;
+          if (!remap_after_topology_edit(ref, part, nullptr, {}, true,
+                                         &reference_ledger, &reference_protected) ||
+              !compatible(ref, part) || !child_binding_matches(part, ref, ids) ||
+              !separate_source_ownership_valid(part, ref, &reference_protected)) {
+            return "F5 AB private reference ownership refused";
+          }
+          Object destination = dna::shallow_copy(object);
+          destination.data = &part.id;
+          if (const char *error = multiresModifier_rebaseAfterSeparate(
+                  &source_before, mmd, &destination, &ref, false, 0)) return error;
+        }
+        if (!separate_modifier_pair_provenance_valid(a, b, reference_ledger) ||
+            !separate_rebased_payload_equal(*reference_first, a, *first, first_candidate) ||
+            !separate_rebased_payload_equal(*reference_second, b, *second, second_candidate)) {
+          return "F5 AB exact displacement mismatch";
+        }
+        std::fprintf(stderr, "[BSE_F5_RETAIN_AB] exact_payload=1 publish=0\n");
       }
       const char *runtime_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_RETAIN_RUNTIME");
       if (runtime_flag && std::strcmp(runtime_flag, "1") == 0) {
