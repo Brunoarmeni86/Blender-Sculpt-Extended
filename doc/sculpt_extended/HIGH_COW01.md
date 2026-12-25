@@ -479,3 +479,8 @@ Commit b77f0fd57dee5aa8f1744bad172f09d25eee041c. On uncertain Sculpt Undo recove
 ### F5-C06-F1E3E4C2a — live Undo/MemFile history pair validation
 
 Commit 2e5dd902b0fc4ea2d32a6df84c9d9f179442626c. Strengthens the optional uncertain-recovery diagnostic: traverse the current UndoStack to validate pointer identity and membership of both active step and active MemFile checkpoint, then verify the checkpoint does not occur after the active step. Ordinals and names are emitted for diagnostics only, never treated as identity. No pointers retained after the check, no payload copies, no quarantine release. This is only structural history-pair validation; MemFile-private HIGH fingerprint and successful decode verdict are not yet correlated with Sculpt Undo. F1E3E4C2b, F1E3E4D, and F1E3E5 remain pending. No compilation or Action dispatched.
+
+
+### F5-C06-F1E3E4C2b — read-only MemFile HIGH verdict correlation
+
+Commits f2bddcab, e22c933e, 136a40c3. Adds ED_memfile_high_diagnostic to expose reference validity and historical decode-verification status for a currently linked MemFile step, without exposing private MemFileUndoStep layout to sculpt_undo.cc. On uncertain Sculpt Undo recovery, report this status alongside the Undo representation witness and validated history-pair membership. MemFile HIGH fingerprint and Undo representation fingerprint are deliberately not compared: they cover different representations and do not establish geometric equivalence. The accessor is read-only and does not retain pointers across Main replacement, allocate payload copies, or clear quarantine. F1E3E4D controlled recovery and F1E3E5 native cumulative qualification remain pending. Source published but not compiled or tested; no Action dispatched.
