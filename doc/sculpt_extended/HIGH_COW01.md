@@ -404,3 +404,8 @@ Commit 5f241f3f. Existing recovery resolves live modifier/layer membership and p
 ### F5-C06-F1E3B — successful refresh binding witness
 
 Commit c2491da0. Move successful refresh return after existing live membership, legacy authority, directory and touched-page validation. Binding changes now use existing recovery_failed path even if refresh reports success. Conservative refusal may reject legitimate storage replacement; caller recovery and native refresh behavior require qualification. No extra payload copies, no build or Action dispatched.
+
+
+### F5-C06-F1E3D — uncertain Undo publication quarantine
+
+Commit 41eed913. Sticky per-StepData quarantine set on persistent payload recovery_failed; both decode directions refuse before resetting transient rejection or restoring payload. Existing decode_rejected_at propagates refusal. No automatic clearing or MemFile recovery implemented; this is a conservative per-step barrier, not global recovery. Native qualification pending. No build or Action dispatched.
