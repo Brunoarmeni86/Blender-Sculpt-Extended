@@ -185,6 +185,20 @@ class SeparateAllocationLedger {
   bool contains_shared(const void *page) const { return shared_.find(page) != shared_.end(); }
   size_t shared_size() const noexcept { return shared_.size(); }
 
+  /* Borrow a token only with its exact registered release function as a
+   * type/provenance witness. The ledger remains the owner. The caller must
+   * serialize access and acquire its own reference before releasing it. */
+  const void *borrow_shared_token(const void *page, Release expected_release) const noexcept
+  {
+    const auto found = shared_.find(page);
+    if (!expected_release || found == shared_.end() ||
+        found->second.release_token != expected_release) {
+      return nullptr;
+    }
+    return found->second.token;
+  }
+
+
   bool release_shared(const void *page) noexcept
   {
     const auto found = shared_.find(page);
