@@ -8203,21 +8203,18 @@ try
     if (!f5_ownership(child_index, *part, candidate)) {
       return "F5 ordinary private rebase ownership refused";
     }
-    /* F5-C04: the second detached child is eligible for the managed writer
-     * only after the first child has completed its rebase and both candidate
-     * companion graphs pass the pair-wide ledger provenance witness.
-     * Keep the first child on the existing fault-injectable path. The
-     * managed path is opt-in until native cumulative qualification passes. */
+    /* F5-C05: bilateral mode prepares both peers before either write.
+     * Legacy managed mode still admits only the second child. */
     const char *managed_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_MANAGED");
-    const bool managed_second = bilateral || (f5_single && child_index == 1 && managed_flag &&
+    const bool managed_child = bilateral || (f5_single && child_index == 1 && managed_flag &&
                                 std::strcmp(managed_flag, "1") == 0);
-    if (managed_second &&
+    if (managed_child &&
         !separate_modifier_pair_provenance_valid(first_candidate, second_candidate,
                                                  candidate_ledger))
     {
       return "F5 managed Separate pair provenance refused before rebase";
     }
-    const char *rebase_error = managed_second ?
+    const char *rebase_error = managed_child ?
         multiresModifier_rebaseAfterSeparateManaged(
             &source_before, mmd, &destination, &candidate,
             child_index == 0 ? second_candidate : first_candidate,
@@ -8228,7 +8225,7 @@ try
     if (rebase_error) {
       return rebase_error;
     }
-    if (managed_second &&
+    if (managed_child &&
         !separate_modifier_pair_provenance_valid(first_candidate, second_candidate,
                                                  candidate_ledger))
     {
