@@ -3758,23 +3758,37 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
         const UndoStep *checkpoint = history->step_active_memfile;
         int64_t ordinal = 0;
         int64_t checkpoint_ordinal = -1;
+        int64_t active_ordinal = -1;
         bool checkpoint_linked = false;
+        bool active_linked = false;
         for (const UndoStep *entry = static_cast<const UndoStep *>(history->steps.first);
              entry; entry = entry->next, ++ordinal)
         {
           if (entry == checkpoint && entry->type == BKE_UNDOSYS_TYPE_MEMFILE) {
             checkpoint_ordinal = ordinal;
             checkpoint_linked = true;
-            break;
+          }
+          if (entry == history->step_active) {
+            active_ordinal = ordinal;
+            active_linked = true;
           }
         }
+        /* C2: validate live step identity by membership and pointer equality,
+         * never by an ordinal or display name. No pointer survives this scope.
+         * This does not read MemFile-private fingerprint/verification state. */
+        const bool history_pair_valid = checkpoint_linked && active_linked &&
+                                        checkpoint_ordinal <= active_ordinal;
         std::fprintf(stderr,
                      "[LAYER_UNDO_MEMFILE_CORRELATION] checkpoint_linked=%d "
                      "checkpoint_ordinal=%lld checkpoint_name=%s "
-                     "quarantine_clear=0 geometry_verified=0\\n",
+                     "active_linked=%d active_ordinal=%lld history_pair_valid=%d "
+                     "fingerprint_correlated=0 quarantine_clear=0 geometry_verified=0\\n",
                      int(checkpoint_linked),
                      static_cast<long long>(checkpoint_ordinal),
-                     checkpoint_linked ? checkpoint->name : "<none>");
+                     checkpoint_linked ? checkpoint->name : "<none>",
+                     int(active_linked),
+                     static_cast<long long>(active_ordinal),
+                     int(history_pair_valid));
       }
       if (before_valid) {
         uint64_t after_payload = 0;
