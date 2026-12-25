@@ -7041,7 +7041,7 @@ bool copy_separate_private_subset(MultiresModifierData &dst,
 /* F5-C04-B3c: pair admission is atomic with respect to the detached
  * companion graphs. The caller must discard both detached meshes on failure.
  * No legacy destruction or rebase is permitted before this gate succeeds. */
-[[maybe_unused]] static bool copy_separate_managed_pair(
+bool copy_separate_managed_pair(
     MultiresModifierData &first, MultiresModifierData &second,
     const MultiresModifierData &source,
     const std::vector<int> &first_ids, const std::vector<int> &second_ids,
