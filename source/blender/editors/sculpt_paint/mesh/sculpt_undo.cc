@@ -3751,6 +3751,31 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
           &object, mmd, &recovery_failed)) {
     if (recovery_failed) {
       step_data.position_recovery_quarantined = true;
+      /* F1E3E4C1: history-local diagnostic correlation. The MemFile step is
+       * inspected only while its UndoStack is live; no pointer is retained in
+       * StepData or across Main reconstruction. Names are labels, not identity. */
+      if (const UndoStack *history = ED_undo_stack_get()) {
+        const UndoStep *checkpoint = history->step_active_memfile;
+        int64_t ordinal = 0;
+        int64_t checkpoint_ordinal = -1;
+        bool checkpoint_linked = false;
+        for (const UndoStep *entry = static_cast<const UndoStep *>(history->steps.first);
+             entry; entry = entry->next, ++ordinal)
+        {
+          if (entry == checkpoint && entry->type == BKE_UNDOSYS_TYPE_MEMFILE) {
+            checkpoint_ordinal = ordinal;
+            checkpoint_linked = true;
+            break;
+          }
+        }
+        std::fprintf(stderr,
+                     "[LAYER_UNDO_MEMFILE_CORRELATION] checkpoint_linked=%d "
+                     "checkpoint_ordinal=%lld checkpoint_name=%s "
+                     "quarantine_clear=0 geometry_verified=0\\n",
+                     int(checkpoint_linked),
+                     static_cast<long long>(checkpoint_ordinal),
+                     checkpoint_linked ? checkpoint->name : "<none>");
+      }
       if (before_valid) {
         uint64_t after_payload = 0;
         const bool comparable = fingerprint(*step_data.position_step_storage, after_payload);
