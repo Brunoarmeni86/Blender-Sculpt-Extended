@@ -3445,11 +3445,10 @@ try
       }
     }
     const bool rollback_custody_complete =
-        receipt_index == page_prepublication.size() && missing_originals == 0 &&
-        incoming_retained == 0;
+        receipt_index == page_prepublication.size() && missing_originals == 0;
     std::fprintf(stderr,
                  "[LAYER_UNDO_ROLLBACK_CUSTODY] complete=%d restored=%zu "
-                 "missing_originals=%zu retired_slots_remaining=%zu "
+                 "missing_originals=%zu detached_incoming_to_free=%zu "
                  "lifetime_verified=0 geometry_verified=0 quarantine_clear=0\n",
                  int(rollback_custody_complete), restored, missing_originals, incoming_retained);
   }
