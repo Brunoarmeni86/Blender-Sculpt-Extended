@@ -3282,11 +3282,6 @@ try
   }
   catch (const std::length_error &) {
   }
-  if (refreshed) {
-    trace_presence();
-    return true;
-  }
-
   /* Resolve membership without dereferencing a stale modifier or layer.
    * The original payload may only be restored to the same live owner. */
   bool binding_valid = false;
@@ -3321,6 +3316,10 @@ try
     std::fprintf(stderr, "[LAYER_UNDO_RECOVERY] binding_changed=1\n");
     DEG_id_tag_update(&refresh_object->id, ID_RECALC_GEOMETRY);
     return false;
+  }
+  if (refreshed) {
+    trace_presence();
+    return true;
   }
   /* No new allocation, decode, or recompression in the payload rollback.
    * Restore absent sparse grids as absent, not as materialized zeros. */
