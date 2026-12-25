@@ -419,3 +419,8 @@ Commits 1b7de6bb and 4abab894. Gate applied flags on successful MemFile decode, 
 ### F5-C06-F1E3E3A — direct MemFile cursor refusal
 
 Commit 41384784. Preserve the previously confirmed global active step on direct MemFile decode refusal; retain existing accumulating decoder boundary behavior for other step types. Nested prerequisite refusal and actual Main recovery remain separate gates. No native build or Action.
+
+
+### F5-C06-F1E3E3B — nested prerequisite refusal
+
+Commit ca31332d. Internal decoder returns whether requested callback was invoked; prerequisite MemFile refusal returns false and preserves last confirmed global cursor instead of applying accumulating decoder boundary rules. Direct MemFile refusal remains guarded. No proof of Main rollback or storage reconstruction; quarantine remains sticky. No build or Action.
