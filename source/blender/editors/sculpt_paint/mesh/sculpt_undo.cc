@@ -3138,6 +3138,14 @@ try
   const char *reject = std::getenv("BLENDER_SCULPT_UNDO_REJECT_LAYER_STAGE");
   if (reject && reject[0] == '1' && reject[1] == '\0') { return false; }
 
+  /* Recheck authority before either half of the paired exchange mutates.
+   * Staging and compression completion do not grant a lasting raw alias. */
+  if (layer.high_owner_runtime || layer.disps != bound_directory ||
+      layer.level != bound_level || layer.grids_num != bound_grids ||
+      MEM_allocN_len(layer.disps) / sizeof(MDisps) < size_t(bound_grids)) {
+    return false;
+  }
+
   /* Both preparations have finished. The CCG exchange checks its binding
    * before writing. No layer payload changes on a paired rejection. The
    * following layer publication has no payload allocation or decode. */
