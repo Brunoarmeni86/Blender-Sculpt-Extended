@@ -199,8 +199,10 @@ inline bool retain_separate_high(const MDisps &source,
 template<typename Ledger, typename ProtectedPages>
 inline bool detach_separate_high(MDisps &grid,
                                  Ledger &ledger,
-                                 const ProtectedPages &protected_pages)
+                                 const ProtectedPages &protected_pages,
+                                 const int fault_stage = 0)
 {
+  if (fault_stage < 0 || fault_stage > 4) return false;
   if (!layout_valid(grid)) return false;
   if (!grid.disps) return true;
   if (ledger.contains(grid.disps)) {
@@ -209,17 +211,23 @@ inline bool detach_separate_high(MDisps &grid,
   if (!ledger.contains_shared(grid.disps) || !protected_pages.contains(grid.disps) ||
       MEM_allocN_len(grid.disps) / sizeof(float[3]) < size_t(grid.totdisp)) return false;
   auto *old = grid.disps;
+  if (fault_stage == 1) return false;
   auto *copy = static_cast<float (*)[3]>(MEM_dupalloc(old));
   if (!copy) return false;
   const auto release_copy = [](void *p) noexcept {
     MEM_delete(static_cast<float (*)[3]>(p));
   };
-  if (!ledger.track_fresh(copy, release_copy, protected_pages)) {
+  if (fault_stage == 2 || !ledger.track_fresh(copy, release_copy, protected_pages)) {
+    release_copy(copy);
+    return false;
+  }
+  if (fault_stage == 3) {
+    if (!ledger.transfer(copy)) std::terminate();
     release_copy(copy);
     return false;
   }
   grid.disps = copy;
-  if (!ledger.release_shared(old)) {
+  if (fault_stage == 4 || !ledger.release_shared(old)) {
     /* The old token was not consumed. Restore the mirror before freeing
      * the replacement; failure of ledger removal is an invariant violation. */
     grid.disps = old;
