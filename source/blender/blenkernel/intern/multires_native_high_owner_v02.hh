@@ -3215,6 +3215,68 @@ template<typename Layer> class LayerHighRuntime {
     return true;
   }
 
+  /* Scoped diagnostic transaction: declared after the candidate ledger
+   * and descriptor guards, so native mirrors are retired first. Never
+   * release this guard into Main or use it for an already attached layer. */
+  template<typename Ledger> class MixedSeparateDiscardScope {
+    Ledger &ledger_;
+    std::vector<Layer *> layers_;
+    bool active_ = false;
+
+   public:
+    explicit MixedSeparateDiscardScope(Ledger &ledger) : ledger_(ledger) {}
+    MixedSeparateDiscardScope(const MixedSeparateDiscardScope &) = delete;
+    MixedSeparateDiscardScope &operator=(const MixedSeparateDiscardScope &) = delete;
+
+    template<typename ProtectedPages>
+    bool adopt(const std::vector<Layer *> &layers,
+               const ProtectedPages &protected_pages,
+               const size_t preparation_limit = size_t(-1))
+    {
+      if (active_) return false;
+      try {
+        layers_ = layers;
+      }
+      catch (...) {
+        return false;
+      }
+      /* Establish cleanup provenance before ownership can change. */
+      for (Layer *layer : layers_) {
+        if (!layer || !ledger_.contains(layer) ||
+            !ledger_.contains(layer->disps)) return false;
+      }
+      if (!LayerHighRuntime::adopt_mixed_separate_stack(
+              layers_, ledger_, protected_pages, preparation_limit)) return false;
+      active_ = true;
+      return true;
+    }
+
+    bool discard() noexcept
+    {
+      if (!active_) return true;
+      /* No allocations in destructor: adoption already proved uniqueness.
+       * Recheck all bindings before retiring the first owner. */
+      for (Layer *layer : layers_) {
+        if (!LayerHighRuntime::writable_binding(*layer) ||
+            !ledger_.contains(layer) || !ledger_.contains(layer->disps)) return false;
+        for (int i = 0; i < layer->grids_num; ++i) {
+          const auto *page = layer->disps[i].disps;
+          if (page && (ledger_.contains(page) || ledger_.contains_shared(page))) return false;
+        }
+      }
+      for (Layer *layer : layers_) {
+        if (!LayerHighRuntime::retire(*layer)) std::terminate();
+      }
+      active_ = false;
+      return true;
+    }
+
+    ~MixedSeparateDiscardScope() noexcept
+    {
+      if (!discard()) std::terminate();
+    }
+  };
+
   static bool retire(Layer &layer) noexcept
   {
     auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
