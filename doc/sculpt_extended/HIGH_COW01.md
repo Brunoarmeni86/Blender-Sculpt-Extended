@@ -279,3 +279,8 @@ Commit e613f71d2a04ca4b6e016c918234f62ccee1c07b. Additional flag BLENDER_MULTIRE
 ### F5-C06-D1/D2 — token handoff primitives
 
 Commits c9c71374 and 18aee706. Ledger exposes non-owning token lookup guarded by the registered release function. Native HIGH uses a stable named release function and acquires an independent SharedDisplacementPage reference only after descriptor/layout matching. Ledger ownership is unchanged during acquisition; no raw allocation adoption or publication. Pending mixed-directory staging, atomic private adoption and shared-token consumption, runtime binding and rollback qualification. Uncompiled; no Action dispatched.
+
+
+### F5-C06-D3 — mixed HIGH directory staging
+
+Commit dd3a1bcf2616edcaabaf55224042e3a8502ffb81. NativeHighDirectory stages retained shared references, private adoption metadata and sparse slots without consuming ledger entries. Rejects duplicate addresses, invalid layout, protected private pointers and missing ledger provenance. Hidden remains external. Failure destroys staging only. Pending D4: revalidate exact descriptor identity across both stacks and perform allocation-free commit with ledger consumption, runtime binding and rollback. Not connected to publication; uncompiled; no Action dispatched.
