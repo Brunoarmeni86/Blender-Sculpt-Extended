@@ -3744,6 +3744,61 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
   uint64_t before_payload = 0;
   const bool before_valid = recovery_audit && std::strcmp(recovery_audit, "1") == 0 &&
       fingerprint(*step_data.position_step_storage, before_payload);
+  /* F1E3E4D2c: independent live HIGH byte witness. This is intentionally
+   * separate from the Undo representation hash and never grants recovery.
+   * Only inspect a validated bound directory; sparse grids contribute a tag. */
+  const auto live_high_witness = [&]() -> std::pair<bool, uint64_t> {
+    try {
+      if (!mmd || object.type != OB_MESH || !object.data ||
+          !bke::multires_layers::legacy_high_stack_write_allowed(*mmd)) {
+        return {false, 0};
+      }
+      const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+      const auto inventory = bke::multires_layers::inspect_storage(*mmd, mesh, true);
+      if (inventory.rejected ||
+          inventory.binding != bke::multires_owner::Binding::Matched) {
+        return {false, 0};
+      }
+      uint64_t hash = 14695981039346656037ULL;
+      const auto mix = [&](const void *ptr, const size_t bytes) {
+        const auto *data = static_cast<const unsigned char *>(ptr);
+        for (size_t i = 0; i < bytes; ++i) {
+          hash = (hash ^ data[i]) * 1099511628211ULL;
+        }
+      };
+      for (const MultiresSculptLayer &candidate : mmd->sculpt_layers) {
+        mix(&candidate.level, sizeof(candidate.level));
+        mix(&candidate.grids_num, sizeof(candidate.grids_num));
+        if (candidate.grids_num < 0) return {false, 0};
+        const bool directory_present = candidate.disps != nullptr;
+        mix(&directory_present, sizeof(directory_present));
+        if (!directory_present) continue;
+        if (MEM_allocN_len(candidate.disps) / sizeof(MDisps) <
+            size_t(candidate.grids_num)) return {false, 0};
+        const int side = bke::subdiv::grid_size_from_level(candidate.level);
+        const int64_t area = int64_t(side) * side;
+        if (side < 2 || area <= 0) return {false, 0};
+        for (int grid = 0; grid < candidate.grids_num; ++grid) {
+          const MDisps &descriptor = candidate.disps[grid];
+          if (descriptor.level != candidate.level || descriptor.totdisp != area) {
+            return {false, 0};
+          }
+          const bool present = descriptor.disps != nullptr;
+          mix(&present, sizeof(present));
+          if (!present) continue;
+          if (MEM_allocN_len(descriptor.disps) / sizeof(float[3]) <
+              size_t(area)) return {false, 0};
+          mix(descriptor.disps, size_t(area) * sizeof(float[3]));
+        }
+      }
+      return {true, hash};
+    }
+    catch (...) {
+      return {false, 0};
+    }
+  };
+  const auto live_before = before_valid ? live_high_witness() :
+                                         std::pair<bool, uint64_t>{false, 0};
   /* Changed frame: retain the transaction through the display refresh. */
   bool recovery_failed = false;
   if (!sculpt_layer_undo_persistent_payload_swap(
@@ -3884,6 +3939,15 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
                    "[LAYER_UNDO_HIGH_PAGE_CENSUS] valid=%d pages=%zu aliases=%zu "
                    "lifetime_verified=0 provenance_verified=0\\n",
                    int(live_page_census_valid), live_page_count, live_page_aliases);
+      const auto live_after = before_valid ? live_high_witness() :
+                                            std::pair<bool, uint64_t>{false, 0};
+      const bool live_comparable = live_before.first && live_after.first;
+      const bool live_unchanged = live_comparable &&
+                                  live_before.second == live_after.second;
+      std::fprintf(stderr,
+                   "[LAYER_UNDO_LIVE_HIGH_WITNESS] comparable=%d unchanged=%d "
+                   "geometry_equivalent=0 quarantine_clear=0\\n",
+                   int(live_comparable), int(live_unchanged));
       const bool geometry_equivalent = false; /* Independent native comparison pending. */
       const bool ownership_verified = false; /* Lifetime/provenance receipt pending. */
       const bool history_reconciled = false; /* Atomic history rollback receipt pending. */
