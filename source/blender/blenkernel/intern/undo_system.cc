@@ -188,7 +188,7 @@ static bool undosys_step_encode(bContext *C, Main *bmain, UndoStack *ustack, Und
   return ok;
 }
 
-static void undosys_step_decode(bContext *C,
+static bool undosys_step_decode(bContext *C,
                                 Main *bmain,
                                 UndoStack *ustack,
                                 UndoStep *us,
@@ -220,7 +220,7 @@ static void undosys_step_decode(bContext *C,
             if (us_iter->decode_rejected_at) {
               us_iter->decode_rejected_at = nullptr;
               us->decode_rejected_at = us;
-              return;
+              return false;
             }
             /* May have been freed on memfile read. */
             bmain = G_MAIN;
@@ -245,6 +245,7 @@ static void undosys_step_decode(bContext *C,
     ustack->step_active_memfile = us;
   }
 #endif
+  return true; /* The requested decoder was invoked. */
 }
 
 /* Initialized steps are not linked into history. Never unlink them. */
@@ -1032,7 +1033,8 @@ bool BKE_undosys_step_load_data_ex(UndoStack *ustack,
                  us_iter->type->name);
     }
 
-    undosys_step_decode(C, G_MAIN, ustack, us_iter, undo_dir, is_final);
+    const bool decoder_invoked = undosys_step_decode(
+        C, G_MAIN, ustack, us_iter, undo_dir, is_final);
     if (UndoStep *rejected = us_iter->decode_rejected_at) {
       us_iter->decode_rejected_at = nullptr;
       /* An accumulating decoder may have completed earlier steps in this
@@ -1040,7 +1042,7 @@ bool BKE_undosys_step_load_data_ex(UndoStack *ustack,
       UndoStep *last_applied = undo_dir == STEP_UNDO ? rejected : rejected->prev;
       /* A failed MemFile read has not confirmed any new applied flags.
        * Keep the last confirmed cursor rather than claiming the target. */
-      if (us_iter->type != BKE_UNDOSYS_TYPE_MEMFILE &&
+      if (decoder_invoked && us_iter->type != BKE_UNDOSYS_TYPE_MEMFILE &&
           last_applied && BLI_findindex(&ustack->steps, last_applied) >= 0) {
         ustack->step_active = last_applied;
       }
