@@ -274,3 +274,8 @@ Commits a049f67c, 5fb7997c, 65f24673. Expose existing managed pair API and conne
 ### F5-C06-C — retained pair regional writer diagnostic
 
 Commit e613f71d2a04ca4b6e016c918234f62ccee1c07b. Additional flag BLENDER_MULTIRES_SEPARATE_F5_RETAIN_REBASE=1 under the retention probe invokes the existing managed writer for both detached children, checking binding and managed pair provenance after each. Logs remaining shared and private pages. No publication or legacy transfer permitted. Pending independent Mesh ownership witness and full channel/numeric equivalence, token handoff, native compilation and fault/rollback qualification. No Action dispatched.
+
+
+### F5-C06-D1/D2 — token handoff primitives
+
+Commits c9c71374 and 18aee706. Ledger exposes non-owning token lookup guarded by the registered release function. Native HIGH uses a stable named release function and acquires an independent SharedDisplacementPage reference only after descriptor/layout matching. Ledger ownership is unchanged during acquisition; no raw allocation adoption or publication. Pending mixed-directory staging, atomic private adoption and shared-token consumption, runtime binding and rollback qualification. Uncompiled; no Action dispatched.
