@@ -474,3 +474,8 @@ Commit f13e9bf042a27cb71bde0a48d9dd1c58f7b3e1c4. Extends the optional changed-fr
 ### F5-C06-F1E3E4C1 — history-local MemFile checkpoint correlation
 
 Commit b77f0fd57dee5aa8f1744bad172f09d25eee041c. On uncertain Sculpt Undo recovery, diagnostic-only traversal checks whether the active MemFile checkpoint remains linked in the current UndoStack and reports its history ordinal and label. No checkpoint pointer is retained across Main replacement; no geometry payload copy, recovery action, or quarantine release. This is not a fingerprint correlation or proof that the checkpoint matches the failed Sculpt Undo payload. F1E3E4C2 must establish explicit checkpoint/step identity and comparable witness semantics without relying on names or ordinals as durable identities. F1E3E4D controlled recovery and F1E3E5 native cumulative qualification remain pending. No compilation, test, benchmark or Action dispatched.
+
+
+### F5-C06-F1E3E4C2a — live Undo/MemFile history pair validation
+
+Commit 2e5dd902b0fc4ea2d32a6df84c9d9f179442626c. Strengthens the optional uncertain-recovery diagnostic: traverse the current UndoStack to validate pointer identity and membership of both active step and active MemFile checkpoint, then verify the checkpoint does not occur after the active step. Ordinals and names are emitted for diagnostics only, never treated as identity. No pointers retained after the check, no payload copies, no quarantine release. This is only structural history-pair validation; MemFile-private HIGH fingerprint and successful decode verdict are not yet correlated with Sculpt Undo. F1E3E4C2b, F1E3E4D, and F1E3E5 remain pending. No compilation or Action dispatched.
