@@ -289,3 +289,8 @@ Commit dd3a1bcf2616edcaabaf55224042e3a8502ffb81. NativeHighDirectory stages reta
 ### F5-C06-D4 — mixed directory commit primitives
 
 Commit 8b1f0ecd9409bbe516cbaab69ff6b23685de7a17. Staging records exact per-slot addresses. Preflight checks address/layout identity and ledger membership. Internal prevalidated commit consumes retained tokens only after independent references exist, transfers private allocations without copying, and clears source mirrors. Requires pair-wide disjointness and preflight under exclusion before first commit. Unexpected ledger mismatch terminates; not a recoverable public entry point. Runtime binding, pair orchestration and rollback remain pending. No native build or Action dispatched.
+
+
+### F5-C06-D5 — mixed stack staging
+
+Commit d1efde0e4ea17b6e654d93112e14368a0e798ffc. Stage all supplied directories before exchanging outputs. Cross-directory census rejects duplicate slots/pages and requires complete shared-ledger coverage. No ledger consumption. Caller must supply both complete child stacks, independent detached outputs and exclusion. Pending final pair-wide preflight/commit orchestration, runtime attachment and rollback. Uncompiled; no Action dispatched.
