@@ -3468,6 +3468,12 @@ try
     }
     const bool rollback_custody_complete =
         receipt_index == page_prepublication.size() && missing_originals == 0;
+    /* A failed rollback custody check must not be reported as a merely
+     * rejected refresh. Escalate to sticky quarantine through the existing
+     * recovery_failed signal; never clear quarantine from this diagnostic. */
+    if (!rollback_custody_complete && recovery_failed) {
+      *recovery_failed = true;
+    }
     std::fprintf(stderr,
                  "[LAYER_UNDO_ROLLBACK_CUSTODY] complete=%d restored=%zu "
                  "missing_originals=%zu detached_incoming_to_free=%zu "
