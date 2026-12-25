@@ -404,6 +404,8 @@ struct StepData {
   /* Transient decode outcome for Position and pre-swap Mask refusals.
    * Keep the existing field name for the shared Undo cursor contract. */
   bool position_restore_rejected = false;
+  /* Sticky for this step: an uncertain publication cannot be retried as a clean swap. */
+  bool position_recovery_quarantined = false;
   std::unique_ptr<ColorMasterSnapshotV04> color_master_v04;
   std::unique_ptr<FaceSetsL0MasterSnapshot> facesets_l0_master;
   std::unique_ptr<bke::facesets_visibility_rc2::Snapshot> facesets_visibility;
@@ -3684,6 +3686,9 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
   if (!sculpt_layer_undo_persistent_payload_swap(
           *recorded_layer, *step_data.position_step_storage, nullptr, {}, {},
           &object, mmd, &recovery_failed)) {
+    if (recovery_failed) {
+      step_data.position_recovery_quarantined = true;
+    }
     return reject(recovery_failed ? "LAYER_RECOVERY_FAILED" : "LAYER_STAGE_OR_REFRESH_REJECTED");
   }
 
@@ -6685,6 +6690,11 @@ static void step_decode_undo_impl(bContext *C, Depsgraph *depsgraph, SculptUndoS
 {
   BLI_assert(us->step.is_applied == true);
 
+  if (us->data.position_recovery_quarantined) {
+    us->data.position_restore_rejected = true;
+    std::fprintf(stderr, "[LAYER_UNDO_RECOVERY] quarantined_step=1\n");
+    return;
+  }
   us->data.position_restore_rejected = false;
   sculpt_layer_undo_trace_state(C, *us, "UNDO_BEFORE");
   restore_list(C, depsgraph, us->data);
@@ -6696,6 +6706,11 @@ static void step_decode_redo_impl(bContext *C, Depsgraph *depsgraph, SculptUndoS
 {
   BLI_assert(us->step.is_applied == false);
 
+  if (us->data.position_recovery_quarantined) {
+    us->data.position_restore_rejected = true;
+    std::fprintf(stderr, "[LAYER_UNDO_RECOVERY] quarantined_step=1\n");
+    return;
+  }
   us->data.position_restore_rejected = false;
   sculpt_layer_undo_trace_state(C, *us, "REDO_BEFORE");
   restore_list(C, depsgraph, us->data);
