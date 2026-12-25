@@ -489,3 +489,8 @@ Commits f2bddcab, e22c933e, 136a40c3. Adds ED_memfile_high_diagnostic to expose 
 ### F5-C06-F1E3E4D1 — fail-closed recovery eligibility census
 
 Commit 544c7d9a2a1d7c0c2339526a197ba694f3dd3867. Adds an explicit diagnostic gate at uncertain persistent Sculpt Undo recovery. It records before/after representation comparability and unchanged status, while independent geometry equivalence, post-failure ownership verification, and atomic history reconciliation are conservatively unavailable (false). Consequently eligibility remains false and sticky quarantine is never cleared. This is a preparatory fail-closed gate, **not** an implemented recovery procedure. Future D2+ work must obtain independently qualified native receipts and preserve transaction atomicity before any recovery decision. No build, test, benchmark, or Action dispatched.
+
+
+### F5-C06-F1E3E4D2a — post-failure HIGH structural ownership inspection
+
+Commit 9c017bd484240b851dc33fa3efa4277801442313. On uncertain Sculpt Undo recovery, inspect the current Multires storage with the existing inspect_storage() inventory, matched binding requirement, and legacy HIGH write admissibility. Report ownership_structure_valid separately from ownership_verified: the former is a structural observation, not a proof of lifetime, page provenance, alias freedom, or successful rollback. Exceptions in this optional diagnostic are contained. Geometry equivalence and atomic history reconciliation remain unverified; eligibility is always false and sticky quarantine cannot be cleared. Source published but not compiled or native-tested; no benchmark or Action dispatched. D2b must add a provenance/lifetime receipt and independent geometry comparator before controlled recovery is considered.
