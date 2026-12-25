@@ -3809,18 +3809,33 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
           fingerprint(*step_data.position_step_storage, after_payload);
       const bool representation_unchanged = representation_comparable &&
                                             before_payload == after_payload;
-      const bool geometry_equivalent = false; /* Native comparison not yet qualified. */
-      const bool ownership_verified = false; /* No post-failure ownership receipt. */
-      const bool history_reconciled = false; /* No atomic history rollback receipt. */
+      /* D2: inspect current storage without dereferencing any retired page.
+       * This is a structural observation, not an ownership-lifetime proof. */
+      bool ownership_structure_valid = false;
+      try {
+        if (object.type == OB_MESH && object.data && mmd) {
+          const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+          const auto inventory = bke::multires_layers::inspect_storage(*mmd, mesh, true);
+          ownership_structure_valid = !inventory.rejected &&
+              inventory.binding == bke::multires_owner::Binding::Matched &&
+              bke::multires_layers::legacy_high_stack_write_allowed(*mmd);
+        }
+      }
+      catch (...) {
+        ownership_structure_valid = false;
+      }
+      const bool geometry_equivalent = false; /* Independent native comparison pending. */
+      const bool ownership_verified = false; /* Lifetime/provenance receipt pending. */
+      const bool history_reconciled = false; /* Atomic history rollback receipt pending. */
       const bool recovery_eligible = representation_unchanged && geometry_equivalent &&
                                      ownership_verified && history_reconciled;
       std::fprintf(stderr,
                    "[LAYER_UNDO_RECOVERY_GATE] representation_comparable=%d "
                    "representation_unchanged=%d geometry_equivalent=%d "
-                   "ownership_verified=%d history_reconciled=%d "
+                   "ownership_structure_valid=%d ownership_verified=%d history_reconciled=%d "
                    "eligible=%d quarantine_clear=0\\n",
                    int(representation_comparable), int(representation_unchanged),
-                   int(geometry_equivalent), int(ownership_verified),
+                   int(geometry_equivalent), int(ownership_structure_valid), int(ownership_verified),
                    int(history_reconciled), int(recovery_eligible));
       if (before_valid) {
         std::fprintf(stderr,
