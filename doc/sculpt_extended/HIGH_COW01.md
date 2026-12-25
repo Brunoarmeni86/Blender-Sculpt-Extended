@@ -459,3 +459,8 @@ Commit 35ab872d. Reset historical per-step diagnostic verdict at every decode at
 ### F5-C06-F1E3E4A — quarantined history direction
 
 Commit e27ce937. Capture expected applied flag at uncertain Undo/Redo exchange; log expected and actual flags on quarantined retry. No automatic release; direction agreement alone cannot establish payload consistency. Native qualification pending. No Action.
+
+
+### F5-C06-F1E3E4B — compressed undo representation witness
+
+Commit 449c739e. Opt-in fingerprint before changed-frame persistent exchange and compare on uncertain recovery; includes compressed indices, positions, layer deltas and sparse presence. Waits for compression completion; raw fallback nodes incomparable. Representation equality is not semantic equality, hash collisions possible, no quarantine release. Native build and exception audit pending. No Action.
