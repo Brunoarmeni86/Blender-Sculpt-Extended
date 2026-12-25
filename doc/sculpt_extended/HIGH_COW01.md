@@ -374,3 +374,8 @@ Commit 19fdd902. Optional fault_stage parameter defaults to zero. Stages 1–4 r
 ### F5-C06-F1D3 — managed detach fault diagnostic
 
 Commit 5dad7ccf. BLENDER_MULTIRES_SEPARATE_F5_DETACH_FAULT accepts stages 1–4 in managed rebase. At the first required shared-page detach, injected refusal checks original pointer, level, sample count, ledger membership and counts, and full pair census. Emits rollback=1 only on these checks; no publication. If no detach is required, the hook is not exercised. Payload byte preservation and native fault qualification remain pending. No build or Action dispatched.
+
+
+### F5-C06-F1D4 — exact original payload rollback witness
+
+Commit 6407bdaa. Fault-only snapshot captures complete original allocation extent before detach, including trailing capacity. Refusal verifies original allocation length and byte equality in addition to pointer, layout, ledger counts and pair census. Snapshot allocation failure refuses without attempting detach. Normal path creates no payload snapshot. This is a per-page witness, not whole-source or operator rollback qualification. No build or Action dispatched.
