@@ -3315,6 +3315,31 @@ try
       }
     }
   }
+  /* F1E3E4D3a: transaction-local page identity receipt. Compare the
+   * captured directory slots against the staged published page identities
+   * while both the staging arrays and original binding are still live.
+   * Do not dereference retired pages or retain addresses beyond this scope.
+   * Identity is not allocation-generation/lifetime provenance. */
+  const char *receipt_audit = std::getenv("BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT");
+  if (receipt_audit && receipt_audit[0] == '1' && receipt_audit[1] == '\0') {
+    size_t slots = 0, matched = 0, mismatched = 0, retired_pages = 0;
+    if (binding_valid) {
+      for (const StagedNode &stage : staged) {
+        for (const int j : stage.grids.index_range()) {
+          ++slots;
+          const bool same = bound_directory[stage.grids[j]].disps == stage.published[j];
+          matched += same;
+          mismatched += !same;
+          retired_pages += stage.retired[j] != nullptr;
+        }
+      }
+    }
+    std::fprintf(stderr,
+                 "[LAYER_UNDO_PAGE_RECEIPT] binding_valid=%d slots=%zu matched=%zu "
+                 "mismatched=%zu retired=%zu lifetime_verified=0 "
+                 "generation_verified=0 quarantine_clear=0\n",
+                 int(binding_valid), slots, matched, mismatched, retired_pages);
+  }
   if (!binding_valid) {
     if (recovery_failed) { *recovery_failed = true; }
     std::fprintf(stderr, "[LAYER_UNDO_RECOVERY] binding_changed=1\n");
