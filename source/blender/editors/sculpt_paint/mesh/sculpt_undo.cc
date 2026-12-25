@@ -3346,9 +3346,15 @@ try
           matched += same;
           mismatched += !same;
           retired_pages += stage.retired[j] != nullptr;
+          /* Compare the captured original against the actual post-exchange
+           * custody: detached pages are held in retired; pages that remain
+           * bound are held in the live directory. Do not compare against
+           * expected_pages, which is an unchanged staging snapshot. */
+          const bool original_detached = stage.retired[j] != nullptr;
+          const float (*original_custodian)[3] = original_detached ?
+              stage.retired[j] : bound_directory[stage.grids[j]].disps;
           const bool original_same = receipt_index < page_prepublication.size() &&
-                                     page_prepublication[receipt_index] ==
-                                         stage.expected_pages[j];
+                                     page_prepublication[receipt_index] == original_custodian;
           original_identity_matched += original_same;
           original_identity_mismatched += !original_same;
           ++receipt_index;
