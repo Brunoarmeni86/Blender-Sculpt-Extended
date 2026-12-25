@@ -52,6 +52,20 @@ class UnboundNativeBoundary;
 
 namespace bke::multires_layers {
 
+/* Detached pair preparation only. The ledger owns retained HIGH tokens;
+ * callers must disarm both candidates before disposal. Not a publish gate. */
+bool copy_separate_managed_pair(
+    MultiresModifierData &first, MultiresModifierData &second,
+    const MultiresModifierData &source,
+    const std::vector<int> &first_ids, const std::vector<int> &second_ids,
+    bool omit_corrections,
+    const multires_layer_residual::SeparateOwnedPages &protected_pages,
+    multires_layer_residual::SeparateAllocationLedger &ledger,
+    Mesh *first_mesh, Mesh *second_mesh);
+bool separate_managed_pair_provenance_valid(
+    const MultiresModifierData &first, const MultiresModifierData &second,
+    const multires_layer_residual::SeparateAllocationLedger &ledger);
+
 /** Diagnostic only: read persistent descriptors, not evaluated CCG buffers.
  * Logical payload bytes exclude allocator metadata and bitmap padding. */
 multires_owner::Inventory inspect_storage(const MultiresModifierData &mmd,
