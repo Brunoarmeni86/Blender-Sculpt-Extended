@@ -499,3 +499,8 @@ Commit 9c017bd484240b851dc33fa3efa4277801442313. On uncertain Sculpt Undo recove
 ### F5-C06-F1E3E4D2b — live HIGH page extent and alias census
 
 Commit f2a92f64b622e76516798a54ac886fadd94ac424. Adds a bounded diagnostic census of currently bound Multires HIGH page descriptors after an uncertain Undo payload recovery: level/area consistency, allocated extents, and duplicate live page addresses. It deliberately does not dereference retired pages. Passing this census is not proof of allocation provenance, exclusive ownership, safe lifetime, or geometry equivalence. Ownership verification and recovery eligibility remain false; sticky Undo quarantine is unchanged. No native build, test, benchmark or Action dispatched. Next: independent geometry witness and authoritative ownership/lifetime receipts before any recovery enablement.
+
+
+### F5-C06-F1E3E4D2c — independent live HIGH byte witness
+
+Commit 7aa5e4ce6475f92751dd2f80384119a20e4525e3. Under the existing BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT=1 diagnostic gate, computes a validated, sparse-aware FNV byte witness over the bound Multires HIGH layer directory before and after the uncertain persistent Undo swap. This is separate from the compressed/raw Undo representation witness and reports comparability and byte equality. It is not a full geometric equivalence proof, evaluator/CCG comparison, page provenance receipt or ownership lifetime guarantee. It cannot authorize recovery; quarantine remains sticky. No build, test, benchmark or Action dispatched. Next: review and qualify the new witness, then design an authoritative page lifetime receipt and semantic geometry comparator.
