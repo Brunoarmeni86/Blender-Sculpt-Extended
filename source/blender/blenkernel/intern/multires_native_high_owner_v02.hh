@@ -689,6 +689,59 @@ class NativeHighDirectory {
     return false;
   }
 
+  /* Final detached stack gate. All fallible census work precedes the
+   * first ownership transfer. Caller holds exclusive mutation authority
+   * and must attach prepared owners before exposing sparse descriptors. */
+  template<typename Ledger>
+  static bool commit_mixed_separate_stack(
+      std::vector<MixedSeparateEntry> &entries, Ledger &ledger)
+  {
+    try {
+      if (entries.empty()) return false;
+      std::vector<const MDisps *> slots;
+      std::vector<const float (*)[3]> pages;
+      std::vector<const NativeHighDirectory *> outputs;
+      size_t shared_count = 0;
+      for (const auto &entry : entries) {
+        if (!entry.prepared || !entry.count ||
+            !validate_mixed_separate_commit(entry.source, entry.count, ledger,
+                                             *entry.prepared, entry.witness)) {
+          return false;
+        }
+        outputs.push_back(entry.prepared);
+        for (size_t i = 0; i < entry.count; ++i) {
+          slots.push_back(&entry.source[i]);
+          if (const auto *page = entry.witness[i]) {
+            pages.push_back(page);
+            shared_count += ledger.contains_shared(page) ? 1 : 0;
+          }
+        }
+      }
+      std::sort(slots.begin(), slots.end(), std::less<const MDisps *>{});
+      std::sort(pages.begin(), pages.end(), std::less<const float (*)[3]>{});
+      std::sort(outputs.begin(), outputs.end(), std::less<const NativeHighDirectory *>{});
+      if (std::adjacent_find(slots.begin(), slots.end()) != slots.end() ||
+          std::adjacent_find(pages.begin(), pages.end()) != pages.end() ||
+          std::adjacent_find(outputs.begin(), outputs.end()) != outputs.end() ||
+          shared_count != ledger.shared_size()) {
+        return false;
+      }
+      for (const auto *output : outputs) {
+        for (size_t i = 0; i < output->size(); ++i) {
+          if (std::binary_search(slots.begin(), slots.end(), &output->data()[i],
+                                 std::less<const MDisps *>{})) return false;
+        }
+      }
+    }
+    catch (...) {
+      return false;
+    }
+    for (auto &entry : entries) {
+      commit_mixed_separate_prevalidated(entry.source, ledger, *entry.prepared);
+    }
+    return true;
+  }
+
   /* Internal commit: only after successful preparation, under the same
    * exclusion boundary. No allocation or payload copy occurs here. */
   static void commit_prepared_exclusive_high(MDisps *source,
