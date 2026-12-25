@@ -867,7 +867,7 @@ TEST(MultiresNativeHighOwnerV02, PopulatedDestinationCopyABMeasurement)
                                 std::chrono::steady_clock::now() - start)
                                 .count();
     std::printf("[HIGH_COW01_POPULATED_AB] lane=%s iterations=%d grids=%d samples=%d "
-                "elapsed_us=%lld reused_first_pages=%d payload_bytes=%llu\\n",
+                "elapsed_us=%lld reused_first_pages=%d payload_bytes=%llu\n",
                 reuse ? "reuse" : "ordinary", iterations, grids, samples,
                 static_cast<long long>(elapsed_us), reused_pages,
                 static_cast<unsigned long long>(grids) * samples * sizeof(float[3]));
