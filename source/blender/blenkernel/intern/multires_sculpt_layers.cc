@@ -3765,6 +3765,58 @@ bool separate_retained_channel_subset_matches(
   return separate_channel_subset_matches_impl(source_mesh, source, child_mesh, child, &ledger);
 }
 
+/* F3B: exact displacement comparison between independently rebased
+ * candidates in the same final corner order. No materialization or hashing. */
+bool separate_rebased_payload_equal(
+    const Mesh &reference_mesh, const MultiresModifierData &reference,
+    const Mesh &candidate_mesh, const MultiresModifierData &candidate)
+try {
+  if (reference_mesh.corners_num <= 0 ||
+      reference_mesh.corners_num != candidate_mesh.corners_num ||
+      reference.totlvl != candidate.totlvl ||
+      reference.sculpt_corner_ids_num != reference_mesh.corners_num ||
+      candidate.sculpt_corner_ids_num != candidate_mesh.corners_num ||
+      !reference.sculpt_corner_ids || !candidate.sculpt_corner_ids ||
+      MEM_allocN_len(reference.sculpt_corner_ids) / sizeof(int) <
+          size_t(reference_mesh.corners_num) ||
+      MEM_allocN_len(candidate.sculpt_corner_ids) / sizeof(int) <
+          size_t(candidate_mesh.corners_num) ||
+      std::memcmp(reference.sculpt_corner_ids, candidate.sculpt_corner_ids,
+                  size_t(reference_mesh.corners_num) * sizeof(int)) != 0) return false;
+  const auto a = inspect_storage(reference, reference_mesh, true);
+  const auto b = inspect_storage(candidate, candidate_mesh, true);
+  if (a.rejected || b.rejected || a.binding != multires_owner::Binding::Matched ||
+      b.binding != multires_owner::Binding::Matched) return false;
+  const auto equal = [](const MDisps *x, const MDisps *y, int count) {
+    if (!x || !y || MEM_allocN_len(x) / sizeof(MDisps) < size_t(count) ||
+        MEM_allocN_len(y) / sizeof(MDisps) < size_t(count)) return false;
+    for (int i = 0; i < count; ++i) {
+      if (x[i].level != y[i].level || x[i].totdisp != y[i].totdisp ||
+          x[i].totdisp < 0 || bool(x[i].disps) != bool(y[i].disps)) return false;
+      if (!x[i].disps) continue;
+      const size_t n = size_t(x[i].totdisp);
+      if (MEM_allocN_len(x[i].disps) / sizeof(float[3]) < n ||
+          MEM_allocN_len(y[i].disps) / sizeof(float[3]) < n ||
+          std::memcmp(x[i].disps, y[i].disps, n * sizeof(float[3])) != 0) return false;
+    }
+    return true;
+  };
+  const int count = reference_mesh.corners_num;
+  if (!equal(static_cast<const MDisps *>(CustomData_get_layer(&reference_mesh.corner_data, CD_MDISPS)),
+             static_cast<const MDisps *>(CustomData_get_layer(&candidate_mesh.corner_data, CD_MDISPS)),
+             count)) return false;
+  const auto *x = static_cast<const MultiresSculptLayer *>(reference.sculpt_layers.first);
+  const auto *y = static_cast<const MultiresSculptLayer *>(candidate.sculpt_layers.first);
+  for (; x && y; x = x->next, y = y->next) {
+    if (x->sculpt_uid != y->sculpt_uid || x->grids_num != count ||
+        y->grids_num != count || !equal(x->disps, y->disps, count)) return false;
+  }
+  return !x && !y;
+}
+catch (...) {
+  return false;
+}
+
 bool separate_correction_storage_plan(
     const MultiresModifierData &source,
     const Mesh &mesh,
