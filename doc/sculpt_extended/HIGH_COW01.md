@@ -259,3 +259,8 @@ Qualification required: compare F5 off/on on the same binary and fixtures, inclu
 ### PERF02 F5-C05-A/B — bilateral detached preparation (2026-12-25)
 
 Code checkpoint 81523dcb6189813eba57f05fc02a28eb9b88a7cf. Experimental, uncompiled and unqualified. Ordinary detached Separate only: opt in with BLENDER_MULTIRES_SEPARATE_F5_SINGLE_PASS=1 and BLENDER_MULTIRES_SEPARATE_F5_BILATERAL=1. Prepare both candidates before numeric rebase, require pair ledger provenance, then use the existing managed writer with the opposite candidate as peer. Preserve entry/exit provenance and existing ownership/channel witnesses. Default sequencing unchanged; existing grid fault injection disables bilateral mode. Managed fault injection not yet exposed. Corrected path unchanged. Pending: audit shared-page admission in legacy ownership witness, managed fault injection, compile, operator rollback/Undo/Redo/reopen, L3–L5 peak bytes and timing against protected BUILD10/F4. No Action dispatched.
+
+
+### F5-C05-C — managed fault injection
+
+Commits ed97f0b9a232ddfc9c2790be031b103836859fe9 and b5a4e4465862725ef1a8b401125751cd10728e88. Clarified bilateral admission and exposed BLENDER_MULTIRES_SEPARATE_F5_MANAGED_FAIL_AFTER_GRID to the existing detached kernel fault mechanism, with positive integer validation and kernel corner bound. In bilateral mode the first managed child receives the fault; second-only mode targets the second child. Private publication and legacy ownership gates remain unchanged. Actual retained-page admission and safe transfer are still open; do not claim shared-page savings. Uncompiled, no Action dispatched.
