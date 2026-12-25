@@ -74,6 +74,8 @@ namespace blender {
 struct MemFileUndoStep {
   UndoStep step;
   MemFileUndoData *data;
+  uint64_t high_payload_fingerprint;
+  bool high_payload_fingerprint_valid;
   /* SEP12I: only explicitly paired Separate checkpoints restore Edit Mode.
    * Blender intentionally serializes MemFile objects outside Edit Mode.
    * These POD identities belong to the history step, not to the scene. */
@@ -181,6 +183,58 @@ static thread_local SeparatePendingEditMark separate_pending_edit_mark;
 /* Same existing MemFile encode lane, separate mode metadata only. */
 static thread_local SeparatePendingEditMark symmetry_pending_sculpt_mark;
 
+/* Diagnostic fingerprint of logical HIGH samples, not allocation padding.
+ * Traversal order is intentionally part of the witness. */
+static bool memfile_high_fingerprint(const Main &bmain, uint64_t &result)
+try {
+  uint64_t hash = 14695981039346656037ULL;
+  const auto mix = [&](const void *data, size_t size) {
+    const auto *bytes = static_cast<const unsigned char *>(data);
+    for (size_t i = 0; i < size; ++i) {
+      hash = (hash ^ bytes[i]) * 1099511628211ULL;
+    }
+  };
+  for (const Object &object : bmain.objects) {
+    if (object.type != OB_MESH || !object.data) continue;
+    const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+    for (const ModifierData &md : object.modifiers) {
+      if (md.type != eModifierType_Multires) continue;
+      const auto &mmd = reinterpret_cast<const MultiresModifierData &>(md);
+      if (mmd.sculpt_layers.is_empty()) continue;
+      const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh, true);
+      if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
+          !bke::multires_layers::legacy_high_stack_write_allowed(mmd)) return false;
+      mix(object.id.name, std::strlen(object.id.name) + 1);
+      mix(mesh.id.name, std::strlen(mesh.id.name) + 1);
+      for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+        mix(&layer.level, sizeof(layer.level));
+        mix(&layer.grids_num, sizeof(layer.grids_num));
+        const bool present = layer.disps != nullptr;
+        mix(&present, sizeof(present));
+        if (!present) continue;
+        if (layer.grids_num < 0 ||
+            MEM_allocN_len(layer.disps) / sizeof(MDisps) < size_t(layer.grids_num)) return false;
+        for (int i = 0; i < layer.grids_num; ++i) {
+          const MDisps &grid = layer.disps[i];
+          mix(&grid.level, sizeof(grid.level));
+          mix(&grid.totdisp, sizeof(grid.totdisp));
+          const bool materialized = grid.disps != nullptr;
+          mix(&materialized, sizeof(materialized));
+          if (!materialized) continue;
+          if (grid.totdisp <= 0 ||
+              MEM_allocN_len(grid.disps) / sizeof(float[3]) < size_t(grid.totdisp)) return false;
+          mix(grid.disps, size_t(grid.totdisp) * sizeof(float[3]));
+        }
+      }
+    }
+  }
+  result = hash;
+  return true;
+}
+catch (...) {
+  return false;
+}
+
 static bool memfile_undosys_step_encode(bContext * /*C*/, Main *bmain, UndoStep *us_p)
 {
   MemFileUndoStep *us = reinterpret_cast<MemFileUndoStep *>(us_p);
@@ -210,6 +264,9 @@ static bool memfile_undosys_step_encode(bContext * /*C*/, Main *bmain, UndoStep 
     return false;
   }
   us->step.data_size = us->data->undo_size;
+  const char *high_audit = std::getenv("BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT");
+  us->high_payload_fingerprint_valid = high_audit && std::strcmp(high_audit, "1") == 0 &&
+      memfile_high_fingerprint(*bmain, us->high_payload_fingerprint);
   /* Set the Edit restoration identity before this step is linked into
    * history. No fallible post-mark after the redo tail is retired. */
   if (separate_pending_edit_mark.object_uid) {
@@ -525,6 +582,11 @@ static void memfile_undosys_step_decode(
   const char *high_audit = std::getenv("BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT");
   if (decoded && high_audit && high_audit[0] == '1' && high_audit[1] == '\0') {
     try {
+      uint64_t actual = 0;
+      const bool comparable = us->high_payload_fingerprint_valid &&
+                              memfile_high_fingerprint(*bmain, actual);
+      std::fprintf(stderr, "[BSE_MEMFILE_HIGH_FINGERPRINT] comparable=%d match=%d quarantine_clear=0\n",
+                   int(comparable), int(comparable && actual == us->high_payload_fingerprint));
       size_t checked = 0, rejected = 0;
       size_t duplicate_pages = 0;
       std::unordered_set<const void *> high_pages;
