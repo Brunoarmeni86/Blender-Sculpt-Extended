@@ -8174,6 +8174,35 @@ try
     if (!candidate_ledger.shared_size()) {
       return "F5 retained HIGH probe found no shared pages";
     }
+    const char *writer_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_RETAIN_REBASE");
+    if (writer_flag && std::strcmp(writer_flag, "1") == 0) {
+      for (int child = 0; child < 2; ++child) {
+        Mesh *part = child == 0 ? first.get() : second.get();
+        MultiresModifierData &candidate = child == 0 ? first_candidate : second_candidate;
+        const MultiresModifierData &peer = child == 0 ? second_candidate : first_candidate;
+        candidate.sculpt_layer_recording = 0;
+        if (!compatible(candidate, *part) ||
+            !child_binding_matches(*part, candidate, child == 0 ? first_ids : second_ids)) {
+          return "F5 retained rebase binding refused";
+        }
+        Object destination = dna::shallow_copy(object);
+        destination.data = &part->id;
+        if (const char *error = multiresModifier_rebaseAfterSeparateManaged(
+                &source_before, mmd, &destination, &candidate, peer,
+                candidate_ledger, live_pages)) {
+          return error;
+        }
+        if (!separate_managed_pair_provenance_valid(first_candidate, second_candidate,
+                                                    candidate_ledger) ||
+            !child_binding_matches(*part, candidate, child == 0 ? first_ids : second_ids)) {
+          return "F5 retained rebase postcondition refused";
+        }
+      }
+      std::fprintf(stderr,
+                   "[BSE_F5_RETAIN_REBASE] shared_pages=%zu private_pages=%zu publish=0\n",
+                   candidate_ledger.shared_size(), candidate_ledger.size());
+      return "F5 retained rebase diagnostic completed; publication is disabled";
+    }
     return "F5 retained HIGH pair validated; publication is disabled";
   }
   const auto prepare_ordinary_child = [&](const int child_index) -> const char * {
