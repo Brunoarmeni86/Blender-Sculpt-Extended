@@ -145,6 +145,27 @@ inline float (*ensure_mutable(MDisps &grid, SharedDisplacementPage &owner))[3]
   return data;
 }
 
+/* Stable token deleter doubles as the ledger's type witness. */
+inline void release_separate_high_token(void *p) noexcept
+{
+  delete static_cast<SharedDisplacementPage *>(p);
+}
+
+/* Acquire a second native reference without consuming the ledger token.
+ * The caller must keep the ledger serialized for the duration of this call. */
+template<typename Ledger>
+inline bool acquire_separate_high_token(const MDisps &grid,
+                                        const Ledger &ledger,
+                                        SharedDisplacementPage &destination)
+{
+  if (destination.data() || !grid.disps || !layout_valid(grid)) return false;
+  const auto *token = static_cast<const SharedDisplacementPage *>(
+      ledger.borrow_shared_token(grid.disps, release_separate_high_token));
+  if (!token || !matches(grid, *token)) return false;
+  destination = *token;
+  return true;
+}
+
 /* F5-C02: retain an existing managed page in a detached Separate ledger.
  * No raw allocation adoption, descriptor mutation or production activation.
  * Ledger owns the token only after successful registration. */
@@ -158,10 +179,8 @@ inline bool retain_separate_high(const MDisps &source,
   if (!source.disps) return true;
   try {
     auto token = std::make_unique<SharedDisplacementPage>(owner);
-    const auto release_token = [](void *p) noexcept {
-      delete static_cast<SharedDisplacementPage *>(p);
-    };
-    if (!ledger.track_shared(source.disps, token.get(), release_token, protected_pages)) {
+    if (!ledger.track_shared(source.disps, token.get(), release_separate_high_token,
+                             protected_pages)) {
       return false;
     }
     token.release();
