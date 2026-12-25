@@ -70,6 +70,9 @@ bool separate_retained_channel_subset_matches(
     const Mesh &source_mesh, const MultiresModifierData &source,
     const Mesh &child_mesh, const MultiresModifierData &child,
     const multires_layer_residual::SeparateAllocationLedger &ledger);
+bool separate_rebased_payload_equal(
+    const Mesh &reference_mesh, const MultiresModifierData &reference,
+    const Mesh &candidate_mesh, const MultiresModifierData &candidate);
 bool separate_mixed_runtime_probe(
     MultiresModifierData &first, MultiresModifierData &second,
     multires_layer_residual::SeparateAllocationLedger &ledger,
