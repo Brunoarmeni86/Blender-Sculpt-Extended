@@ -339,3 +339,8 @@ Commits bec91dd9, 90212f94, 968acc07. Reuses existing strict channel subset comp
 ### F5-C06-F3B1 — exact rebased payload comparator
 
 Commit a4a4d2c0. Adds exact base and HIGH displacement comparator for two independently rebased candidates in identical final corner order. Checks storage binding, corner IDs, layer UIDs, sparse layout and allocation extents before byte comparison. Reference generation and invocation remain pending; no numerical equivalence result claimed. No build or Action dispatched.
+
+
+### F5-C06-F3B2 — opt-in A/B reference path
+
+Commit 30a7e4f0. BLENDER_MULTIRES_SEPARATE_F5_RETAIN_AB=1 stages reference Mesh copies before retained rebase, creates private reference companions with independent ledger and ordinary two-pass rebase, then compares both displacement payloads exactly. Diagnostic only; additional memory is expected. Native qualification must establish Mesh copy independence and reference cleanup/provenance correctness before interpreting results. No build or Action dispatched.
