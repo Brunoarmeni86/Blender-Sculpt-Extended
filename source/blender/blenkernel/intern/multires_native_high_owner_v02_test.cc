@@ -853,7 +853,7 @@ TEST(MultiresNativeHighOwnerV02, ReorderedDestinationLayersReuseByUniqueUid)
 
 TEST(MultiresNativeHighOwnerV02, EmptyDestinationUsesManagedCoWFallback)
 {
-  using Runtime = resident_high::Runtime;
+  using Runtime = high::LayerHighRuntime<MultiresSculptLayer>;
   MultiresModifierData src{}, dst{};
   auto *master = MEM_new<MultiresSculptLayer>("H04 managed empty source");
   master->sculpt_uid = 81;
