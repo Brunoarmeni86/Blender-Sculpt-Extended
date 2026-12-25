@@ -7660,7 +7660,9 @@ static float (*grid_ensure_impl(MultiresSculptLayer &layer,
 {
   /* This legacy API returns a mutable raw alias. Until regional admission
    * is wired into the caller, do not expose an attached High mirror. */
-  if (layer.high_owner_runtime || layer.disps == nullptr || corner < 0 ||
+  if (!NativeLayerHighRuntime::legacy_write_allowed(layer) ||
+      layer.disps == nullptr || layer.grids_num <= 0 ||
+      MEM_allocN_len(layer.disps) / sizeof(MDisps) < size_t(layer.grids_num) || corner < 0 ||
       corner >= layer.grids_num || layer.level <= 0 || layer.level > 13)
   {
     return nullptr;
@@ -7681,7 +7683,8 @@ static float (*grid_ensure_impl(MultiresSculptLayer &layer,
     grid.level = layer.level;
   }
 
-  if (grid.level != layer.level || grid.totdisp != area) {
+  if (grid.level != layer.level || grid.totdisp != area ||
+      (grid.disps && MEM_allocN_len(grid.disps) / sizeof(float[3]) < size_t(area))) {
     return nullptr;
   }
 
