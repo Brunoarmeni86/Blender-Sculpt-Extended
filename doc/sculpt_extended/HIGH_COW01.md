@@ -484,3 +484,8 @@ Commit 2e5dd902b0fc4ea2d32a6df84c9d9f179442626c. Strengthens the optional uncert
 ### F5-C06-F1E3E4C2b — read-only MemFile HIGH verdict correlation
 
 Commits f2bddcab, e22c933e, 136a40c3. Adds ED_memfile_high_diagnostic to expose reference validity and historical decode-verification status for a currently linked MemFile step, without exposing private MemFileUndoStep layout to sculpt_undo.cc. On uncertain Sculpt Undo recovery, report this status alongside the Undo representation witness and validated history-pair membership. MemFile HIGH fingerprint and Undo representation fingerprint are deliberately not compared: they cover different representations and do not establish geometric equivalence. The accessor is read-only and does not retain pointers across Main replacement, allocate payload copies, or clear quarantine. F1E3E4D controlled recovery and F1E3E5 native cumulative qualification remain pending. Source published but not compiled or tested; no Action dispatched.
+
+
+### F5-C06-F1E3E4D1 — fail-closed recovery eligibility census
+
+Commit 544c7d9a2a1d7c0c2339526a197ba694f3dd3867. Adds an explicit diagnostic gate at uncertain persistent Sculpt Undo recovery. It records before/after representation comparability and unchanged status, while independent geometry equivalence, post-failure ownership verification, and atomic history reconciliation are conservatively unavailable (false). Consequently eligibility remains false and sticky quarantine is never cleared. This is a preparatory fail-closed gate, **not** an implemented recovery procedure. Future D2+ work must obtain independently qualified native receipts and preserve transaction atomicity before any recovery decision. No build, test, benchmark, or Action dispatched.
