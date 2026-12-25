@@ -5614,8 +5614,18 @@ const char *multiresModifier_rebaseAfterSeparateManaged(
     bke::multires_layer_residual::SeparateAllocationLedger &ledger,
     const bke::multires_layer_residual::SeparateOwnedPages &protected_pages)
 {
+  int fail_after_grid = 0;
+  if (const char *fault = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_MANAGED_FAIL_AFTER_GRID")) {
+    char *end = nullptr;
+    const long count = std::strtol(fault, &end, 10);
+    if (end == fault || *end != '\0' || count < 1 ||
+        count > std::numeric_limits<int>::max()) {
+      return "F5 managed rebase fault index is invalid";
+    }
+    fail_after_grid = int(count);
+  }
   return rebase_after_separate_with_ownership(source, source_mmd, destination,
-                                            destination_mmd, true, 0,
+                                            destination_mmd, true, fail_after_grid,
                                             &ledger, &protected_pages, &peer);
 }
 
