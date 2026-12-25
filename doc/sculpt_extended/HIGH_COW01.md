@@ -389,3 +389,8 @@ Commit 22c572e4. Inspected legacy release/allocation/publication and stack admis
 ### F5-C06-F1E2B — external Undo writer admission
 
 Commit 9e4b67b1. Direct branch audit of sculpt_paint/mesh/sculpt.cc, sculpt_undo.cc, sculpt_ops.cc, sculpt_filter_mesh.cc and multires_reshape.cc identified legacy Undo swap as a mutation boundary. Recheck runtime absence, directory identity, level, grid count and directory extent after staging and before paired CCG exchange. This is not a synchronization primitive or managed Undo implementation. Per-page identity and alias lifetime audit remain open. No build or Action dispatched.
+
+
+### F5-C06-F1E2C — touched Undo page identity witness
+
+Commit b32c322d. Staged nodes capture raw page addresses including null sparse slots. Before paired CCG exchange, validate exact address, level, sample count and minimum allocation extent for each touched grid. Allocation trace includes witness metadata. O(touched grids) pointer metadata and validation, no additional geometry payload copy. This does not detect same-address reuse or concurrent mutation; external serialization remains mandatory. Native qualification pending. No build or Action dispatched.
