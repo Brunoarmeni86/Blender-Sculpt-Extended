@@ -5319,6 +5319,22 @@ static const char *rebase_after_separate_with_ownership(Object *source,
   if (ledger && (peer == source_mmd || !census())) {
     return "Invalid managed Separate pair provenance before rebase";
   }
+  /* Retained descriptors are detached ledger mirrors, not runtime masters.
+   * Reject attached owners before creating any evaluation context. */
+  if (ledger) {
+    for (const MultiresModifierData *candidate :
+         {static_cast<const MultiresModifierData *>(destination_mmd), peer}) {
+      if (candidate == source_mmd) {
+        return "Managed Separate candidate aliases source modifier";
+      }
+      for (const MultiresSculptLayer &layer : candidate->sculpt_layers) {
+        if (layer.high_owner_runtime) {
+          return "Managed Separate candidate already has runtime authority";
+        }
+      }
+    }
+  }
+
   Mesh *source_mesh = id_cast<Mesh *>(source->data);
   Mesh *destination_mesh = id_cast<Mesh *>(destination->data);
   if (!source_mesh || !destination_mesh || source_mmd->totlvl <= 0 || source_mmd->totlvl > 13 ||
