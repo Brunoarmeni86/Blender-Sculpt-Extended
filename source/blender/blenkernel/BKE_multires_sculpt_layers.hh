@@ -62,6 +62,10 @@ bool copy_separate_managed_pair(
     const multires_layer_residual::SeparateOwnedPages &protected_pages,
     multires_layer_residual::SeparateAllocationLedger &ledger,
     Mesh *first_mesh, Mesh *second_mesh);
+bool separate_mixed_runtime_probe(
+    MultiresModifierData &first, MultiresModifierData &second,
+    multires_layer_residual::SeparateAllocationLedger &ledger,
+    const multires_layer_residual::SeparateOwnedPages &protected_pages);
 bool separate_managed_pair_provenance_valid(
     const MultiresModifierData &first, const MultiresModifierData &second,
     const multires_layer_residual::SeparateAllocationLedger &ledger);
