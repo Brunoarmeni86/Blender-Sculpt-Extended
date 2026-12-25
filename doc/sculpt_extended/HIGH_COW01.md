@@ -414,3 +414,8 @@ Commit 41eed913. Sticky per-StepData quarantine set on persistent payload recove
 ### F5-C06-F1E3E1/E2 — MemFile decode refusal propagation
 
 Commits 1b7de6bb and 4abab894. Gate applied flags on successful MemFile decode, report refusal through decode_rejected_at, preserve editor/depsgraph cleanup, refuse nested native decode when prerequisite MemFile fails, and only advance active MemFile on success. Global cursor semantics for failed target MemFile and nested prerequisite failure still require audit; failed decode may already invalidate live views or dirty flags. No automatic quarantine clearing. No build or Action dispatched.
+
+
+### F5-C06-F1E3E3A — direct MemFile cursor refusal
+
+Commit 41384784. Preserve the previously confirmed global active step on direct MemFile decode refusal; retain existing accumulating decoder boundary behavior for other step types. Nested prerequisite refusal and actual Main recovery remain separate gates. No native build or Action.
