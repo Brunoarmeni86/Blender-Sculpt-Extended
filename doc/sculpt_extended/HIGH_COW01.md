@@ -394,3 +394,8 @@ Commit 9e4b67b1. Direct branch audit of sculpt_paint/mesh/sculpt.cc, sculpt_undo
 ### F5-C06-F1E2C — touched Undo page identity witness
 
 Commit b32c322d. Staged nodes capture raw page addresses including null sparse slots. Before paired CCG exchange, validate exact address, level, sample count and minimum allocation extent for each touched grid. Allocation trace includes witness metadata. O(touched grids) pointer metadata and validation, no additional geometry payload copy. This does not detect same-address reuse or concurrent mutation; external serialization remains mandatory. Native qualification pending. No build or Action dispatched.
+
+
+### F5-C06-F1E3A — Undo refresh rollback authority
+
+Commit 5f241f3f. Existing recovery resolves live modifier/layer membership and published page addresses after refresh refusal. Added runtime absence and directory extent checks before dereferencing bound directory, and payload extent checks before rollback writes. Refusal uses existing recovery_failed path; does not restore state if binding changed. No additional payload copies. Successful refresh lifetime and managed Undo remain separate audit gates. No build or Action dispatched.
