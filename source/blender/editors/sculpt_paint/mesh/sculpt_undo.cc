@@ -3165,6 +3165,19 @@ try
     }
   }
 
+  /* D3b: capture transaction-local page identities at the last authority
+   * check, before publication. This does not certify allocator generations. */
+  const char *page_audit_env = std::getenv("BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT");
+  const bool page_audit = page_audit_env && page_audit_env[0] == '1' &&
+                          page_audit_env[1] == '\0';
+  Vector<float (*)[3]> page_prepublication;
+  if (page_audit && refresh_object) {
+    for (const StagedNode &stage : staged) {
+      for (const int j : stage.grids.index_range()) {
+        page_prepublication.append(stage.expected_pages[j]);
+      }
+    }
+  }
   /* Both preparations have finished. The CCG exchange checks its binding
    * before writing. No layer payload changes on a paired rejection. The
    * following layer publication has no payload allocation or decode. */
@@ -3323,6 +3336,8 @@ try
   const char *receipt_audit = std::getenv("BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT");
   if (receipt_audit && receipt_audit[0] == '1' && receipt_audit[1] == '\0') {
     size_t slots = 0, matched = 0, mismatched = 0, retired_pages = 0;
+    size_t original_identity_matched = 0, original_identity_mismatched = 0;
+    size_t receipt_index = 0;
     if (binding_valid) {
       for (const StagedNode &stage : staged) {
         for (const int j : stage.grids.index_range()) {
@@ -3331,14 +3346,22 @@ try
           matched += same;
           mismatched += !same;
           retired_pages += stage.retired[j] != nullptr;
+          const bool original_same = receipt_index < page_prepublication.size() &&
+                                     page_prepublication[receipt_index] ==
+                                         stage.expected_pages[j];
+          original_identity_matched += original_same;
+          original_identity_mismatched += !original_same;
+          ++receipt_index;
         }
       }
     }
     std::fprintf(stderr,
                  "[LAYER_UNDO_PAGE_RECEIPT] binding_valid=%d slots=%zu matched=%zu "
-                 "mismatched=%zu retired=%zu lifetime_verified=0 "
+                 "mismatched=%zu retired=%zu original_matched=%zu original_mismatched=%zu "
+                 "lifetime_verified=0 "
                  "generation_verified=0 quarantine_clear=0\n",
-                 int(binding_valid), slots, matched, mismatched, retired_pages);
+                 int(binding_valid), slots, matched, mismatched, retired_pages,
+                 original_identity_matched, original_identity_mismatched);
   }
   if (!binding_valid) {
     if (recovery_failed) { *recovery_failed = true; }
