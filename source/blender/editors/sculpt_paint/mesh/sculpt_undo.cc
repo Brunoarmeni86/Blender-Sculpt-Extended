@@ -3824,6 +3824,66 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
       catch (...) {
         ownership_structure_valid = false;
       }
+      /* D2b: census only live directory entries. Do not dereference retired
+       * pages or infer allocation lifetime from unique pointer addresses. */
+      bool live_page_census_valid = ownership_structure_valid;
+      size_t live_page_count = 0;
+      size_t live_page_aliases = 0;
+      try {
+        std::vector<const void *> live_pages;
+        if (live_page_census_valid) {
+          for (const MultiresSculptLayer &candidate : mmd->sculpt_layers) {
+            if (candidate.grids_num < 0 ||
+                (candidate.disps &&
+                 MEM_allocN_len(candidate.disps) / sizeof(MDisps) <
+                     size_t(candidate.grids_num))) {
+              live_page_census_valid = false;
+              break;
+            }
+            if (!candidate.disps) {
+              continue;
+            }
+            const int side = bke::subdiv::grid_size_from_level(candidate.level);
+            const int64_t area = int64_t(side) * side;
+            if (side < 2 || area <= 0) {
+              live_page_census_valid = false;
+              break;
+            }
+            for (int grid = 0; grid < candidate.grids_num; ++grid) {
+              const MDisps &descriptor = candidate.disps[grid];
+              if (descriptor.level != candidate.level || descriptor.totdisp != area) {
+                live_page_census_valid = false;
+                break;
+              }
+              if (descriptor.disps) {
+                if (MEM_allocN_len(descriptor.disps) / sizeof(float[3]) < size_t(area)) {
+                  live_page_census_valid = false;
+                  break;
+                }
+                live_pages.push_back(descriptor.disps);
+              }
+            }
+            if (!live_page_census_valid) {
+              break;
+            }
+          }
+        }
+        if (live_page_census_valid) {
+          std::sort(live_pages.begin(), live_pages.end(), std::less<const void *>{});
+          live_page_count = live_pages.size();
+          for (size_t i = 1; i < live_pages.size(); ++i) {
+            live_page_aliases += live_pages[i] == live_pages[i - 1];
+          }
+          live_page_census_valid = live_page_aliases == 0;
+        }
+      }
+      catch (...) {
+        live_page_census_valid = false;
+      }
+      std::fprintf(stderr,
+                   "[LAYER_UNDO_HIGH_PAGE_CENSUS] valid=%d pages=%zu aliases=%zu "
+                   "lifetime_verified=0 provenance_verified=0\\n",
+                   int(live_page_census_valid), live_page_count, live_page_aliases);
       const bool geometry_equivalent = false; /* Independent native comparison pending. */
       const bool ownership_verified = false; /* Lifetime/provenance receipt pending. */
       const bool history_reconciled = false; /* Atomic history rollback receipt pending. */
