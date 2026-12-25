@@ -369,3 +369,8 @@ Commit 055ddafe. Detached HIGH writer rejects ambiguous private/shared membershi
 ### F5-C06-F1D2 — explicit detach fault stages
 
 Commit 19fdd902. Optional fault_stage parameter defaults to zero. Stages 1–4 refuse before allocation, after allocation before registration, after registration before mirror publication, and after mirror publication before token consumption. Each injected refusal preserves the original token and mirror and removes any replacement. Invalid stages refuse. Hooks are not yet wired to operator diagnostics or exercised by tests. No build or Action dispatched.
+
+
+### F5-C06-F1D3 — managed detach fault diagnostic
+
+Commit 5dad7ccf. BLENDER_MULTIRES_SEPARATE_F5_DETACH_FAULT accepts stages 1–4 in managed rebase. At the first required shared-page detach, injected refusal checks original pointer, level, sample count, ledger membership and counts, and full pair census. Emits rollback=1 only on these checks; no publication. If no detach is required, the hook is not exercised. Payload byte preservation and native fault qualification remain pending. No build or Action dispatched.
