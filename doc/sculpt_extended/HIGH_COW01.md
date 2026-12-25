@@ -549,3 +549,8 @@ Code commits 3a9c3f7a4c844061d081ee5344a8f8eb62ae6d32 and 5d2b7fc418f65744670d99
 ### F5-C06-F1E3E4D3g — fail-closed rollback custody mismatch
 
 Commit 2cc236228e5cbbbdf175afd4ab4fcf13d9fd6e06. When the explicit HIGH audit is enabled and the transaction-local post-rollback original-page custody check fails, set the existing recovery_failed output flag. The calling Sculpt Undo path can then apply sticky quarantine instead of classifying the failed refresh as a benign rejection. This does not turn pointer equality into a lifetime proof; it adds a conservative escalation only when the optional witness detects a mismatch. The current reader/view retirement contract remains insufficient for authoritative release. Native build, test and regression qualification remain pending; no Action launched. Protected BUILD10/F4 unchanged.
+
+
+### F5-C06-F1E3E4D3h — staged sparse allocation/transfer census
+
+Commit b63c3b01f6a9d52b77ff45e7b64250568d32d4bc. Under the opt-in HIGH audit, count staged sparse page allocations before the paired exchange, then count originally sparse slots with published non-null pages and consumed staging pointers after refresh binding validation. Report count consistency; do not infer global ownership, allocator generation, or reader lifetime from counts. The diagnostic does not change rollback or quarantine eligibility. No native build, tests, benchmarks or Actions were run; BUILD10 and F4 remain protected. Next: verify pointer-level correspondence and integrate authoritative reader retirement before any release gate.
