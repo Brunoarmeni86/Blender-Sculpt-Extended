@@ -4280,7 +4280,8 @@ try {
   if (!scope.adopt(layers, protected_pages)) return false;
   bool valid = ledger.shared_size() == 0;
   for (const auto *layer : layers) {
-    valid = valid && NativeLayerHighRuntime::writable_binding(*layer);
+    valid = valid && NativeLayerHighRuntime::writable_binding(*layer) &&
+            !NativeLayerHighRuntime::legacy_write_allowed(*layer);
   }
   if (!scope.discard()) std::terminate();
   return valid && separate_managed_pair_provenance_valid(first, second, ledger);
