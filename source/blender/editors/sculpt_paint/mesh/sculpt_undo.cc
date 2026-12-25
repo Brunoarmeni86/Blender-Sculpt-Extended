@@ -2936,6 +2936,7 @@ try
     Array<int64_t> incoming_offsets;
     Array<float3, 0> raw_redo;
     Array<std::byte> compressed_redo;
+    Array<float (*)[3]> expected_pages;
     Array<float (*)[3]> missing;
     Array<float (*)[3]> published;
     /* Detached old allocated pages stay owned until publication/refresh succeeds. */
@@ -3022,6 +3023,7 @@ try
       stage.incoming = deltas.as_span();
       incoming_values = stage.incoming.as_span();
     }
+    stage.expected_pages = Array<float (*)[3]>(grids.size(), nullptr);
     stage.missing = Array<float (*)[3]>(grids.size(), nullptr);
     stage.retired = Array<float (*)[3]>(grids.size(), nullptr);
     stage.redo_presence = Array<uint8_t>(grids.size());
@@ -3044,6 +3046,7 @@ try
       const int64_t offset = stage.incoming_offsets[grid_i];
       if (presence[grid_i] > 1) { return false; }
       const bool incoming_sparse = presence[grid_i] == 0;
+      stage.expected_pages[grid_i] = live.disps;
       stage.redo_presence[grid_i] = uint8_t(live.disps != nullptr);
       /* An absent captured page must have exact positive-zero expanded bytes.
        * An allocated zero page remains allocated; never infer identity from value. */
@@ -3123,6 +3126,7 @@ try
       metadata = undo_memory_add(metadata, stage.grids.as_span().size_in_bytes());
       metadata = undo_memory_add(metadata, stage.incoming_offsets.as_span().size_in_bytes());
       metadata = undo_memory_add(metadata, stage.outgoing_offsets.as_span().size_in_bytes());
+      metadata = undo_memory_add(metadata, stage.expected_pages.as_span().size_in_bytes());
       metadata = undo_memory_add(metadata, stage.missing.as_span().size_in_bytes());
       metadata = undo_memory_add(metadata, stage.retired.as_span().size_in_bytes());
       metadata = undo_memory_add(metadata, stage.published.as_span().size_in_bytes());
@@ -3144,6 +3148,17 @@ try
       layer.level != bound_level || layer.grids_num != bound_grids ||
       MEM_allocN_len(layer.disps) / sizeof(MDisps) < size_t(bound_grids)) {
     return false;
+  }
+
+  for (const StagedNode &stage : staged) {
+    for (const int i : stage.grids.index_range()) {
+      const MDisps &live = layer.disps[stage.grids[i]];
+      if (live.disps != stage.expected_pages[i] ||
+          live.level != bound_level || live.totdisp != area ||
+          (live.disps && MEM_allocN_len(live.disps) / sizeof(float[3]) < size_t(area))) {
+        return false;
+      }
+    }
   }
 
   /* Both preparations have finished. The CCG exchange checks its binding
