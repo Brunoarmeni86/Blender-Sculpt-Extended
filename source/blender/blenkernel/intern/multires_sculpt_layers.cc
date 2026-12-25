@@ -3595,10 +3595,11 @@ catch (...) {
   return false;
 }
 
-bool separate_channel_subset_matches(const Mesh &source_mesh,
+static bool separate_channel_subset_matches_impl(const Mesh &source_mesh,
                                      const MultiresModifierData &source,
                                      const Mesh &child_mesh,
-                                     const MultiresModifierData &child)
+                                     const MultiresModifierData &child,
+                                     const multires_layer_residual::SeparateAllocationLedger *ledger)
 try
 {
   const auto si = inspect_storage(source, source_mesh, true);
@@ -3690,7 +3691,9 @@ try
     for (int g = 0; g < child_mesh.corners_num; g++) {
       const MDisps &a = old_layer->disps[mapping[g]], &b = new_layer->disps[g];
       if (!hidden_equal(a, b) || bool(a.disps) != bool(b.disps) ||
-          (a.disps && a.disps == b.disps))
+          (a.disps && a.disps == b.disps &&
+           (!ledger || !ledger->contains_shared(b.disps) ||
+            !resident_high::layout_valid(b))))
         return false;
     }
   }
@@ -3744,6 +3747,22 @@ try
 }
 catch (...) {
   return false;
+}
+
+bool separate_channel_subset_matches(const Mesh &source_mesh,
+                                     const MultiresModifierData &source,
+                                     const Mesh &child_mesh,
+                                     const MultiresModifierData &child)
+{
+  return separate_channel_subset_matches_impl(source_mesh, source, child_mesh, child, nullptr);
+}
+
+bool separate_retained_channel_subset_matches(
+    const Mesh &source_mesh, const MultiresModifierData &source,
+    const Mesh &child_mesh, const MultiresModifierData &child,
+    const multires_layer_residual::SeparateAllocationLedger &ledger)
+{
+  return separate_channel_subset_matches_impl(source_mesh, source, child_mesh, child, &ledger);
 }
 
 bool separate_correction_storage_plan(
