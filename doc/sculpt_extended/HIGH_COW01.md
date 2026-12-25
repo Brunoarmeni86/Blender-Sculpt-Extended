@@ -449,3 +449,8 @@ Commit e9c50c9b. Existing opt-in audit captures a 64-bit FNV-1a logical HIGH pay
 ### F5-C06-F1E3E3G — canonical object fingerprints
 
 Commit 2232f70b. Sort per-object HIGH fingerprints before folding into checkpoint witness; include object/mesh session UID and modifier/layer names, preserve internal stack order. O(payload bytes + objects log objects), O(objects) metadata. Session UID stability and identity coverage require native verification. Hash collisions remain possible; no history reconciliation or quarantine clearing. No build or Action.
+
+
+### F5-C06-F1E3E3H — combined checkpoint verdict
+
+Commit 35ab872d. Reset historical per-step diagnostic verdict at every decode attempt; set only when reference is comparable, fingerprint matches, inventory rejects zero and duplicate HIGH addresses zero. Not a current Main authority token; no history reconciliation or quarantine release. Native UID stability and payload qualification remain pending. No Action.
