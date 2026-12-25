@@ -399,3 +399,8 @@ Commit b32c322d. Staged nodes capture raw page addresses including null sparse s
 ### F5-C06-F1E3A — Undo refresh rollback authority
 
 Commit 5f241f3f. Existing recovery resolves live modifier/layer membership and published page addresses after refresh refusal. Added runtime absence and directory extent checks before dereferencing bound directory, and payload extent checks before rollback writes. Refusal uses existing recovery_failed path; does not restore state if binding changed. No additional payload copies. Successful refresh lifetime and managed Undo remain separate audit gates. No build or Action dispatched.
+
+
+### F5-C06-F1E3B — successful refresh binding witness
+
+Commit c2491da0. Move successful refresh return after existing live membership, legacy authority, directory and touched-page validation. Binding changes now use existing recovery_failed path even if refresh reports success. Conservative refusal may reject legitimate storage replacement; caller recovery and native refresh behavior require qualification. No extra payload copies, no build or Action dispatched.
