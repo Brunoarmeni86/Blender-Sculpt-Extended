@@ -6131,6 +6131,9 @@ class LegacyHighCopyReuse {
   std::unordered_map<const MDisps *, Entry> entries_;
  public:
   uint64_t pages = 0, bytes = 0;
+  uint64_t matching_layers = 0, matching_pages = 0;
+  uint64_t rejected_layer_layout = 0, rejected_page_layout = 0;
+  const char *rejection = "none";
   LegacyHighCopyReuse() = default;
   LegacyHighCopyReuse(const LegacyHighCopyReuse &) = delete;
   LegacyHighCopyReuse &operator=(const LegacyHighCopyReuse &) = delete;
@@ -6143,7 +6146,16 @@ class LegacyHighCopyReuse {
 
   bool prepare(MultiresModifierData &dst, const MultiresModifierData &src)
   {
-    if (&dst == &src || dst.modifier.runtime || dst.sculpt_layers.is_empty()) {
+    if (&dst == &src) {
+      rejection = "same_object";
+      return false;
+    }
+    if (dst.modifier.runtime) {
+      rejection = "destination_runtime";
+      return false;
+    }
+    if (dst.sculpt_layers.is_empty()) {
+      rejection = "empty_destination";
       return false;
     }
     std::unordered_set<const void *> addresses;
@@ -6168,7 +6180,12 @@ class LegacyHighCopyReuse {
       }
       return true;
     };
-    if (!valid(src) || !valid(dst)) {
+    if (!valid(src)) {
+      rejection = "invalid_or_borrowed_source";
+      return false;
+    }
+    if (!valid(dst)) {
+      rejection = "invalid_or_borrowed_destination";
       return false;
     }
     auto old = dst.sculpt_layers.begin();
@@ -6177,15 +6194,26 @@ class LegacyHighCopyReuse {
       MultiresSculptLayer &previous = *old;
       ++old;
       if (!layer.disps || !previous.disps || layer.sculpt_uid != previous.sculpt_uid ||
-          layer.level != previous.level || layer.grids_num != previous.grids_num) continue;
+          layer.level != previous.level || layer.grids_num != previous.grids_num) {
+        ++rejected_layer_layout;
+        continue;
+      }
+      ++matching_layers;
       for (int i = 0; i < layer.grids_num; ++i) {
         const MDisps &from = layer.disps[i];
         MDisps &to = previous.disps[i];
         if (!from.disps || !to.disps || from.level != to.level ||
-            from.totdisp != to.totdisp) continue;
+            from.totdisp != to.totdisp) {
+          ++rejected_page_layout;
+          continue;
+        }
         const size_t extent = MEM_allocN_len(from.disps);
         if (extent == MEM_allocN_len(to.disps)) {
+          ++matching_pages;
           entries_.emplace(&from, Entry{&to, nullptr, extent});
+        }
+        else {
+          ++rejected_page_layout;
         }
       }
     }
@@ -6195,6 +6223,9 @@ class LegacyHighCopyReuse {
       auto &entry = item.second;
       entry.owned = std::exchange(entry.retired->disps, nullptr);
       entry.retired = nullptr;
+    }
+    if (entries_.empty()) {
+      rejection = matching_layers == 0 ? "no_compatible_layers" : "no_compatible_pages";
     }
     return !entries_.empty();
   }
@@ -7023,9 +7054,15 @@ void copy_after_generic(MultiresModifierData &dst,
   copy_impl(dst, src, false, false, false, {}, nullptr, admitted ? &pool : nullptr,
             share_managed_high && !reuse_high);
   if (reuse_high) {
-    std::printf("[HIGH_COW01_EXCLUSIVE_REUSE] admitted=%d pages=%llu bytes=%llu aliases=0\n",
+    std::printf("[HIGH_COW01_EXCLUSIVE_REUSE] admitted=%d pages=%llu bytes=%llu aliases=0 "
+                "reason=%s matched_layers=%llu matched_pages=%llu "
+                "rejected_layers=%llu rejected_pages=%llu\n",
                 int(admitted), static_cast<unsigned long long>(pool.pages),
-                static_cast<unsigned long long>(pool.bytes));
+                static_cast<unsigned long long>(pool.bytes), pool.rejection,
+                static_cast<unsigned long long>(pool.matching_layers),
+                static_cast<unsigned long long>(pool.matching_pages),
+                static_cast<unsigned long long>(pool.rejected_layer_layout),
+                static_cast<unsigned long long>(pool.rejected_page_layout));
     std::fflush(stdout);
   }
 }
