@@ -1038,7 +1038,10 @@ bool BKE_undosys_step_load_data_ex(UndoStack *ustack,
       /* An accumulating decoder may have completed earlier steps in this
        * callback. Stop at the last applied boundary rather than at target. */
       UndoStep *last_applied = undo_dir == STEP_UNDO ? rejected : rejected->prev;
-      if (last_applied && BLI_findindex(&ustack->steps, last_applied) >= 0) {
+      /* A failed MemFile read has not confirmed any new applied flags.
+       * Keep the last confirmed cursor rather than claiming the target. */
+      if (us_iter->type != BKE_UNDOSYS_TYPE_MEMFILE &&
+          last_applied && BLI_findindex(&ustack->steps, last_applied) >= 0) {
         ustack->step_active = last_applied;
       }
       CLOG_WARN(&LOG, "Undo decode refused; stopped before target '%s'", us_target->name);
