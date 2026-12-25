@@ -8154,6 +8154,28 @@ try
   const char *bilateral_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_BILATERAL");
   const bool bilateral = f5_single && f5_fail_grid == 0 && bilateral_flag &&
                          std::strcmp(bilateral_flag, "1") == 0;
+  /* F5-C06: retention-only diagnostic. No legacy remap, writer, or
+   * publisher may receive borrowed descriptors until handoff is qualified. */
+  const char *retain_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_RETAIN_PROBE");
+  if (retain_flag && std::strcmp(retain_flag, "1") == 0) {
+    if (!bilateral || sync_remaining || transfer_native || prepared) {
+      return "F5 retained HIGH probe requires detached bilateral diagnostic only";
+    }
+    if (!copy_separate_managed_pair(first_candidate, second_candidate, *mmd,
+                                    first_ids, second_ids, false, live_pages,
+                                    candidate_ledger, first.get(), second.get()) ||
+        !separate_managed_pair_provenance_valid(first_candidate, second_candidate,
+                                                candidate_ledger)) {
+      return "F5 retained HIGH pair preparation refused";
+    }
+    std::fprintf(stderr,
+                 "[BSE_F5_RETAIN_PROBE] shared_pages=%zu private_pages=%zu publish=0\n",
+                 candidate_ledger.shared_size(), candidate_ledger.size());
+    if (!candidate_ledger.shared_size()) {
+      return "F5 retained HIGH probe found no shared pages";
+    }
+    return "F5 retained HIGH pair validated; publication is disabled";
+  }
   const auto prepare_ordinary_child = [&](const int child_index) -> const char * {
     Mesh *part = child_index == 0 ? first.get() : second.get();
     MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;
