@@ -1509,6 +1509,23 @@ class ScopedNativeHighOwner {
     mode_ = Mode::Writable;
   }
 
+  /* Attach an already committed mixed directory to sparse detached slots.
+   * No allocation or payload copy. Caller owns the prepared directory until
+   * binding succeeds; on refusal it remains unchanged. */
+  bool bind_committed_mixed(MDisps *slots, const size_t count,
+                            NativeHighDirectory &prepared) noexcept
+  {
+    if (mode_ != Mode::Empty || !slots || !count ||
+        !prepared.bind_private_reader(slots, count)) {
+      return false;
+    }
+    directory_ = std::move(prepared);
+    slots_ = slots;
+    count_ = count;
+    mode_ = Mode::Writable;
+    return true;
+  }
+
   /* Only a proven exclusive typed MEM owner may enter this transition.
    * All fallible allocation happens before the old pointers are consumed. */
   bool adopt_exclusive(MDisps *slots, const size_t count)
@@ -2037,6 +2054,17 @@ template<typename Layer> class ScopedLayerHighOwner {
     BLI_assert(!layer_);
     owner_.commit_exclusive_prevalidated(layer.disps, prepared);
     bind_identity(layer);
+  }
+
+  /* Detached mixed ownership only; runtime slot publication is separate. */
+  bool bind_committed_mixed(Layer &layer, NativeHighDirectory &prepared) noexcept
+  {
+    if (layer_ || !extent_valid(layer) ||
+        !owner_.bind_committed_mixed(layer.disps, size_t(layer.grids_num), prepared)) {
+      return false;
+    }
+    bind_identity(layer);
+    return true;
   }
 
   bool adopt_detached(Layer &layer)
