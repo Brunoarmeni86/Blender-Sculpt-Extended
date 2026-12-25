@@ -529,3 +529,8 @@ Commit c048915d2dc7254b1df755be5409b731ce0c81a0. Under explicit HIGH audit, capt
 ### F5-C06-F1E3E4D3c — custody-aware original page receipt
 
 Commits 3aacc793e12386c00d4cf88e8fc4281a62700dc7 and b22ac98e2430b1d31e9929efec0825c3eea5086a. Correct D3b's tautological comparison of the prepublication address with an unchanged staging snapshot. The audit now checks custody against the actual detached retired pointer when a page was removed, or the currently bound live page when it remained attached; originally sparse grids retain a null original custodian. This is a transaction-local pointer custody observation, not an allocator generation, lifetime, reader lease, or safe retirement guarantee. Recovery eligibility remains fail-closed and sticky quarantine unchanged. Native build/tests/benchmarks/Actions have not been run; compilation and runtime behavior are unqualified. Next: inspect actual page allocation and destruction paths and implement an authoritative generation/retirement receipt before considering release.
+
+
+### F5-C06-F1E3E4D3d — complete custody census, still fail-closed
+
+Commit 0d89d86493f64b9e38489c63438b3be54ee4a3ea adds a strict transaction-local custody_complete diagnostic requiring a valid binding, one checked post-publication custodian for every prepublication page identity, and zero identity mismatches. It does not claim allocator generation, lifetime or reader retirement and does not influence recovery authorization. D3d remains source-only: no native compilation, regression tests, benchmarks or Actions. Next milestone: authoritative allocation/retirement instrumentation and native qualification, then independent geometry/CCG and history reconciliation. BUILD10 and F4 remain protected.
