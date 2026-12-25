@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include <algorithm>
 #include <unordered_set>
 #include "MEM_guardedalloc.h"
 
@@ -184,7 +185,7 @@ static thread_local SeparatePendingEditMark separate_pending_edit_mark;
 static thread_local SeparatePendingEditMark symmetry_pending_sculpt_mark;
 
 /* Diagnostic fingerprint of logical HIGH samples, not allocation padding.
- * Traversal order is intentionally part of the witness. */
+ * Object traversal order is canonicalized; internal stack order remains significant. */
 static bool memfile_high_fingerprint(const Main &bmain, uint64_t &result)
 try {
   uint64_t hash = 14695981039346656037ULL;
@@ -194,7 +195,10 @@ try {
       hash = (hash ^ bytes[i]) * 1099511628211ULL;
     }
   };
+  std::vector<uint64_t> object_hashes;
   for (const Object &object : bmain.objects) {
+    hash = 14695981039346656037ULL;
+    bool has_high = false;
     if (object.type != OB_MESH || !object.data) continue;
     const Mesh &mesh = *id_cast<const Mesh *>(object.data);
     for (const ModifierData &md : object.modifiers) {
@@ -204,9 +208,14 @@ try {
       const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh, true);
       if (inventory.rejected || inventory.binding != bke::multires_owner::Binding::Matched ||
           !bke::multires_layers::legacy_high_stack_write_allowed(mmd)) return false;
+      has_high = true;
+      mix(&object.id.session_uid, sizeof(object.id.session_uid));
+      mix(&mesh.id.session_uid, sizeof(mesh.id.session_uid));
+      mix(md.name, std::strlen(md.name) + 1);
       mix(object.id.name, std::strlen(object.id.name) + 1);
       mix(mesh.id.name, std::strlen(mesh.id.name) + 1);
       for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+        mix(layer.name, std::strlen(layer.name) + 1);
         mix(&layer.level, sizeof(layer.level));
         mix(&layer.grids_num, sizeof(layer.grids_num));
         const bool present = layer.disps != nullptr;
@@ -227,7 +236,13 @@ try {
         }
       }
     }
+    if (has_high) object_hashes.push_back(hash);
   }
+  std::sort(object_hashes.begin(), object_hashes.end());
+  hash = 14695981039346656037ULL;
+  const size_t count = object_hashes.size();
+  mix(&count, sizeof(count));
+  for (const uint64_t value : object_hashes) mix(&value, sizeof(value));
   result = hash;
   return true;
 }
