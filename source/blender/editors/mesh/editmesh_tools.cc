@@ -8204,6 +8204,9 @@ try
       std::fprintf(stderr,
                    "[BSE_F5_RETAIN_REBASE] shared_pages=%zu private_pages=%zu publish=0\n",
                    candidate_ledger.shared_size(), candidate_ledger.size());
+      if (!separate_retained_mesh_pair_valid(*first, *second, live_pages, candidate_ledger)) {
+        return "F5 retained base Mesh post-rebase ownership refused";
+      }
       const char *runtime_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_RETAIN_RUNTIME");
       if (runtime_flag && std::strcmp(runtime_flag, "1") == 0) {
         if (!separate_mixed_runtime_probe(first_candidate, second_candidate,
