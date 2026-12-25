@@ -454,3 +454,8 @@ Commit 2232f70b. Sort per-object HIGH fingerprints before folding into checkpoin
 ### F5-C06-F1E3E3H — combined checkpoint verdict
 
 Commit 35ab872d. Reset historical per-step diagnostic verdict at every decode attempt; set only when reference is comparable, fingerprint matches, inventory rejects zero and duplicate HIGH addresses zero. Not a current Main authority token; no history reconciliation or quarantine release. Native UID stability and payload qualification remain pending. No Action.
+
+
+### F5-C06-F1E3E4A — quarantined history direction
+
+Commit e27ce937. Capture expected applied flag at uncertain Undo/Redo exchange; log expected and actual flags on quarantined retry. No automatic release; direction agreement alone cannot establish payload consistency. Native qualification pending. No Action.
