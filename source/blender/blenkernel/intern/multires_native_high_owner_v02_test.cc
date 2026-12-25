@@ -765,6 +765,47 @@ TEST(MultiresNativeHighOwnerV02, OrdinaryCopyReusesOnlyRetiredExclusiveDestinati
   clear(src);
 }
 
+TEST(MultiresNativeHighOwnerV02, RepeatedPopulatedDestinationReusePreservesIsolation)
+{
+  MultiresModifierData src{}, dst{};
+  auto *from = MEM_new<MultiresSculptLayer>("H02 repeated source");
+  from->sculpt_uid = 17;
+  from->level = 2;
+  from->grids_num = 1;
+  from->disps = MEM_new_array_zeroed<MDisps>(1, "H02 source directory");
+  from->disps[0].level = 2;
+  from->disps[0].totdisp = 4;
+  from->disps[0].disps = MEM_new_array_zeroed<float[3]>(4, "H02 source page");
+  BLI_addtail(&src.sculpt_layers, from);
+
+  auto *previous = MEM_new<MultiresSculptLayer>("H02 repeated destination");
+  previous->sculpt_uid = from->sculpt_uid;
+  previous->level = from->level;
+  previous->grids_num = 1;
+  previous->disps = MEM_new_array_zeroed<MDisps>(1, "H02 destination directory");
+  previous->disps[0].level = 2;
+  previous->disps[0].totdisp = 4;
+  previous->disps[0].disps = MEM_new_array_zeroed<float[3]>(4, "H02 destination page");
+  BLI_addtail(&dst.sculpt_layers, previous);
+
+  for (int iteration = 0; iteration < 8; ++iteration) {
+    auto *before = static_cast<MultiresSculptLayer *>(dst.sculpt_layers.first);
+    ASSERT_NE(before, nullptr);
+    auto *retired_page = before->disps[0].disps;
+    ASSERT_NE(retired_page, nullptr);
+    from->disps[0].disps[0][0] = float(iteration + 1);
+    copy_after_generic(dst, src, true, [&]() { clear(dst); });
+    auto *after = static_cast<MultiresSculptLayer *>(dst.sculpt_layers.first);
+    ASSERT_NE(after, nullptr);
+    EXPECT_EQ(after->disps[0].disps, retired_page);
+    EXPECT_EQ(after->disps[0].disps[0][0], float(iteration + 1));
+    after->disps[0].disps[0][0] = -1.0f;
+    EXPECT_EQ(from->disps[0].disps[0][0], float(iteration + 1));
+  }
+  clear(dst);
+  clear(src);
+}
+
 TEST(MultiresNativeHighOwnerV02, DetachedOwnerTransfersExclusiveAndPreservesHidden)
 {
   unsigned int hidden = 7;
