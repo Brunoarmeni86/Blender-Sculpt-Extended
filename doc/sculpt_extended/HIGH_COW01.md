@@ -309,3 +309,8 @@ Commit 86fec40637d59fa629d6580de23a0ba5192c6289. ScopedNativeHighOwner and Scope
 ### F5-C06-E2/E3 — cumulative detached runtime attachment
 
 Commit c3316d7300de2ca0d34dde93be6863bff149e6fb. Preallocates every runtime owner and stages mixed directories before consuming ledger entries. Rejects duplicate layers, attached owners and invalid extents; preparation limit supports refusal injection. Commits stack, binds all owners, then installs detached runtime slots. No Main publication. Unexpected post-commit binding refusal terminates under the exclusion contract. Pending ledger-aware destruction/rollback, complete pair caller integration and writer audit. Uncompiled; no Action dispatched.
+
+
+### F5-C06-E4 — detached mixed stack retirement
+
+Commit e12ca51b938b84c77de1411e242030e09ff538bd. Adds discard_mixed_separate_stack: validates all writable bindings, ledger-owned layer/descriptor allocations and absence of ledger-owned HIGH payloads before retiring any owner. Retirement unlinks mirrors before companion disposal. Caller must disarm candidate graphs and dispose remaining ledger only after success, under exclusion. This is detached discard, not restoration of the pre-commit candidate or Main rollback. Unexpected retirement failure terminates. Pending RAII caller integration and writer audit. Uncompiled; no Action dispatched.
