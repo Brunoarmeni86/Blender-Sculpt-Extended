@@ -264,3 +264,8 @@ Code checkpoint 81523dcb6189813eba57f05fc02a28eb9b88a7cf. Experimental, uncompil
 ### F5-C05-C — managed fault injection
 
 Commits ed97f0b9a232ddfc9c2790be031b103836859fe9 and b5a4e4465862725ef1a8b401125751cd10728e88. Clarified bilateral admission and exposed BLENDER_MULTIRES_SEPARATE_F5_MANAGED_FAIL_AFTER_GRID to the existing detached kernel fault mechanism, with positive integer validation and kernel corner bound. In bilateral mode the first managed child receives the fault; second-only mode targets the second child. Private publication and legacy ownership gates remain unchanged. Actual retained-page admission and safe transfer are still open; do not claim shared-page savings. Uncompiled, no Action dispatched.
+
+
+### F5-C06-A/B — retained HIGH detached preparation probe
+
+Commits a049f67c, 5fb7997c, 65f24673. Expose existing managed pair API and connect isolated retention-only diagnostic with BLENDER_MULTIRES_SEPARATE_F5_RETAIN_PROBE=1 plus SINGLE_PASS and BILATERAL flags. Refuse sync/transfer/prepared publication routes. No legacy remap or numeric writer invoked by this probe. Log shared/private page counts; zero shared pages is refusal. Existing RAII disarms candidate descriptors before ledger destruction. Probe intentionally returns diagnostic refusal rather than publishing. Pending: native compilation, independent Mesh ownership witness, managed rebase integration, safe token handoff or materialization, rollback and persistence qualification. No Action dispatched; no measured savings claimed.
