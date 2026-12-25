@@ -2949,10 +2949,32 @@ try
     BitVector<> originally_sparse;
   };
   Array<StagedNode> staged(undo_data.compressed_indices.size());
+  /* D3f: observe actual transaction-owned frees at the existing cleanup
+   * boundary. The receipt is local; it does not track external readers. */
+  const char *cleanup_audit_env = std::getenv("BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT");
+  const bool cleanup_audit = cleanup_audit_env && cleanup_audit_env[0] == '1' &&
+                             cleanup_audit_env[1] == '\0';
   BLI_SCOPED_DEFER([&]() {
+    size_t freed_missing = 0, freed_retired = 0;
     for (StagedNode &stage : staged) {
-      for (auto *grid : stage.missing) { if (grid) { MEM_delete(grid); } }
-      for (auto *grid : stage.retired) { if (grid) { MEM_delete(grid); } }
+      for (auto *grid : stage.missing) {
+        if (grid) {
+          MEM_delete(grid);
+          ++freed_missing;
+        }
+      }
+      for (auto *grid : stage.retired) {
+        if (grid) {
+          MEM_delete(grid);
+          ++freed_retired;
+        }
+      }
+    }
+    if (cleanup_audit && (freed_missing || freed_retired)) {
+      std::fprintf(stderr,
+                   "[LAYER_UNDO_PAGE_CLEANUP] freed_staged_missing=%zu "
+                   "freed_detached_retired=%zu reader_lifetime_verified=0\\n",
+                   freed_missing, freed_retired);
     }
   });
   size_t largest_bytes = 0, touched_bytes = 0;
