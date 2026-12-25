@@ -294,3 +294,8 @@ Commit 8b1f0ecd9409bbe516cbaab69ff6b23685de7a17. Staging records exact per-slot 
 ### F5-C06-D5 — mixed stack staging
 
 Commit d1efde0e4ea17b6e654d93112e14368a0e798ffc. Stage all supplied directories before exchanging outputs. Cross-directory census rejects duplicate slots/pages and requires complete shared-ledger coverage. No ledger consumption. Caller must supply both complete child stacks, independent detached outputs and exclusion. Pending final pair-wide preflight/commit orchestration, runtime attachment and rollback. Uncompiled; no Action dispatched.
+
+
+### F5-C06-D6 — cumulative detached commit gate
+
+Commit 7defe8a881a53f5f1983287706c1157b56ddaf48. Final stack preflight checks per-slot witnesses, duplicate descriptors/pages/outputs, source/output descriptor overlap and complete shared-token coverage before any ownership transfer. Census allocations precede commit. Requires exclusive access and unchanged staged owners; no runtime attachment or publication. Preflight refusal leaves ledger unchanged; post-commit rollback and runtime binding remain pending. Native compilation and qualification not run.
