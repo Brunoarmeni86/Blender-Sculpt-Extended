@@ -382,17 +382,23 @@ static void memfile_undosys_step_decode(
   MemFileUndoStep *us = reinterpret_cast<MemFileUndoStep *>(us_p);
   const bool decoded = BKE_memfile_undo_decode(us->data, undo_direction, use_old_bmain_data, C);
 
-  for (UndoStep *us_iter = us_p->next; us_iter; us_iter = us_iter->next) {
-    if (BKE_UNDOSYS_TYPE_IS_MEMFILE_SKIP(us_iter->type)) {
-      continue;
+  if (decoded) {
+    for (UndoStep *us_iter = us_p->next; us_iter; us_iter = us_iter->next) {
+      if (BKE_UNDOSYS_TYPE_IS_MEMFILE_SKIP(us_iter->type)) {
+        continue;
+      }
+      us_iter->is_applied = false;
     }
-    us_iter->is_applied = false;
+    for (UndoStep *us_iter = us_p; us_iter; us_iter = us_iter->prev) {
+      if (BKE_UNDOSYS_TYPE_IS_MEMFILE_SKIP(us_iter->type)) {
+        continue;
+      }
+      us_iter->is_applied = true;
+    }
   }
-  for (UndoStep *us_iter = us_p; us_iter; us_iter = us_iter->prev) {
-    if (BKE_UNDOSYS_TYPE_IS_MEMFILE_SKIP(us_iter->type)) {
-      continue;
-    }
-    us_iter->is_applied = true;
+  else {
+    us_p->decode_rejected_at = us_p;
+    std::fprintf(stderr, "[BSE_MEMFILE_DECODE] rejected=1\n");
   }
 
   /* bmain has been freed. */
