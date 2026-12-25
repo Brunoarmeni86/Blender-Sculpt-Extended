@@ -8174,6 +8174,9 @@ try
     if (!candidate_ledger.shared_size()) {
       return "F5 retained HIGH probe found no shared pages";
     }
+    if (!separate_retained_mesh_pair_valid(*first, *second, live_pages, candidate_ledger)) {
+      return "F5 retained base Mesh ownership refused";
+    }
     const char *writer_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_RETAIN_REBASE");
     if (writer_flag && std::strcmp(writer_flag, "1") == 0) {
       for (int child = 0; child < 2; ++child) {
