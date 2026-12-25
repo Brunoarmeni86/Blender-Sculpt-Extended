@@ -429,3 +429,8 @@ Commit ca31332d. Internal decoder returns whether requested callback was invoked
 ### F5-C06-F1E3E3C — reconstructed HIGH inventory
 
 Commit 9d34a048. Opt-in BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT=1 audits nonempty Multires layer stacks on current Main after successful decode, strict extents, matched binding and legacy write authority. Diagnostic counts only; no cursor change or quarantine clearing. Does not prove payload equivalence, cross-stack allocation uniqueness or recovery of exchanged undo payload. Native qualification pending. No Action.
+
+
+### F5-C06-F1E3E3D — reconstructed HIGH alias census
+
+Commit 71649da7. Under existing opt-in MemFile audit, census raw HIGH payload addresses across accepted legacy stacks, check descriptor extent, report duplicate addresses separately. Expected O(N) time and O(N) pointer metadata; no payload copies. Diagnostic only; excludes rejected stacks and does not prove allocation non-overlap or numerical equivalence. Allocation-failure handling and native qualification pending. Quarantine unchanged. No Action.
