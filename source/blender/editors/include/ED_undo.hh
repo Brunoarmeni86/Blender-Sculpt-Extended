@@ -21,6 +21,7 @@ struct PointerRNA;
 struct Object;
 struct Scene;
 struct UndoStack;
+struct UndoStep;
 struct ViewLayer;
 struct bContext;
 struct wmOperator;
@@ -79,6 +80,15 @@ bool ED_undo_is_valid(const bContext *C, const char *undoname);
  * Returns true if there are redo steps available.
  */
 bool ED_undo_has_redo_step(const bContext *C);
+
+/* F1E3E4C2b: inspect a live MemFile checkpoint without exposing its private
+ * storage. This is diagnostic only and never authorizes quarantine release. */
+struct MemFileHighDiagnostic {
+  bool reference_valid = false;
+  bool decode_verified = false;
+  uint64_t reference_fingerprint = 0;
+};
+bool ED_memfile_high_diagnostic(const UndoStep *step, MemFileHighDiagnostic &result);
 
 bool ED_undo_is_memfile_compatible(const bContext *C);
 
