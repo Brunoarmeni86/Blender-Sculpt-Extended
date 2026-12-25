@@ -809,6 +809,48 @@ TEST(MultiresNativeHighOwnerV02, RepeatedPopulatedDestinationReusePreservesIsola
   clear(src);
 }
 
+TEST(MultiresNativeHighOwnerV02, ReorderedDestinationLayersReuseByUniqueUid)
+{
+  MultiresModifierData src{}, dst{};
+  auto make_layer = [](const int uid, const float value) {
+    auto *layer = MEM_new<MultiresSculptLayer>("H04 UID reuse layer");
+    layer->sculpt_uid = uid;
+    layer->level = 2;
+    layer->grids_num = 1;
+    layer->disps = MEM_new_array_zeroed<MDisps>(1, "H04 UID reuse directory");
+    layer->disps[0].level = 2;
+    layer->disps[0].totdisp = 4;
+    layer->disps[0].disps = MEM_new_array_zeroed<float[3]>(4, "H04 UID reuse page");
+    layer->disps[0].disps[0][0] = value;
+    return layer;
+  };
+  BLI_addtail(&src.sculpt_layers, make_layer(71, 71.0f));
+  BLI_addtail(&src.sculpt_layers, make_layer(72, 72.0f));
+  /* Deliberately reverse the destination order. */
+  auto *old72 = make_layer(72, -72.0f);
+  auto *old71 = make_layer(71, -71.0f);
+  BLI_addtail(&dst.sculpt_layers, old72);
+  BLI_addtail(&dst.sculpt_layers, old71);
+  auto *page72 = old72->disps[0].disps;
+  auto *page71 = old71->disps[0].disps;
+  copy_after_generic(dst, src, true, [&]() { clear(dst); });
+  auto *new71 = static_cast<MultiresSculptLayer *>(dst.sculpt_layers.first);
+  ASSERT_NE(new71, nullptr);
+  auto *new72 = new71->next;
+  ASSERT_NE(new72, nullptr);
+  EXPECT_EQ(new71->sculpt_uid, 71);
+  EXPECT_EQ(new72->sculpt_uid, 72);
+  EXPECT_EQ(new71->disps[0].disps, page71);
+  EXPECT_EQ(new72->disps[0].disps, page72);
+  EXPECT_EQ(new71->disps[0].disps[0][0], 71.0f);
+  EXPECT_EQ(new72->disps[0].disps[0][0], 72.0f);
+  new71->disps[0].disps[0][0] = -1.0f;
+  auto *source71 = static_cast<MultiresSculptLayer *>(src.sculpt_layers.first);
+  EXPECT_EQ(source71->disps[0].disps[0][0], 71.0f);
+  clear(dst);
+  clear(src);
+}
+
 TEST(MultiresNativeHighOwnerV02, PopulatedDestinationCopyABMeasurement)
 {
   /* This is a bounded native microbenchmark, not an L5 scene benchmark.
