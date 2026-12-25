@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include <new>
+#include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <type_traits>
 #include "testing/testing.h"
@@ -803,6 +805,78 @@ TEST(MultiresNativeHighOwnerV02, RepeatedPopulatedDestinationReusePreservesIsola
     EXPECT_EQ(from->disps[0].disps[0][0], float(iteration + 1));
   }
   clear(dst);
+  clear(src);
+}
+
+TEST(MultiresNativeHighOwnerV02, PopulatedDestinationCopyABMeasurement)
+{
+  /* This is a bounded native microbenchmark, not an L5 scene benchmark.
+   * Each lane starts with its own populated, exclusively owned destination. */
+  constexpr int grids = 128;
+  constexpr int samples = 256;
+  constexpr int iterations = 12;
+  MultiresModifierData src{};
+  auto *from = MEM_new<MultiresSculptLayer>("H02 AB source");
+  from->sculpt_uid = 29;
+  from->level = 2;
+  from->grids_num = grids;
+  from->disps = MEM_new_array_zeroed<MDisps>(grids, "H02 AB source directory");
+  for (int i = 0; i < grids; ++i) {
+    from->disps[i].level = 2;
+    from->disps[i].totdisp = samples;
+    from->disps[i].disps = MEM_new_array_zeroed<float[3]>(samples, "H02 AB source page");
+    from->disps[i].disps[0][0] = float(i + 1);
+  }
+  BLI_addtail(&src.sculpt_layers, from);
+  for (int lane = 0; lane < 2; ++lane) {
+    const bool reuse = lane == 1;
+    MultiresModifierData dst{};
+    auto *old = MEM_new<MultiresSculptLayer>("H02 AB destination");
+    old->sculpt_uid = from->sculpt_uid;
+    old->level = from->level;
+    old->grids_num = grids;
+    old->disps = MEM_new_array_zeroed<MDisps>(grids, "H02 AB destination directory");
+    for (int i = 0; i < grids; ++i) {
+      old->disps[i].level = 2;
+      old->disps[i].totdisp = samples;
+      old->disps[i].disps = MEM_new_array_zeroed<float[3]>(samples, "H02 AB destination page");
+    }
+    BLI_addtail(&dst.sculpt_layers, old);
+    int reused_pages = 0;
+    const auto start = std::chrono::steady_clock::now();
+    for (int iteration = 0; iteration < iterations; ++iteration) {
+      auto *before = static_cast<MultiresSculptLayer *>(dst.sculpt_layers.first);
+      ASSERT_NE(before, nullptr);
+      auto *first_page = before->disps[0].disps;
+      from->disps[0].disps[0][1] = float(iteration + 1);
+      copy_after_generic(dst, src, reuse, [&]() { clear(dst); });
+      auto *after = static_cast<MultiresSculptLayer *>(dst.sculpt_layers.first);
+      ASSERT_NE(after, nullptr);
+      ASSERT_NE(after->disps, nullptr);
+      ASSERT_NE(after->disps[0].disps, nullptr);
+      if (after->disps[0].disps == first_page) {
+        ++reused_pages;
+      }
+      EXPECT_EQ(after->disps[0].disps[0][1], float(iteration + 1));
+      EXPECT_EQ(after->disps[grids - 1].disps[0][0], float(grids));
+      EXPECT_NE(after->disps[0].disps, from->disps[0].disps);
+      after->disps[0].disps[0][1] = -1.0f;
+      EXPECT_EQ(from->disps[0].disps[0][1], float(iteration + 1));
+    }
+    const auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - start)
+                                .count();
+    std::printf("[HIGH_COW01_POPULATED_AB] lane=%s iterations=%d grids=%d samples=%d "
+                "elapsed_us=%lld reused_first_pages=%d payload_bytes=%llu\\n",
+                reuse ? "reuse" : "ordinary", iterations, grids, samples,
+                static_cast<long long>(elapsed_us), reused_pages,
+                static_cast<unsigned long long>(grids) * samples * sizeof(float[3]));
+    std::fflush(stdout);
+    if (reuse) {
+      EXPECT_EQ(reused_pages, iterations);
+    }
+    clear(dst);
+  }
   clear(src);
 }
 
