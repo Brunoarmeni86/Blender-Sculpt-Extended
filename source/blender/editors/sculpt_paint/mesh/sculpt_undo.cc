@@ -406,6 +406,8 @@ struct StepData {
   bool position_restore_rejected = false;
   /* Sticky for this step: an uncertain publication cannot be retried as a clean swap. */
   bool position_recovery_quarantined = false;
+  /* Capture the history direction at the first uncertain exchange. */
+  bool position_recovery_expected_applied = false;
   std::unique_ptr<ColorMasterSnapshotV04> color_master_v04;
   std::unique_ptr<FaceSetsL0MasterSnapshot> facesets_l0_master;
   std::unique_ptr<bke::facesets_visibility_rc2::Snapshot> facesets_visibility;
@@ -6692,13 +6694,18 @@ static void step_decode_undo_impl(bContext *C, Depsgraph *depsgraph, SculptUndoS
 
   if (us->data.position_recovery_quarantined) {
     us->data.position_restore_rejected = true;
-    std::fprintf(stderr, "[LAYER_UNDO_RECOVERY] quarantined_step=1\n");
+    std::fprintf(stderr,
+                 "[LAYER_UNDO_RECOVERY] quarantined_step=1 expected_applied=%d actual_applied=%d\n",
+                 int(us->data.position_recovery_expected_applied), int(us->step.is_applied));
     return;
   }
   us->data.position_restore_rejected = false;
   sculpt_layer_undo_trace_state(C, *us, "UNDO_BEFORE");
   restore_list(C, depsgraph, us->data);
   sculpt_layer_undo_trace_state(C, *us, "UNDO_AFTER");
+  if (us->data.position_recovery_quarantined) {
+    us->data.position_recovery_expected_applied = true;
+  }
   if (!us->data.position_restore_rejected) { us->step.is_applied = false; }
 }
 
@@ -6708,13 +6715,18 @@ static void step_decode_redo_impl(bContext *C, Depsgraph *depsgraph, SculptUndoS
 
   if (us->data.position_recovery_quarantined) {
     us->data.position_restore_rejected = true;
-    std::fprintf(stderr, "[LAYER_UNDO_RECOVERY] quarantined_step=1\n");
+    std::fprintf(stderr,
+                 "[LAYER_UNDO_RECOVERY] quarantined_step=1 expected_applied=%d actual_applied=%d\n",
+                 int(us->data.position_recovery_expected_applied), int(us->step.is_applied));
     return;
   }
   us->data.position_restore_rejected = false;
   sculpt_layer_undo_trace_state(C, *us, "REDO_BEFORE");
   restore_list(C, depsgraph, us->data);
   sculpt_layer_undo_trace_state(C, *us, "REDO_AFTER");
+  if (us->data.position_recovery_quarantined) {
+    us->data.position_recovery_expected_applied = false;
+  }
   if (!us->data.position_restore_rejected) { us->step.is_applied = true; }
 }
 
