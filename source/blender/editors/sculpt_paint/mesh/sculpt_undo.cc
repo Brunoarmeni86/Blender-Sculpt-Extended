@@ -3683,30 +3683,62 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
     return SculptLayerPersistentRestoreResult::Refreshed;
   }
 
-  /* Optional representation witness. Raw fallback nodes are deliberately
-   * incomparable until their native payload has a dedicated witness. */
+  /* F1E3E4B2: representation witness for both compressed and retained raw
+   * nodes. This is diagnostic only: a matching hash cannot release quarantine. */
   const auto fingerprint = [](PositionUndoStorage &storage, uint64_t &result) {
-    storage.ensure_compression_complete();
-    for (const auto &node : storage.nodes_to_compress) {
-      if (node) return false;
-    }
-    uint64_t hash = 14695981039346656037ULL;
-    const auto mix = [&](const auto &arrays) {
-      for (const auto &array : arrays) {
-        const uint64_t size = array.size();
-        hash = (hash ^ size) * 1099511628211ULL;
-        const auto *bytes = reinterpret_cast<const unsigned char *>(array.data());
-        for (size_t i = 0; i < size * sizeof(*array.data()); ++i) {
+    try {
+      storage.ensure_compression_complete();
+      if (storage.nodes_to_compress.size() != storage.compressed_indices.size() ||
+          storage.nodes_to_compress.size() != storage.compressed_positions.size() ||
+          storage.nodes_to_compress.size() != storage.compressed_layer_disps.size() ||
+          storage.nodes_to_compress.size() != storage.layer_grid_presence.size() ||
+          storage.nodes_to_compress.size() != storage.node_extents.size()) {
+        return false;
+      }
+      uint64_t hash = 14695981039346656037ULL;
+      const auto mix_bytes = [&](const void *data, const size_t count) {
+        const auto *bytes = static_cast<const unsigned char *>(data);
+        for (size_t i = 0; i < count; ++i) {
           hash = (hash ^ bytes[i]) * 1099511628211ULL;
         }
+      };
+      const auto mix_span = [&](const auto values) {
+        const uint64_t count = values.size();
+        mix_bytes(&count, sizeof(count));
+        mix_bytes(values.data(), values.size_in_bytes());
+      };
+      for (const int i : storage.nodes_to_compress.index_range()) {
+        const Node *raw = storage.raw_node(i);
+        const uint8_t representation = raw ? 1 : 0;
+        mix_bytes(&representation, sizeof(representation));
+        if (raw) {
+          const Span<int> indices = storage.multires_undo ? raw->grids.as_span() :
+                                                            raw->vert_indices.as_span();
+          const Span<float3> positions = raw->orig_position.is_empty() ?
+                                             raw->position.as_span() :
+                                             raw->orig_position.as_span();
+          if (indices.size() != storage.node_extents[i].indices ||
+              positions.size() != storage.node_extents[i].positions) {
+            return false;
+          }
+          mix_span(indices);
+          mix_span(positions);
+          mix_span(raw->sculpt_layer_disps.as_span());
+        }
+        else {
+          mix_span(storage.compressed_indices[i].as_span());
+          mix_span(storage.compressed_positions[i].as_span());
+          mix_span(storage.compressed_layer_disps[i].as_span());
+        }
+        mix_span(storage.layer_grid_presence[i].as_span());
       }
-    };
-    mix(storage.compressed_indices);
-    mix(storage.compressed_positions);
-    mix(storage.compressed_layer_disps);
-    mix(storage.layer_grid_presence);
-    result = hash;
-    return true;
+      result = hash;
+      return true;
+    }
+    catch (...) {
+      /* A failed optional diagnostic must not unwind an uncertain Undo decode. */
+      return false;
+    }
   };
   const char *recovery_audit = std::getenv("BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT");
   uint64_t before_payload = 0;
