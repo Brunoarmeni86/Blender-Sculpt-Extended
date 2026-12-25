@@ -494,3 +494,8 @@ Commit 544c7d9a2a1d7c0c2339526a197ba694f3dd3867. Adds an explicit diagnostic gat
 ### F5-C06-F1E3E4D2a — post-failure HIGH structural ownership inspection
 
 Commit 9c017bd484240b851dc33fa3efa4277801442313. On uncertain Sculpt Undo recovery, inspect the current Multires storage with the existing inspect_storage() inventory, matched binding requirement, and legacy HIGH write admissibility. Report ownership_structure_valid separately from ownership_verified: the former is a structural observation, not a proof of lifetime, page provenance, alias freedom, or successful rollback. Exceptions in this optional diagnostic are contained. Geometry equivalence and atomic history reconciliation remain unverified; eligibility is always false and sticky quarantine cannot be cleared. Source published but not compiled or native-tested; no benchmark or Action dispatched. D2b must add a provenance/lifetime receipt and independent geometry comparator before controlled recovery is considered.
+
+
+### F5-C06-F1E3E4D2b — live HIGH page extent and alias census
+
+Commit f2a92f64b622e76516798a54ac886fadd94ac424. Adds a bounded diagnostic census of currently bound Multires HIGH page descriptors after an uncertain Undo payload recovery: level/area consistency, allocated extents, and duplicate live page addresses. It deliberately does not dereference retired pages. Passing this census is not proof of allocation provenance, exclusive ownership, safe lifetime, or geometry equivalence. Ownership verification and recovery eligibility remain false; sticky Undo quarantine is unchanged. No native build, test, benchmark or Action dispatched. Next: independent geometry witness and authoritative ownership/lifetime receipts before any recovery enablement.
