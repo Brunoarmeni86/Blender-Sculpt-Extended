@@ -8151,7 +8151,10 @@ try
 
   Object source_before = dna::shallow_copy(object);
   source_before.data = &source_mesh->id;
-  for (int child_index = 0; child_index < 2; child_index++) {
+  const char *bilateral_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_BILATERAL");
+  const bool bilateral = f5_single && f5_fail_grid == 0 && bilateral_flag &&
+                         std::strcmp(bilateral_flag, "1") == 0;
+  const auto prepare_ordinary_child = [&](const int child_index) -> const char * {
     Mesh *part = child_index == 0 ? first.get() : second.get();
     MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;
     auto f5_start = std::chrono::steady_clock::now();
@@ -8173,7 +8176,28 @@ try
       return "Separate private companion binding failed";
     }
     f5_phase("remap_binding", child_index, f5_start);
-    f5_start = std::chrono::steady_clock::now();
+    return nullptr;
+  };
+  if (bilateral) {
+    for (int child_index = 0; child_index < 2; child_index++) {
+      if (const char *error = prepare_ordinary_child(child_index)) {
+        return error;
+      }
+    }
+    if (!separate_modifier_pair_provenance_valid(first_candidate, second_candidate,
+                                                 candidate_ledger)) {
+      return "F5 bilateral prepared pair provenance refused";
+    }
+  }
+  for (int child_index = 0; child_index < 2; child_index++) {
+    Mesh *part = child_index == 0 ? first.get() : second.get();
+    MultiresModifierData &candidate = child_index == 0 ? first_candidate : second_candidate;
+    if (!bilateral) {
+      if (const char *error = prepare_ordinary_child(child_index)) {
+        return error;
+      }
+    }
+    auto f5_start = std::chrono::steady_clock::now();
     Object destination = dna::shallow_copy(object);
     destination.data = &part->id;
     if (!f5_ownership(child_index, *part, candidate)) {
@@ -8185,8 +8209,8 @@ try
      * Keep the first child on the existing fault-injectable path. The
      * managed path is opt-in until native cumulative qualification passes. */
     const char *managed_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_MANAGED");
-    const bool managed_second = f5_single && child_index == 1 && managed_flag &&
-                                std::strcmp(managed_flag, "1") == 0;
+    const bool managed_second = bilateral || (f5_single && child_index == 1 && managed_flag &&
+                                std::strcmp(managed_flag, "1") == 0);
     if (managed_second &&
         !separate_modifier_pair_provenance_valid(first_candidate, second_candidate,
                                                  candidate_ledger))
@@ -8195,7 +8219,8 @@ try
     }
     const char *rebase_error = managed_second ?
         multiresModifier_rebaseAfterSeparateManaged(
-            &source_before, mmd, &destination, &candidate, first_candidate,
+            &source_before, mmd, &destination, &candidate,
+            child_index == 0 ? second_candidate : first_candidate,
             candidate_ledger, live_pages) :
         multiresModifier_rebaseAfterSeparate(
             &source_before, mmd, &destination, &candidate,
