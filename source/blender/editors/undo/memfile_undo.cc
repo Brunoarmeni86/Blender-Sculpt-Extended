@@ -77,6 +77,8 @@ struct MemFileUndoStep {
   MemFileUndoData *data;
   uint64_t high_payload_fingerprint;
   bool high_payload_fingerprint_valid;
+  /* Historical diagnostic only; not a current Main authority token. */
+  bool high_payload_decode_verified;
   /* SEP12I: only explicitly paired Separate checkpoints restore Edit Mode.
    * Blender intentionally serializes MemFile objects outside Edit Mode.
    * These POD identities belong to the history step, not to the scene. */
@@ -359,6 +361,7 @@ static void memfile_undosys_step_decode(
     }
   });
   BLI_assert(undo_direction != STEP_INVALID);
+  reinterpret_cast<MemFileUndoStep *>(us_p)->high_payload_decode_verified = false;
   /* D7-C05C: invalidate old live views before Main decode, including
    * reused depsgraphs and failed decodes. No old pointers survive this loop.
    * Deferred evaluator destruction remains owned by the native lifetime. */
@@ -644,6 +647,10 @@ static void memfile_undosys_step_decode(
           }
         }
       }
+      us->high_payload_decode_verified = comparable &&
+          actual == us->high_payload_fingerprint && rejected == 0 && duplicate_pages == 0;
+      std::fprintf(stderr, "[BSE_MEMFILE_HIGH_CHECKPOINT] verified=%d quarantine_clear=0\n",
+                   int(us->high_payload_decode_verified));
       std::fprintf(stderr, "[BSE_MEMFILE_HIGH_ALIAS] unique=%zu duplicates=%zu quarantine_clear=0\n",
                    high_pages.size(), duplicate_pages);
       std::fprintf(stderr, "[BSE_MEMFILE_HIGH_AUDIT] checked=%zu rejected=%zu quarantine_clear=0\n",
