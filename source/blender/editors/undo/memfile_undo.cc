@@ -33,6 +33,7 @@
 #include "BKE_main.hh"
 #include "BKE_global.hh"
 #include "BKE_multires.hh"
+#include "BKE_multires_sculpt_layers.hh"
 #include "BKE_mesh.hh"
 #include "BKE_multires_undo_cache_guard.hh"
 #include "BKE_paint.hh"
@@ -515,6 +516,37 @@ static void memfile_undosys_step_decode(
       }
     }
     FOREACH_MAIN_ID_END;
+  }
+
+  /* Diagnostic only: a successful read is not proof of recovered HIGH ownership.
+   * Do not change cursor semantics after Main has already been replaced. */
+  const char *high_audit = std::getenv("BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT");
+  if (decoded && high_audit && high_audit[0] == '1' && high_audit[1] == '\0') {
+    size_t checked = 0, rejected = 0;
+    for (const Object &object : bmain->objects) {
+      if (object.type != OB_MESH || !object.data) {
+        continue;
+      }
+      const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+      for (const ModifierData &md : object.modifiers) {
+        if (md.type != eModifierType_Multires) {
+          continue;
+        }
+        const auto &mmd = reinterpret_cast<const MultiresModifierData &>(md);
+        if (mmd.sculpt_layers.is_empty()) {
+          continue;
+        }
+        ++checked;
+        const auto inventory = bke::multires_layers::inspect_storage(mmd, mesh, true);
+        if (inventory.rejected ||
+            inventory.binding != bke::multires_owner::Binding::Matched ||
+            !bke::multires_layers::legacy_high_stack_write_allowed(mmd)) {
+          ++rejected;
+        }
+      }
+    }
+    std::fprintf(stderr, "[BSE_MEMFILE_HIGH_AUDIT] checked=%zu rejected=%zu quarantine_clear=0\n",
+                 checked, rejected);
   }
 
   if (is_final && us->symmetry_sculpt_object_uid) {
