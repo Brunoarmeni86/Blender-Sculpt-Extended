@@ -269,3 +269,8 @@ Commits ed97f0b9a232ddfc9c2790be031b103836859fe9 and b5a4e4465862725ef1a8b401125
 ### F5-C06-A/B — retained HIGH detached preparation probe
 
 Commits a049f67c, 5fb7997c, 65f24673. Expose existing managed pair API and connect isolated retention-only diagnostic with BLENDER_MULTIRES_SEPARATE_F5_RETAIN_PROBE=1 plus SINGLE_PASS and BILATERAL flags. Refuse sync/transfer/prepared publication routes. No legacy remap or numeric writer invoked by this probe. Log shared/private page counts; zero shared pages is refusal. Existing RAII disarms candidate descriptors before ledger destruction. Probe intentionally returns diagnostic refusal rather than publishing. Pending: native compilation, independent Mesh ownership witness, managed rebase integration, safe token handoff or materialization, rollback and persistence qualification. No Action dispatched; no measured savings claimed.
+
+
+### F5-C06-C — retained pair regional writer diagnostic
+
+Commit e613f71d2a04ca4b6e016c918234f62ccee1c07b. Additional flag BLENDER_MULTIRES_SEPARATE_F5_RETAIN_REBASE=1 under the retention probe invokes the existing managed writer for both detached children, checking binding and managed pair provenance after each. Logs remaining shared and private pages. No publication or legacy transfer permitted. Pending independent Mesh ownership witness and full channel/numeric equivalence, token handoff, native compilation and fault/rollback qualification. No Action dispatched.
