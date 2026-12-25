@@ -434,3 +434,8 @@ Commit 9d34a048. Opt-in BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT=1 audits nonempty Mu
 ### F5-C06-F1E3E3D — reconstructed HIGH alias census
 
 Commit 71649da7. Under existing opt-in MemFile audit, census raw HIGH payload addresses across accepted legacy stacks, check descriptor extent, report duplicate addresses separately. Expected O(N) time and O(N) pointer metadata; no payload copies. Diagnostic only; excludes rejected stacks and does not prove allocation non-overlap or numerical equivalence. Allocation-failure handling and native qualification pending. Quarantine unchanged. No Action.
+
+
+### F5-C06-F1E3E3E — diagnostic exception containment
+
+Commit b6fc7e85. Catch exceptions within optional reconstructed HIGH inventory and alias census; emit incomplete=1 and retain quarantine. Do not unwind a successful Main decode due to diagnostic metadata allocation failure. Exact payload reference and undo history reconciliation remain pending. No native build or Action.
