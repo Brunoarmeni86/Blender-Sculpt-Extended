@@ -3802,12 +3802,30 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
                      int(checkpoint_readable && memfile_witness.decode_verified),
                      int(before_valid));
       }
+      /* F1E3E4D1: conservative recovery eligibility census. An unchanged
+       * representation is not proof of geometry, ownership or history. */
+      uint64_t after_payload = 0;
+      const bool representation_comparable = before_valid &&
+          fingerprint(*step_data.position_step_storage, after_payload);
+      const bool representation_unchanged = representation_comparable &&
+                                            before_payload == after_payload;
+      const bool geometry_equivalent = false; /* Native comparison not yet qualified. */
+      const bool ownership_verified = false; /* No post-failure ownership receipt. */
+      const bool history_reconciled = false; /* No atomic history rollback receipt. */
+      const bool recovery_eligible = representation_unchanged && geometry_equivalent &&
+                                     ownership_verified && history_reconciled;
+      std::fprintf(stderr,
+                   "[LAYER_UNDO_RECOVERY_GATE] representation_comparable=%d "
+                   "representation_unchanged=%d geometry_equivalent=%d "
+                   "ownership_verified=%d history_reconciled=%d "
+                   "eligible=%d quarantine_clear=0\\n",
+                   int(representation_comparable), int(representation_unchanged),
+                   int(geometry_equivalent), int(ownership_verified),
+                   int(history_reconciled), int(recovery_eligible));
       if (before_valid) {
-        uint64_t after_payload = 0;
-        const bool comparable = fingerprint(*step_data.position_step_storage, after_payload);
         std::fprintf(stderr,
-                     "[LAYER_UNDO_PAYLOAD_WITNESS] comparable=%d unchanged=%d quarantine_clear=0\n",
-                     int(comparable), int(comparable && before_payload == after_payload));
+                     "[LAYER_UNDO_PAYLOAD_WITNESS] comparable=%d unchanged=%d quarantine_clear=0\\n",
+                     int(representation_comparable), int(representation_unchanged));
       }
     }
     return reject(recovery_failed ? "LAYER_RECOVERY_FAILED" : "LAYER_STAGE_OR_REFRESH_REJECTED");
