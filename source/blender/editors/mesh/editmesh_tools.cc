@@ -8201,6 +8201,15 @@ try
       std::fprintf(stderr,
                    "[BSE_F5_RETAIN_REBASE] shared_pages=%zu private_pages=%zu publish=0\n",
                    candidate_ledger.shared_size(), candidate_ledger.size());
+      const char *runtime_flag = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_RETAIN_RUNTIME");
+      if (runtime_flag && std::strcmp(runtime_flag, "1") == 0) {
+        if (!separate_mixed_runtime_probe(first_candidate, second_candidate,
+                                          candidate_ledger, live_pages)) {
+          return "F5 retained runtime diagnostic refused";
+        }
+        std::fprintf(stderr, "[BSE_F5_RETAIN_RUNTIME] adoption_retirement=1 publish=0\n");
+        return "F5 retained runtime diagnostic completed; publication is disabled";
+      }
       return "F5 retained rebase diagnostic completed; publication is disabled";
     }
     return "F5 retained HIGH pair validated; publication is disabled";
