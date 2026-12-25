@@ -324,3 +324,8 @@ Commit 03b0f8340808f53ddd0ad61e429e2de4aeebe897. MixedSeparateDiscardScope recor
 ### F5-C06-E6 — end-to-end detached runtime diagnostic
 
 Commits 39686d5d, b21570f5, dc454fc0. Under retained rebase diagnostic, BLENDER_MULTIRES_SEPARATE_F5_RETAIN_RUNTIME=1 invokes scoped mixed adoption, validates writable bindings and zero outstanding shared ledger tokens, retires owners, then checks remaining companion provenance. No scene publication; successful diagnostic returns a deliberate refusal string. Pending native compilation, independent mesh witness, numerical/channel equivalence, writer audit and production rollback. No Action dispatched.
+
+
+### F5-C06-F2 — independent base ownership witness
+
+Commits a03f6026, 31182c70, 7ac06c46, c8f26a00. Retained diagnostic now checks both Mesh identities, CD_MDISPS and grid mask directories and payload addresses against live census, sibling allocations and companion ledger, before and after managed rebase. This is a base multires CustomData witness, not a census of every Mesh attribute or numerical equivalence. F1 writer audit and F3 channel equivalence remain pending. No native build or Action dispatched.
