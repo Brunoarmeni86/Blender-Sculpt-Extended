@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include <new>
 #include <chrono>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <type_traits>
@@ -843,11 +844,17 @@ TEST(MultiresNativeHighOwnerV02, PopulatedDestinationCopyABMeasurement)
     }
     BLI_addtail(&dst.sculpt_layers, old);
     int reused_pages = 0;
+    int reused_grid_pages = 0;
+    int unexpected_aliases = 0;
     const auto start = std::chrono::steady_clock::now();
     for (int iteration = 0; iteration < iterations; ++iteration) {
       auto *before = static_cast<MultiresSculptLayer *>(dst.sculpt_layers.first);
       ASSERT_NE(before, nullptr);
       auto *first_page = before->disps[0].disps;
+      std::array<float (*)[3], grids> prior_pages{};
+      for (int i = 0; i < grids; ++i) {
+        prior_pages[i] = before->disps[i].disps;
+      }
       from->disps[0].disps[0][1] = float(iteration + 1);
       copy_after_generic(dst, src, reuse, [&]() { clear(dst); });
       auto *after = static_cast<MultiresSculptLayer *>(dst.sculpt_layers.first);
@@ -859,7 +866,12 @@ TEST(MultiresNativeHighOwnerV02, PopulatedDestinationCopyABMeasurement)
       }
       EXPECT_EQ(after->disps[0].disps[0][1], float(iteration + 1));
       EXPECT_EQ(after->disps[grids - 1].disps[0][0], float(grids));
-      EXPECT_NE(after->disps[0].disps, from->disps[0].disps);
+      for (int i = 0; i < grids; ++i) {
+        reused_grid_pages += int(after->disps[i].disps == prior_pages[i]);
+        unexpected_aliases += int(after->disps[i].disps == from->disps[i].disps);
+        EXPECT_EQ(after->disps[i].disps[0][0], float(i + 1));
+      }
+      EXPECT_EQ(unexpected_aliases, 0);
       after->disps[0].disps[0][1] = -1.0f;
       EXPECT_EQ(from->disps[0].disps[0][1], float(iteration + 1));
     }
@@ -867,14 +879,16 @@ TEST(MultiresNativeHighOwnerV02, PopulatedDestinationCopyABMeasurement)
                                 std::chrono::steady_clock::now() - start)
                                 .count();
     std::printf("[HIGH_COW01_POPULATED_AB] lane=%s iterations=%d grids=%d samples=%d "
-                "elapsed_us=%lld reused_first_pages=%d payload_bytes=%llu\n",
+                "elapsed_us=%lld reused_first_pages=%d reused_grid_pages=%d aliases=%d payload_bytes=%llu\n",
                 reuse ? "reuse" : "ordinary", iterations, grids, samples,
-                static_cast<long long>(elapsed_us), reused_pages,
+                static_cast<long long>(elapsed_us), reused_pages, reused_grid_pages, unexpected_aliases,
                 static_cast<unsigned long long>(grids) * samples * sizeof(float[3]));
     std::fflush(stdout);
     if (reuse) {
       EXPECT_EQ(reused_pages, iterations);
+      EXPECT_EQ(reused_grid_pages, grids * iterations);
     }
+    EXPECT_EQ(unexpected_aliases, 0);
     clear(dst);
   }
   clear(src);
