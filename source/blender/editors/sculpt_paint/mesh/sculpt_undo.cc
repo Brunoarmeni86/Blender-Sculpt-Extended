@@ -2973,7 +2973,7 @@ try
     if (cleanup_audit && (freed_missing || freed_retired)) {
       std::fprintf(stderr,
                    "[LAYER_UNDO_PAGE_CLEANUP] freed_staged_missing=%zu "
-                   "freed_detached_retired=%zu reader_lifetime_verified=0\\n",
+                   "freed_detached_retired=%zu reader_lifetime_verified=0\n",
                    freed_missing, freed_retired);
     }
   });
