@@ -284,3 +284,8 @@ Commits c9c71374 and 18aee706. Ledger exposes non-owning token lookup guarded by
 ### F5-C06-D3 — mixed HIGH directory staging
 
 Commit dd3a1bcf2616edcaabaf55224042e3a8502ffb81. NativeHighDirectory stages retained shared references, private adoption metadata and sparse slots without consuming ledger entries. Rejects duplicate addresses, invalid layout, protected private pointers and missing ledger provenance. Hidden remains external. Failure destroys staging only. Pending D4: revalidate exact descriptor identity across both stacks and perform allocation-free commit with ledger consumption, runtime binding and rollback. Not connected to publication; uncompiled; no Action dispatched.
+
+
+### F5-C06-D4 — mixed directory commit primitives
+
+Commit 8b1f0ecd9409bbe516cbaab69ff6b23685de7a17. Staging records exact per-slot addresses. Preflight checks address/layout identity and ledger membership. Internal prevalidated commit consumes retained tokens only after independent references exist, transfers private allocations without copying, and clears source mirrors. Requires pair-wide disjointness and preflight under exclusion before first commit. Unexpected ledger mismatch terminates; not a recoverable public entry point. Runtime binding, pair orchestration and rollback remain pending. No native build or Action dispatched.
