@@ -5577,17 +5577,33 @@ static const char *rebase_after_separate_with_ownership(Object *source,
                 }
                 const size_t extent = MEM_allocN_len(old);
                 const int level = grid->level, samples = grid->totdisp;
+                /* Diagnostic only: snapshot the complete original allocation,
+                 * including trailing capacity, before injecting a refusal. */
+                std::vector<unsigned char> fault_original;
+                if (detach_fault_stage) {
+                  try {
+                    fault_original.resize(extent);
+                  }
+                  catch (...) {
+                    return "F5 detach fault snapshot allocation refused";
+                  }
+                  std::memcpy(fault_original.data(), old, extent);
+                }
+
                 if (!bke::multires_layers::resident_high::detach_separate_high(
                         *grid, *ledger, *protected_pages, detach_fault_stage)) {
                   if (detach_fault_stage) {
                     if (grid->disps != old || grid->level != level ||
                         grid->totdisp != samples || !ledger->contains_shared(old) ||
                         ledger->contains(old) || ledger->size() != private_count ||
-                        ledger->shared_size() != shared_count || !census()) {
+                        ledger->shared_size() != shared_count ||
+                        MEM_allocN_len(old) != extent ||
+                        std::memcmp(fault_original.data(), old, extent) != 0 ||
+                        !census()) {
                       return "F5 detach fault rollback invariant failed";
                     }
                     std::fprintf(stderr,
-                                 "[BSE_F5_DETACH_FAULT] stage=%d rollback=1 publish=0\n",
+                                 "[BSE_F5_DETACH_FAULT] stage=%d rollback=1 payload_exact=1 publish=0\n",
                                  detach_fault_stage);
                     return "F5 injected HIGH detach refusal";
                   }
