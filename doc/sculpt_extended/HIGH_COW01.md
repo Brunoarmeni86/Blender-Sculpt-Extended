@@ -622,3 +622,8 @@ Native source commit a8a7dfc5fabf209a32313d16a161852baea9ea3c adds `MultiresNati
 ### H03 native A/B full-page verification extension (2026-12-25)
 
 Code commit 49f16cd32f987ec2469e305c7af4aa44ce196ee5 extends the bounded 128-grid, 12-copy fixture to snapshot all 128 destination page pointers per iteration; check every page payload against source, count all recovered pages (expected 1536 in reuse lane), and count/assert zero source aliases. The receipt now includes `reused_grid_pages` and `aliases`. Infrastructure commit f3cd695ff3a957e12b5990f8d27825582b4231b0 pins this revision. Native compile, test outcome, elapsed times, and real-world RAM benefit remain UNVERIFIED. H04 production integration remains a separate pending audit because L5 diagnostics still show empty destination; do not infer production reuse from the native fixture. No Actions dispatched by this update.
+
+
+### H04 read-only evaluated destination provenance (2026-12-25)
+
+Code commit ea931aba29569d41826775228b66e28e106db515 extends the existing H02 receipt with `dst_layers_before`, `dst_pages_before`, `src_layers_before`, and `dst_runtime_before`, captured before generic modifier copy. This distinguishes no destination layers, destination layer directories with zero resident pages, and runtime-bearing destinations, without modifying ownership, lifetime, or copy semantics. The production integration remains blocked pending actual native L5 receipts proving which state occurs and where destination ownership can safely be retained. The 128-page A/B test remains in the same source revision. Infra pin: f6ebcdd1d52dc0dacafa7708fb11316949c66398. Status: CODE PUBLISHED; COMPILE/TEST NOT RUN. No performance or production CoW benefit claimed.
