@@ -384,3 +384,8 @@ Commit 6407bdaa. Fault-only snapshot captures complete original allocation exten
 ### F5-C06-F1E1 — legacy mutable grid admission audit
 
 Commit 22c572e4. Inspected legacy release/allocation/publication and stack admission sites in multires_sculpt_layers.cc. grid_ensure_impl now uses centralized legacy_write_allowed and checks descriptor allocation extent and existing payload extent before returning mutable raw alias. Both public grid ensure variants inherit the guard. free_layer already retires attached owners before raw release; detached ledger mirrors must never reach free_layer. Remaining audit: callers of raw grid APIs, direct writes outside this translation unit, and productive transaction lifetime. No global coverage claim, build or Action dispatched.
+
+
+### F5-C06-F1E2B — external Undo writer admission
+
+Commit 9e4b67b1. Direct branch audit of sculpt_paint/mesh/sculpt.cc, sculpt_undo.cc, sculpt_ops.cc, sculpt_filter_mesh.cc and multires_reshape.cc identified legacy Undo swap as a mutation boundary. Recheck runtime absence, directory identity, level, grid count and directory extent after staging and before paired CCG exchange. This is not a synchronization primitive or managed Undo implementation. Per-page identity and alias lifetime audit remain open. No build or Action dispatched.
