@@ -3182,6 +3182,39 @@ template<typename Layer> class LayerHighRuntime {
     return false;
   }
 
+  /* Discard a complete detached mixed stack before its ledger frees the
+   * remaining companion descriptors. No live layer may enter this API.
+   * Preflight every binding before unlinking any borrowed HIGH mirror. */
+  template<typename Ledger>
+  static bool discard_mixed_separate_stack(const std::vector<Layer *> &layers,
+                                            const Ledger &ledger)
+  {
+    try {
+      std::vector<Layer *> unique(layers);
+      std::sort(unique.begin(), unique.end(), std::less<Layer *>{});
+      if (unique.empty() ||
+          std::find(unique.begin(), unique.end(), nullptr) != unique.end() ||
+          std::adjacent_find(unique.begin(), unique.end()) != unique.end()) return false;
+      for (Layer *layer : unique) {
+        if (!writable_binding(*layer) || !ledger.contains(layer) ||
+            !ledger.contains(layer->disps)) return false;
+        for (int i = 0; i < layer->grids_num; ++i) {
+          const auto *page = layer->disps[i].disps;
+          if (page && (ledger.contains(page) || ledger.contains_shared(page))) return false;
+        }
+      }
+    }
+    catch (...) {
+      return false;
+    }
+    /* No allocation after preflight. The caller still owns the companion
+     * graph and must disarm it before disposing the remaining ledger. */
+    for (Layer *layer : layers) {
+      if (!retire(*layer)) std::terminate();
+    }
+    return true;
+  }
+
   static bool retire(Layer &layer) noexcept
   {
     auto *owner = static_cast<Owner *>(layer.high_owner_runtime);
