@@ -539,3 +539,8 @@ Commit 0d89d86493f64b9e38489c63438b3be54ee4a3ea adds a strict transaction-local 
 ### F5-C06-F1E3E4D3e — post-rollback HIGH custody receipt
 
 Commits eca658443289d0bf641533bdc9c5451bfae7a232 and c130e2e2ac411bb71c96ae4dc496d9b5e18d87b0. Under explicit HIGH audit, compare original page identities captured before publication against bound directory slots after the failed refresh's payload rollback, before staged storage is destroyed. Report restored/missing original identities separately from detached incoming pages awaiting stage cleanup. Detached incoming pages are expected on some paths and do not by themselves invalidate original-page custody. This remains a pointer identity diagnostic only: no allocation generation, lifetime, reader lease, geometry/CCG equivalence, or history reconciliation proof. Sticky quarantine remains unchanged. No native build, test, benchmark or Action dispatched. Next: authoritative allocator lifecycle receipt and cumulative native qualification.
+
+
+### F5-C06-F1E3E4D3f — transaction cleanup free receipt
+
+Code commits 3a9c3f7a4c844061d081ee5344a8f8eb62ae6d32 and 5d2b7fc418f65744670d99439ce72dd434ca0541. The existing scoped staging cleanup now optionally counts actual MEM_delete calls for staged missing pages and detached retired pages. This is a local allocator-release observation; it is not an authoritative cross-view lifetime proof, a reader lease, or a generation token. No release gate or quarantine policy changed. Native compilation, tests and benchmark qualification are still pending; no Action launched. Next: ensure reader retirement/view lifetime is represented in an authoritative owner contract before enabling release.
