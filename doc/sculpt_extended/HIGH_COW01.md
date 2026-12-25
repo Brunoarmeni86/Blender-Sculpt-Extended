@@ -314,3 +314,8 @@ Commit c3316d7300de2ca0d34dde93be6863bff149e6fb. Preallocates every runtime owne
 ### F5-C06-E4 — detached mixed stack retirement
 
 Commit e12ca51b938b84c77de1411e242030e09ff538bd. Adds discard_mixed_separate_stack: validates all writable bindings, ledger-owned layer/descriptor allocations and absence of ledger-owned HIGH payloads before retiring any owner. Retirement unlinks mirrors before companion disposal. Caller must disarm candidate graphs and dispose remaining ledger only after success, under exclusion. This is detached discard, not restoration of the pre-commit candidate or Main rollback. Unexpected retirement failure terminates. Pending RAII caller integration and writer audit. Uncompiled; no Action dispatched.
+
+
+### F5-C06-E5 — scoped detached cleanup
+
+Commit 03b0f8340808f53ddd0ad61e429e2de4aeebe897. MixedSeparateDiscardScope records candidate layers before adoption, checks ledger provenance and retires native owners on scope exit without allocating. Must be declared after ledger and candidate guards; no publication escape. Cleanup preflight refuses changed bindings or duplicate ledger ownership; destructor terminates on invariant violation. Pending actual diagnostic caller integration and writer audit. No build or Action dispatched.
