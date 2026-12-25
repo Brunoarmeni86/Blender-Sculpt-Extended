@@ -7089,6 +7089,24 @@ void copy_after_generic(MultiresModifierData &dst,
                                       share_managed_high;
   copy_impl(dst, src, false, false, false, {}, nullptr, admitted ? &pool : nullptr,
             (share_managed_high && !reuse_high) || managed_empty_fallback);
+  /* H04 L5: record actual managed reader bindings, not merely an enabled
+   * fallback. A zero count means the source was not shareable and the deep
+   * copy path remained necessary. No ownership transition is performed here. */
+  if (managed_empty_fallback) {
+    int source_managed_layers = 0;
+    int destination_reader_layers = 0;
+    for (const MultiresSculptLayer &layer : src.sculpt_layers) {
+      source_managed_layers += int(NativeLayerHighRuntime::writable_binding(layer));
+    }
+    for (const MultiresSculptLayer &layer : dst.sculpt_layers) {
+      destination_reader_layers += int(NativeLayerHighRuntime::attached(layer));
+    }
+    std::printf("[HIGH_COW01_MANAGED_L5] source_managed_layers=%d "
+                "destination_reader_layers=%d source_layers=%d destination_layers=%d\\n",
+                source_managed_layers, destination_reader_layers,
+                source_layers_before, dst.sculpt_layers.count());
+    std::fflush(stdout);
+  }
   if (reuse_high) {
     std::printf("[HIGH_COW01_EXCLUSIVE_REUSE] admitted=%d pages=%llu bytes=%llu aliases=0 "
                 "reason=%s matched_layers=%llu matched_pages=%llu "
