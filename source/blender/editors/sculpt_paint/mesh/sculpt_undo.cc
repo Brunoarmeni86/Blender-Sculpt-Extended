@@ -3845,7 +3845,7 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
                      "active_linked=%d active_ordinal=%lld history_pair_valid=%d "
                      "checkpoint_readable=%d high_reference_valid=%d "
                      "high_decode_verified=%d undo_representation_valid=%d "
-                     "fingerprint_correlated=0 quarantine_clear=0 geometry_verified=0\\n",
+                     "fingerprint_correlated=0 quarantine_clear=0 geometry_verified=0\n",
                      int(checkpoint_linked),
                      static_cast<long long>(checkpoint_ordinal),
                      checkpoint_linked ? checkpoint->name : "<none>",
@@ -3939,7 +3939,7 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
       }
       std::fprintf(stderr,
                    "[LAYER_UNDO_HIGH_PAGE_CENSUS] valid=%d pages=%zu aliases=%zu "
-                   "lifetime_verified=0 provenance_verified=0\\n",
+                   "lifetime_verified=0 provenance_verified=0\n",
                    int(live_page_census_valid), live_page_count, live_page_aliases);
       }
       const auto live_after = before_valid ? live_high_witness() :
@@ -3949,7 +3949,7 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
                                   live_before.second == live_after.second;
       std::fprintf(stderr,
                    "[LAYER_UNDO_LIVE_HIGH_WITNESS] comparable=%d unchanged=%d "
-                   "geometry_equivalent=0 quarantine_clear=0\\n",
+                   "geometry_equivalent=0 quarantine_clear=0\n",
                    int(live_comparable), int(live_unchanged));
       const bool geometry_equivalent = false; /* Independent native comparison pending. */
       const bool ownership_verified = false; /* Lifetime/provenance receipt pending. */
@@ -3960,7 +3960,7 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
                    "[LAYER_UNDO_RECOVERY_GATE] representation_comparable=%d "
                    "representation_unchanged=%d geometry_equivalent=%d "
                    "ownership_structure_valid=%d ownership_verified=%d history_reconciled=%d "
-                   "eligible=%d quarantine_clear=0\\n",
+                   "eligible=%d quarantine_clear=0\n",
                    int(representation_comparable), int(representation_unchanged),
                    int(geometry_equivalent), int(ownership_structure_valid), int(ownership_verified),
                    int(history_reconciled), int(recovery_eligible));
