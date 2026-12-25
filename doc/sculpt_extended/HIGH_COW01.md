@@ -379,3 +379,8 @@ Commit 5dad7ccf. BLENDER_MULTIRES_SEPARATE_F5_DETACH_FAULT accepts stages 1–4 
 ### F5-C06-F1D4 — exact original payload rollback witness
 
 Commit 6407bdaa. Fault-only snapshot captures complete original allocation extent before detach, including trailing capacity. Refusal verifies original allocation length and byte equality in addition to pointer, layout, ledger counts and pair census. Snapshot allocation failure refuses without attempting detach. Normal path creates no payload snapshot. This is a per-page witness, not whole-source or operator rollback qualification. No build or Action dispatched.
+
+
+### F5-C06-F1E1 — legacy mutable grid admission audit
+
+Commit 22c572e4. Inspected legacy release/allocation/publication and stack admission sites in multires_sculpt_layers.cc. grid_ensure_impl now uses centralized legacy_write_allowed and checks descriptor allocation extent and existing payload extent before returning mutable raw alias. Both public grid ensure variants inherit the guard. free_layer already retires attached owners before raw release; detached ledger mirrors must never reach free_layer. Remaining audit: callers of raw grid APIs, direct writes outside this translation unit, and productive transaction lifetime. No global coverage claim, build or Action dispatched.
