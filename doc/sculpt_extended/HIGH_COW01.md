@@ -424,3 +424,8 @@ Commit 41384784. Preserve the previously confirmed global active step on direct 
 ### F5-C06-F1E3E3B — nested prerequisite refusal
 
 Commit ca31332d. Internal decoder returns whether requested callback was invoked; prerequisite MemFile refusal returns false and preserves last confirmed global cursor instead of applying accumulating decoder boundary rules. Direct MemFile refusal remains guarded. No proof of Main rollback or storage reconstruction; quarantine remains sticky. No build or Action.
+
+
+### F5-C06-F1E3E3C — reconstructed HIGH inventory
+
+Commit 9d34a048. Opt-in BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT=1 audits nonempty Multires layer stacks on current Main after successful decode, strict extents, matched binding and legacy write authority. Diagnostic counts only; no cursor change or quarantine clearing. Does not prove payload equivalence, cross-stack allocation uniqueness or recovery of exchanged undo payload. Native qualification pending. No Action.
