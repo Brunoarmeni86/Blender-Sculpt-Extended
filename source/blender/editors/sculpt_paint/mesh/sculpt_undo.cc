@@ -3427,6 +3427,32 @@ try
       undo_data.account_recompressed_size(old_size, new_size);
     }
   }
+  /* F1E3E4D3e: verify rollback custody before stage destruction frees
+   * detached incoming pages. Compare identities only, never retired bytes.
+   * This receipt cannot prove allocation lifetime or evaluator recovery. */
+  if (page_audit && refresh_object) {
+    size_t restored = 0, missing_originals = 0, incoming_retained = 0;
+    size_t receipt_index = 0;
+    for (const StagedNode &stage : staged) {
+      for (const int j : stage.grids.index_range()) {
+        const float (*live_page)[3] = bound_directory[stage.grids[j]].disps;
+        const bool same = receipt_index < page_prepublication.size() &&
+                          page_prepublication[receipt_index] == live_page;
+        restored += same;
+        missing_originals += !same;
+        incoming_retained += stage.retired[j] != nullptr;
+        ++receipt_index;
+      }
+    }
+    const bool rollback_custody_complete =
+        receipt_index == page_prepublication.size() && missing_originals == 0 &&
+        incoming_retained == 0;
+    std::fprintf(stderr,
+                 "[LAYER_UNDO_ROLLBACK_CUSTODY] complete=%d restored=%zu "
+                 "missing_originals=%zu retired_slots_remaining=%zu "
+                 "lifetime_verified=0 geometry_verified=0 quarantine_clear=0\n",
+                 int(rollback_custody_complete), restored, missing_originals, incoming_retained);
+  }
   bke::multires_layers::weight_hot_delta_cache_invalidate(&layer);
   /* The failed in-place evaluation may have changed the display or attached
    * evaluator. Request reevaluation, do not claim the CCG was rolled back. */
