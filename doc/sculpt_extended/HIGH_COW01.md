@@ -464,3 +464,8 @@ Commit e27ce937. Capture expected applied flag at uncertain Undo/Redo exchange; 
 ### F5-C06-F1E3E4B — compressed undo representation witness
 
 Commit 449c739e. Opt-in fingerprint before changed-frame persistent exchange and compare on uncertain recovery; includes compressed indices, positions, layer deltas and sparse presence. Waits for compression completion; raw fallback nodes incomparable. Representation equality is not semantic equality, hash collisions possible, no quarantine release. Native build and exception audit pending. No Action.
+
+
+### F5-C06-F1E3E4B2 — raw/compressed Undo representation witness
+
+Commit f13e9bf042a27cb71bde0a48d9dd1c58f7b3e1c4. Extends the optional changed-frame Undo payload fingerprint to retained raw nodes, using node representation tags, raw index/position/layer arrays, compressed arrays for compressed nodes, and sparse presence per node. Checks storage-array counts and raw index/position extents before comparison. Contains exceptions from the optional fingerprint and reports incomparable rather than unwinding uncertain recovery. The fingerprint is representation-specific and does not establish compression-independent geometry equivalence; hash collisions remain possible. Sticky quarantine is unchanged and cannot be cleared by a match. F1E3E4C MemFile correlation, F1E3E4D controlled recovery, and F1E3E5 cumulative Undo/Redo qualification remain pending. No native build, test, benchmark or Action dispatched.
