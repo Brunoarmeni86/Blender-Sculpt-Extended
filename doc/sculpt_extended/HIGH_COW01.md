@@ -444,3 +444,8 @@ Commit b6fc7e85. Catch exceptions within optional reconstructed HIGH inventory a
 ### F5-C06-F1E3E3F — checkpoint HIGH fingerprint
 
 Commit e9c50c9b. Existing opt-in audit captures a 64-bit FNV-1a logical HIGH payload fingerprint after successful MemFile encode and compares after decode. Includes traversal order, object/mesh names, layer/grid extent and sparse presence. No payload copies; linear byte scan, constant fingerprint storage per step. Diagnostic only: collisions, traversal ordering, incomplete identity coverage and serialization equivalence remain limitations. Missing reference or exceptions refuse comparability. Quarantine unchanged; native build pending. No Action.
+
+
+### F5-C06-F1E3E3G — canonical object fingerprints
+
+Commit 2232f70b. Sort per-object HIGH fingerprints before folding into checkpoint witness; include object/mesh session UID and modifier/layer names, preserve internal stack order. O(payload bytes + objects log objects), O(objects) metadata. Session UID stability and identity coverage require native verification. Hash collisions remain possible; no history reconciliation or quarantine clearing. No build or Action.
