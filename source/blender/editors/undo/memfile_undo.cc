@@ -89,6 +89,24 @@ struct MemFileUndoStep {
   unsigned int symmetry_sculpt_mesh_uid;
 };
 
+bool ED_memfile_high_diagnostic(const UndoStep *step, MemFileHighDiagnostic &result)
+{
+  result = {};
+  if (!step || step->type != BKE_UNDOSYS_TYPE_MEMFILE) {
+    return false;
+  }
+  const auto &mem = *reinterpret_cast<const MemFileUndoStep *>(step);
+  if (!mem.data) {
+    return false;
+  }
+  result.reference_valid = mem.high_payload_fingerprint_valid;
+  result.decode_verified = mem.high_payload_decode_verified;
+  if (result.reference_valid) {
+    result.reference_fingerprint = mem.high_payload_fingerprint;
+  }
+  return true;
+}
+
 bool ED_memfile_mark_separate_edit(bContext *C, UndoStep *step)
 {
   const Object *ob = CTX_data_active_object(C);
