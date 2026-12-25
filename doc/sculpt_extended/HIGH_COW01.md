@@ -299,3 +299,8 @@ Commit d1efde0e4ea17b6e654d93112e14368a0e798ffc. Stage all supplied directories 
 ### F5-C06-D6 — cumulative detached commit gate
 
 Commit 7defe8a881a53f5f1983287706c1157b56ddaf48. Final stack preflight checks per-slot witnesses, duplicate descriptors/pages/outputs, source/output descriptor overlap and complete shared-token coverage before any ownership transfer. Census allocations precede commit. Requires exclusive access and unchanged staged owners; no runtime attachment or publication. Preflight refusal leaves ledger unchanged; post-commit rollback and runtime binding remain pending. Native compilation and qualification not run.
+
+
+### F5-C06-E1 — detached native owner binding
+
+Commit 86fec40637d59fa629d6580de23a0ba5192c6289. ScopedNativeHighOwner and ScopedLayerHighOwner accept a committed mixed directory, validate sparse descriptor binding and move the directory into writable native ownership without payload copies. Refusal leaves prepared ownership intact. Runtime slot publication, pair-wide owner preallocation and cleanup ordering, CoW writer audit and rollback remain pending. No native build or Action dispatched.
