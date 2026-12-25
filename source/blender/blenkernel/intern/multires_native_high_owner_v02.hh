@@ -203,8 +203,11 @@ inline bool detach_separate_high(MDisps &grid,
 {
   if (!layout_valid(grid)) return false;
   if (!grid.disps) return true;
-  if (ledger.contains(grid.disps)) return true;
-  if (!ledger.contains_shared(grid.disps)) return false;
+  if (ledger.contains(grid.disps)) {
+    return !ledger.contains_shared(grid.disps) && !protected_pages.contains(grid.disps);
+  }
+  if (!ledger.contains_shared(grid.disps) || !protected_pages.contains(grid.disps) ||
+      MEM_allocN_len(grid.disps) / sizeof(float[3]) < size_t(grid.totdisp)) return false;
   auto *old = grid.disps;
   auto *copy = static_cast<float (*)[3]>(MEM_dupalloc(old));
   if (!copy) return false;
@@ -216,7 +219,14 @@ inline bool detach_separate_high(MDisps &grid,
     return false;
   }
   grid.disps = copy;
-  ledger.release_shared(old);
+  if (!ledger.release_shared(old)) {
+    /* The old token was not consumed. Restore the mirror before freeing
+     * the replacement; failure of ledger removal is an invariant violation. */
+    grid.disps = old;
+    if (!ledger.transfer(copy)) std::terminate();
+    release_copy(copy);
+    return false;
+  }
   return true;
 }
 
