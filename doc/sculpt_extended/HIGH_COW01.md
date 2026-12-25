@@ -319,3 +319,8 @@ Commit e12ca51b938b84c77de1411e242030e09ff538bd. Adds discard_mixed_separate_sta
 ### F5-C06-E5 — scoped detached cleanup
 
 Commit 03b0f8340808f53ddd0ad61e429e2de4aeebe897. MixedSeparateDiscardScope records candidate layers before adoption, checks ledger provenance and retires native owners on scope exit without allocating. Must be declared after ledger and candidate guards; no publication escape. Cleanup preflight refuses changed bindings or duplicate ledger ownership; destructor terminates on invariant violation. Pending actual diagnostic caller integration and writer audit. No build or Action dispatched.
+
+
+### F5-C06-E6 — end-to-end detached runtime diagnostic
+
+Commits 39686d5d, b21570f5, dc454fc0. Under retained rebase diagnostic, BLENDER_MULTIRES_SEPARATE_F5_RETAIN_RUNTIME=1 invokes scoped mixed adoption, validates writable bindings and zero outstanding shared ledger tokens, retires owners, then checks remaining companion provenance. No scene publication; successful diagnostic returns a deliberate refusal string. Pending native compilation, independent mesh witness, numerical/channel equivalence, writer audit and production rollback. No Action dispatched.
