@@ -5308,6 +5308,17 @@ static const char *rebase_after_separate_with_ownership(Object *source,
   size_t census_calls = 0, detached_pages = 0, detached_bytes = 0;
   const char *audit_flag = ledger ? BLI_getenv("BLENDER_MULTIRES_SEPARATE_FULL_DETACH_AUDIT") : nullptr;
   const bool full_detach_audit = audit_flag && std::strcmp(audit_flag, "1") == 0;
+  int detach_fault_stage = 0;
+  if (ledger) {
+    const char *fault = BLI_getenv("BLENDER_MULTIRES_SEPARATE_F5_DETACH_FAULT");
+    if (fault && *fault) {
+      if (fault[0] < '1' || fault[0] > '4' || fault[1] != '\0') {
+        return "Invalid managed HIGH detach fault stage";
+      }
+      detach_fault_stage = fault[0] - '0';
+    }
+  }
+
   const auto census = [&]() {
     const auto start = Clock::now();
     const bool valid = bke::multires_layers::separate_managed_pair_provenance_valid(
@@ -5567,8 +5578,23 @@ static const char *rebase_after_separate_with_ownership(Object *source,
                 const size_t extent = MEM_allocN_len(old);
                 const int level = grid->level, samples = grid->totdisp;
                 if (!bke::multires_layers::resident_high::detach_separate_high(
-                        *grid, *ledger, *protected_pages)) {
+                        *grid, *ledger, *protected_pages, detach_fault_stage)) {
+                  if (detach_fault_stage) {
+                    if (grid->disps != old || grid->level != level ||
+                        grid->totdisp != samples || !ledger->contains_shared(old) ||
+                        ledger->contains(old) || ledger->size() != private_count ||
+                        ledger->shared_size() != shared_count || !census()) {
+                      return "F5 detach fault rollback invariant failed";
+                    }
+                    std::fprintf(stderr,
+                                 "[BSE_F5_DETACH_FAULT] stage=%d rollback=1 publish=0\n",
+                                 detach_fault_stage);
+                    return "F5 injected HIGH detach refusal";
+                  }
                   return "Could not detach shared HIGH page before rebase";
+                }
+                if (detach_fault_stage) {
+                  return "F5 detach fault unexpectedly succeeded";
                 }
                 /* Inductive provenance witness: the initial census established a
                  * bijection; the only mutation replaces exactly one registered
