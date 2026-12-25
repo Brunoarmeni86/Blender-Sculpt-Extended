@@ -217,6 +217,11 @@ static void undosys_step_decode(bContext *C,
               std::fflush(stdout);
             }
             undosys_step_decode(C, bmain, ustack, us_iter, dir, false);
+            if (us_iter->decode_rejected_at) {
+              us_iter->decode_rejected_at = nullptr;
+              us->decode_rejected_at = us;
+              return;
+            }
             /* May have been freed on memfile read. */
             bmain = G_MAIN;
           }
@@ -236,7 +241,7 @@ static void undosys_step_decode(bContext *C,
   UNDO_NESTED_CHECK_END;
 
 #ifdef WITH_GLOBAL_UNDO_CORRECT_ORDER
-  if (us->type == BKE_UNDOSYS_TYPE_MEMFILE) {
+  if (us->type == BKE_UNDOSYS_TYPE_MEMFILE && !us->decode_rejected_at) {
     ustack->step_active_memfile = us;
   }
 #endif
