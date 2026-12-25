@@ -633,6 +633,62 @@ class NativeHighDirectory {
     }
   }
 
+  /* Detached pair/stack transaction staging. Entries must cover both
+   * children and the caller must retain exclusive mutation authority.
+   * This helper does not attach runtime owners or publish DNA. */
+  struct MixedSeparateEntry {
+    MDisps *source;
+    size_t count;
+    NativeHighDirectory *prepared;
+    std::vector<const float (*)[3]> witness;
+  };
+
+  template<typename Ledger, typename ProtectedPages>
+  static bool prepare_mixed_separate_stack(
+      std::vector<MixedSeparateEntry> &entries, const Ledger &ledger,
+      const ProtectedPages &protected_pages)
+  try {
+    if (entries.empty()) return false;
+    std::vector<NativeHighDirectory> staged;
+    std::vector<std::vector<const float (*)[3]>> witnesses(entries.size());
+    std::vector<const MDisps *> slots;
+    std::vector<const float (*)[3]> pages;
+    staged.reserve(entries.size());
+    for (size_t i = 0; i < entries.size(); ++i) {
+      const auto &entry = entries[i];
+      if (!entry.source || !entry.count || !entry.prepared) return false;
+      for (size_t j = 0; j < i; ++j) {
+        if (entries[j].prepared == entry.prepared) return false;
+      }
+      staged.emplace_back(0);
+      if (!prepare_mixed_separate_high(entry.source, entry.count, ledger,
+                                       protected_pages, staged.back(), witnesses[i])) {
+        return false;
+      }
+      for (size_t j = 0; j < entry.count; ++j) {
+        slots.push_back(&entry.source[j]);
+        if (witnesses[i][j]) pages.push_back(witnesses[i][j]);
+      }
+    }
+    std::sort(slots.begin(), slots.end(), std::less<const MDisps *>{});
+    std::sort(pages.begin(), pages.end(), std::less<const float (*)[3]>{});
+    if (std::adjacent_find(slots.begin(), slots.end()) != slots.end() ||
+        std::adjacent_find(pages.begin(), pages.end()) != pages.end() ||
+        std::count_if(pages.begin(), pages.end(), [&](const auto *page) {
+          return ledger.contains_shared(page);
+        }) != ledger.shared_size()) {
+      return false;
+    }
+    for (size_t i = 0; i < entries.size(); ++i) {
+      *entries[i].prepared = std::move(staged[i]);
+      entries[i].witness.swap(witnesses[i]);
+    }
+    return true;
+  }
+  catch (...) {
+    return false;
+  }
+
   /* Internal commit: only after successful preparation, under the same
    * exclusion boundary. No allocation or payload copy occurs here. */
   static void commit_prepared_exclusive_high(MDisps *source,
