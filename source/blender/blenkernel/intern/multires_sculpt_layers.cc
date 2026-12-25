@@ -7078,14 +7078,23 @@ void copy_after_generic(MultiresModifierData &dst,
   /* Generic modifier copy first retires destination runtime and clears
    * owned storage, then shallow-copies DNA. Do not clear the layers early. */
   generic_copy();
+  /* Empty evaluated destinations cannot donate legacy pages. When the caller
+   * explicitly enables managed HIGH sharing as well, use the existing
+   * detached-reader CoW implementation instead of forcing a deep copy.
+   * clone_detached_high_reader() admits only safely managed sources and
+   * falls back to deep copying for unsupported layers. A populated legacy
+   * destination still uses the exclusive pool and never shares pages. */
+  const bool managed_empty_fallback = reuse_high && !admitted &&
+                                      destination_layers_before == 0 &&
+                                      share_managed_high;
   copy_impl(dst, src, false, false, false, {}, nullptr, admitted ? &pool : nullptr,
-            share_managed_high && !reuse_high);
+            (share_managed_high && !reuse_high) || managed_empty_fallback);
   if (reuse_high) {
     std::printf("[HIGH_COW01_EXCLUSIVE_REUSE] admitted=%d pages=%llu bytes=%llu aliases=0 "
                 "reason=%s matched_layers=%llu matched_pages=%llu "
                 "rejected_layers=%llu rejected_pages=%llu "
                 "dst_layers_before=%d dst_pages_before=%llu src_layers_before=%d "
-                "dst_runtime_before=%d\n",
+                "dst_runtime_before=%d managed_empty_fallback=%d\n",
                 int(admitted), static_cast<unsigned long long>(pool.pages),
                 static_cast<unsigned long long>(pool.bytes), pool.rejection,
                 static_cast<unsigned long long>(pool.matching_layers),
@@ -7094,7 +7103,7 @@ void copy_after_generic(MultiresModifierData &dst,
                 static_cast<unsigned long long>(pool.rejected_page_layout),
                 destination_layers_before,
                 static_cast<unsigned long long>(destination_resident_pages_before),
-                source_layers_before, int(destination_runtime_before));
+                source_layers_before, int(destination_runtime_before), int(managed_empty_fallback));
     std::fflush(stdout);
   }
 }
