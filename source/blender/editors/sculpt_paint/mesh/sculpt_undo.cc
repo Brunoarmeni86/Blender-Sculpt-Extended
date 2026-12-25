@@ -3200,6 +3200,17 @@ try
       }
     }
   }
+  /* D3h: local staged-allocation census. Capture which missing pages were
+   * actually allocated before publication, without storing borrowed pointers
+   * in a global registry or extending their lifetime. */
+  size_t staged_sparse_allocations = 0;
+  if (page_audit && refresh_object) {
+    for (const StagedNode &stage : staged) {
+      for (const auto *page : stage.missing) {
+        staged_sparse_allocations += page != nullptr;
+      }
+    }
+  }
   /* Both preparations have finished. The CCG exchange checks its binding
    * before writing. No layer payload changes on a paired rejection. The
    * following layer publication has no payload allocation or decode. */
@@ -3349,6 +3360,22 @@ try
         }
       }
     }
+  }
+  if (page_audit && refresh_object && binding_valid) {
+    size_t transferred_sparse_allocations = 0;
+    for (const StagedNode &stage : staged) {
+      for (const int j : stage.grids.index_range()) {
+        if (stage.originally_sparse[j].test() && stage.published[j] != nullptr &&
+            stage.missing[j] == nullptr) {
+          ++transferred_sparse_allocations;
+        }
+      }
+    }
+    std::fprintf(stderr,
+                 "[LAYER_UNDO_SPARSE_TRANSFER] allocated=%zu transferred=%zu "
+                 "count_consistent=%d reader_lifetime_verified=0\n",
+                 staged_sparse_allocations, transferred_sparse_allocations,
+                 int(staged_sparse_allocations == transferred_sparse_allocations));
   }
   /* F1E3E4D3a: transaction-local page identity receipt. Compare the
    * captured directory slots against the staged published page identities
