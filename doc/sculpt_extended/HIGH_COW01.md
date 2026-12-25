@@ -364,3 +364,8 @@ Commit fcc28ea0. Managed rebase refuses source modifier aliases and attached run
 ### F5-C06-F1D1 — detach rollback hardening
 
 Commit 055ddafe. Detached HIGH writer rejects ambiguous private/shared membership, protected private pages and undersized shared extents. If shared token release refuses, restores original mirror, removes replacement from ledger and frees it. Unexpected replacement removal failure terminates rather than risking double free. External serialization remains mandatory. Native fault injection and allocation failure qualification pending; no build or Action dispatched.
+
+
+### F5-C06-F1D2 — explicit detach fault stages
+
+Commit 19fdd902. Optional fault_stage parameter defaults to zero. Stages 1–4 refuse before allocation, after allocation before registration, after registration before mirror publication, and after mirror publication before token consumption. Each injected refusal preserves the original token and mirror and removes any replacement. Invalid stages refuse. Hooks are not yet wired to operator diagnostics or exercised by tests. No build or Action dispatched.
