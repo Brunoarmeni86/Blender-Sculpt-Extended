@@ -534,3 +534,8 @@ Commits 3aacc793e12386c00d4cf88e8fc4281a62700dc7 and b22ac98e2430b1d31e9929efec0
 ### F5-C06-F1E3E4D3d — complete custody census, still fail-closed
 
 Commit 0d89d86493f64b9e38489c63438b3be54ee4a3ea adds a strict transaction-local custody_complete diagnostic requiring a valid binding, one checked post-publication custodian for every prepublication page identity, and zero identity mismatches. It does not claim allocator generation, lifetime or reader retirement and does not influence recovery authorization. D3d remains source-only: no native compilation, regression tests, benchmarks or Actions. Next milestone: authoritative allocation/retirement instrumentation and native qualification, then independent geometry/CCG and history reconciliation. BUILD10 and F4 remain protected.
+
+
+### F5-C06-F1E3E4D3e — post-rollback HIGH custody receipt
+
+Commits eca658443289d0bf641533bdc9c5451bfae7a232 and c130e2e2ac411bb71c96ae4dc496d9b5e18d87b0. Under explicit HIGH audit, compare original page identities captured before publication against bound directory slots after the failed refresh's payload rollback, before staged storage is destroyed. Report restored/missing original identities separately from detached incoming pages awaiting stage cleanup. Detached incoming pages are expected on some paths and do not by themselves invalidate original-page custody. This remains a pointer identity diagnostic only: no allocation generation, lifetime, reader lease, geometry/CCG equivalence, or history reconciliation proof. Sticky quarantine remains unchanged. No native build, test, benchmark or Action dispatched. Next: authoritative allocator lifecycle receipt and cumulative native qualification.
