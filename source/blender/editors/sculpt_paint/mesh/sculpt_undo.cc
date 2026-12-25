@@ -2955,7 +2955,8 @@ try
   const bool cleanup_audit = cleanup_audit_env && cleanup_audit_env[0] == '1' &&
                              cleanup_audit_env[1] == '\0';
   BLI_SCOPED_DEFER([&]() {
-    size_t freed_missing = 0, freed_retired = 0;
+    size_t freed_missing = 0;
+    size_t freed_retired = 0;
     for (StagedNode &stage : staged) {
       for (auto *grid : stage.missing) {
         if (grid) {
