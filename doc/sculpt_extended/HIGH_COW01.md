@@ -334,3 +334,8 @@ Commits a03f6026, 31182c70, 7ac06c46, c8f26a00. Retained diagnostic now checks b
 ### F5-C06-F3A — retained channel witness
 
 Commits bec91dd9, 90212f94, 968acc07. Reuses existing strict channel subset comparator with optional ledger admission only for identical HIGH payload addresses with valid layout and shared registration. Ordinary callers remain strict. Retained path checks both children after rebase and before runtime adoption. Hidden, masks, colors and face sets retain existing exact comparisons; displacement numerical equivalence is not established by this structural witness. Pending F3B numeric comparison and F1 writer audit. No build or Action dispatched.
+
+
+### F5-C06-F3B1 — exact rebased payload comparator
+
+Commit a4a4d2c0. Adds exact base and HIGH displacement comparator for two independently rebased candidates in identical final corner order. Checks storage binding, corner IDs, layer UIDs, sparse layout and allocation extents before byte comparison. Reference generation and invocation remain pending; no numerical equivalence result claimed. No build or Action dispatched.
