@@ -3867,7 +3867,7 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
       /* D2: inspect current storage without dereferencing any retired page.
        * This is a structural observation, not an ownership-lifetime proof. */
       bool ownership_structure_valid = false;
-      try {
+      if (before_valid) try {
         if (object.type == OB_MESH && object.data && mmd) {
           const Mesh &mesh = *id_cast<const Mesh *>(object.data);
           const auto inventory = bke::multires_layers::inspect_storage(*mmd, mesh, true);
@@ -3881,7 +3881,9 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
       }
       /* D2b: census only live directory entries. Do not dereference retired
        * pages or infer allocation lifetime from unique pointer addresses. */
-      bool live_page_census_valid = ownership_structure_valid;
+      bool live_page_census_valid = false;
+      if (before_valid) {
+      live_page_census_valid = ownership_structure_valid;
       size_t live_page_count = 0;
       size_t live_page_aliases = 0;
       try {
@@ -3939,6 +3941,7 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
                    "[LAYER_UNDO_HIGH_PAGE_CENSUS] valid=%d pages=%zu aliases=%zu "
                    "lifetime_verified=0 provenance_verified=0\\n",
                    int(live_page_census_valid), live_page_count, live_page_aliases);
+      }
       const auto live_after = before_valid ? live_high_witness() :
                                             std::pair<bool, uint64_t>{false, 0};
       const bool live_comparable = live_before.first && live_after.first;
