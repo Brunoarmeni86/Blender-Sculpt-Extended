@@ -6188,20 +6188,33 @@ class LegacyHighCopyReuse {
       rejection = "invalid_or_borrowed_destination";
       return false;
     }
-    auto old = dst.sculpt_layers.begin();
+    /* A modifier's layer order may change while stable sculpt UIDs remain
+     * unchanged. Match by unique identity, never by list position. Refuse
+     * ambiguous duplicate UIDs on either side instead of stealing a page
+     * from an unrelated layer. No mutation happens during this scan. */
     for (const MultiresSculptLayer &layer : src.sculpt_layers) {
-      if (old == dst.sculpt_layers.end()) break;
-      MultiresSculptLayer &previous = *old;
-      ++old;
-      if (!layer.disps || !previous.disps || layer.sculpt_uid != previous.sculpt_uid ||
-          layer.level != previous.level || layer.grids_num != previous.grids_num) {
+      MultiresSculptLayer *previous = nullptr;
+      int source_matches = 0;
+      int destination_matches = 0;
+      for (const MultiresSculptLayer &candidate : src.sculpt_layers) {
+        source_matches += int(candidate.sculpt_uid == layer.sculpt_uid);
+      }
+      for (MultiresSculptLayer &candidate : dst.sculpt_layers) {
+        if (candidate.sculpt_uid == layer.sculpt_uid) {
+          ++destination_matches;
+          previous = &candidate;
+        }
+      }
+      if (source_matches != 1 || destination_matches != 1 || !previous ||
+          !layer.disps || !previous->disps || layer.level != previous->level ||
+          layer.grids_num != previous->grids_num) {
         ++rejected_layer_layout;
         continue;
       }
       ++matching_layers;
       for (int i = 0; i < layer.grids_num; ++i) {
         const MDisps &from = layer.disps[i];
-        MDisps &to = previous.disps[i];
+        MDisps &to = previous->disps[i];
         if (!from.disps || !to.disps || from.level != to.level ||
             from.totdisp != to.totdisp) {
           ++rejected_page_layout;
