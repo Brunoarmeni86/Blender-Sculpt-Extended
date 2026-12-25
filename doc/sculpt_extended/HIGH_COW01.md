@@ -544,3 +544,8 @@ Commits eca658443289d0bf641533bdc9c5451bfae7a232 and c130e2e2ac411bb71c96ae4dc49
 ### F5-C06-F1E3E4D3f — transaction cleanup free receipt
 
 Code commits 3a9c3f7a4c844061d081ee5344a8f8eb62ae6d32 and 5d2b7fc418f65744670d99439ce72dd434ca0541. The existing scoped staging cleanup now optionally counts actual MEM_delete calls for staged missing pages and detached retired pages. This is a local allocator-release observation; it is not an authoritative cross-view lifetime proof, a reader lease, or a generation token. No release gate or quarantine policy changed. Native compilation, tests and benchmark qualification are still pending; no Action launched. Next: ensure reader retirement/view lifetime is represented in an authoritative owner contract before enabling release.
+
+
+### F5-C06-F1E3E4D3g — fail-closed rollback custody mismatch
+
+Commit 2cc236228e5cbbbdf175afd4ab4fcf13d9fd6e06. When the explicit HIGH audit is enabled and the transaction-local post-rollback original-page custody check fails, set the existing recovery_failed output flag. The calling Sculpt Undo path can then apply sticky quarantine instead of classifying the failed refresh as a benign rejection. This does not turn pointer equality into a lifetime proof; it adds a conservative escalation only when the optional witness detects a mismatch. The current reader/view retirement contract remains insufficient for authoritative release. Native build, test and regression qualification remain pending; no Action launched. Protected BUILD10/F4 unchanged.
