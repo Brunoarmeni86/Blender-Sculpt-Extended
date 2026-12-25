@@ -504,3 +504,8 @@ Commit f2a92f64b622e76516798a54ac886fadd94ac424. Adds a bounded diagnostic censu
 ### F5-C06-F1E3E4D2c — independent live HIGH byte witness
 
 Commit 7aa5e4ce6475f92751dd2f80384119a20e4525e3. Under the existing BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT=1 diagnostic gate, computes a validated, sparse-aware FNV byte witness over the bound Multires HIGH layer directory before and after the uncertain persistent Undo swap. This is separate from the compressed/raw Undo representation witness and reports comparability and byte equality. It is not a full geometric equivalence proof, evaluator/CCG comparison, page provenance receipt or ownership lifetime guarantee. It cannot authorize recovery; quarantine remains sticky. No build, test, benchmark or Action dispatched. Next: review and qualify the new witness, then design an authoritative page lifetime receipt and semantic geometry comparator.
+
+
+### F5-C06-F1E3E4D2d — opt-in cost containment for recovery diagnostics
+
+Commit 4a8bac9d6dbea79054ec5ac9ebd5164d1c4fa8d3. Gate the additional post-failure HIGH storage inspection and live-page alias census on the existing valid audit witness (BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT=1). Avoids the vector allocation and directory traversal in ordinary non-audit failure paths; the existing recovery failure and sticky quarantine decisions are unchanged. This is a source-level cost containment change, not measured performance improvement. D2c live witness remains opt-in. Pending: native compilation, regression and benchmark qualification; independent geometry/CCG comparator; authoritative lifetime/provenance receipt; history reconciliation. No Action dispatched.
