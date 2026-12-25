@@ -3531,6 +3531,39 @@ static bool separate_collect_owned_pages(
   return true;
 }
 
+/* Independent base CustomData census for retained candidates. HIGH
+ * companion aliases are admitted only by the separate ledger witness. */
+bool separate_retained_mesh_pair_valid(
+    const Mesh &first, const Mesh &second,
+    const multires_layer_residual::SeparateOwnedPages &protected_pages,
+    const multires_layer_residual::SeparateAllocationLedger &ledger)
+try {
+  auto pages = protected_pages;
+  const auto add = [&](const void *p) {
+    return !p || (!ledger.contains(p) && !ledger.contains_shared(p) && pages.add(p));
+  };
+  for (const Mesh *mesh : {&first, &second}) {
+    if (mesh->corners_num <= 0 || !add(mesh)) return false;
+    const auto *base = static_cast<const MDisps *>(
+        CustomData_get_layer(&mesh->corner_data, CD_MDISPS));
+    const auto *masks = static_cast<const GridPaintMask *>(
+        CustomData_get_layer(&mesh->corner_data, CD_GRID_PAINT_MASK));
+    if (!base || !add(base) || !add(masks) ||
+        MEM_allocN_len(base) / sizeof(*base) < size_t(mesh->corners_num) ||
+        (masks && MEM_allocN_len(masks) / sizeof(*masks) < size_t(mesh->corners_num))) {
+      return false;
+    }
+    for (int i = 0; i < mesh->corners_num; ++i) {
+      if (!add(base[i].disps) || !add(base[i].hidden) ||
+          (masks && !add(masks[i].data))) return false;
+    }
+  }
+  return true;
+}
+catch (...) {
+  return false;
+}
+
 bool separate_source_ownership_valid(const Mesh &mesh,
                                      const MultiresModifierData &mmd,
                                      multires_layer_residual::SeparateOwnedPages *additional)
