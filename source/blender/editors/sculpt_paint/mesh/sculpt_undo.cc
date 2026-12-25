@@ -3294,8 +3294,10 @@ try
     if (&md != reinterpret_cast<ModifierData *>(refresh_modifier) ||
         md.type != eModifierType_Multires) { continue; }
     for (MultiresSculptLayer &candidate : reinterpret_cast<MultiresModifierData &>(md).sculpt_layers) {
-      if (&candidate == &layer && candidate.disps == bound_directory &&
-          candidate.level == bound_level && candidate.grids_num == bound_grids) {
+      if (&candidate == &layer && !candidate.high_owner_runtime &&
+          candidate.disps == bound_directory && candidate.level == bound_level &&
+          candidate.grids_num == bound_grids &&
+          MEM_allocN_len(candidate.disps) / sizeof(MDisps) >= size_t(bound_grids)) {
         binding_valid = true;
         break;
       }
@@ -3307,7 +3309,8 @@ try
       for (const int j : stage.grids.index_range()) {
         const MDisps &live = bound_directory[stage.grids[j]];
         if (live.disps != stage.published[j] || live.level != bound_level ||
-            live.totdisp != area) {
+            live.totdisp != area ||
+            (live.disps && MEM_allocN_len(live.disps) / sizeof(float[3]) < size_t(area))) {
           binding_valid = false;
         }
       }
