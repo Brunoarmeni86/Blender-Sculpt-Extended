@@ -5468,6 +5468,15 @@ static const char *rebase_after_separate_with_ownership(Object *source,
           MDisps &grid = layer.disps[destination_corner];
           /* The complete pair census established exclusive membership. Only
            * a retained page requires a transition at its first changed sample. */
+          if (ledger) {
+            const bool private_page = ledger->contains(grid.disps);
+            const bool shared_page = ledger->contains_shared(grid.disps);
+            const bool protected_page = protected_pages->contains(grid.disps);
+            if (private_page == shared_page || shared_page != protected_page ||
+                layer.high_owner_runtime) {
+              return "Invalid detached HIGH writer admission";
+            }
+          }
           materialized_layers.push_back({&grid, !ledger || ledger->contains(grid.disps)});
         }
       }
