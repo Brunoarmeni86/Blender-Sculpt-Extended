@@ -329,3 +329,8 @@ Commits 39686d5d, b21570f5, dc454fc0. Under retained rebase diagnostic, BLENDER_
 ### F5-C06-F2 — independent base ownership witness
 
 Commits a03f6026, 31182c70, 7ac06c46, c8f26a00. Retained diagnostic now checks both Mesh identities, CD_MDISPS and grid mask directories and payload addresses against live census, sibling allocations and companion ledger, before and after managed rebase. This is a base multires CustomData witness, not a census of every Mesh attribute or numerical equivalence. F1 writer audit and F3 channel equivalence remain pending. No native build or Action dispatched.
+
+
+### F5-C06-F3A — retained channel witness
+
+Commits bec91dd9, 90212f94, 968acc07. Reuses existing strict channel subset comparator with optional ledger admission only for identical HIGH payload addresses with valid layout and shared registration. Ordinary callers remain strict. Retained path checks both children after rebase and before runtime adoption. Hidden, masks, colors and face sets retain existing exact comparisons; displacement numerical equivalence is not established by this structural witness. Pending F3B numeric comparison and F1 writer audit. No build or Action dispatched.
