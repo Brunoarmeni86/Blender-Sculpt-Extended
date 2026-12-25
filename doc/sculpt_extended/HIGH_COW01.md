@@ -344,3 +344,8 @@ Commit a4a4d2c0. Adds exact base and HIGH displacement comparator for two indepe
 ### F5-C06-F3B2 — opt-in A/B reference path
 
 Commit 30a7e4f0. BLENDER_MULTIRES_SEPARATE_F5_RETAIN_AB=1 stages reference Mesh copies before retained rebase, creates private reference companions with independent ledger and ordinary two-pass rebase, then compares both displacement payloads exactly. Diagnostic only; additional memory is expected. Native qualification must establish Mesh copy independence and reference cleanup/provenance correctness before interpreting results. No build or Action dispatched.
+
+
+### F5-C06-F1A — runtime writer admission witness
+
+Commit 41e74a4a. Mixed runtime diagnostic now requires writable native binding AND legacy writer refusal for every adopted layer. Static inspection confirms legacy_write_allowed rejects attached owners; before attachment retained raw mirrors are not protected by that predicate, so detached diagnostic isolation remains mandatory. This does not establish coverage of all legacy call sites or actual CoW mutation correctness. Pending F1B writer call-site audit and pre-attachment authority controls. No build or Action dispatched.
