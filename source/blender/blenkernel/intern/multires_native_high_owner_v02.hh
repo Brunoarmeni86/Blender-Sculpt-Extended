@@ -541,12 +541,14 @@ class NativeHighDirectory {
                                           const size_t count,
                                           const Ledger &ledger,
                                           const ProtectedPages &protected_pages,
-                                          NativeHighDirectory &prepared)
+                                          NativeHighDirectory &prepared,
+                                          std::vector<const float (*)[3]> &witness)
   try {
     if (!source || !count || source == prepared.grids_.data()) return false;
     NativeHighDirectory candidate(count);
     std::vector<const float (*)[3]> addresses;
     addresses.reserve(count);
+    std::vector<const float (*)[3]> staged_witness(count, nullptr);
     for (size_t i = 0; i < count; ++i) {
       const auto &src = source[i];
       if (!layout_valid(src)) return false;
@@ -555,6 +557,7 @@ class NativeHighDirectory {
       dst.totdisp = src.totdisp;
       if (!src.disps) continue;
       addresses.push_back(src.disps);
+      staged_witness[i] = src.disps;
       if (ledger.contains_shared(src.disps)) {
         if (!protected_pages.contains(src.disps) ||
             !acquire_separate_high_token(src, ledger, candidate.owners_[i])) {
@@ -575,10 +578,59 @@ class NativeHighDirectory {
       return false;
     }
     prepared = std::move(candidate);
+    witness.swap(staged_witness);
     return true;
   }
   catch (...) {
     return false;
+  }
+
+  /* Preflight must succeed for every directory in the pair before any
+   * commit. The caller must keep the same exclusive mutation boundary. */
+  template<typename Ledger>
+  static bool validate_mixed_separate_commit(
+      const MDisps *source, const size_t count, const Ledger &ledger,
+      const NativeHighDirectory &prepared,
+      const std::vector<const float (*)[3]> &witness)
+  {
+    if (!source || count != prepared.size() || count != witness.size()) return false;
+    for (size_t i = 0; i < count; ++i) {
+      const auto &src = source[i];
+      const auto &dst = prepared.grids_[i];
+      if (!layout_valid(src) || src.disps != witness[i] ||
+          src.level != dst.level || src.totdisp != dst.totdisp) return false;
+      if (!src.disps) continue;
+      if (dst.disps) {
+        if (!ledger.contains_shared(src.disps) ||
+            !matches(src, prepared.owners_[i])) return false;
+      }
+      else if (!ledger.contains(src.disps) || ledger.contains_shared(src.disps)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /* Internal no-allocation commit. All pair-wide preflights and descriptor
+   * disjointness checks must precede this call. Source slots become sparse;
+   * caller must bind the native directory before exposing them to readers. */
+  template<typename Ledger>
+  static void commit_mixed_separate_prevalidated(
+      MDisps *source, Ledger &ledger, NativeHighDirectory &prepared) noexcept
+  {
+    for (size_t i = 0; i < prepared.size(); ++i) {
+      auto *raw = source[i].disps;
+      if (!raw) continue;
+      if (prepared.grids_[i].disps) {
+        if (!ledger.release_shared(raw)) std::terminate();
+      }
+      else {
+        if (!ledger.transfer(raw)) std::terminate();
+        prepared.owners_[i].commit_adoption(raw);
+        mirror(prepared.grids_[i], prepared.owners_[i]);
+      }
+      source[i].disps = nullptr;
+    }
   }
 
   /* Internal commit: only after successful preparation, under the same
