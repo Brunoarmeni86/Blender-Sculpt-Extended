@@ -304,3 +304,8 @@ Commit 7defe8a881a53f5f1983287706c1157b56ddaf48. Final stack preflight checks pe
 ### F5-C06-E1 — detached native owner binding
 
 Commit 86fec40637d59fa629d6580de23a0ba5192c6289. ScopedNativeHighOwner and ScopedLayerHighOwner accept a committed mixed directory, validate sparse descriptor binding and move the directory into writable native ownership without payload copies. Refusal leaves prepared ownership intact. Runtime slot publication, pair-wide owner preallocation and cleanup ordering, CoW writer audit and rollback remain pending. No native build or Action dispatched.
+
+
+### F5-C06-E2/E3 — cumulative detached runtime attachment
+
+Commit c3316d7300de2ca0d34dde93be6863bff149e6fb. Preallocates every runtime owner and stages mixed directories before consuming ledger entries. Rejects duplicate layers, attached owners and invalid extents; preparation limit supports refusal injection. Commits stack, binds all owners, then installs detached runtime slots. No Main publication. Unexpected post-commit binding refusal terminates under the exclusion contract. Pending ledger-aware destruction/rollback, complete pair caller integration and writer audit. Uncompiled; no Action dispatched.
