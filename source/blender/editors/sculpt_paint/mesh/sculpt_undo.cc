@@ -3778,17 +3778,29 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
          * This does not read MemFile-private fingerprint/verification state. */
         const bool history_pair_valid = checkpoint_linked && active_linked &&
                                         checkpoint_ordinal <= active_ordinal;
+        MemFileHighDiagnostic memfile_witness{};
+        const bool checkpoint_readable = history_pair_valid &&
+            ED_memfile_high_diagnostic(checkpoint, memfile_witness);
+        /* This reference fingerprints the serialized HIGH state, whereas
+         * before_payload fingerprints the Undo representation. Their hash
+         * values are NOT interchangeable and must never be compared. */
         std::fprintf(stderr,
                      "[LAYER_UNDO_MEMFILE_CORRELATION] checkpoint_linked=%d "
                      "checkpoint_ordinal=%lld checkpoint_name=%s "
                      "active_linked=%d active_ordinal=%lld history_pair_valid=%d "
+                     "checkpoint_readable=%d high_reference_valid=%d "
+                     "high_decode_verified=%d undo_representation_valid=%d "
                      "fingerprint_correlated=0 quarantine_clear=0 geometry_verified=0\\n",
                      int(checkpoint_linked),
                      static_cast<long long>(checkpoint_ordinal),
                      checkpoint_linked ? checkpoint->name : "<none>",
                      int(active_linked),
                      static_cast<long long>(active_ordinal),
-                     int(history_pair_valid));
+                     int(history_pair_valid),
+                     int(checkpoint_readable),
+                     int(checkpoint_readable && memfile_witness.reference_valid),
+                     int(checkpoint_readable && memfile_witness.decode_verified),
+                     int(before_valid));
       }
       if (before_valid) {
         uint64_t after_payload = 0;
