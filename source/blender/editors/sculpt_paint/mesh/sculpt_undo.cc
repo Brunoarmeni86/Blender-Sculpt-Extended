@@ -3683,6 +3683,35 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
     return SculptLayerPersistentRestoreResult::Refreshed;
   }
 
+  /* Optional representation witness. Raw fallback nodes are deliberately
+   * incomparable until their native payload has a dedicated witness. */
+  const auto fingerprint = [](PositionUndoStorage &storage, uint64_t &result) {
+    storage.ensure_compression_complete();
+    for (const auto &node : storage.nodes_to_compress) {
+      if (node) return false;
+    }
+    uint64_t hash = 14695981039346656037ULL;
+    const auto mix = [&](const auto &arrays) {
+      for (const auto &array : arrays) {
+        const uint64_t size = array.size();
+        hash = (hash ^ size) * 1099511628211ULL;
+        const auto *bytes = reinterpret_cast<const unsigned char *>(array.data());
+        for (size_t i = 0; i < size * sizeof(*array.data()); ++i) {
+          hash = (hash ^ bytes[i]) * 1099511628211ULL;
+        }
+      }
+    };
+    mix(storage.compressed_indices);
+    mix(storage.compressed_positions);
+    mix(storage.compressed_layer_disps);
+    mix(storage.layer_grid_presence);
+    result = hash;
+    return true;
+  };
+  const char *recovery_audit = std::getenv("BLENDER_MULTIRES_MEMFILE_HIGH_AUDIT");
+  uint64_t before_payload = 0;
+  const bool before_valid = recovery_audit && std::strcmp(recovery_audit, "1") == 0 &&
+      fingerprint(*step_data.position_step_storage, before_payload);
   /* Changed frame: retain the transaction through the display refresh. */
   bool recovery_failed = false;
   if (!sculpt_layer_undo_persistent_payload_swap(
@@ -3690,6 +3719,13 @@ static SculptLayerPersistentRestoreResult sculpt_layer_undo_persistent_restore(
           &object, mmd, &recovery_failed)) {
     if (recovery_failed) {
       step_data.position_recovery_quarantined = true;
+      if (before_valid) {
+        uint64_t after_payload = 0;
+        const bool comparable = fingerprint(*step_data.position_step_storage, after_payload);
+        std::fprintf(stderr,
+                     "[LAYER_UNDO_PAYLOAD_WITNESS] comparable=%d unchanged=%d quarantine_clear=0\n",
+                     int(comparable), int(comparable && before_payload == after_payload));
+      }
     }
     return reject(recovery_failed ? "LAYER_RECOVERY_FAILED" : "LAYER_STAGE_OR_REFRESH_REJECTED");
   }
