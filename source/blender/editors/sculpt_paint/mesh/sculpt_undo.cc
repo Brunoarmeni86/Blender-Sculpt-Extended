@@ -2850,9 +2850,27 @@ try
   const int side = bke::subdiv::grid_size_from_level(layer.level);
   if (side < 2 || side * side != area) { return false; }
 
+  /* M05: opt-in native A/B. Raw Undo already owns immutable incoming
+   * pages until publication; use that storage directly instead of cloning
+   * it into the staging array. Separately, decode compressed nodes
+   * directly into their staged storage instead of copying lane scratch. */
+  const char *raw_direct_env = std::getenv("BLENDER_MULTIRES_UNDO_RAW_DIRECT");
+  const bool raw_direct_enabled = raw_direct_env && std::strcmp(raw_direct_env, "1") == 0;
+  const char *decode_direct_env = std::getenv("BLENDER_MULTIRES_UNDO_DECODE_DIRECT");
+  const bool decode_direct_enabled = decode_direct_env &&
+                                     std::strcmp(decode_direct_env, "1") == 0;
   struct StagedNode {
     Array<int> grids;
     Array<float3> incoming;
+    bool raw_direct = false;
+    bool decode_direct = false;
+    Vector<float3> decoded;
+    Array<int64_t> outgoing_offsets;
+
+    MutableSpan<float3> staged_values()
+    {
+      return decode_direct ? decoded.as_mutable_span() : incoming.as_mutable_span();
+    }
     Array<int64_t> incoming_offsets;
     Array<float3, 0> raw_redo;
     Array<std::byte> compressed_redo;
@@ -2923,8 +2941,25 @@ try
       }
       if (!packed || layer.disps[grids[j]].disps) { outgoing_count += area; }
     }
-    if (!undo_data.read_layer(node_i, incoming_count, scratch, deltas)) { return false; }
-    stage.incoming = deltas.as_span();
+    const Node *raw = undo_data.raw_node(node_i);
+    stage.raw_direct = raw_direct_enabled && raw;
+    stage.decode_direct = decode_direct_enabled && !raw;
+    Span<float3> incoming_values;
+    if (stage.raw_direct) {
+      if (raw->sculpt_layer_disps.size() != incoming_count) { return false; }
+      incoming_values = raw->sculpt_layer_disps.as_span();
+      stage.outgoing_offsets = Array<int64_t>(grids.size(), -1);
+      stage.raw_redo.reinitialize(outgoing_count);
+    }
+    else if (stage.decode_direct) {
+      if (!undo_data.read_layer(node_i, incoming_count, scratch, stage.decoded)) { return false; }
+      incoming_values = stage.decoded.as_span();
+    }
+    else {
+      if (!undo_data.read_layer(node_i, incoming_count, scratch, deltas)) { return false; }
+      stage.incoming = deltas.as_span();
+      incoming_values = stage.incoming.as_span();
+    }
     stage.missing = Array<float (*)[3]>(grids.size(), nullptr);
     stage.retired = Array<float (*)[3]>(grids.size(), nullptr);
     stage.redo_presence = Array<uint8_t>(grids.size());
@@ -2932,7 +2967,14 @@ try
       stage.published = Array<float (*)[3]>(grids.size(), nullptr);
       stage.originally_sparse = BitVector<>(grids.size(), false);
     }
-    outgoing.resize(outgoing_count);
+    MutableSpan<float3> outgoing_values;
+    if (stage.raw_direct) {
+      outgoing_values = stage.raw_redo.as_mutable_span();
+    }
+    else {
+      outgoing.resize(outgoing_count);
+      outgoing_values = outgoing.as_mutable_span();
+    }
     int64_t outgoing_offset = 0;
     for (const int grid_i : grids.index_range()) {
       const int g = grids[grid_i];
@@ -2944,7 +2986,7 @@ try
       /* An absent captured page must have exact positive-zero expanded bytes.
        * An allocated zero page remains allocated; never infer identity from value. */
       for (int j = 0; offset >= 0 && j < area; ++j) {
-        const float3 value = deltas[offset + j];
+        const float3 value = incoming_values[offset + j];
         if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z)) {
           return false;
         }
@@ -2954,12 +2996,15 @@ try
           return false;
         }
       }
+      if (stage.raw_direct && (!packed || live.disps)) {
+        stage.outgoing_offsets[grid_i] = outgoing_offset;
+      }
       if (live.disps) {
-        std::memcpy(outgoing.data() + outgoing_offset, live.disps, size_t(area) * sizeof(float3));
+        std::memcpy(outgoing_values.data() + outgoing_offset, live.disps, size_t(area) * sizeof(float3));
         outgoing_offset += area;
       }
       else if (!packed) {
-        outgoing.as_mutable_span().slice(outgoing_offset, area).fill(float3(0));
+        outgoing_values.slice(outgoing_offset, area).fill(float3(0));
         outgoing_offset += area;
       }
       if (!live.disps) {
@@ -2971,8 +3016,10 @@ try
       }
     }
     if (outgoing_offset != outgoing_count) { return false; }
-    if (undo_data.raw_node(node_i)) {
-      stage.raw_redo = outgoing.as_span();
+    if (raw) {
+      if (!stage.raw_direct) {
+        stage.raw_redo = outgoing.as_span();
+      }
     }
     else {
       if (outgoing.is_empty()) {
@@ -3002,6 +3049,10 @@ try
    * No live layer descriptor is changed before this loop. */
   for (const int node_i : staged.index_range()) {
     StagedNode &stage = staged[node_i];
+    MutableSpan<float3> staged_values = stage.staged_values();
+    const Span<float3> incoming_values = stage.raw_direct ?
+        undo_data.raw_node(node_i)->sculpt_layer_disps.as_span() :
+        staged_values.as_span();
     for (const int grid_i : stage.grids.index_range()) {
       const int g = stage.grids[grid_i];
       MDisps &live = layer.disps[g];
@@ -3018,16 +3069,16 @@ try
       /* A captured absent page needs no write. Its outgoing allocation and
        * redo bytes are retained independently for reversal. */
       if (!live.disps) { continue; }
-      if (refresh_object && !stage.originally_sparse[grid_i].test()) {
+      if (!stage.raw_direct && refresh_object && !stage.originally_sparse[grid_i].test()) {
         /* Retain the exact pre-exchange live values in the existing stage. */
         for (int j = 0; j < area; ++j) {
           for (int axis = 0; axis < 3; ++axis) {
-            std::swap(live.disps[j][axis], stage.incoming[offset + j][axis]);
+            std::swap(live.disps[j][axis], staged_values[offset + j][axis]);
           }
         }
       }
       else {
-        std::memcpy(live.disps, stage.incoming.data() + offset, size_t(area) * sizeof(float[3]));
+        std::memcpy(live.disps, incoming_values.data() + offset, size_t(area) * sizeof(float[3]));
       }
     }
     std::swap(undo_data.layer_grid_presence[node_i], stage.redo_presence);
@@ -3048,10 +3099,12 @@ try
     const char *trace = std::getenv("BLENDER_LAYER_RESP_TRACE");
     if (!trace || !trace[0] || trace[0] == '0') { return; }
     int64_t retained_sparse = 0, retained_allocated = 0, allocated = 0, detached = 0;
-    int64_t raw_nodes = 0;
+    int64_t raw_nodes = 0, direct_raw_nodes = 0, direct_decode_nodes = 0;
     for (const int node_i : staged.index_range()) {
       raw_nodes += undo_data.raw_node(node_i) != nullptr;
       const StagedNode &stage = staged[node_i];
+      direct_raw_nodes += stage.raw_direct;
+      direct_decode_nodes += stage.decode_direct;
       /* After the exchange, stage owns the incoming presence witness and
        * Undo owns the outgoing one. */
       for (const int j : stage.grids.index_range()) {
@@ -3064,13 +3117,16 @@ try
       }
     }
     std::printf("[LAYER_UNDO_PRESENCE] result=COMMITTED sparse=%lld allocated_kept=%lld "
-                "allocated_new=%lld detached=%lld raw_nodes=%lld nodes=%lld refresh=%d\n",
+                "allocated_new=%lld detached=%lld raw_nodes=%lld nodes=%lld refresh=%d "
+                "direct_raw_nodes=%lld direct_decode_nodes=%lld\n",
                 static_cast<long long>(retained_sparse),
                 static_cast<long long>(retained_allocated),
                 static_cast<long long>(allocated),
                 static_cast<long long>(detached),
                 static_cast<long long>(raw_nodes),
-                static_cast<long long>(staged.size()), int(refresh_object != nullptr));
+                static_cast<long long>(staged.size()), int(refresh_object != nullptr),
+                static_cast<long long>(direct_raw_nodes),
+                static_cast<long long>(direct_decode_nodes));
     std::fflush(stdout);
   };
   if (!refresh_object) {
@@ -3141,9 +3197,18 @@ try
       else if (stage.originally_sparse[j].test()) {
         std::swap(live.disps, stage.missing[j]);
       }
+      else if (stage.raw_direct) {
+        /* Raw Undo now owns the exact outgoing values, captured before
+         * publication. Its packed offsets are independent of the incoming
+         * sparse layout. Recover before exchanging the two raw arrays back. */
+        const Node *raw = undo_data.raw_node(node_i);
+        const int64_t offset = stage.outgoing_offsets[j];
+        BLI_assert(raw && offset >= 0 && offset + area <= raw->sculpt_layer_disps.size());
+        std::memcpy(live.disps, raw->sculpt_layer_disps.data() + offset, size_t(area) * sizeof(float[3]));
+      }
       else {
         const int64_t offset = stage.incoming_offsets[j];
-        std::memcpy(live.disps, stage.incoming.data() + offset, size_t(area) * sizeof(float[3]));
+        std::memcpy(live.disps, stage.staged_values().data() + offset, size_t(area) * sizeof(float[3]));
       }
     }
     std::swap(undo_data.layer_grid_presence[node_i], stage.redo_presence);
