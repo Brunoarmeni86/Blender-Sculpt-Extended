@@ -151,6 +151,59 @@ static void trace_modifier_payload_copy(const MultiresModifierData &dst,
   std::fflush(stdout);
 }
 
+/* M04: independent, observational inventory. Counts descriptor-referenced
+ * allocation lengths, not unique process residency or allocator overhead. */
+static bool memory_audit_m04_enabled()
+{
+  static const bool enabled = [] {
+    const char *value = std::getenv("BLENDER_MULTIRES_MEMORY_AUDIT_M04");
+    return value && std::strcmp(value, "1") == 0;
+  }();
+  return enabled;
+}
+
+static void memory_audit_m04(const MultiresModifierData &mmd,
+                             const char *event,
+                             const int copy_flag)
+{
+  const auto bytes = [](const void *p) -> uint64_t {
+    return p ? uint64_t(MEM_allocN_len(p)) : 0;
+  };
+  uint64_t total = 0;
+  int index = 0;
+  for (const MultiresSculptLayer &layer : mmd.sculpt_layers) {
+    const uint64_t directory = bytes(layer.disps);
+    uint64_t high = 0, hidden = 0;
+    int pages = 0;
+    if (layer.disps && layer.grids_num > 0 &&
+        size_t(layer.grids_num) <= directory / sizeof(MDisps))
+    {
+      for (int i = 0; i < layer.grids_num; ++i) {
+        high += bytes(layer.disps[i].disps);
+        hidden += bytes(layer.disps[i].hidden);
+        pages += layer.disps[i].disps != nullptr;
+      }
+    }
+    const uint64_t base = bytes(layer.base_deltas);
+    const uint64_t residual = bytes(layer.residual_stage);
+    const uint64_t axis = bytes(layer.axis_stage);
+    total += bytes(&layer) + directory + high + hidden + base + residual + axis;
+    std::printf("[M04_LAYER] event=%s owner=%p index=%d uid=%d visible=%d level=%d "
+                "pages=%d descriptor=%llu directory=%llu high=%llu hidden=%llu "
+                "base=%llu residual=%llu axis=%llu\n",
+                event, static_cast<const void *>(&mmd), index++, layer.sculpt_uid,
+                int(bool(layer.flag & MULTIRES_SCULPT_LAYER_VISIBLE)), layer.level, pages,
+                (unsigned long long)bytes(&layer), (unsigned long long)directory,
+                (unsigned long long)high, (unsigned long long)hidden,
+                (unsigned long long)base, (unsigned long long)residual,
+                (unsigned long long)axis);
+  }
+  std::printf("[M04_OWNER] event=%s owner=%p flags=%d layers=%d bytes=%llu time=%.9f\n",
+              event, static_cast<const void *>(&mmd), copy_flag, index,
+              (unsigned long long)total, BLI_time_now_seconds());
+  std::fflush(stdout);
+}
+
 static void copy_data(const ModifierData *md_src, ModifierData *md_dst, const int flag)
 {
   const auto fixture_read = bke::subdiv::displacement_lock_multires_fixture_read();
@@ -165,6 +218,9 @@ static void copy_data(const ModifierData *md_src, ModifierData *md_dst, const in
    * deep-copying the actual layer storage. */
   dst->sculpt_layers.clear_no_delete();
   bke::multires_layers::copy(*dst, *src);
+  if (memory_audit_m04_enabled()) {
+    memory_audit_m04(*dst, "COPY", flag);
+  }
   if (trace_copy) {
     trace_modifier_payload_copy(*dst,flag,(BLI_time_now_seconds()-copy_start)*1000.0);
   }
@@ -194,6 +250,9 @@ static void free_data(ModifierData *md)
   void *runtime = mmd->modifier.runtime;
   mmd->modifier.runtime = nullptr;
   free_runtime_data(runtime);
+  if (memory_audit_m04_enabled()) {
+    memory_audit_m04(*mmd, "FREE_BEFORE", 0);
+  }
   bke::multires_layers::clear(*mmd);
 }
 
