@@ -2545,6 +2545,12 @@ void bke::multires_layers::weight_hot_delta_cache_invalidate(
     }
   }
   MultiresWeightHotDeltaCache &hot = multires_weight_hot_delta_cache();
+  if (BLI_getenv("BLENDER_MULTIRES_IDLE_DIAG02")) {
+    std::printf("[IDLE_DIAG02] invalidate layer=%p hot_mesh=%p hot_samples=%lld pool_bytes=%lld\n",
+                static_cast<const void *>(layer), static_cast<const void *>(hot.mesh),
+                static_cast<long long>(hot.deltas.size()),
+                static_cast<long long>(multires_weight_multi_cache().bytes()));
+  }
   const int removed = multires_weight_multi_cache().invalidate(
       [&](const MultiresWeightHotDeltaCache &entry) {
         return layer == nullptr || entry.layer == layer;
@@ -2577,6 +2583,11 @@ void bke::multires_layers::release_idle_sculpt_caches(const Mesh &mesh)
   {
     std::lock_guard<std::mutex> lock(multires_sculpt_commit_base_frame_cache_mutex());
     auto &cache = multires_sculpt_commit_base_frame_cache();
+    if (BLI_getenv("BLENDER_MULTIRES_IDLE_DIAG02")) {
+      std::printf("[IDLE_DIAG02] exit_frame mesh=%p owner=%p capacity=%d area=%d\n",
+                  static_cast<const void *>(&mesh), static_cast<const void *>(cache.mesh),
+                  cache.capacity_grids, cache.area);
+    }
     if (cache.mesh == &mesh) {
       frame_bytes = uint64_t(cache.capacity_grids) * uint64_t(cache.area) *
                         sizeof(MultiresCommitBaseFrame) +
@@ -2591,6 +2602,12 @@ void bke::multires_layers::release_idle_sculpt_caches(const Mesh &mesh)
   {
     std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
     auto &hot = multires_weight_hot_delta_cache();
+    if (BLI_getenv("BLENDER_MULTIRES_IDLE_DIAG02")) {
+      std::printf("[IDLE_DIAG02] exit_hot mesh=%p owner=%p samples=%lld pool_bytes=%lld\n",
+                  static_cast<const void *>(&mesh), static_cast<const void *>(hot.mesh),
+                  static_cast<long long>(hot.deltas.size()),
+                  static_cast<long long>(multires_weight_multi_cache().bytes()));
+    }
     if (hot.mesh == &mesh) {
       hot_bytes = uint64_t(hot.grids.size()) * sizeof(int) +
                   uint64_t(hot.grid_offsets.size()) * sizeof(int) +
@@ -2600,6 +2617,11 @@ void bke::multires_layers::release_idle_sculpt_caches(const Mesh &mesh)
     auto &multi = multires_weight_multi_cache();
     const int64_t before = multi.bytes();
     multi.invalidate([&](const MultiresWeightHotDeltaCache &entry) {
+      if (BLI_getenv("BLENDER_MULTIRES_IDLE_DIAG02")) {
+        std::printf("[IDLE_DIAG02] exit_pool mesh=%p owner=%p samples=%lld\n",
+                    static_cast<const void *>(&mesh), static_cast<const void *>(entry.mesh),
+                    static_cast<long long>(entry.deltas.size()));
+      }
       return entry.mesh == &mesh;
     });
     multi_bytes = uint64_t(before - multi.bytes());
@@ -3189,6 +3211,13 @@ bool bke::multires_layers::weight_direct_delta(Object &object,
     }
   }
   MultiresWeightHotDeltaCache &hot = *selected;
+  if (BLI_getenv("BLENDER_MULTIRES_IDLE_DIAG02")) {
+    std::printf("[IDLE_DIAG02] weight mesh=%p owner=%p enabled=%d multi=%d budget=%lld grids=%lld area=%d pool_bytes=%lld\n",
+                static_cast<const void *>(mesh), static_cast<const void *>(hot.mesh),
+                int(hot_enabled), int(multi), static_cast<long long>(budget),
+                static_cast<long long>(payload_grids.size()), area,
+                static_cast<long long>(multires_weight_multi_cache().bytes()));
+  }
 
   bool exact_hit=hot_enabled && hot.mesh==mesh && hot.mmd==&mmd &&
       hot.layer==&layer && hot.layer_disps==layer.disps && hot.fingerprint==fingerprint &&
@@ -3765,6 +3794,11 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
                             ccg.grids_num,
                             commit_frame_capacity);
       commit_frame_cache_reset = true;
+      if (BLI_getenv("BLENDER_MULTIRES_IDLE_DIAG02")) {
+        std::printf("[IDLE_DIAG02] frame_config mesh=%p owner=%p capacity=%d area=%d\n",
+                    static_cast<const void *>(&mesh), static_cast<const void *>(frame_cache.mesh),
+                    frame_cache.capacity_grids, frame_cache.area);
+      }
     }
 
     /* V2.1 bounded moving working set.
