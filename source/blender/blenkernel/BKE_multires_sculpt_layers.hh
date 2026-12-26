@@ -548,6 +548,9 @@ void weight_stable_revoke(SubdivCCG &ccg);
 void weight_absolute_composition_invalidate();
 void weight_hot_delta_cache_invalidate(const MultiresSculptLayer *layer = nullptr);
 
+/** Retire rebuildable numeric caches after successful Sculpt exit. */
+void release_idle_sculpt_caches(const Mesh &mesh);
+
 bool weight_direct_delta(Object &object,
                          MultiresModifierData &mmd,
                          const MultiresSculptLayer &layer,
