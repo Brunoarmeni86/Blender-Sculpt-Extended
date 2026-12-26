@@ -1268,6 +1268,15 @@ static MultiresRuntimeData *multires_ensure_runtime(MultiresModifierData *mmd)
   return runtime_data;
 }
 
+static bool m05_release_idle_caches_enabled()
+{
+  static const bool enabled = [] {
+    const char *value = std::getenv("BLENDER_MULTIRES_MEM05_RELEASE_IDLE_CACHES");
+    return value && value[0] == '1' && value[1] == '\0';
+  }();
+  return enabled;
+}
+
 static bool multires_topology_cache_s02_enabled()
 {
   const char *cache = std::getenv("BLENDER_MULTIRES_CCG_TOPOLOGY_CACHE_S02");
@@ -1564,6 +1573,15 @@ static Mesh *multires_as_mesh(const MultiresModifierData *mmd,
   }
   bke::subdiv::displacement_attach_from_multires(
       subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *ctx->object));
+  /* A fully materialized mesh does not borrow this per-evaluation binding.
+   * Retain topology/evaluator reuse but release the displacement reader after
+   * all synchronous polypaint and Shrinkwrap sampling, before a private input
+   * cage can be discarded. Never apply this to a live Sculpt CCG. */
+  BLI_SCOPED_DEFER([&]() {
+    if (m05_release_idle_caches_enabled()) {
+      bke::subdiv::displacement_detach(subdiv);
+    }
+  });
   result = bke::subdiv::subdiv_to_mesh(subdiv, &mesh_settings, mesh);
   if (result != nullptr && result != mesh) {
     if (const MultiresModifierData *source = polypaint_mesh_color_source(*mmd, *ctx, *mesh)) {
@@ -2681,6 +2699,15 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   const bool ignore_simplify = ctx->flag & MOD_APPLY_IGNORE_SIMPLIFY;
   if (subdiv_settings.level == 0 ||
       multires_get_level(scene, ctx->object, mmd, use_render, ignore_simplify) == 0) {
+    /* This early return bypasses subdiv_descriptor_ensure, which normally
+     * evicts the topology-only Sculpt cache on a non-CCG evaluation. */
+    if (m05_release_idle_caches_enabled()) {
+      auto *runtime = static_cast<MultiresRuntimeData *>(mmd->modifier.runtime);
+      if (runtime && runtime->retained_cpu_topology) {
+        bke::subdiv::free(runtime->retained_cpu_topology);
+        runtime->retained_cpu_topology = nullptr;
+      }
+    }
     if (const MultiresModifierData *source = polypaint_mesh_color_source(*mmd, *ctx, *mesh)) {
       if (!cage_copy) {
         cage_copy = BKE_mesh_copy_for_eval(*mesh);
@@ -2862,6 +2889,9 @@ static void deform_matrices(ModifierData *md,
   bke::subdiv::displacement_attach_from_multires(
       subdiv, mesh, mmd, multires_texture_mapping_matrix(*mmd, *ctx->object));
   bke::subdiv::deform_coarse_vertices(subdiv, mesh, positions);
+  if (m05_release_idle_caches_enabled()) {
+    bke::subdiv::displacement_detach(subdiv);
+  }
   if (subdiv != runtime_data->subdiv) {
     bke::subdiv::free(subdiv);
   }
