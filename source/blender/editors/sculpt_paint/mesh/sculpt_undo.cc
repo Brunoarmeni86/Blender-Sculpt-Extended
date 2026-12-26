@@ -3229,6 +3229,19 @@ try
   /* The failed in-place evaluation may have changed the display or attached
    * evaluator. Request reevaluation, do not claim the CCG was rolled back. */
   DEG_id_tag_update(&refresh_object->id, ID_RECALC_GEOMETRY);
+  const char *rollback_trace = std::getenv("BLENDER_LAYER_RESP_TRACE");
+  if (rollback_trace && rollback_trace[0] == '1' && rollback_trace[1] == '\0') {
+    int64_t raw_direct_count = 0, decode_direct_count = 0;
+    for (const StagedNode &stage : staged) {
+      raw_direct_count += stage.raw_direct;
+      decode_direct_count += stage.decode_direct;
+    }
+    std::fprintf(stderr,
+                 "[LAYER_UNDO_ROLLBACK_ROUTE] direct_raw_nodes=%lld direct_decode_nodes=%lld nodes=%lld\n",
+                 static_cast<long long>(raw_direct_count),
+                 static_cast<long long>(decode_direct_count),
+                 static_cast<long long>(staged.size()));
+  }
   std::fprintf(stderr, "[LAYER_UNDO_RECOVERY] payload_restored=1 display_rebuild_required=1\n");
   return false;
 }
