@@ -2563,6 +2563,55 @@ void bke::multires_layers::weight_hot_delta_cache_invalidate(
   }
 }
 
+void bke::multires_layers::release_idle_sculpt_caches(const Mesh &mesh)
+{
+  const char *enabled = BLI_getenv("BLENDER_MULTIRES_MEM05_RELEASE_IDLE_CACHES");
+  if (!enabled || enabled[0] != '1' || enabled[1] != '\0') {
+    return;
+  }
+
+  /* The caller has completed the native flush and retired the SculptSession.
+   * Neither cache owns persistent pages. Match the original mesh identity,
+   * and never hold both cache mutexes or change observation epochs. */
+  uint64_t frame_bytes = 0;
+  {
+    std::lock_guard<std::mutex> lock(multires_sculpt_commit_base_frame_cache_mutex());
+    auto &cache = multires_sculpt_commit_base_frame_cache();
+    if (cache.mesh == &mesh) {
+      frame_bytes = uint64_t(cache.capacity_grids) * uint64_t(cache.area) *
+                        sizeof(MultiresCommitBaseFrame) +
+                    (cache.grid_slots ? uint64_t(cache.grids_num) * sizeof(int) : 0) +
+                    uint64_t(cache.capacity_grids) * (sizeof(int) + sizeof(uint8_t));
+      cache = MultiresCommitBaseFrameCache{};
+    }
+  }
+
+  uint64_t hot_bytes = 0;
+  uint64_t multi_bytes = 0;
+  {
+    std::lock_guard<std::mutex> lock(multires_weight_hot_delta_cache_mutex());
+    auto &hot = multires_weight_hot_delta_cache();
+    if (hot.mesh == &mesh) {
+      hot_bytes = uint64_t(hot.grids.size()) * sizeof(int) +
+                  uint64_t(hot.grid_offsets.size()) * sizeof(int) +
+                  uint64_t(hot.deltas.size()) * sizeof(float3);
+      hot.clear();
+    }
+    auto &multi = multires_weight_multi_cache();
+    const int64_t before = multi.bytes();
+    multi.invalidate([&](const MultiresWeightHotDeltaCache &entry) {
+      return entry.mesh == &mesh;
+    });
+    multi_bytes = uint64_t(before - multi.bytes());
+  }
+  /* Array bytes and recorded LRU charges, not OS committed/private bytes. */
+  std::printf("[M05_IDLE_CACHE_RELEASE] frame_bytes=%llu hot_bytes=%llu multi_charge=%llu\n",
+              static_cast<unsigned long long>(frame_bytes),
+              static_cast<unsigned long long>(hot_bytes),
+              static_cast<unsigned long long>(multi_bytes));
+  std::fflush(stdout);
+}
+
 static bool multires_weight_hot_delta_cache_enabled()
 {
   const char *v=BLI_getenv("BLENDER_SCULPT_WEIGHT_HOT_DELTA_CACHE");
