@@ -1053,6 +1053,32 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       !RNA_string_get(op->ptr, "vector_tangent_node").empty() ||
       !RNA_string_get(op->ptr, "vector_object_node").empty() ||
       !RNA_string_get(op->ptr, "displacement_node").empty();
+  if (color_requested) {
+    if (!WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true)) {
+      BKE_report(op->reports, RPT_ERROR, "Polypaint bake operator unavailable");
+      return OPERATOR_CANCELLED;
+    }
+    const Mesh &color_mesh = *id_cast<Mesh *>(object->data);
+    std::string uv_name = RNA_string_get(op->ptr, "polypaint_uv_map");
+    if (uv_name.empty()) {
+      const char *active = CustomData_get_active_layer_name(&color_mesh.corner_data, CD_PROP_FLOAT2);
+      if (active) uv_name = active;
+    }
+    const auto uv = color_mesh.attributes().lookup<float2>(uv_name, bke::AttrDomain::Corner);
+    if (!uv || (*uv).size() != color_mesh.corners_num) {
+      BKE_report(op->reports, RPT_ERROR, "Invalid Polypaint UV map");
+      return OPERATOR_CANCELLED;
+    }
+    Set<std::string> names;
+    for (const char *property : {"polypaint_attribute", "polypaint_attribute_2",
+                                 "polypaint_attribute_3", "polypaint_attribute_4"}) {
+      const std::string name = RNA_string_get(op->ptr, property);
+      if (!name.empty() && !names.add(name)) {
+        BKE_report(op->reports, RPT_ERROR, "Duplicate Polypaint attribute");
+        return OPERATOR_CANCELLED;
+      }
+    }
+  }
   if (color_requested && !geometry_requested) {
     return bake_color() ? OPERATOR_FINISHED : OPERATOR_CANCELLED;
   }
@@ -1137,6 +1163,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
 
+  {
   OwnedBakeCage owned_cage;
   OwnedBakeLayerFrame owned_frame;
   MultiresBakeRender source;
@@ -1170,6 +1197,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     BKE_report(op->reports, RPT_ERROR, "Multipass failed; earlier maps may have been updated");
     return OPERATOR_CANCELLED;
   }
+  } /* Release evaluated cage and layer snapshot before color allocation. */
   if (color_requested && !bake_color()) {
     BKE_report(op->reports, RPT_ERROR, "Polypaint failed; geometric outputs already updated");
     return OPERATOR_CANCELLED;
