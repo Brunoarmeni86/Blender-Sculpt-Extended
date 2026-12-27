@@ -324,29 +324,42 @@ struct MeshArrays {
 
   explicit MeshArrays(const Mesh &mesh, const bool need_tangent_data)
   {
-    bke::AttributeAccessor attributes = mesh.attributes();
-
-    const StringRef active_uv_map = mesh.active_uv_map_name();
-    vert_positions = mesh.vert_positions();
-    vert_normals = mesh.vert_normals();
-
-    corner_verts = mesh.corner_verts();
-    /* Only tangent generation consumes these potentially dense caches.
-     * Scalar and object-space vector displacement never need them here. */
-    if (need_tangent_data) {
-      corner_tris = mesh.corner_tris();
-      corner_normals = mesh.corner_normals();
-      tri_faces = mesh.corner_tri_faces();
+    const auto prepare = [&]() {
+      bke::AttributeAccessor attributes = mesh.attributes();
+  
+      const StringRef active_uv_map = mesh.active_uv_map_name();
+      vert_positions = mesh.vert_positions();
+      vert_normals = mesh.vert_normals();
+  
+      corner_verts = mesh.corner_verts();
+      /* Only tangent generation consumes these potentially dense caches.
+       * Scalar and object-space vector displacement never need them here. */
+      if (need_tangent_data) {
+        corner_tris = mesh.corner_tris();
+        corner_normals = mesh.corner_normals();
+        tri_faces = mesh.corner_tri_faces();
+      }
+  
+      faces = mesh.faces();
+      face_normals = mesh.face_normals();
+      sharp_faces = *attributes.lookup_or_default<bool>("sharp_face", bke::AttrDomain::Face, false);
+  
+      uv_map = *attributes.lookup<float2>(active_uv_map, bke::AttrDomain::Corner);
+  
+      material_indices = *attributes.lookup_or_default<int>(
+          "material_index", bke::AttrDomain::Face, 0);
+    };
+#ifdef WITH_TBB
+    const char *serial = std::getenv("BLENDER_MULTIRES_BAKE_SERIAL_PREP_FIX06");
+    if (serial && serial[0] == '1' && serial[1] == '\0') {
+      tbb::task_arena arena(1);
+      arena.execute(prepare);
     }
-
-    faces = mesh.faces();
-    face_normals = mesh.face_normals();
-    sharp_faces = *attributes.lookup_or_default<bool>("sharp_face", bke::AttrDomain::Face, false);
-
-    uv_map = *attributes.lookup<float2>(active_uv_map, bke::AttrDomain::Corner);
-
-    material_indices = *attributes.lookup_or_default<int>(
-        "material_index", bke::AttrDomain::Face, 0);
+    else
+#endif
+    {
+      prepare();
+    }
   }
 };
 
