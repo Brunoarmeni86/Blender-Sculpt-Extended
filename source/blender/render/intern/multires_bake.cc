@@ -3975,6 +3975,9 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       return refuse("mode_or_slots");
     }
     if (pass.type == R_BAKE_DISPLACEMENT) {
+      if (bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_NO_SCALAR_V02")) {
+        return refuse("diagnostic_scalar_isolation");
+      }
       if (i == 0 || scalar_index != -1) { return refuse("scalar_order_or_count"); }
       scalar_index = i;
     }
