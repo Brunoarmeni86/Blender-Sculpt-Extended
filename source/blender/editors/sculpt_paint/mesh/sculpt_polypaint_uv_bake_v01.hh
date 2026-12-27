@@ -85,6 +85,21 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
     BKE_report(op->reports, RPT_ERROR, "Enter the Polypaint Color Attribute name");
     return OPERATOR_CANCELLED;
   }
+  char attributes[4][256] = {};
+  BLI_strncpy(attributes[0], attribute, sizeof(attributes[0]));
+  int output_count = 1;
+  for (const char *property : {"attribute_2", "attribute_3", "attribute_4"}) {
+    char name[256];
+    RNA_string_get(op->ptr, property, name);
+    if (!name[0]) continue;
+    for (int i=0; i<output_count; ++i) {
+      if (std::strcmp(attributes[i], name) == 0) {
+        BKE_report(op->reports, RPT_ERROR, "Duplicate Polypaint attribute");
+        return OPERATOR_CANCELLED;
+      }
+    }
+    BLI_strncpy(attributes[output_count++], name, sizeof(attributes[0]));
+  }
   if (!uv_name[0]) {
     const char *active_uv = CustomData_get_active_layer_name(&mesh.corner_data, CD_PROP_FLOAT2);
     if (active_uv) BLI_strncpy(uv_name, active_uv, sizeof(uv_name));
@@ -112,7 +127,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
    * frontiers (including vector growth), regional index and reserve.
    * Admission is not a process-wide allocation guarantee. */
   const uint64_t pixel_count = uint64_t(size) * uint64_t(size);
-  const uint64_t estimated_bytes = pixel_count * 64 + (64ull << 20);
+  const uint64_t estimated_bytes = pixel_count * (64 + uint64_t(output_count-1)*32) + (64ull << 20);
   uint64_t budget = 2ull << 30;
 #ifdef _WIN32
   MEMORYSTATUSEX memory{};
@@ -160,10 +175,16 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   if (direct) std::fill_n(pixels, int64_t(pixels_num)*4, 0.0f);
   Array<uint16_t> covered(pixels_num, uint16_t(0));
   const ColorPixelConsumer consumer{pixels, covered.data(), sample_count};
+  Array<float> extra_pixels[3];
+  Array<uint16_t> extra_coverage[3];
+  for (int i=0;i<output_count-1;++i) {
+    extra_pixels[i] = Array<float>(int64_t(pixels_num)*4, 0.0f);
+    extra_coverage[i] = Array<uint16_t>(pixels_num, uint16_t(0));
+  }
   const OffsetIndices<int> faces = mesh.faces();
   const char *prepared_flag = std::getenv("BLENDER_POLYPAINT_PREPARED_V01");
   const char *group_flag = std::getenv("BLENDER_POLYPAINT_GROUP_V01");
-  const bool grouped = group_flag && std::strcmp(group_flag, "1") == 0;
+  const bool grouped = output_count > 1 || (group_flag && std::strcmp(group_flag, "1") == 0);
   const bool prepared = grouped || (prepared_flag && std::strcmp(prepared_flag, "1") == 0);
   std::atomic<bool> failed{false};
   const auto raster_band = [&](const int row_begin, const int row_end, const Span<int> indexed_faces, const bool indexed) {
@@ -193,7 +214,12 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
       const auto patch = prepared ?
           bke::multires_layers::polypaint_bake_patch_prepare(*mmd, mesh, attribute, ci) :
           bke::multires_layers::PolypaintBakePatch{};
-      const ColorPatchConsumer group_entry{consumer, &patch};
+      bke::multires_layers::PolypaintBakePatch extra_patches[3];
+      ColorPatchConsumer group_entries[4] = {{consumer, &patch}};
+      for (int i=1;i<output_count;++i) {
+        extra_patches[i-1] = bke::multires_layers::polypaint_bake_patch_prepare(*mmd,mesh,attributes[i],ci);
+        group_entries[i] = {{extra_pixels[i-1].data(), extra_coverage[i-1].data(), sample_count}, &extra_patches[i-1]};
+      }
       for (int y=y0;y<=y1;y++) for (int x=x0;x<=x1;x++) {
         const int index=y*size+x;
         if (covered[index] == full_mask) continue;
@@ -207,7 +233,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
             if (!inverse_patch(a,b,c,d,float2(px,py),u,v)) continue;
             u=std::clamp(u,0.0f,1.0f);v=std::clamp(v,0.0f,1.0f);
             if (grouped) {
-              if (!sample_color_group(Span<ColorPatchConsumer>(&group_entry, 1), index, bit, u, v)) {
+              if (!sample_color_group(Span<ColorPatchConsumer>(group_entries, output_count), index, bit, u, v)) {
                 missing = true;
                 break;
               }
@@ -273,7 +299,12 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
     BKE_report(op->reports,RPT_ERROR,missing ? "Color samples unavailable or non-finite; no image created" : "No UV coverage in selected tile");
     return OPERATOR_CANCELLED;
   }
-  for (int i=0;i<pixels_num;i++) consumer.finalize(i);
+  for (int i=0;i<pixels_num;i++) {
+    consumer.finalize(i);
+    for (int j=0;j<output_count-1;++j) {
+      ColorPixelConsumer{extra_pixels[j].data(), extra_coverage[j].data(), sample_count}.finalize(i);
+    }
+  }
   std::vector<int> frontier;
   for(int i=0;i<pixels_num;i++) if(covered[i]) {
     const int x=i%size,y=i/size;
@@ -286,7 +317,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
       const int x=i%size,y=i/size;
       const int neighbors[4]={x?i-1:-1,x+1<size?i+1:-1,y?i-size:-1,y+1<size?i+size:-1};
       for(int j:neighbors) if(j>=0 && !covered[j]) {
-        covered[j]=1;std::copy_n(pixels+int64_t(i)*4,4,pixels+int64_t(j)*4);next.push_back(j);
+        covered[j]=1;std::copy_n(pixels+int64_t(i)*4,4,pixels+int64_t(j)*4);for (int k=0;k<output_count-1;++k) std::copy_n(extra_pixels[k].data()+int64_t(i)*4,4,extra_pixels[k].data()+int64_t(j)*4);next.push_back(j);
       }
     }
     frontier.swap(next);
@@ -294,6 +325,25 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   if (!direct) {
     if (!create_output()) return OPERATOR_CANCELLED;
     std::copy_n(pixels, int64_t(pixels_num)*4, image_pixels);
+  }
+  Image *extra_images[3] = {};
+  for (int i=0;i<output_count-1;++i) {
+    char name[128];
+    std::snprintf(name,sizeof(name),"PolypaintBake.%d.%s",tile,attributes[i+1]);
+    const float clear[4]={0,0,0,0};
+    extra_images[i]=BKE_image_add_generated(CTX_data_main(C),size,size,name,32,1,IMA_GENTYPE_BLANK,clear,false,false,false);
+    void *extra_lock=nullptr;
+    ImBuf *extra=extra_images[i] ? BKE_image_acquire_ibuf(extra_images[i],nullptr,&extra_lock) : nullptr;
+    float *dst=extra && extra->float_buffer.data ? extra->float_data_for_write() : nullptr;
+    if (!dst) {
+      if (extra_images[i]) BKE_image_release_ibuf(extra_images[i],extra,extra_lock);
+      for (int j=0;j<=i;++j) if (extra_images[j]) BKE_id_free(CTX_data_main(C),extra_images[j]);
+      discard_output();
+      return OPERATOR_CANCELLED;
+    }
+    std::copy_n(extra_pixels[i].data(),int64_t(pixels_num)*4,dst);
+    extra->userflags |= IB_BITMAPDIRTY;
+    BKE_image_release_ibuf(extra_images[i],extra,extra_lock);
   }
   ibuf->userflags |= IB_BITMAPDIRTY;
   BKE_image_release_ibuf(image,ibuf,lock);
@@ -317,6 +367,9 @@ static void SCULPT_OT_multires_polypaint_uv_bake_v01(wmOperatorType *ot)
   ot->invoke=polypaint_uv_bake_v01_invoke;
   ot->flag=OPTYPE_REGISTER|OPTYPE_UNDO;
   RNA_def_string(ot->srna,"attribute",nullptr,256,"Color Attribute","Empty uses the active Multires Polypaint attribute");
+  RNA_def_string(ot->srna,"attribute_2",nullptr,256,"Color Attribute 2","Optional second output");
+  RNA_def_string(ot->srna,"attribute_3",nullptr,256,"Color Attribute 3","Optional third output");
+  RNA_def_string(ot->srna,"attribute_4",nullptr,256,"Color Attribute 4","Optional fourth output");
   RNA_def_string(ot->srna,"uv_map",nullptr,256,"UV Map","Empty uses active UV map; V01 uses bilinear cage UV patches");
   RNA_def_int(ot->srna,"resolution",2048,64,16384,"Resolution","Square image size (subject to memory admission)",64,16384);
   RNA_def_int(ot->srna,"tile",1001,1001,2000,"UDIM Tile","One separate image per invocation",1001,1100);
