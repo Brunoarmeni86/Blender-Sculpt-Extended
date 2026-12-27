@@ -3817,6 +3817,22 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   }
 
   BakeReferenceCache reference;
+  /* FUSION04-A: diagnostic admission only. Do not retain raster samples or
+   * change the existing execution route until shared ownership is qualified. */
+  if (passes.size() > 1 && bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V01")) {
+    for (int64_t i = 0; i + 1 < passes.size(); ++i) {
+      const MultiresBakeRender &a = passes[i];
+      const MultiresBakeRender &b = passes[i + 1];
+      const bool hq_pair = a.type != R_BAKE_DISPLACEMENT && b.type != R_BAKE_DISPLACEMENT;
+      const bool same_reference = bake_uses_highres_reference(a, geometry) ==
+                                  bake_uses_highres_reference(b, geometry);
+      std::fprintf(stderr,
+                   "[FUSION04_ADMISSION] pair=%lld hq_pair=%d same_reference=%d "
+                   "same_tangent_requirement=%d route=native candidate_only=1\n",
+                   static_cast<long long>(i), int(hq_pair), int(same_reference),
+                   int(need_tangent(a) == need_tangent(b)));
+    }
+  }
   const bool reuse_reference = passes.size() > 1 &&
       bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01");
   /* Retire the stitched high normals as soon as the last consumer has
