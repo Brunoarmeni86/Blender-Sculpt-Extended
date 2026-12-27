@@ -411,6 +411,14 @@ Array<float4> calc_uv_tangents(const MeshArrays &mesh_arrays)
                                                                   {mesh_arrays.uv_map});
 
   fix03_geometry_hash("tangent_input_positions", mesh_arrays.vert_positions);
+  fix03_geometry_hash("tangent_input_vertex_normals", mesh_arrays.vert_normals);
+  fix03_geometry_hash("tangent_input_face_normals", mesh_arrays.face_normals);
+  fix03_geometry_hash("tangent_input_corner_normals", mesh_arrays.corner_normals);
+  fix03_geometry_hash("tangent_input_uv", mesh_arrays.uv_map);
+  fix03_geometry_hash("tangent_input_corner_verts", mesh_arrays.corner_verts);
+  fix03_geometry_hash("tangent_input_corner_tris", mesh_arrays.corner_tris);
+  fix03_geometry_hash("tangent_input_tri_faces", mesh_arrays.tri_faces);
+  fix03_geometry_hash("tangent_input_sharp_faces", mesh_arrays.sharp_faces);
   fix03_geometry_hash("tangent_output", tangent_data[0].as_span());
   return std::move(tangent_data[0]);
 }
