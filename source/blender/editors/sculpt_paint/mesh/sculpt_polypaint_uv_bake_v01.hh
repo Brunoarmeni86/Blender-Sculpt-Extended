@@ -100,15 +100,16 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   /* POLYPAINT_UV_AA_V02: ownership tracked per subpixel, including patch seams. */
   const int samples = RNA_int_get(op->ptr, "samples");
   const int sample_count = samples * samples;
-  const uint8_t full_mask = uint8_t((1u << sample_count) - 1u);
+  const uint16_t full_mask = uint16_t((1u << sample_count) - 1u);
   const int pixels_num = size*size;
   Array<float4> pixels(pixels_num, float4(0.0f));
-  Array<uint8_t> covered(pixels_num, uint8_t(0));
+  Array<uint16_t> covered(pixels_num, uint16_t(0));
   const OffsetIndices<int> faces = mesh.faces();
   std::atomic<bool> failed{false};
-  const auto raster_band = [&](const int row_begin, const int row_end) {
+  const auto raster_band = [&](const int row_begin, const int row_end, const Span<int> indexed_faces, const bool indexed) {
   bool missing = false;
-  for (const int fi : faces.index_range()) {
+  for (const int index : IndexRange(indexed ? indexed_faces.size() : faces.size())) {
+    const int fi = indexed ? indexed_faces[index] : index;
     const IndexRange face = faces[fi];
     if (face.size() < 3) continue;
     float2 center(0.0f);
@@ -133,7 +134,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
         if (covered[index] == full_mask) continue;
         for (int sy=0; sy<samples && !missing; sy++) {
           for (int sx=0; sx<samples; sx++) {
-            const uint8_t bit = uint8_t(1u << (sy*samples+sx));
+            const uint16_t bit = uint16_t(1u << (sy*samples+sx));
             if (covered[index] & bit) continue;
             float u,v,rgba[4];
             const float px = tx+(x+(sx+0.5f)/samples)/size;
@@ -162,18 +163,42 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   };
   const char *regional = std::getenv("BLENDER_POLYPAINT_REGIONAL_V01");
   if (regional && std::strcmp(regional, "1") == 0) {
-    threading::parallel_for(IndexRange((size + 31) / 32), 1, [&](const IndexRange bands) {
-      for (const int band : bands) {
-        raster_band(band * 32, std::min(size, (band + 1) * 32));
+    const int band_count = (size + 31) / 32;
+    std::vector<std::vector<int>> index(band_count);
+    int64_t entries = 0;
+    bool indexed = true;
+    for (const int fi : faces.index_range()) {
+      float lo = 1.0f, hi = 0.0f;
+      for (const int ci : faces[fi]) {
+        lo = std::min(lo, uv[ci].y - ty);
+        hi = std::max(hi, uv[ci].y - ty);
       }
-    });
+      if (hi < 0.0f || lo > 1.0f) continue;
+      const int first = std::max(0, int(std::floor(std::clamp(lo, 0.0f, 1.0f)*size))-2)/32;
+      const int last = std::min(size-1, int(std::ceil(std::clamp(hi, 0.0f, 1.0f)*size))+2)/32;
+      if (entries + last - first + 1 > 4000000) { indexed = false; break; }
+      for (int band = first; band <= last; ++band) index[band].push_back(fi);
+      entries += last - first + 1;
+    }
+    if (indexed) {
+      threading::parallel_for(IndexRange(band_count), 1, [&](const IndexRange bands) {
+        for (const int band : bands) {
+          raster_band(band * 32, std::min(size, (band + 1) * 32),
+                      Span<int>(index[band].data(), index[band].size()), true);
+        }
+      });
+    }
+    else {
+      index.clear();
+      raster_band(0, size, {}, false);
+    }
   }
   else {
-    raster_band(0, size);
+    raster_band(0, size, {}, false);
   }
   const bool missing = failed.load(std::memory_order_relaxed);
   const int painted = int(std::count_if(covered.begin(), covered.end(),
-                                        [](const uint8_t value) { return value != 0; }));
+                                        [](const uint16_t value) { return value != 0; }));
   if (missing || !painted) {
     BKE_report(op->reports,RPT_ERROR,missing ? "Color samples unavailable or non-finite; no image created" : "No UV coverage in selected tile");
     return OPERATOR_CANCELLED;
@@ -241,7 +266,7 @@ static void SCULPT_OT_multires_polypaint_uv_bake_v01(wmOperatorType *ot)
   RNA_def_string(ot->srna,"uv_map",nullptr,256,"UV Map","Empty uses active UV map; V01 uses bilinear cage UV patches");
   RNA_def_int(ot->srna,"resolution",2048,64,4096,"Resolution","Square image size",64,4096);
   RNA_def_int(ot->srna,"tile",1001,1001,2000,"UDIM Tile","One separate image per invocation",1001,1100);
-  RNA_def_int(ot->srna,"samples",2,1,2,"Samples per Axis","1: center pixel; 2: four subpixel samples",1,2);
+  RNA_def_int(ot->srna,"samples",2,1,4,"Samples per Axis","1 to 4 samples per axis",1,4);
   RNA_def_int(ot->srna,"margin",8,0,64,"Margin","Pixel dilation within this tile",0,32);
 }
 
