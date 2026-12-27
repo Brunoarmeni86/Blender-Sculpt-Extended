@@ -2237,7 +2237,7 @@ static BakeImageFaces build_bake_image_faces(const MultiresBakeRender &bake,
 /* FIX02-B2: conservative face-to-row-band index. UV corner bounds also
  * contain the base-face center and edge midpoints. Preserve input order.
  * Nonfinite UVs are conservatively admitted to every band. */
-[[maybe_unused]] static bool build_regional_face_index(
+static bool build_regional_face_index(
     const MeshArrays &mesh_arrays,
     const Vector<int> *face_indices,
     const float2 uv_offset,
@@ -2298,7 +2298,8 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
                                   const Image &image,
                                   const Vector<int> *face_indices,
                                   MultiresBakeResult &result,
-                                  const RasterizeFace &rasterize_face)
+                                  const RasterizeFace &rasterize_face,
+                                  const RasterizeTile *regional_tile = nullptr)
 {
   const bool batch = bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_REDUCE_V01");
   const int64_t face_count = face_indices ? face_indices->size() : mesh_arrays.faces.size();
@@ -2324,6 +2325,42 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
     BLI_spin_unlock(&spin_lock);
   };
 
+  if (regional_tile && bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_FIX02") &&
+      !bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02"))
+  {
+    constexpr int band_height = 32;
+    Vector<Vector<int>> bands;
+    if (build_regional_face_index(mesh_arrays, face_indices, regional_tile->uv_offset,
+                                  regional_tile->ibuf->y, band_height, 4 * 1024 * 1024, bands))
+    {
+      threading::parallel_for(IndexRange(bands.size()), 1, [&](const IndexRange range) {
+        for (const int64_t b : range) {
+          RasterizeResult local;
+          for (const int face : bands[b]) {
+            if (multiresbake_test_break(bake)) {
+              break;
+            }
+            if (!face_indices && bake_face_image(bake, mesh_arrays, face) != &image) {
+              continue;
+            }
+            rasterize_face(face, local, int(b * band_height),
+                           int(std::min<int64_t>((b + 1) * band_height, regional_tile->ibuf->y)));
+          }
+          BLI_spin_lock(&spin_lock);
+          result.height_min = std::min(result.height_min, local.height_min);
+          result.height_max = std::max(result.height_max, local.height_max);
+          BLI_spin_unlock(&spin_lock);
+        }
+      });
+      if (bake.do_update) {
+        *bake.do_update = true;
+      }
+      BLI_spin_end(&spin_lock);
+      std::fprintf(stderr, "[FIX02_REGIONAL] bands=%lld\n", static_cast<long long>(bands.size()));
+      return;
+    }
+  }
+
   const auto process_range = [&](const IndexRange range) {
     RasterizeResult range_result;
     int64_t range_count = 0;
@@ -2336,7 +2373,7 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
         continue;
       }
       RasterizeResult face_result;
-      rasterize_face(face_index, face_result);
+      rasterize_face(face_index, face_result, 0, 2147483647);
       if (batch) {
         range_result.height_min = std::min(range_result.height_min, face_result.height_min);
         range_result.height_max = std::max(range_result.height_max, face_result.height_max);
@@ -2395,9 +2432,12 @@ static void bake_single_image_to_base_mesh(MultiresBakeRender &bake,
 
   rasterize_image_faces(
       bake, mesh_arrays, image, face_indices, result,
-      [&](const int64_t face_index, RasterizeResult &face_result) {
-        rasterize_base_face(*baker, tile, mesh_arrays, uv_tangents, face_index, face_result);
-      });
+      [&](const int64_t face_index, RasterizeResult &face_result, const int y0, const int y1) {
+        RasterizeTile clipped = tile;
+        clipped.region_y_begin = y0;
+        clipped.region_y_end = y1;
+        rasterize_base_face(*baker, clipped, mesh_arrays, uv_tangents, face_index, face_result);
+      }, &tile);
   finalize_displacement_coverage(*baker, tile);
 }
 
@@ -2600,10 +2640,13 @@ static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
 
   rasterize_image_faces(
       bake, mesh_arrays, image, face_indices, result,
-      [&](const int64_t face_index, RasterizeResult &face_result) {
-        rasterize_subdivided_face(*baker, tile, mesh_arrays, corner_grid_coords,
+      [&](const int64_t face_index, RasterizeResult &face_result, const int y0, const int y1) {
+        RasterizeTile clipped = tile;
+        clipped.region_y_begin = y0;
+        clipped.region_y_end = y1;
+        rasterize_subdivided_face(*baker, clipped, mesh_arrays, corner_grid_coords,
                                  uv_tangents, face_index, face_result);
-      });
+      }, &tile);
   finalize_displacement_coverage(*baker, tile);
 }
 
@@ -2821,10 +2864,13 @@ static void bake_single_image_displacement(MultiresBakeRender &bake,
 
   rasterize_image_faces(
       bake, mesh_arrays, image, face_indices, result,
-      [&](const int64_t face_index, RasterizeResult &face_result) {
-        rasterize_subdivided_face(*baker, tile, mesh_arrays, corner_grid_coords,
+      [&](const int64_t face_index, RasterizeResult &face_result, const int y0, const int y1) {
+        RasterizeTile clipped = tile;
+        clipped.region_y_begin = y0;
+        clipped.region_y_end = y1;
+        rasterize_subdivided_face(*baker, clipped, mesh_arrays, corner_grid_coords,
                                  uv_tangents, face_index, face_result);
-      });
+      }, &tile);
   finalize_displacement_coverage(*baker, tile);
 }
 
@@ -3978,7 +4024,7 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
       return FusionPairStatus::Failed;
     }
     rasterize_image_faces(a, arrays, *ia, nullptr, ra,
-        [&](const int64_t face, RasterizeResult &local) {
+        [&](const int64_t face, RasterizeResult &local, const int /*y0*/, const int /*y1*/) {
           if (!reference.highres_bake_mesh && geometry.level == 0) {
             rasterize_base_face(*ba, primary, arrays, tangents.as_span(), face, local);
           }
@@ -4212,7 +4258,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       }
     }
     rasterize_image_faces(a, arrays, *images[0], nullptr, results[0],
-        [&](const int64_t face, RasterizeResult &local) {
+        [&](const int64_t face, RasterizeResult &local, const int /*y0*/, const int /*y1*/) {
           if (scalar_index >= 0) {
             if (!reference.highres_bake_mesh && geometry.level == 0) {
               rasterize_base_face(*bakers[scalar_index], tiles[scalar_index], arrays,
