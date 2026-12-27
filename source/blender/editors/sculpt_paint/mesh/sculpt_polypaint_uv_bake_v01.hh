@@ -11,6 +11,7 @@
 #  include <windows.h>
 #endif
 #include "BLI_task.hh"
+#include "sculpt_polypaint_bake_consumer.hh"
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -54,35 +55,6 @@ static bool inverse_patch(const float2 &a, const float2 &b, const float2 &c,
   return u >= -2e-5f && u <= 1.00002f && v >= -2e-5f && v <= 1.00002f &&
          std::abs(q.x-p.x)+std::abs(q.y-p.y) < 2e-5f;
 }
-
-/* Independent RGBA consumer: coverage and alpha are not geometry ownership.
- * Caller owns exclusive pixel access and supplies native bilinear samples. */
-struct ColorPixelConsumer {
-  float *pixels;
-  uint16_t *coverage;
-  int sample_count;
-
-  void accumulate(const int index, const uint16_t bit, const float rgba[4]) const
-  {
-    if (coverage[index] & bit) return;
-    float *dst = pixels + int64_t(index)*4;
-    const float alpha = std::clamp(rgba[3], 0.0f, 1.0f);
-    for (int k=0;k<3;k++) dst[k] += rgba[k]*alpha;
-    dst[3] += alpha;
-    coverage[index] |= bit;
-  }
-
-  void finalize(const int index) const
-  {
-    if (!coverage[index]) return;
-    float *dst = pixels + int64_t(index)*4;
-    const float alpha_sum = dst[3];
-    if (alpha_sum > 0.0f) {
-      for (int k=0;k<3;k++) dst[k] /= alpha_sum;
-    }
-    dst[3] = alpha_sum / float(sample_count);
-  }
-};
 
 static wmOperatorStatus exec(bContext *C, wmOperator *op)
 {
