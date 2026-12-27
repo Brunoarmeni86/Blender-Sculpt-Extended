@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <cstdlib>
 #include <cstring>
 #ifdef _WIN32
@@ -223,6 +224,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   const char *group_flag = std::getenv("BLENDER_POLYPAINT_GROUP_V01");
   const bool grouped = output_count > 1 || (group_flag && std::strcmp(group_flag, "1") == 0);
   const bool prepared = grouped || (prepared_flag && std::strcmp(prepared_flag, "1") == 0);
+  std::mutex patch_prepare_mutex;
   std::atomic<bool> failed{false};
   const auto raster_band = [&](const int row_begin, const int row_end, const Span<int> indexed_faces, const bool indexed) {
   bool missing = false;
@@ -248,14 +250,18 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
       const int y0 = std::max(row_begin, int(std::floor(std::clamp(miny,0.0f,1.0f)*size)));
       const int y1 = std::min(row_end-1,int(std::ceil(std::clamp(maxy,0.0f,1.0f)*size)));
       if (y0 > y1 || x0 > x1) continue;
-      const auto patch = prepared ?
-          bke::multires_layers::polypaint_bake_patch_prepare(*mmd, mesh, attribute, ci) :
-          bke::multires_layers::PolypaintBakePatch{};
+      bke::multires_layers::PolypaintBakePatch patch;
       bke::multires_layers::PolypaintBakePatch extra_patches[3];
       ColorPatchConsumer group_entries[4] = {{consumer, &patch}};
-      for (int i=1;i<output_count;++i) {
-        extra_patches[i-1] = bke::multires_layers::polypaint_bake_patch_prepare(*mmd,mesh,attributes[i],ci);
-        group_entries[i] = {{extra_data[i-1], extra_coverage[i-1].data(), sample_count}, &extra_patches[i-1]};
+      if (prepared) {
+        /* Preparation may consult lazy mesh caches. Serialize only preparation;
+         * the borrowed color grids are sampled read-only after releasing the lock. */
+        std::lock_guard<std::mutex> guard(patch_prepare_mutex);
+        patch=bke::multires_layers::polypaint_bake_patch_prepare(*mmd,mesh,attribute,ci);
+        for (int i=1;i<output_count;++i) {
+          extra_patches[i-1]=bke::multires_layers::polypaint_bake_patch_prepare(*mmd,mesh,attributes[i],ci);
+          group_entries[i]={{extra_data[i-1],extra_coverage[i-1].data(),sample_count},&extra_patches[i-1]};
+        }
       }
       for (int y=y0;y<=y1;y++) for (int x=x0;x<=x1;x++) {
         const int index=y*size+x;
@@ -294,7 +300,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   if (missing) failed.store(true, std::memory_order_relaxed);
   };
   const char *regional = std::getenv("BLENDER_POLYPAINT_REGIONAL_V01");
-  if (regional && std::strcmp(regional, "1") == 0) {
+  if (prepared && regional && std::strcmp(regional, "1") == 0) {
     const int band_count = (size + 31) / 32;
     std::vector<std::vector<int>> index(band_count);
     int64_t entries = 0;
