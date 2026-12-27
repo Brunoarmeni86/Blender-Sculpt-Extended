@@ -1100,8 +1100,8 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     }
     passes.append(std::move(pass));
   }
-  if (passes.size() < 2) {
-    BKE_report(op->reports, RPT_ERROR, "Specify at least two map destinations");
+  if (passes.is_empty()) {
+    BKE_report(op->reports, RPT_ERROR, "Specify at least one map destination");
     return OPERATOR_CANCELLED;
   }
   if (!multiresbake_flush_selected(C, op)) {
