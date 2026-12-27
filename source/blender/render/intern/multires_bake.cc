@@ -2234,6 +2234,64 @@ static BakeImageFaces build_bake_image_faces(const MultiresBakeRender &bake,
 /* Per-face reference mode remains available. The optional batched route
  * aggregates extrema locally, never changes pixel locks or sample ownership,
  * and publishes completed work even when a cancellation interrupts a range. */
+/* FIX02-B2: conservative face-to-row-band index. UV corner bounds also
+ * contain the base-face center and edge midpoints. Preserve input order.
+ * Nonfinite UVs are conservatively admitted to every band. */
+[[maybe_unused]] static bool build_regional_face_index(
+    const MeshArrays &mesh_arrays,
+    const Vector<int> *face_indices,
+    const float2 uv_offset,
+    const int height,
+    const int band_height,
+    const int64_t max_entries,
+    Vector<Vector<int>> &bands)
+{
+  if (height <= 0 || band_height <= 0 || max_entries <= 0) {
+    return false;
+  }
+  const int band_count = 1 + (height - 1) / band_height;
+  if (band_count > max_entries) {
+    return false;
+  }
+  bands.clear();
+  for (int b = 0; b < band_count; ++b) {
+    bands.append(Vector<int>());
+  }
+  int64_t entries = 0;
+  const int64_t count = face_indices ? face_indices->size() : mesh_arrays.faces.size();
+  for (int64_t i = 0; i < count; ++i) {
+    const int face_index = face_indices ? (*face_indices)[i] : int(i);
+    double lo = double(height), hi = 0.0;
+    bool finite = true;
+    for (const int corner : mesh_arrays.faces[face_index]) {
+      const double y = double(mesh_arrays.uv_map[corner].y - uv_offset.y) * height;
+      if (!std::isfinite(y)) {
+        finite = false;
+        break;
+      }
+      lo = std::min(lo, y);
+      hi = std::max(hi, y);
+    }
+    int first = 0, last = band_count - 1;
+    if (finite) {
+      if (hi < -2.0 || lo > double(height) + 2.0) {
+        continue;
+      }
+      first = int(std::clamp(lo - 2.0, 0.0, double(height - 1))) / band_height;
+      last = int(std::clamp(hi + 2.0, 0.0, double(height - 1))) / band_height;
+    }
+    if (int64_t(last - first + 1) > max_entries - entries) {
+      bands.clear();
+      return false;
+    }
+    for (int b = first; b <= last; ++b) {
+      bands[b].append(face_index);
+      ++entries;
+    }
+  }
+  return true;
+}
+
 template<typename RasterizeFace>
 static void rasterize_image_faces(MultiresBakeRender &bake,
                                   const MeshArrays &mesh_arrays,
