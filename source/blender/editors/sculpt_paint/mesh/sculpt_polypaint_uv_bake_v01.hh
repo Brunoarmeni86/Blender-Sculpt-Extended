@@ -177,9 +177,42 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   const ColorPixelConsumer consumer{pixels, covered.data(), sample_count};
   Array<float> extra_pixels[3];
   Array<uint16_t> extra_coverage[3];
+  Image *extra_images[3] = {};
+  ImBuf *extra_ibufs[3] = {};
+  void *extra_locks[3] = {};
+  float *extra_data[3] = {};
+  const auto discard_extras = [&]() {
+    for (int i=0;i<output_count-1;++i) {
+      if (!extra_images[i]) continue;
+      BKE_image_release_ibuf(extra_images[i],extra_ibufs[i],extra_locks[i]);
+      BKE_id_free(CTX_data_main(C),extra_images[i]);
+      extra_images[i]=nullptr;
+    }
+  };
+  const auto create_extra = [&](const int i) {
+    char name[128];
+    std::snprintf(name,sizeof(name),"PolypaintBake.%d.%s",tile,attributes[i+1]);
+    const float clear[4]={0,0,0,0};
+    extra_images[i]=BKE_image_add_generated(CTX_data_main(C),size,size,name,32,1,IMA_GENTYPE_BLANK,clear,false,false,false);
+    if (!extra_images[i]) return false;
+    extra_ibufs[i]=BKE_image_acquire_ibuf(extra_images[i],nullptr,&extra_locks[i]);
+    ImBuf *extra=extra_ibufs[i];
+    return extra && extra->float_buffer.data && (extra_data[i]=extra->float_data_for_write());
+  };
   for (int i=0;i<output_count-1;++i) {
-    extra_pixels[i] = Array<float>(int64_t(pixels_num)*4, 0.0f);
     extra_coverage[i] = Array<uint16_t>(pixels_num, uint16_t(0));
+    if (direct) {
+      if (!create_extra(i)) {
+        discard_extras();
+        discard_output();
+        return OPERATOR_CANCELLED;
+      }
+      std::fill_n(extra_data[i],int64_t(pixels_num)*4,0.0f);
+    }
+    else {
+      extra_pixels[i] = Array<float>(int64_t(pixels_num)*4, 0.0f);
+      extra_data[i]=extra_pixels[i].data();
+    }
   }
   const OffsetIndices<int> faces = mesh.faces();
   const char *prepared_flag = std::getenv("BLENDER_POLYPAINT_PREPARED_V01");
@@ -218,7 +251,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
       ColorPatchConsumer group_entries[4] = {{consumer, &patch}};
       for (int i=1;i<output_count;++i) {
         extra_patches[i-1] = bke::multires_layers::polypaint_bake_patch_prepare(*mmd,mesh,attributes[i],ci);
-        group_entries[i] = {{extra_pixels[i-1].data(), extra_coverage[i-1].data(), sample_count}, &extra_patches[i-1]};
+        group_entries[i] = {{extra_data[i-1], extra_coverage[i-1].data(), sample_count}, &extra_patches[i-1]};
       }
       for (int y=y0;y<=y1;y++) for (int x=x0;x<=x1;x++) {
         const int index=y*size+x;
@@ -295,6 +328,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   const int painted = int(std::count_if(covered.begin(), covered.end(),
                                         [](const uint16_t value) { return value != 0; }));
   if (missing || !painted) {
+    discard_extras();
     discard_output();
     BKE_report(op->reports,RPT_ERROR,missing ? "Color samples unavailable or non-finite; no image created" : "No UV coverage in selected tile");
     return OPERATOR_CANCELLED;
@@ -302,7 +336,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   for (int i=0;i<pixels_num;i++) {
     consumer.finalize(i);
     for (int j=0;j<output_count-1;++j) {
-      ColorPixelConsumer{extra_pixels[j].data(), extra_coverage[j].data(), sample_count}.finalize(i);
+      ColorPixelConsumer{extra_data[j], extra_coverage[j].data(), sample_count}.finalize(i);
     }
   }
   std::vector<int> frontier;
@@ -317,7 +351,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
       const int x=i%size,y=i/size;
       const int neighbors[4]={x?i-1:-1,x+1<size?i+1:-1,y?i-size:-1,y+1<size?i+size:-1};
       for(int j:neighbors) if(j>=0 && !covered[j]) {
-        covered[j]=1;std::copy_n(pixels+int64_t(i)*4,4,pixels+int64_t(j)*4);for (int k=0;k<output_count-1;++k) std::copy_n(extra_pixels[k].data()+int64_t(i)*4,4,extra_pixels[k].data()+int64_t(j)*4);next.push_back(j);
+        covered[j]=1;std::copy_n(pixels+int64_t(i)*4,4,pixels+int64_t(j)*4);for (int k=0;k<output_count-1;++k) std::copy_n(extra_data[k]+int64_t(i)*4,4,extra_data[k]+int64_t(j)*4);next.push_back(j);
       }
     }
     frontier.swap(next);
@@ -326,24 +360,20 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
     if (!create_output()) return OPERATOR_CANCELLED;
     std::copy_n(pixels, int64_t(pixels_num)*4, image_pixels);
   }
-  Image *extra_images[3] = {};
-  for (int i=0;i<output_count-1;++i) {
-    char name[128];
-    std::snprintf(name,sizeof(name),"PolypaintBake.%d.%s",tile,attributes[i+1]);
-    const float clear[4]={0,0,0,0};
-    extra_images[i]=BKE_image_add_generated(CTX_data_main(C),size,size,name,32,1,IMA_GENTYPE_BLANK,clear,false,false,false);
-    void *extra_lock=nullptr;
-    ImBuf *extra=extra_images[i] ? BKE_image_acquire_ibuf(extra_images[i],nullptr,&extra_lock) : nullptr;
-    float *dst=extra && extra->float_buffer.data ? extra->float_data_for_write() : nullptr;
-    if (!dst) {
-      if (extra_images[i]) BKE_image_release_ibuf(extra_images[i],extra,extra_lock);
-      for (int j=0;j<=i;++j) if (extra_images[j]) BKE_id_free(CTX_data_main(C),extra_images[j]);
-      discard_output();
-      return OPERATOR_CANCELLED;
+  if (!direct) {
+    for (int i=0;i<output_count-1;++i) {
+      const float *source=extra_data[i];
+      if (!create_extra(i)) {
+        discard_extras();
+        discard_output();
+        return OPERATOR_CANCELLED;
+      }
+      std::copy_n(source,int64_t(pixels_num)*4,extra_data[i]);
     }
-    std::copy_n(extra_pixels[i].data(),int64_t(pixels_num)*4,dst);
-    extra->userflags |= IB_BITMAPDIRTY;
-    BKE_image_release_ibuf(extra_images[i],extra,extra_lock);
+  }
+  for (int i=0;i<output_count-1;++i) {
+    extra_ibufs[i]->userflags |= IB_BITMAPDIRTY;
+    BKE_image_release_ibuf(extra_images[i],extra_ibufs[i],extra_locks[i]);
   }
   ibuf->userflags |= IB_BITMAPDIRTY;
   BKE_image_release_ibuf(image,ibuf,lock);
