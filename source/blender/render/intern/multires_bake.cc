@@ -4415,6 +4415,9 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     const uint64_t owner_pixels = regional_owner ?
         uint64_t(outputs[0]->ibuf->x) * std::min(owner_band_height, outputs[0]->ibuf->y) *
             uint64_t(owner_workers) : uint64_t(pixels);
+    const bool regional_scalar = regional_owner && scalar_index >= 0 &&
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_SCALAR_V03");
+    ExtraBuffers scalar_bands[max_owner_workers];
     const uint64_t scratch_bytes = uint64_t(pixels) * (incremental_stride + sizeof(char)) +
         owner_pixels * (compact ? sizeof(uint32_t) : sizeof(uint64_t));
     const char *total_limit = std::getenv("BLENDER_MULTIRES_BAKE_FUSION_TOTAL_MIB");
@@ -4466,12 +4469,14 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       tiles[i].extra_buffers = &out.extra_buffers;
       tiles[i].uv_offset = out.uv_offset;
       if (i == scalar_index) {
+        if (!regional_scalar) {
         out.extra_buffers.displacement_coverage_mask.reinitialize(pixels);
         out.extra_buffers.displacement_coverage_mask.fill(0);
         out.extra_buffers.displacement_center_buffer.reinitialize(pixels);
         out.extra_buffers.displacement_center_buffer.fill(0);
         out.extra_buffers.displacement_center_valid.reinitialize(pixels);
         out.extra_buffers.displacement_center_valid.fill(0);
+        }
         tiles[i].coverage_locks = &locks;
       }
       else if (i) {
@@ -4481,6 +4486,15 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       }
     }
 
+    if (regional_scalar) {
+      const int64_t band_pixels = int64_t(outputs[0]->ibuf->x) *
+                                  std::min(owner_band_height, outputs[0]->ibuf->y);
+      for (int w = 0; w < owner_workers; ++w) {
+        scalar_bands[w].displacement_coverage_mask.reinitialize(band_pixels);
+        scalar_bands[w].displacement_center_buffer.reinitialize(band_pixels);
+        scalar_bands[w].displacement_center_valid.reinitialize(band_pixels);
+      }
+    }
     primary.coverage_locks = &locks;
     primary.cull_disjoint_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
     /* No native fallback after this boundary. */
@@ -4493,7 +4507,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         if (tiles[i].fusion_pixels == tiles[j].fusion_pixels) { return FusionPairStatus::Failed; }
       }
     }
-    const auto raster_face = [&](const int64_t face, RasterizeResult &local, const int y0, const int y1, QualityPixelOwners *owner) {
+    const auto raster_face = [&](const int64_t face, RasterizeResult &local, const int y0, const int y1, QualityPixelOwners *owner, ExtraBuffers *scalar) {
           RasterizeTile clipped[RasterizeTile::fusion_max_consumers];
           for (int i = 0; i < count; ++i) {
             clipped[i] = tiles[i];
@@ -4503,6 +4517,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
           if (regional_owner) {
             clipped[0].regional_owner = owner;
             clipped[0].regional_owner_offset = int64_t(y0) * outputs[0]->ibuf->x;
+          }
+          if (scalar) {
+            clipped[scalar_index].regional_scalar = scalar;
+            clipped[scalar_index].regional_scalar_offset = int64_t(y0) * outputs[0]->ibuf->x;
           }
           int follower = 0;
           for (int i = 1; i < count; ++i) {
@@ -4542,11 +4560,25 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                                std::min(owner_band_height, outputs[0]->ibuf->y), compact, true);
             const int y0 = int(b * owner_band_height);
             const int y1 = std::min(y0 + owner_band_height, outputs[0]->ibuf->y);
+            ExtraBuffers *scalar = regional_scalar ? &scalar_bands[w] : nullptr;
+            if (scalar) {
+              scalar->displacement_coverage_mask.fill(0);
+              scalar->displacement_center_buffer.fill(0);
+              scalar->displacement_center_valid.fill(0);
+            }
             for (const int face : faces) {
               if (multiresbake_test_break(a)) { break; }
               if (bake_face_image(a, arrays, face) == images[0]) {
-                raster_face(face, local, y0, y1, &owner);
+                raster_face(face, local, y0, y1, &owner, scalar);
               }
+            }
+            if (scalar && !multiresbake_test_break(a)) {
+              RasterizeTile clipped = tiles[scalar_index];
+              clipped.region_y_begin = y0;
+              clipped.region_y_end = y1;
+              clipped.regional_scalar = scalar;
+              clipped.regional_scalar_offset = int64_t(y0) * outputs[0]->ibuf->x;
+              finalize_displacement_coverage(*bakers[scalar_index], clipped);
             }
           }
         }
@@ -4565,13 +4597,15 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     else {
       rasterize_image_faces(a, arrays, *images[0], nullptr, results[0],
           [&](const int64_t face, RasterizeResult &local, const int y0, const int y1) {
-            raster_face(face, local, y0, y1, nullptr);
+            raster_face(face, local, y0, y1, nullptr, nullptr);
           }, &primary);
     }
     if (scalar_index >= 0) {
       results[scalar_index].height_min = results[0].height_min;
       results[scalar_index].height_max = results[0].height_max;
-      finalize_displacement_coverage(*bakers[scalar_index], tiles[scalar_index]);
+      if (!regional_scalar) {
+        finalize_displacement_coverage(*bakers[scalar_index], tiles[scalar_index]);
+      }
       auto &scratch = outputs[scalar_index]->extra_buffers;
       scratch.displacement_coverage_mask = {};
       scratch.displacement_center_buffer = {};
