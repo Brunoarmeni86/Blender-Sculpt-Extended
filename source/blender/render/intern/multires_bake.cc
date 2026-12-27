@@ -67,6 +67,13 @@
 
 #include "RE_multires_bake.h"
 
+#ifdef _WIN32
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -4059,11 +4066,6 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         return FusionPairStatus::Failed;
       }
     }
-    for (int i = 0; i < count; ++i) {
-      BakedImBuf *out = outputs[i];
-      out->extra_buffers.mask_buffer.reinitialize(pixels);
-      out->extra_buffers.mask_buffer.fill(FILTER_MASK_NULL);
-    }
     const int64_t quads = reference.highres_bake_mesh ? raster_mesh.faces_num :
                           (geometry.level == 0 ? level_mesh.corners_num : level_mesh.faces_num);
     const bool compact = bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") &&
@@ -4071,13 +4073,29 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     const uint64_t scratch_stride = incremental_stride + sizeof(char) +
                                     (compact ? sizeof(uint32_t) : sizeof(uint64_t));
     const char *total_limit = std::getenv("BLENDER_MULTIRES_BAKE_FUSION_TOTAL_MIB");
-    const uint64_t total_budget = total_limit ? stage_output_budget(total_limit) : 512ULL * 1024 * 1024;
+    uint64_t total_budget = total_limit ? stage_output_budget(total_limit) : 512ULL * 1024 * 1024;
+#ifdef _WIN32
+    MEMORYSTATUSEX memory = {};
+    memory.dwLength = sizeof(memory);
+    if (!GlobalMemoryStatusEx(&memory)) {
+      return refuse("available_ram_unknown");
+    }
+    constexpr uint64_t reserve = 2ULL * 1024 * 1024 * 1024;
+    const uint64_t available = uint64_t(memory.ullAvailPhys);
+    const uint64_t adaptive = available > reserve ? (available - reserve) / 4 : 0;
+    total_budget = std::min(total_budget, adaptive);
+#endif
     if (uint64_t(pixels) > total_budget / scratch_stride) {
       return refuse("total_scratch_budget");
     }
     std::fprintf(stderr, "[FUSION05_MEMORY] consumers=%d scratch_estimate=%llu budget=%llu scalar=%d\n",
                  count, static_cast<unsigned long long>(uint64_t(pixels) * scratch_stride),
                  static_cast<unsigned long long>(total_budget), int(scalar_index >= 0));
+    for (int i = 0; i < count; ++i) {
+      BakedImBuf *out = outputs[i];
+      out->extra_buffers.mask_buffer.reinitialize(pixels);
+      out->extra_buffers.mask_buffer.fill(FILTER_MASK_NULL);
+    }
     outputs[0]->extra_buffers.quality_pixel_owner.initialize(pixels, compact, false);
     std::unique_ptr<MultiresBaker> bakers[capacity];
     RasterizeTile tiles[capacity];
