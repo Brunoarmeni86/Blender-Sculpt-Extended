@@ -1120,10 +1120,30 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         }
       }
     }
+    const MultiresModifierData *color_mmd=nullptr;
+    for (const ModifierData &md : object->modifiers) {
+      if (md.type != eModifierType_Multires) continue;
+      if (color_mmd) {
+        BKE_report(op->reports,RPT_ERROR,"Polypaint requires exactly one Multires modifier");
+        return OPERATOR_CANCELLED;
+      }
+      color_mmd=reinterpret_cast<const MultiresModifierData *>(&md);
+    }
+    if (!color_mmd) {
+      BKE_report(op->reports,RPT_ERROR,"Missing Polypaint Multires modifier");
+      return OPERATOR_CANCELLED;
+    }
     Set<std::string> names;
     for (const char *property : {"polypaint_attribute", "polypaint_attribute_2",
                                  "polypaint_attribute_3", "polypaint_attribute_4"}) {
-      const std::string name = RNA_string_get(op->ptr, property);
+      std::string name = RNA_string_get(op->ptr, property);
+      if (name.empty() && std::strcmp(property,"polypaint_attribute")==0) {
+        name=color_mmd->sculpt_color_attribute;
+        if (name.empty()) {
+          BKE_report(op->reports,RPT_ERROR,"No active Polypaint attribute");
+          return OPERATOR_CANCELLED;
+        }
+      }
       if (!name.empty() && !names.add(name)) {
         BKE_report(op->reports, RPT_ERROR, "Duplicate Polypaint attribute");
         return OPERATOR_CANCELLED;
