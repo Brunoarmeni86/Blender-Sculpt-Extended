@@ -379,6 +379,24 @@ static float3 face_center_smooth_normal_calc(const MeshArrays &mesh_arrays, cons
 }
 
 /* Calculate tangent space for the given mesh state. */
+static bool bake_vse_flag(const char *name);
+
+template<typename T>
+static void fix03_geometry_hash(const char *phase, const Span<T> values)
+{
+  if (!bake_vse_flag("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03")) {
+    return;
+  }
+  const auto *bytes = reinterpret_cast<const unsigned char *>(values.data());
+  const uint64_t size = uint64_t(values.size()) * sizeof(T);
+  uint64_t hash = 14695981039346656037ULL;
+  for (uint64_t i = 0; i < size; ++i) {
+    hash = (hash ^ bytes[i]) * 1099511628211ULL;
+  }
+  std::fprintf(stderr, "[FIX03_GEOMETRY] phase=%s count=%lld hash=%016llx\n",
+               phase, static_cast<long long>(values.size()), static_cast<unsigned long long>(hash));
+}
+
 Array<float4> calc_uv_tangents(const MeshArrays &mesh_arrays)
 {
   Array<Array<float4>> tangent_data = bke::mesh::calc_uv_tangents(mesh_arrays.vert_positions,
@@ -392,6 +410,8 @@ Array<float4> calc_uv_tangents(const MeshArrays &mesh_arrays)
                                                                   mesh_arrays.corner_normals,
                                                                   {mesh_arrays.uv_map});
 
+  fix03_geometry_hash("tangent_input_positions", mesh_arrays.vert_positions);
+  fix03_geometry_hash("tangent_output", tangent_data[0].as_span());
   return std::move(tangent_data[0]);
 }
 
@@ -2094,6 +2114,8 @@ static std::unique_ptr<MultiresBaker> create_baker(const MultiresBakeRender &bak
                                                    const ImBuf &ibuf,
                                                    ExtraBuffers &extra_buffers)
 {
+  fix03_geometry_hash("sample_positions", subdiv_ccg.positions);
+  fix03_geometry_hash("sample_normals", subdiv_ccg.normals);
   switch (bake.type) {
     case R_BAKE_NORMALS:
       return std::make_unique<MultiresNormalsBaker>(subdiv_ccg);
