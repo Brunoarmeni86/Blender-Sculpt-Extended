@@ -392,6 +392,18 @@ bool polypaint_sample(const MultiresModifierData &mmd,
 /** CPU-first Polypaint V0.2a: read existing painted master or interpolate the
  * named mesh Color Attribute (including BYTE_COLOR / POINT via attribute adaptation).
  * Returns false if neither valid painted data nor an attribute exists. */
+/** Borrowed read-only patch; caller must keep mesh and master stable. */
+struct PolypaintBakePatch {
+  const MultiresColorGrid *grid = nullptr;
+  float base[4][4] = {};
+  bool valid = false;
+};
+PolypaintBakePatch polypaint_bake_patch_prepare(const MultiresModifierData &mmd,
+                                               const Mesh &mesh,
+                                               const char *attribute,
+                                               int corner);
+bool polypaint_bake_patch_sample(const PolypaintBakePatch &patch,
+                                 float u, float v, float rgba[4]);
 bool polypaint_sample_with_base(const MultiresModifierData &mmd,
                                 const Mesh &base_mesh,
                                 const char *attribute_name,
