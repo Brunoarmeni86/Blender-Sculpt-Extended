@@ -523,8 +523,10 @@ struct RasterizeTile {
   CoverageLockPool *coverage_locks = nullptr;
   bool cull_disjoint_uv = false;
   /* FUSION04: only bound for a validated synchronous HQ pair. */
-  const MultiresBaker *fusion_secondary = nullptr;
-  const RasterizeTile *fusion_secondary_tile = nullptr;
+  static constexpr int fusion_max_consumers = 4;
+  const MultiresBaker *fusion_followers[fusion_max_consumers - 1] = {};
+  const RasterizeTile *fusion_follower_tiles[fusion_max_consumers - 1] = {};
+  int fusion_follower_count = 0;
   float *fusion_pixels = nullptr;
 };
 
@@ -1147,17 +1149,21 @@ static bool flush_pixel(const MultiresBaker &baker,
     return true;
   }
 
-  if (quality_side <= 4 && tile.fusion_secondary) {
+  if (quality_side <= 4 && tile.fusion_follower_count > 0) {
     FusionPixelSamples packet;
     if (!fusion_collect_pixel(tile, triangle, x, y, quality_side, packet)) {
       return false;
     }
-    RasterizeResult secondary_result;
-    const FusionPixelConsumer consumers[2] = {
-        {&baker, &tile, &result},
-        {tile.fusion_secondary, tile.fusion_secondary_tile, &secondary_result}};
+    BLI_assert(tile.fusion_follower_count < RasterizeTile::fusion_max_consumers);
+    RasterizeResult follower_results[RasterizeTile::fusion_max_consumers - 1];
+    FusionPixelConsumer consumers[RasterizeTile::fusion_max_consumers] = {};
+    consumers[0] = {&baker, &tile, &result};
+    for (int i = 0; i < tile.fusion_follower_count; ++i) {
+      consumers[i + 1] = {tile.fusion_followers[i], tile.fusion_follower_tiles[i],
+                          &follower_results[i]};
+    }
     fusion_evaluate_pixel(packet, triangle, int2(x, y),
-                          Span<FusionPixelConsumer>(consumers, 2));
+                          Span<FusionPixelConsumer>(consumers, 1 + tile.fusion_follower_count));
     return true;
   }
 
@@ -1566,8 +1572,8 @@ static void set_rast_triangle(const MultiresBaker &baker,
       if (owners.better(pixel, owner) && flush_pixel(baker, tile, triangle, x, y, result)) {
         owners.publish(pixel, owner);
         tile.extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
-        if (tile.fusion_secondary_tile) {
-          tile.fusion_secondary_tile->extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
+        for (int i = 0; i < tile.fusion_follower_count; ++i) {
+          tile.fusion_follower_tiles[i]->extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
         }
       }
       BLI_spin_unlock(&lock);
@@ -3881,8 +3887,9 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
     secondary.ibuf = ob.ibuf;
     secondary.extra_buffers = &ob.extra_buffers;
     secondary.uv_offset = ob.uv_offset;
-    primary.fusion_secondary = bb.get();
-    primary.fusion_secondary_tile = &secondary;
+    primary.fusion_followers[0] = bb.get();
+    primary.fusion_follower_tiles[0] = &secondary;
+    primary.fusion_follower_count = 1;
     initialize_images(a);
     initialize_images(b);
     /* Commit boundary: no fallback after clearing or writing either image. */
