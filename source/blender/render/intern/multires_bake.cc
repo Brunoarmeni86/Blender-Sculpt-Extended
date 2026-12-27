@@ -593,6 +593,17 @@ struct RasterizeTile {
   int region_y_end = 2147483647;
   bool contains_row(const int y) const { return y >= region_y_begin && y < region_y_end; }
   float *fusion_pixels = nullptr;
+  /* Optional band-local ownership. Output and coverage indices remain global. */
+  QualityPixelOwners *regional_owner = nullptr;
+  int64_t regional_owner_offset = 0;
+  QualityPixelOwners &pixel_owners() const
+  {
+    return regional_owner ? *regional_owner : extra_buffers->quality_pixel_owner;
+  }
+  int64_t owner_index(const int64_t pixel) const
+  {
+    return pixel - regional_owner_offset;
+  }
 };
 
 struct RasterizeTriangle {
@@ -1141,7 +1152,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     }
   }
   if (packet.count == 0) {
-    if (!inside && !tile.extra_buffers->quality_pixel_owner.is_empty()) {
+    if (!inside && !tile.pixel_owners().is_empty()) {
       return false;
     }
     packet.bary[0] = center;
@@ -1150,7 +1161,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     packet.count = 1;
     packet.center_fallback = true;
   }
-  packet.reference = (inside || tile.extra_buffers->quality_pixel_owner.is_empty()) ?
+  packet.reference = (inside || tile.pixel_owners().is_empty()) ?
                          center : bary_sum / float(packet.count);
   return true;
 }
@@ -1262,7 +1273,7 @@ static bool flush_pixel(const MultiresBaker &baker,
   }
 
   if (valid_samples == 0) {
-    if (!center_inside && !tile.extra_buffers->quality_pixel_owner.is_empty()) {
+    if (!center_inside && !tile.pixel_owners().is_empty()) {
       return false;
     }
     const float2 grid_uv = interp_barycentric_triangle(triangle.grid_uvs, center_bary_uv);
@@ -1275,7 +1286,7 @@ static bool flush_pixel(const MultiresBaker &baker,
    * Use an interior reference for TBN instead of extrapolating its attributes.
    * Interior texels retain the existing exact center reference. */
   const float2 reference_bary_uv =
-      (center_inside || tile.extra_buffers->quality_pixel_owner.is_empty()) ?
+      (center_inside || tile.pixel_owners().is_empty()) ?
           center_bary_uv :
           bary_sum / float(valid_samples);
   baker.write_pixel(tile,
@@ -1623,7 +1634,7 @@ static void set_rast_triangle(const MultiresBaker &baker,
 
   if (x >= 0 && x < w && y >= 0 && y < h && tile.contains_row(y)) {
     const int64_t pixel = int64_t(y) * w + x;
-    if (!tile.extra_buffers->quality_pixel_owner.is_empty()) {
+    if (!tile.pixel_owners().is_empty()) {
       const float2 st{(x + 0.5f) / w, (y + 0.5f) / h};
       const float2 bary_uv = resolve_tri_uv(
           st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
@@ -1633,9 +1644,9 @@ static void set_rast_triangle(const MultiresBaker &baker,
           (uint64_t(!barycentric_inside_triangle(bary_uv)) << 32) | triangle.raster_index;
       SpinLock &lock = tile.coverage_locks->for_pixel(pixel);
       BLI_spin_lock(&lock);
-      QualityPixelOwners &owners = tile.extra_buffers->quality_pixel_owner;
-      if (owners.better(pixel, owner) && flush_pixel(baker, tile, triangle, x, y, result)) {
-        owners.publish(pixel, owner);
+      QualityPixelOwners &owners = tile.pixel_owners();
+      if (owners.better(tile.owner_index(pixel), owner) && flush_pixel(baker, tile, triangle, x, y, result)) {
+        owners.publish(tile.owner_index(pixel), owner);
         tile.extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
         for (int i = 0; i < tile.fusion_follower_count; ++i) {
           tile.fusion_follower_tiles[i]->extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
@@ -1793,7 +1804,7 @@ static void rasterize_triangle(const MultiresBaker &baker,
     return;
   }
 
-  if (side > 1 && !tile.extra_buffers->quality_pixel_owner.is_empty()) {
+  if (side > 1 && !tile.pixel_owners().is_empty()) {
     rasterize_triangle_quality_pixels(baker, tile, triangle, side, result);
     return;
   }
