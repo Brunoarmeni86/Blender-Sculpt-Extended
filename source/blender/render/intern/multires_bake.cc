@@ -3231,7 +3231,10 @@ static bool bake_images(MultiresBakeRender &bake,
         /* All three raster routes join their workers and finalize scalar
          * coverage before returning. Only displacement_buffer and mask_buffer
          * are used by finish_images. Keep the cross-image height range. */
-        const bool early_release = bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
+        const bool udim_stream = !result.staged &&
+            bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_STREAM_V03");
+        const bool early_release = udim_stream ||
+            bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
         if (early_release) {
           extra_buffers.displacement_coverage_mask = {};
           extra_buffers.displacement_center_buffer = {};
@@ -3240,7 +3243,7 @@ static bool bake_images(MultiresBakeRender &bake,
         /* Normal and vector maps need no cross-tile extrema. Finish the
          * private tile now and release its mask/scratch before the next
          * tile. Scalar displacement retains the global normalization. */
-        if (result.staged && bake.type != R_BAKE_DISPLACEMENT) {
+        if ((result.staged || udim_stream) && bake.type != R_BAKE_DISPLACEMENT) {
           if (multiresbake_test_break(bake)) {
             return false;
           }
@@ -3250,6 +3253,10 @@ static bool bake_images(MultiresBakeRender &bake,
                            bake.bake_margin, bake.bake_margin_type, baked_ibuf.uv_offset);
           baked_ibuf.filtered = true;
           extra_buffers = {};
+          if (udim_stream) {
+            std::fprintf(stderr, "[FUSION06_UDIM] tile=%d scratch_released=1\n",
+                         image_tile.tile_number);
+          }
         }
         if (bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03")) {
           std::fprintf(stderr,
