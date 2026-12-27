@@ -95,4 +95,20 @@ bool RE_multires_bake_images(MultiresBakeRender &bake);
  * false may mean earlier passes completed. No cross-call cache. */
 bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes);
 
+/** Optional synchronous color phase, owned by the editor caller.
+ * Preflight must not write images. Execute must preserve native color coverage.
+ * No rollback of already completed geometry passes is implied. */
+struct MultiresBakeColorPhase {
+  void *user_data = nullptr;
+  bool (*preflight)(void *) = nullptr;
+  bool (*execute)(void *) = nullptr;
+};
+struct MultiresBakeMixedResult {
+  bool admitted = false;
+  bool geometry_completed = false;
+  bool color_completed = false;
+};
+MultiresBakeMixedResult RE_multires_bake_mixed(
+    MutableSpan<MultiresBakeRender> geometry, const MultiresBakeColorPhase *color);
+
 }  // namespace blender
