@@ -162,7 +162,9 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   const ColorPixelConsumer consumer{pixels, covered.data(), sample_count};
   const OffsetIndices<int> faces = mesh.faces();
   const char *prepared_flag = std::getenv("BLENDER_POLYPAINT_PREPARED_V01");
-  const bool prepared = prepared_flag && std::strcmp(prepared_flag, "1") == 0;
+  const char *group_flag = std::getenv("BLENDER_POLYPAINT_GROUP_V01");
+  const bool grouped = group_flag && std::strcmp(group_flag, "1") == 0;
+  const bool prepared = grouped || (prepared_flag && std::strcmp(prepared_flag, "1") == 0);
   std::atomic<bool> failed{false};
   const auto raster_band = [&](const int row_begin, const int row_end, const Span<int> indexed_faces, const bool indexed) {
   bool missing = false;
@@ -191,6 +193,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
       const auto patch = prepared ?
           bke::multires_layers::polypaint_bake_patch_prepare(*mmd, mesh, attribute, ci) :
           bke::multires_layers::PolypaintBakePatch{};
+      const ColorPatchConsumer group_entry{consumer, &patch};
       for (int y=y0;y<=y1;y++) for (int x=x0;x<=x1;x++) {
         const int index=y*size+x;
         if (covered[index] == full_mask) continue;
@@ -203,6 +206,13 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
             const float py = ty+(y+(sy+0.5f)/samples)/size;
             if (!inverse_patch(a,b,c,d,float2(px,py),u,v)) continue;
             u=std::clamp(u,0.0f,1.0f);v=std::clamp(v,0.0f,1.0f);
+            if (grouped) {
+              if (!sample_color_group(Span<ColorPatchConsumer>(&group_entry, 1), index, bit, u, v)) {
+                missing = true;
+                break;
+              }
+              continue;
+            }
             if (!(prepared ?
                 bke::multires_layers::polypaint_bake_patch_sample(patch,u,v,rgba) :
                 bke::multires_layers::polypaint_sample_with_base(*mmd,mesh,attribute,ci,u,v,rgba))) {
