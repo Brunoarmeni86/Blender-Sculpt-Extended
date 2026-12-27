@@ -4420,10 +4420,15 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         build_regional_face_index(arrays, nullptr, outputs[0]->uv_offset,
                                   outputs[0]->ibuf->y, owner_band_height,
                                   4 * 1024 * 1024, owner_bands);
-    QualityPixelOwners band_owner;
+    constexpr int max_owner_workers = 6;
+    QualityPixelOwners band_owners[max_owner_workers];
+    const int owner_workers = regional_owner ? int(std::min<int64_t>(owner_bands.size(),
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_PARALLEL_OWNER_V03") ? max_owner_workers : 1)) : 0;
     if (regional_owner) {
-      band_owner.initialize(int64_t(outputs[0]->ibuf->x) *
-                                std::min(owner_band_height, outputs[0]->ibuf->y), compact);
+      for (int w = 0; w < owner_workers; ++w) {
+        band_owners[w].initialize(int64_t(outputs[0]->ibuf->x) *
+                                    std::min(owner_band_height, outputs[0]->ibuf->y), compact);
+      }
     }
     else {
       outputs[0]->extra_buffers.quality_pixel_owner.initialize(pixels, compact, false);
@@ -4471,7 +4476,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         if (tiles[i].fusion_pixels == tiles[j].fusion_pixels) { return FusionPairStatus::Failed; }
       }
     }
-    const auto raster_face = [&](const int64_t face, RasterizeResult &local, const int y0, const int y1) {
+    const auto raster_face = [&](const int64_t face, RasterizeResult &local, const int y0, const int y1, QualityPixelOwners *owner) {
           RasterizeTile clipped[RasterizeTile::fusion_max_consumers];
           for (int i = 0; i < count; ++i) {
             clipped[i] = tiles[i];
@@ -4479,7 +4484,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
             clipped[i].region_y_end = y1;
           }
           if (regional_owner) {
-            clipped[0].regional_owner = &band_owner;
+            clipped[0].regional_owner = owner;
             clipped[0].regional_owner_offset = int64_t(y0) * outputs[0]->ibuf->x;
           }
           int follower = 0;
@@ -4507,30 +4512,44 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
           }
         };
     if (regional_owner) {
-      for (const int64_t b : owner_bands.index_range()) {
-        if (multiresbake_test_break(a)) { return FusionPairStatus::Failed; }
-        auto &faces = owner_bands[b];
-        std::sort(faces.begin(), faces.end());
-        band_owner.initialize(int64_t(outputs[0]->ibuf->x) *
-                                  std::min(owner_band_height, outputs[0]->ibuf->y), compact, true);
-        RasterizeResult local;
-        const int y0 = int(b * owner_band_height);
-        const int y1 = std::min(y0 + owner_band_height, outputs[0]->ibuf->y);
-        for (const int face : faces) {
-          if (multiresbake_test_break(a)) { return FusionPairStatus::Failed; }
-          if (bake_face_image(a, arrays, face) == images[0]) {
-            raster_face(face, local, y0, y1);
+      RasterizeResult worker_results[max_owner_workers];
+      threading::parallel_for(IndexRange(owner_workers), 1, [&](const IndexRange range) {
+        for (const int64_t w : range) {
+          auto &owner = band_owners[w];
+          auto &local = worker_results[w];
+          for (int64_t b = w; b < owner_bands.size(); b += owner_workers) {
+            if (multiresbake_test_break(a)) { break; }
+            auto &faces = owner_bands[b];
+            std::sort(faces.begin(), faces.end());
+            owner.initialize(int64_t(outputs[0]->ibuf->x) *
+                               std::min(owner_band_height, outputs[0]->ibuf->y), compact, true);
+            const int y0 = int(b * owner_band_height);
+            const int y1 = std::min(y0 + owner_band_height, outputs[0]->ibuf->y);
+            for (const int face : faces) {
+              if (multiresbake_test_break(a)) { break; }
+              if (bake_face_image(a, arrays, face) == images[0]) {
+                raster_face(face, local, y0, y1, &owner);
+              }
+            }
           }
         }
-        results[0].height_min = std::min(results[0].height_min, local.height_min);
-        results[0].height_max = std::max(results[0].height_max, local.height_max);
+      });
+      if (multiresbake_test_break(a)) { return FusionPairStatus::Failed; }
+      uint64_t owner_bytes = 0;
+      for (int w = 0; w < owner_workers; ++w) {
+        results[0].height_min = std::min(results[0].height_min, worker_results[w].height_min);
+        results[0].height_max = std::max(results[0].height_max, worker_results[w].height_max);
+        owner_bytes += band_owners[w].bytes();
       }
-      std::fprintf(stderr, "[FUSION06_REGIONAL_OWNER] bands=%lld bytes=%llu\n",
-                   static_cast<long long>(owner_bands.size()),
-                   static_cast<unsigned long long>(band_owner.bytes()));
+      std::fprintf(stderr, "[FUSION06_REGIONAL_OWNER] bands=%lld workers=%d bytes=%llu\n",
+                   static_cast<long long>(owner_bands.size()), owner_workers,
+                   static_cast<unsigned long long>(owner_bytes));
     }
     else {
-      rasterize_image_faces(a, arrays, *images[0], nullptr, results[0], raster_face, &primary);
+      rasterize_image_faces(a, arrays, *images[0], nullptr, results[0],
+          [&](const int64_t face, RasterizeResult &local, const int y0, const int y1) {
+            raster_face(face, local, y0, y1, nullptr);
+          }, &primary);
     }
     if (scalar_index >= 0) {
       results[scalar_index].height_min = results[0].height_min;
