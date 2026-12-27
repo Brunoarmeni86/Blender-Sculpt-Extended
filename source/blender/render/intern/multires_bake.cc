@@ -534,6 +534,10 @@ struct RasterizeTile {
   const MultiresBaker *fusion_followers[fusion_max_consumers - 1] = {};
   const RasterizeTile *fusion_follower_tiles[fusion_max_consumers - 1] = {};
   int fusion_follower_count = 0;
+  /* FIX02 regional groundwork: global pixel coordinates, half-open row interval. */
+  int region_y_begin = 0;
+  int region_y_end = 2147483647;
+  bool contains_row(const int y) const { return y >= region_y_begin && y < region_y_end; }
   float *fusion_pixels = nullptr;
 };
 
@@ -1249,7 +1253,7 @@ static void coverage_store_sample(const MultiresBaker &baker,
 {
   const int w = tile.ibuf->x;
   const int h = tile.ibuf->y;
-  if (x < 0 || x >= w || y < 0 || y >= h || tile.coverage_locks == nullptr) {
+  if (x < 0 || x >= w || y < 0 || y >= h || !tile.contains_row(y) || tile.coverage_locks == nullptr) {
     return;
   }
 
@@ -1284,7 +1288,7 @@ static void coverage_store_center_sample(const MultiresBaker &baker,
 {
   const int w = tile.ibuf->x;
   const int h = tile.ibuf->y;
-  if (x < 0 || x >= w || y < 0 || y >= h || tile.coverage_locks == nullptr) {
+  if (x < 0 || x >= w || y < 0 || y >= h || !tile.contains_row(y) || tile.coverage_locks == nullptr) {
     return;
   }
 
@@ -1563,7 +1567,7 @@ static void set_rast_triangle(const MultiresBaker &baker,
   const int w = tile.ibuf->x;
   const int h = tile.ibuf->y;
 
-  if (x >= 0 && x < w && y >= 0 && y < h) {
+  if (x >= 0 && x < w && y >= 0 && y < h && tile.contains_row(y)) {
     const int64_t pixel = int64_t(y) * w + x;
     if (!tile.extra_buffers->quality_pixel_owner.is_empty()) {
       const float2 st{(x + 0.5f) / w, (y + 0.5f) / h};
