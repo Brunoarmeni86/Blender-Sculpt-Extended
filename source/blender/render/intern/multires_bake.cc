@@ -3291,6 +3291,25 @@ static void bake_ibuf_filter(ImBuf &ibuf,
   }
 }
 
+/* Diagnostic only: fingerprint existing float storage without allocating a copy. */
+static void fix03_image_fingerprint(const MultiresBakeRender &bake,
+                                    const ImBuf &ibuf,
+                                    const char *phase)
+{
+  if (!bake_vse_flag("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03") || !ibuf.float_data()) {
+    return;
+  }
+  const auto *bytes = reinterpret_cast<const unsigned char *>(ibuf.float_data());
+  const uint64_t size = uint64_t(ibuf.x) * uint64_t(ibuf.y) * uint64_t(ibuf.channels) *
+                        sizeof(float);
+  uint64_t hash = 14695981039346656037ULL;
+  for (uint64_t i = 0; i < size; ++i) {
+    hash = (hash ^ bytes[i]) * 1099511628211ULL;
+  }
+  std::fprintf(stderr, "[FIX03_HASH] phase=%s type=%d size=%dx%d hash=%016llx\n",
+               phase, int(bake.type), ibuf.x, ibuf.y, static_cast<unsigned long long>(hash));
+}
+
 static bool finish_images(MultiresBakeRender &bake,
                           const Mesh &bake_level_mesh,
                           MultiresBakeResult &result)
@@ -3301,6 +3320,7 @@ static bool finish_images(MultiresBakeRender &bake,
     Image *image = baked_ibuf.image;
     ImBuf *ibuf = baked_ibuf.ibuf;
 
+    fix03_image_fingerprint(bake, *ibuf, "pre_normalize");
     if (use_displacement_buffer) {
       bake_ibuf_normalize_displacement(*ibuf,
                                        baked_ibuf.extra_buffers.displacement_buffer,
@@ -3309,6 +3329,7 @@ static bool finish_images(MultiresBakeRender &bake,
                                        result.height_max);
     }
 
+    fix03_image_fingerprint(bake, *ibuf, "pre_margin");
     if (!baked_ibuf.filtered) {
       bake_ibuf_filter(*ibuf,
                        baked_ibuf.extra_buffers.mask_buffer,
@@ -3318,6 +3339,7 @@ static bool finish_images(MultiresBakeRender &bake,
                        baked_ibuf.uv_offset);
     }
 
+    fix03_image_fingerprint(bake, *ibuf, "post_margin");
     if (result.staged) {
       baked_ibuf.extra_buffers = {};
       if (multiresbake_test_break(bake)) {
