@@ -4283,7 +4283,8 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                                         const Mesh &source_cage,
                                         Mesh &level_mesh,
                                         render::BakeReferenceCache &reference,
-                                        const int selected_tile = -1)
+                                        const int selected_tile = -1,
+                                        MultiresBakeResult *deferred_scalar = nullptr)
 {
   using namespace blender::render;
   const auto refuse = [](const char *reason) {
@@ -4378,19 +4379,32 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
     std::fprintf(stderr, "[FUSION06_UDIM] compatible_layout=1 tiles=%d consumers=%d\n",
                  tile_count, count);
-    if (!bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_FUSION_V03") || scalar_index >= 0) {
+    if (!bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_FUSION_V03") ||
+        (scalar_index >= 0 && !bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_SCALAR_V03"))) {
       return refuse("udim_fusion_not_enabled_or_scalar");
     }
     /* Each tile has its own output lifetime. After any completed tile,
      * refusal must become failure rather than re-running a partially written group. */
+    MultiresBakeResult scalar_result;
     bool wrote_tile = false;
     for (ImageTile &tile : images[0]->tiles) {
       const FusionPairStatus status = try_fusion_group(
-          group, geometry, ccg, source_cage, level_mesh, reference, tile.tile_number);
+          group, geometry, ccg, source_cage, level_mesh, reference, tile.tile_number,
+          scalar_index >= 0 ? &scalar_result : nullptr);
       if (status != FusionPairStatus::Done) {
         return wrote_tile ? FusionPairStatus::Failed : status;
       }
       wrote_tile = true;
+    }
+    if (scalar_index >= 0) {
+      if (!prepare_bake_reference(a, geometry, ccg, source_cage, level_mesh, reference)) {
+        return FusionPairStatus::Failed;
+      }
+      const Mesh &filter_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh : level_mesh;
+      if (!finish_images(group[scalar_index], filter_mesh, scalar_result)) {
+        return FusionPairStatus::Failed;
+      }
+      reference.clear();
     }
     for (int i = 0; i < count; ++i) {
       group[i].cleared_images->add(images[i]);
@@ -4756,6 +4770,13 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   {
     BakeStageTimer timer("fusion_group_finish");
     for (int i = 0; i < count; ++i) {
+      if (deferred_scalar && i == scalar_index) {
+        deferred_scalar->height_min = std::min(deferred_scalar->height_min, results[i].height_min);
+        deferred_scalar->height_max = std::max(deferred_scalar->height_max, results[i].height_max);
+        deferred_scalar->baked_ibufs.append(std::move(*outputs[i]));
+        outputs[i]->ibuf = nullptr;
+        continue;
+      }
       if (!finish_images(group[i], raster_mesh, results[i])) { return FusionPairStatus::Failed; }
       outputs[i]->extra_buffers = {};
       if (group[i].do_update) { *group[i].do_update = true; }
