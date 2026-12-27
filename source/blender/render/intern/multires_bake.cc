@@ -4769,4 +4769,21 @@ bool RE_multires_bake_images(MultiresBakeRender &bake)
   return RE_multires_bake_passes(MutableSpan<MultiresBakeRender>(&bake, 1));
 }
 
+MultiresBakeMixedResult RE_multires_bake_mixed(
+    MutableSpan<MultiresBakeRender> geometry, const MultiresBakeColorPhase *color)
+{
+  MultiresBakeMixedResult result;
+  if ((geometry.is_empty() && !color) || geometry.size() > 8 ||
+      (color && (!color->preflight || !color->execute || !color->preflight(color->user_data)))) {
+    return result;
+  }
+  result.admitted = true;
+  if (!geometry.is_empty()) {
+    result.geometry_completed = RE_multires_bake_passes(geometry);
+    if (!result.geometry_completed) return result;
+  }
+  if (color) result.color_completed = color->execute(color->user_data);
+  return result;
+}
+
 }  // namespace blender
