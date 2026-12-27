@@ -1018,7 +1018,8 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     if (!type) return false;
     struct ColorRequest {
       std::string attribute;
-      int resolution, samples, margin;
+      int resolution, samples, margin, tile;
+      std::string uv;
       bool consumed = false;
     };
     ColorRequest requests[4];
@@ -1032,7 +1033,10 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         const int override_value = i ? RNA_int_get(op->ptr,(base+suffix).c_str()) : -1;
         return override_value < 0 ? RNA_int_get(op->ptr,base.c_str()) : std::max(override_value, std::strcmp(name,"resolution")==0 ? 64 : std::strcmp(name,"samples")==0 ? 1 : 0);
       };
-      requests[count++] = {attribute,setting("resolution"),setting("samples"),setting("margin"),false};
+      std::string uv = i ? RNA_string_get(op->ptr,("polypaint_uv_map"+suffix).c_str()) : "";
+      if (uv.empty()) uv=RNA_string_get(op->ptr,"polypaint_uv_map");
+      requests[count++] = {attribute,setting("resolution"),setting("samples"),setting("margin"),
+                           std::max(1001,setting("tile")),uv,false};
     }
     for (int i=0;i<count;++i) {
       if (requests[i].consumed) continue;
@@ -1043,14 +1047,15 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         if (requests[j].consumed ||
             requests[j].resolution != requests[i].resolution ||
             requests[j].samples != requests[i].samples ||
-            requests[j].margin != requests[i].margin) continue;
+            requests[j].margin != requests[i].margin ||
+            requests[j].tile != requests[i].tile || requests[j].uv != requests[i].uv) continue;
         const std::string property = group_count ? "attribute_"+std::to_string(group_count+1) : "attribute";
         RNA_string_set(&props,property.c_str(),requests[j].attribute.c_str());
         requests[j].consumed=true;
         ++group_count;
       }
-      RNA_string_set(&props,"uv_map",RNA_string_get(op->ptr,"polypaint_uv_map").c_str());
-      RNA_int_set(&props,"tile",RNA_int_get(op->ptr,"polypaint_tile"));
+      RNA_string_set(&props,"uv_map",requests[i].uv.c_str());
+      RNA_int_set(&props,"tile",requests[i].tile);
       RNA_int_set(&props,"resolution",requests[i].resolution);
       RNA_int_set(&props,"samples",requests[i].samples);
       RNA_int_set(&props,"margin",requests[i].margin);
@@ -1113,13 +1118,16 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     }
   }
   if (color_requested) {
-    const uint64_t size = uint64_t(RNA_int_get(op->ptr, "polypaint_resolution"));
-    uint64_t count = 1;
-    for (const char *property : {"polypaint_attribute_2", "polypaint_attribute_3",
-                                 "polypaint_attribute_4"}) {
-      count += !RNA_string_get(op->ptr, property).empty();
+    const uint64_t base_size = uint64_t(RNA_int_get(op->ptr,"polypaint_resolution"));
+    uint64_t estimate = base_size * base_size * 64 + (64ull << 20);
+    for (int i=2;i<=4;++i) {
+      const std::string suffix="_"+std::to_string(i);
+      if (RNA_string_get(op->ptr,("polypaint_attribute"+suffix).c_str()).empty()) continue;
+      const int override_size=RNA_int_get(op->ptr,("polypaint_resolution"+suffix).c_str());
+      const uint64_t size=override_size<0 ? base_size : uint64_t(std::max(64,override_size));
+      /* Conservative sum includes retained outputs and scratch for every request. */
+      estimate += size*size*64;
     }
-    const uint64_t estimate = size * size * (64 + (count - 1) * 32) + (64ull << 20);
     uint64_t budget = 2ull << 30;
 #ifdef _WIN32
     MEMORYSTATUSEX memory{};
@@ -1295,6 +1303,12 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
   RNA_def_int(ot->srna, "polypaint_resolution_4", -1, -1, 16384, "Color resolution 4", "-1 inherits group setting", -1, 16384);
   RNA_def_int(ot->srna, "polypaint_samples_4", -1, -1, 4, "Color samples 4", "-1 inherits group setting", -1, 4);
   RNA_def_int(ot->srna, "polypaint_margin_4", -1, -1, 64, "Color margin 4", "-1 inherits group setting", -1, 64);
+  RNA_def_string(ot->srna, "polypaint_uv_map_2", "", 256, "Color UV 2", "Empty inherits group UV");
+  RNA_def_int(ot->srna, "polypaint_tile_2", -1, -1, 2000, "Color Tile 2", "-1 inherits group tile", -1, 2000);
+  RNA_def_string(ot->srna, "polypaint_uv_map_3", "", 256, "Color UV 3", "Empty inherits group UV");
+  RNA_def_int(ot->srna, "polypaint_tile_3", -1, -1, 2000, "Color Tile 3", "-1 inherits group tile", -1, 2000);
+  RNA_def_string(ot->srna, "polypaint_uv_map_4", "", 256, "Color UV 4", "Empty inherits group UV");
+  RNA_def_int(ot->srna, "polypaint_tile_4", -1, -1, 2000, "Color Tile 4", "-1 inherits group tile", -1, 2000);
   RNA_def_string(ot->srna, "normal_node", "", 64, "Normal Node", "Image Texture node name in each used material (blank skips map)");
   RNA_def_string(ot->srna, "vector_tangent_node", "", 64, "Tangent Vector Node", "Image Texture node name in each used material (blank skips map)");
   RNA_def_boolean(ot->srna, "vector_tangent_lowres", false, "Tangent Vector Low Resolution", "Use low-resolution reference for tangent vector displacement");
