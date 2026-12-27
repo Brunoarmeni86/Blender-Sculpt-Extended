@@ -1025,6 +1025,81 @@ static bool barycentric_inside_triangle(const float2 &uv)
 /** \name Baking pipeline
  * \{ */
 
+/* FUSION04-B1: a bounded, stack-owned geometry packet. Consumers keep
+ * independent output ownership and reduction state. No cross-pixel cache. */
+struct FusionPixelSamples {
+  float2 bary[16];
+  float2 grid[16];
+  float2 reference;
+  int count = 0;
+};
+
+struct FusionPixelConsumer {
+  const MultiresBaker *baker;
+  const RasterizeTile *tile;
+  RasterizeResult *result;
+};
+
+static bool fusion_collect_pixel(const RasterizeTile &tile,
+                                 const RasterizeTriangle &triangle,
+                                 const int x, const int y, const int side,
+                                 FusionPixelSamples &packet)
+{
+  const float inv = 1.0f / float(side);
+  const float2 center_st{(x + 0.5f) / tile.ibuf->x, (y + 0.5f) / tile.ibuf->y};
+  const float2 center = resolve_tri_uv(
+      center_st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
+  const bool inside = barycentric_inside_triangle(center);
+  float2 bary_sum(0.0f, 0.0f);
+  for (int sy = 0; sy < side; ++sy) {
+    for (int sx = 0; sx < side; ++sx) {
+      const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
+                      (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
+      const float2 bary = resolve_tri_uv(
+          st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
+      if (!barycentric_inside_triangle(bary)) {
+        continue;
+      }
+      packet.bary[packet.count] = bary;
+      packet.grid[packet.count] = interp_barycentric_triangle(triangle.grid_uvs, bary);
+      bary_sum += bary;
+      ++packet.count;
+    }
+  }
+  if (packet.count == 0) {
+    if (!inside && !tile.extra_buffers->quality_pixel_owner.is_empty()) {
+      return false;
+    }
+    packet.bary[0] = center;
+    packet.grid[0] = interp_barycentric_triangle(triangle.grid_uvs, center);
+    bary_sum = center;
+    packet.count = 1;
+  }
+  packet.reference = (inside || tile.extra_buffers->quality_pixel_owner.is_empty()) ?
+                         center : bary_sum / float(packet.count);
+  return true;
+}
+
+/* Caller must establish identical raster geometry, coverage ownership and
+ * tile dimensions before admitting multiple consumers. B1 admits one only. */
+static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
+                                  const RasterizeTriangle &triangle,
+                                  const int2 &coord,
+                                  Span<FusionPixelConsumer> consumers)
+{
+  for (const FusionPixelConsumer &consumer : consumers) {
+    float3 sum(0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < packet.count; ++i) {
+      sum += consumer.baker->bake_quality_sample(
+          triangle, packet.bary[i], packet.grid[i], *consumer.result);
+    }
+    consumer.baker->write_pixel(
+        *consumer.tile, coord,
+        consumer.baker->finalize_quality_samples_at_pixel(
+            triangle, packet.reference, sum, packet.count));
+  }
+}
+
 static bool flush_pixel(const MultiresBaker &baker,
                         const RasterizeTile &tile,
                         const RasterizeTriangle &triangle,
@@ -1045,6 +1120,17 @@ static bool flush_pixel(const MultiresBaker &baker,
 
     const float3 baked_pixel = baker.bake_pixel(triangle, bary_uv, grid_uv, result);
     baker.write_pixel(tile, int2(x, y), baked_pixel);
+    return true;
+  }
+
+  if (quality_side <= 4 && bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V01")) {
+    FusionPixelSamples packet;
+    if (!fusion_collect_pixel(tile, triangle, x, y, quality_side, packet)) {
+      return false;
+    }
+    const FusionPixelConsumer consumer{&baker, &tile, &result};
+    fusion_evaluate_pixel(packet, triangle, int2(x, y),
+                          Span<FusionPixelConsumer>(&consumer, 1));
     return true;
   }
 
