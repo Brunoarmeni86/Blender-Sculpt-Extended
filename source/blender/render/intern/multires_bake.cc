@@ -2262,7 +2262,7 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
     BLI_spin_unlock(&spin_lock);
   };
 
-  threading::parallel_for(IndexRange(face_count), batch ? 32 : 1, [&](const IndexRange range) {
+  const auto process_range = [&](const IndexRange range) {
     RasterizeResult range_result;
     int64_t range_count = 0;
     for (const int64_t i : range) {
@@ -2287,7 +2287,13 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
     if (batch) {
       publish(range_result, range_count);
     }
-  });
+  };
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02")) {
+    process_range(IndexRange(face_count));
+  }
+  else {
+    threading::parallel_for(IndexRange(face_count), batch ? 32 : 1, process_range);
+  }
   BLI_spin_end(&spin_lock);
 }
 
