@@ -127,7 +127,36 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
   const int pixels_num = size*size;
-  Array<float4> pixels(pixels_num, float4(0.0f));
+  const char *direct_flag = std::getenv("BLENDER_POLYPAINT_DIRECT_V01");
+  const bool direct = direct_flag && std::strcmp(direct_flag, "1") == 0;
+  Image *image = nullptr;
+  ImBuf *ibuf = nullptr;
+  void *lock = nullptr;
+  float *image_pixels = nullptr;
+  const auto discard_output = [&]() {
+    if (image) {
+      BKE_image_release_ibuf(image, ibuf, lock);
+      BKE_id_free(CTX_data_main(C), image);
+      image = nullptr;
+    }
+  };
+  const auto create_output = [&]() {
+    char name[128];
+    std::snprintf(name,sizeof(name),"PolypaintBake.%d",tile);
+    const float clear[4]={0,0,0,0};
+    image=BKE_image_add_generated(CTX_data_main(C),size,size,name,32,1,IMA_GENTYPE_BLANK,clear,false,false,false);
+    if (!image) return false;
+    ibuf=BKE_image_acquire_ibuf(image,nullptr,&lock);
+    if (!ibuf || !ibuf->float_buffer.data || !(image_pixels=ibuf->float_data_for_write())) {
+      discard_output();
+      return false;
+    }
+    return true;
+  };
+  Array<float> staging(direct ? 0 : int64_t(pixels_num)*4, 0.0f);
+  if (direct && !create_output()) return OPERATOR_CANCELLED;
+  float *pixels = direct ? image_pixels : staging.data();
+  if (direct) std::fill_n(pixels, int64_t(pixels_num)*4, 0.0f);
   Array<uint16_t> covered(pixels_num, uint16_t(0));
   const OffsetIndices<int> faces = mesh.faces();
   const char *prepared_flag = std::getenv("BLENDER_POLYPAINT_PREPARED_V01");
@@ -182,8 +211,8 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
             /* Straight RGB output: accumulate premultiplied color to avoid
              * transparent colors bleeding into opaque samples. */
             const float alpha = std::clamp(rgba[3],0.0f,1.0f);
-            for(int k=0;k<3;k++) pixels[index][k] += rgba[k]*alpha;
-            pixels[index][3] += alpha;
+            for(int k=0;k<3;k++) pixels[int64_t(index)*4+k] += rgba[k]*alpha;
+            pixels[int64_t(index)*4+3] += alpha;
             covered[index] |= bit;
           }
         }
@@ -233,15 +262,16 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   const int painted = int(std::count_if(covered.begin(), covered.end(),
                                         [](const uint16_t value) { return value != 0; }));
   if (missing || !painted) {
+    discard_output();
     BKE_report(op->reports,RPT_ERROR,missing ? "Color samples unavailable or non-finite; no image created" : "No UV coverage in selected tile");
     return OPERATOR_CANCELLED;
   }
   for (int i=0;i<pixels_num;i++) if (covered[i]) {
-    const float alpha_sum = pixels[i][3];
+    const float alpha_sum = pixels[int64_t(i)*4+3];
     if (alpha_sum > 0.0f) {
-      for(int k=0;k<3;k++) pixels[i][k] /= alpha_sum;
+      for(int k=0;k<3;k++) pixels[int64_t(i)*4+k] /= alpha_sum;
     }
-    pixels[i][3] = alpha_sum / float(sample_count);
+    pixels[int64_t(i)*4+3] = alpha_sum / float(sample_count);
   }
   std::vector<int> frontier;
   for(int i=0;i<pixels_num;i++) if(covered[i]) {
@@ -255,25 +285,15 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
       const int x=i%size,y=i/size;
       const int neighbors[4]={x?i-1:-1,x+1<size?i+1:-1,y?i-size:-1,y+1<size?i+size:-1};
       for(int j:neighbors) if(j>=0 && !covered[j]) {
-        covered[j]=1;pixels[j]=pixels[i];next.push_back(j);
+        covered[j]=1;std::copy_n(pixels+int64_t(i)*4,4,pixels+int64_t(j)*4);next.push_back(j);
       }
     }
     frontier.swap(next);
   }
-  char name[128];
-  std::snprintf(name,sizeof(name),"PolypaintBake.%d",tile);
-  const float clear[4]={0,0,0,0};
-  Image *image=BKE_image_add_generated(CTX_data_main(C),size,size,name,32,1,IMA_GENTYPE_BLANK,clear,false,false,false);
-  if(!image) return OPERATOR_CANCELLED;
-  void *lock=nullptr;
-  ImBuf *ibuf=BKE_image_acquire_ibuf(image,nullptr,&lock);
-  if(!ibuf || !ibuf->float_buffer.data) {
-    BKE_image_release_ibuf(image,ibuf,lock);
-    BKE_id_free(CTX_data_main(C),image);
-    return OPERATOR_CANCELLED;
+  if (!direct) {
+    if (!create_output()) return OPERATOR_CANCELLED;
+    std::copy_n(pixels, int64_t(pixels_num)*4, image_pixels);
   }
-  float *image_pixels = ibuf->float_data_for_write();
-  for(int i=0;i<pixels_num;i++) for(int k=0;k<4;k++) image_pixels[i*4+k]=pixels[i][k];
   ibuf->userflags |= IB_BITMAPDIRTY;
   BKE_image_release_ibuf(image,ibuf,lock);
   WM_event_add_notifier(C,NC_IMAGE|NA_ADDED,image);
