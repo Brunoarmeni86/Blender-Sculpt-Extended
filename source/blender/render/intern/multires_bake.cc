@@ -4349,6 +4349,19 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       for (const ImageTile &tile : images[i]->tiles) { (void)tile; ++other_count; }
       if (other_count != tile_count) { return refuse("udim_count"); }
     }
+    uint64_t retained_estimate = 0;
+    uint64_t largest_tile_scratch = 0;
+    const char *udim_limit = std::getenv("BLENDER_MULTIRES_BAKE_FUSION_TOTAL_MIB");
+    uint64_t udim_budget = udim_limit ? stage_output_budget(udim_limit) : 512ULL * 1024 * 1024;
+#ifdef _WIN32
+    MEMORYSTATUSEX udim_memory = {};
+    udim_memory.dwLength = sizeof(udim_memory);
+    if (!GlobalMemoryStatusEx(&udim_memory)) { return refuse("udim_ram_unknown"); }
+    constexpr uint64_t udim_reserve = 2ULL * 1024 * 1024 * 1024;
+    const uint64_t udim_available = uint64_t(udim_memory.ullAvailPhys);
+    udim_budget = std::min(udim_budget, udim_available > udim_reserve ?
+        (udim_available - udim_reserve) / 4 : uint64_t(0));
+#endif
     for (ImageTile &base_tile : images[0]->tiles) {
       int width = 0, height = 0;
       for (int i = 0; i < count; ++i) {
@@ -4376,7 +4389,24 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         }
         if (!valid) { return refuse("udim_buffer_layout"); }
       }
+      const uint64_t tile_pixels = uint64_t(width) * uint64_t(height);
+      const uint64_t retained_stride = scalar_index >= 0 ? sizeof(float) + sizeof(char) : 0;
+      const uint64_t transient_stride = uint64_t(count) + sizeof(uint64_t) +
+          (scalar_index >= 0 ? 2 * sizeof(float) + sizeof(uint16_t) + sizeof(char) : 0);
+      if (tile_pixels > udim_budget / transient_stride) { return refuse("udim_tile_budget"); }
+      largest_tile_scratch = std::max(largest_tile_scratch, tile_pixels * transient_stride);
+      if (retained_stride && tile_pixels > (udim_budget - retained_estimate) / retained_stride) {
+        return refuse("udim_retained_budget");
+      }
+      retained_estimate += tile_pixels * retained_stride;
     }
+    if (largest_tile_scratch > udim_budget - retained_estimate) {
+      return refuse("udim_cumulative_budget");
+    }
+    std::fprintf(stderr, "[FUSION06_UDIM_MEMORY] retained=%llu transient=%llu budget=%llu\n",
+                 static_cast<unsigned long long>(retained_estimate),
+                 static_cast<unsigned long long>(largest_tile_scratch),
+                 static_cast<unsigned long long>(udim_budget));
     std::fprintf(stderr, "[FUSION06_UDIM] compatible_layout=1 tiles=%d consumers=%d\n",
                  tile_count, count);
     if (!bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_FUSION_V03") ||
@@ -4577,6 +4607,15 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       }
     }
     if (incremental_bytes > budget) { return refuse("effective_mask_budget"); }
+    if (deferred_scalar) {
+      uint64_t retained = 0;
+      for (const BakedImBuf &item : deferred_scalar->baked_ibufs) {
+        const uint64_t bytes = extra_buffer_bytes(item.extra_buffers);
+        if (bytes > total_budget - retained) { return refuse("udim_live_retained_budget"); }
+        retained += bytes;
+      }
+      total_budget -= retained;
+    }
     if (scratch_bytes > total_budget) { return refuse("total_scratch_budget"); }
     std::fprintf(stderr, "[FUSION06_WORKERS] requested=%d admitted=%d scratch=%llu\n",
                  requested_workers, owner_workers, static_cast<unsigned long long>(scratch_bytes));
