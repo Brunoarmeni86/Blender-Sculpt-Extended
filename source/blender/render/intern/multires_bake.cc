@@ -4347,15 +4347,22 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   {
     return refuse("adaptive_prefer_pair");
   }
-  const uint64_t incremental_stride = uint64_t(count - 1) +
-      (scalar_index >= 0 ? 2 * sizeof(float) + sizeof(uint16_t) + sizeof(char) : 0);
+  const uint64_t scalar_stride = scalar_index >= 0 ?
+      sizeof(float) + sizeof(uint16_t) + sizeof(char) : 0;
+  const uint64_t base_stride = uint64_t(count - 1) +
+      (scalar_index >= 0 ? sizeof(float) : 0);
+  const bool request_regional_scalar =
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03") &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_SCALAR_V03");
+  const uint64_t preliminary_stride = base_stride +
+      (request_regional_scalar ? 0 : scalar_stride);
   const uint64_t budget = stage_output_budget(std::getenv("BLENDER_MULTIRES_BAKE_FUSION_MIB"));
-  if (uint64_t(pixels) > budget / incremental_stride) {
+  if (uint64_t(pixels) > budget / preliminary_stride) {
     return refuse("mask_budget");
   }
 
   if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03") &&
-      !adaptive_fusion_scratch_admitted(pixels, incremental_stride + sizeof(char) +
+      !adaptive_fusion_scratch_admitted(pixels, preliminary_stride + sizeof(char) +
           (bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03") ? 0 : sizeof(uint64_t))))
   {
     return refuse("adaptive_scratch_budget");
@@ -4418,8 +4425,17 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     const bool regional_scalar = regional_owner && scalar_index >= 0 &&
         bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_SCALAR_V03");
     ExtraBuffers scalar_bands[max_owner_workers];
-    const uint64_t scratch_bytes = uint64_t(pixels) * (incremental_stride + sizeof(char)) +
+    const uint64_t scalar_pixels = regional_scalar ? owner_pixels : uint64_t(pixels);
+    const uint64_t incremental_bytes = uint64_t(pixels) * base_stride +
+        scalar_pixels * scalar_stride;
+    if (incremental_bytes > budget) {
+      return refuse("effective_mask_budget");
+    }
+    const uint64_t scratch_bytes = incremental_bytes + uint64_t(pixels) * sizeof(char) +
         owner_pixels * (compact ? sizeof(uint32_t) : sizeof(uint64_t));
+    std::fprintf(stderr, "[FUSION06_SCALAR_MEMORY] regional=%d bytes=%llu\n",
+                 int(regional_scalar),
+                 static_cast<unsigned long long>(scalar_pixels * scalar_stride));
     const char *total_limit = std::getenv("BLENDER_MULTIRES_BAKE_FUSION_TOTAL_MIB");
     uint64_t total_budget = total_limit ? stage_output_budget(total_limit) : 512ULL * 1024 * 1024;
 #ifdef _WIN32
