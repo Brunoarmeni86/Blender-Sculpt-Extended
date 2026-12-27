@@ -3953,6 +3953,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       side <= 1 || side > 4 || !multires_bake_quality_uv_coverage_enabled()) {
     return refuse("mode");
   }
+  bool group_needs_tangent = false;
   Image *images[capacity] = {};
   ImageTile *image_tiles[capacity] = {};
   MultiresBakeResult results[capacity];
@@ -3961,10 +3962,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     auto &pass = group[i];
     if (pass.stop || !ELEM(pass.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) ||
         bake_uses_highres_reference(pass, geometry) != bake_uses_highres_reference(a, geometry) ||
-        need_tangent(pass) != need_tangent(a) ||
         pass.ob_image.is_empty() || pass.ob_image.size() != a.ob_image.size()) {
       return refuse("mode_or_slots");
     }
+    group_needs_tangent |= need_tangent(pass);
     Image *image = pass.ob_image[0];
     if (!image || !pass.cleared_images || pass.cleared_images->contains(image)) {
       return refuse("clear");
@@ -4036,7 +4037,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     reference.mesh_arrays.reset();
     reference.arrays_mesh = nullptr;
     reference.uv_tangents = {};
-    MeshArrays arrays(raster_mesh, need_tangent(a));
+    MeshArrays arrays(raster_mesh, group_needs_tangent);
     if (arrays.uv_map.size() != raster_mesh.corners_num ||
         arrays.material_indices.size() != raster_mesh.faces_num ||
         arrays.sharp_faces.size() != raster_mesh.faces_num)
@@ -4044,7 +4045,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       return FusionPairStatus::Failed;
     }
     Array<float4> tangents;
-    if (need_tangent(a)) {
+    if (group_needs_tangent) {
       tangents = calc_uv_tangents(arrays);
       if (tangents.size() != raster_mesh.corners_num) {
         return FusionPairStatus::Failed;
