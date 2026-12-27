@@ -4,6 +4,12 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#ifdef _WIN32
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
 #include "BLI_task.hh"
 #include <cmath>
 #include <cstdio>
@@ -101,6 +107,25 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   const int samples = RNA_int_get(op->ptr, "samples");
   const int sample_count = samples * samples;
   const uint16_t full_mask = uint16_t((1u << sample_count) - 1u);
+  /* Conservative peak estimate: accumulator, output, coverage, margin
+   * frontiers (including vector growth), regional index and reserve.
+   * Admission is not a process-wide allocation guarantee. */
+  const uint64_t pixel_count = uint64_t(size) * uint64_t(size);
+  const uint64_t estimated_bytes = pixel_count * 64 + (64ull << 20);
+  uint64_t budget = 2ull << 30;
+#ifdef _WIN32
+  MEMORYSTATUSEX memory{};
+  memory.dwLength = sizeof(memory);
+  if (GlobalMemoryStatusEx(&memory)) {
+    const uint64_t available = uint64_t(memory.ullAvailPhys);
+    const uint64_t reserve = 2ull << 30;
+    budget = available > reserve ? (available - reserve) / 2 : 0;
+  }
+#endif
+  if (estimated_bytes > budget) {
+    BKE_report(op->reports, RPT_ERROR, "Polypaint bake exceeds conservative available memory budget");
+    return OPERATOR_CANCELLED;
+  }
   const int pixels_num = size*size;
   Array<float4> pixels(pixels_num, float4(0.0f));
   Array<uint16_t> covered(pixels_num, uint16_t(0));
@@ -264,7 +289,7 @@ static void SCULPT_OT_multires_polypaint_uv_bake_v01(wmOperatorType *ot)
   ot->flag=OPTYPE_REGISTER|OPTYPE_UNDO;
   RNA_def_string(ot->srna,"attribute",nullptr,256,"Color Attribute","Empty uses the active Multires Polypaint attribute");
   RNA_def_string(ot->srna,"uv_map",nullptr,256,"UV Map","Empty uses active UV map; V01 uses bilinear cage UV patches");
-  RNA_def_int(ot->srna,"resolution",2048,64,4096,"Resolution","Square image size",64,4096);
+  RNA_def_int(ot->srna,"resolution",2048,64,16384,"Resolution","Square image size (subject to memory admission)",64,16384);
   RNA_def_int(ot->srna,"tile",1001,1001,2000,"UDIM Tile","One separate image per invocation",1001,1100);
   RNA_def_int(ot->srna,"samples",2,1,4,"Samples per Axis","1 to 4 samples per axis",1,4);
   RNA_def_int(ot->srna,"margin",8,0,64,"Margin","Pixel dilation within this tile",0,32);
