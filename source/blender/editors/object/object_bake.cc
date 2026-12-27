@@ -7,6 +7,13 @@
  */
 
 #include <algorithm>
+#include <cstdint>
+#ifdef _WIN32
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
 #include <cmath>
 #include <cstdlib>
 #include <memory>
@@ -1077,6 +1084,30 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         BKE_report(op->reports, RPT_ERROR, "Duplicate Polypaint attribute");
         return OPERATOR_CANCELLED;
       }
+    }
+  }
+  if (color_requested) {
+    const uint64_t size = uint64_t(RNA_int_get(op->ptr, "polypaint_resolution"));
+    uint64_t count = 1;
+    for (const char *property : {"polypaint_attribute_2", "polypaint_attribute_3",
+                                 "polypaint_attribute_4"}) {
+      count += !RNA_string_get(op->ptr, property).empty();
+    }
+    const uint64_t estimate = size * size * (64 + (count - 1) * 32) + (64ull << 20);
+    uint64_t budget = 2ull << 30;
+#ifdef _WIN32
+    MEMORYSTATUSEX memory{};
+    memory.dwLength = sizeof(memory);
+    if (!GlobalMemoryStatusEx(&memory)) {
+      BKE_report(op->reports, RPT_ERROR, "Cannot verify available memory for mixed bake");
+      return OPERATOR_CANCELLED;
+    }
+    const uint64_t available = uint64_t(memory.ullAvailPhys);
+    budget = available > (2ull << 30) ? (available - (2ull << 30)) / 2 : 0;
+#endif
+    if (estimate > budget) {
+      BKE_report(op->reports, RPT_ERROR, "Polypaint group exceeds preliminary memory budget");
+      return OPERATOR_CANCELLED;
     }
   }
   if (color_requested && !geometry_requested) {
