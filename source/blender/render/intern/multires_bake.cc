@@ -4255,7 +4255,8 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                                         const SubdivCCG &ccg,
                                         const Mesh &source_cage,
                                         Mesh &level_mesh,
-                                        render::BakeReferenceCache &reference)
+                                        render::BakeReferenceCache &reference,
+                                        const int selected_tile = -1)
 {
   using namespace blender::render;
   const auto refuse = [](const char *reason) {
@@ -4314,7 +4315,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     (void)tile;
     ++tile_count;
   }
-  if (tile_count > 1 && bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_STREAM_V03")) {
+  if (selected_tile < 0 && tile_count > 1 && bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_STREAM_V03")) {
     for (int i = 0; i < count; ++i) {
       int other_count = 0;
       for (const ImageTile &tile : images[i]->tiles) { (void)tile; ++other_count; }
@@ -4350,12 +4351,36 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
     std::fprintf(stderr, "[FUSION06_UDIM] compatible_layout=1 tiles=%d consumers=%d\n",
                  tile_count, count);
-    return refuse("udim_fusion_not_enabled");
+    if (!bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_FUSION_V03") || scalar_index >= 0) {
+      return refuse("udim_fusion_not_enabled_or_scalar");
+    }
+    /* Each tile has its own output lifetime. After any completed tile,
+     * refusal must become failure rather than re-running a partially written group. */
+    bool wrote_tile = false;
+    for (ImageTile &tile : images[0]->tiles) {
+      const FusionPairStatus status = try_fusion_group(
+          group, geometry, ccg, source_cage, level_mesh, reference, tile.tile_number);
+      if (status != FusionPairStatus::Done) {
+        return wrote_tile ? FusionPairStatus::Failed : status;
+      }
+      wrote_tile = true;
+    }
+    for (int i = 0; i < count; ++i) {
+      group[i].cleared_images->add(images[i]);
+    }
+    return FusionPairStatus::Done;
   }
   for (int i = 0; i < count; ++i) {
     int tiles = 0;
     for (const ImageTile &tile : images[i]->tiles) { (void)tile; ++tiles; }
-    if (tiles != 1) { return refuse("multiple_tiles"); }
+    if (selected_tile >= 0) {
+      image_tiles[i] = nullptr;
+      for (ImageTile &tile : images[i]->tiles) {
+        if (tile.tile_number == selected_tile) { image_tiles[i] = &tile; break; }
+      }
+      if (!image_tiles[i]) { return refuse("udim_missing_tile"); }
+    }
+    else if (tiles != 1) { return refuse("multiple_tiles"); }
     if (image_tiles[i]->tile_number != image_tiles[0]->tile_number ||
         get_tile_uv(*images[i], *image_tiles[i]) != get_tile_uv(*images[0], *image_tiles[0])) {
       return refuse("tile_layout");
@@ -4581,7 +4606,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     primary.cull_disjoint_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
     /* No native fallback after this boundary. */
     for (int i = 0; i < count; ++i) {
-      initialize_images(group[i]);
+      if (selected_tile < 0) { initialize_images(group[i]); }
       clear_bake_tile(*outputs[i]->ibuf, group[i].type);
       tiles[i].fusion_pixels = outputs[i]->ibuf->float_data_for_write();
       if (!tiles[i].fusion_pixels) { return FusionPairStatus::Failed; }
@@ -4696,8 +4721,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   }
   outputs[0]->extra_buffers.quality_pixel_owner = {};
   reference.clear_arrays();
-  for (int i = 0; i < count; ++i) {
-    group[i].cleared_images->add(images[i]);
+  if (selected_tile < 0) {
+    for (int i = 0; i < count; ++i) {
+      group[i].cleared_images->add(images[i]);
+    }
   }
   {
     BakeStageTimer timer("fusion_group_finish");
