@@ -132,7 +132,11 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
 #ifdef _WIN32
   MEMORYSTATUSEX memory{};
   memory.dwLength = sizeof(memory);
-  if (GlobalMemoryStatusEx(&memory)) {
+  if (!GlobalMemoryStatusEx(&memory)) {
+    BKE_report(op->reports, RPT_ERROR, "Cannot verify available memory for Polypaint bake");
+    return OPERATOR_CANCELLED;
+  }
+  {
     const uint64_t available = uint64_t(memory.ullAvailPhys);
     const uint64_t reserve = 2ull << 30;
     budget = available > reserve ? (available - reserve) / 2 : 0;
@@ -333,6 +337,16 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
     BKE_report(op->reports,RPT_ERROR,missing ? "Color samples unavailable or non-finite; no image created" : "No UV coverage in selected tile");
     return OPERATOR_CANCELLED;
   }
+  /* All group consumers commit the same sample bit together. Verify this
+   * invariant before sharing the margin frontier. */
+  for (int j=0;j<output_count-1;++j) {
+    if (!std::equal(covered.begin(),covered.end(),extra_coverage[j].begin())) {
+      discard_extras();
+      discard_output();
+      BKE_report(op->reports,RPT_ERROR,"Polypaint group coverage mismatch");
+      return OPERATOR_CANCELLED;
+    }
+  }
   for (int i=0;i<pixels_num;i++) {
     consumer.finalize(i);
     for (int j=0;j<output_count-1;++j) {
@@ -374,6 +388,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   for (int i=0;i<output_count-1;++i) {
     extra_ibufs[i]->userflags |= IB_BITMAPDIRTY;
     BKE_image_release_ibuf(extra_images[i],extra_ibufs[i],extra_locks[i]);
+    WM_event_add_notifier(C,NC_IMAGE|NA_ADDED,extra_images[i]);
   }
   ibuf->userflags |= IB_BITMAPDIRTY;
   BKE_image_release_ibuf(image,ibuf,lock);
