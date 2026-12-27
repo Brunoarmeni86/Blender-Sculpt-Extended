@@ -1848,6 +1848,40 @@ static bool polypaint_base_patch(const Mesh &base_mesh,
   return true;
 }
 
+PolypaintBakePatch polypaint_bake_patch_prepare(const MultiresModifierData &mmd,
+                                               const Mesh &mesh,
+                                               const char *attribute,
+                                               const int corner)
+{
+  PolypaintBakePatch patch;
+  if (corner < 0 || corner >= mesh.corners_num) return patch;
+  MultiresModifierData view{};
+  const bool active = !mmd.sculpt_color_attribute[0] ||
+                      (attribute && STREQ(mmd.sculpt_color_attribute, attribute));
+  const MultiresModifierData *source = active ? &mmd :
+      (polypaint_attribute_view(mmd, attribute, view) ? &view : nullptr);
+  if (source && source->sculpt_color_grids && corner < source->sculpt_color_grids_num) {
+    const MultiresColorGrid &grid = source->sculpt_color_grids[corner];
+    float probe[4];
+    if (polypaint_sample_grid(grid, 0.0f, 0.0f, probe)) {
+      patch.grid = &grid;
+      patch.valid = true;
+      return patch;
+    }
+  }
+  patch.valid = polypaint_base_patch(mesh, attribute, corner, patch.base);
+  return patch;
+}
+
+bool polypaint_bake_patch_sample(const PolypaintBakePatch &patch,
+                                 const float u, const float v, float rgba[4])
+{
+  if (!patch.valid || !rgba || !std::isfinite(u) || !std::isfinite(v)) return false;
+  if (patch.grid) return polypaint_sample_grid(*patch.grid, u, v, rgba);
+  multires_polypaint_cpu::sample_patch(patch.base, u, v, rgba);
+  return true;
+}
+
 bool polypaint_sample_with_base(const MultiresModifierData &mmd,
                                 const Mesh &base_mesh,
                                 const char *attribute_name,
