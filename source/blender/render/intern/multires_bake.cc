@@ -3954,16 +3954,21 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     return refuse("mode");
   }
   bool group_needs_tangent = false;
+  int scalar_index = -1;
   Image *images[capacity] = {};
   ImageTile *image_tiles[capacity] = {};
   MultiresBakeResult results[capacity];
   BakedImBuf *outputs[capacity] = {};
   for (int i = 0; i < count; ++i) {
     auto &pass = group[i];
-    if (pass.stop || !ELEM(pass.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) ||
+    if (pass.stop || !ELEM(pass.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT, R_BAKE_DISPLACEMENT) ||
         bake_uses_highres_reference(pass, geometry) != bake_uses_highres_reference(a, geometry) ||
         pass.ob_image.is_empty() || pass.ob_image.size() != a.ob_image.size()) {
       return refuse("mode_or_slots");
+    }
+    if (pass.type == R_BAKE_DISPLACEMENT) {
+      if (i == 0 || scalar_index != -1) { return refuse("scalar_order_or_count"); }
+      scalar_index = i;
     }
     group_needs_tangent |= need_tangent(pass);
     Image *image = pass.ob_image[0];
@@ -4017,7 +4022,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   }
   const int64_t pixels = int64_t(outputs[0]->ibuf->x) * outputs[0]->ibuf->y;
   if (uint64_t(pixels) > stage_output_budget(std::getenv("BLENDER_MULTIRES_BAKE_FUSION_MIB")) /
-                             uint64_t(count - 1)) {
+                             uint64_t(count - 1 + (scalar_index >= 0 ? 11 : 0))) {
     return refuse("mask_budget");
   }
 
@@ -4069,18 +4074,29 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       auto &out = *outputs[i];
       bakers[i] = create_baker(group[i], samples, *out.ibuf, out.extra_buffers);
       if (!bakers[i] || !bakers[i]->supports_quality_supersampling() ||
-          bakers[i]->supports_quality_coverage() || !out.ibuf->float_data_for_write()) {
+          (bakers[i]->supports_quality_coverage() != (i == scalar_index)) ||
+          !out.ibuf->float_data_for_write()) {
         return refuse("baker_or_storage");
       }
       tiles[i].ibuf = out.ibuf;
       tiles[i].extra_buffers = &out.extra_buffers;
       tiles[i].uv_offset = out.uv_offset;
-      if (i) {
-        primary.fusion_followers[i - 1] = bakers[i].get();
-        primary.fusion_follower_tiles[i - 1] = &tiles[i];
+      if (i == scalar_index) {
+        out.extra_buffers.displacement_coverage_mask.reinitialize(pixels);
+        out.extra_buffers.displacement_coverage_mask.fill(0);
+        out.extra_buffers.displacement_center_buffer.reinitialize(pixels);
+        out.extra_buffers.displacement_center_buffer.fill(0);
+        out.extra_buffers.displacement_center_valid.reinitialize(pixels);
+        out.extra_buffers.displacement_center_valid.fill(0);
+        tiles[i].coverage_locks = &locks;
+      }
+      else if (i) {
+        const int follower = primary.fusion_follower_count++;
+        primary.fusion_followers[follower] = bakers[i].get();
+        primary.fusion_follower_tiles[follower] = &tiles[i];
       }
     }
-    primary.fusion_follower_count = count - 1;
+
     primary.coverage_locks = &locks;
     primary.cull_disjoint_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
     /* No native fallback after this boundary. */
@@ -4095,6 +4111,16 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
     rasterize_image_faces(a, arrays, *images[0], nullptr, results[0],
         [&](const int64_t face, RasterizeResult &local) {
+          if (scalar_index >= 0) {
+            if (!reference.highres_bake_mesh && geometry.level == 0) {
+              rasterize_base_face(*bakers[scalar_index], tiles[scalar_index], arrays,
+                                  tangents.as_span(), face, local);
+            }
+            else {
+              rasterize_subdivided_face(*bakers[scalar_index], tiles[scalar_index], arrays,
+                  reference.corner_grid_coords.as_span(), tangents.as_span(), face, local);
+            }
+          }
           if (!reference.highres_bake_mesh && geometry.level == 0) {
             rasterize_base_face(*bakers[0], primary, arrays, tangents.as_span(), face, local);
           }
@@ -4103,6 +4129,11 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                 reference.corner_grid_coords.as_span(), tangents.as_span(), face, local);
           }
         });
+    if (scalar_index >= 0) {
+      results[scalar_index].height_min = results[0].height_min;
+      results[scalar_index].height_max = results[0].height_max;
+      finalize_displacement_coverage(*bakers[scalar_index], tiles[scalar_index]);
+    }
   }
   outputs[0]->extra_buffers.quality_pixel_owner = {};
   reference.clear_arrays();
