@@ -4258,25 +4258,37 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       }
     }
     rasterize_image_faces(a, arrays, *images[0], nullptr, results[0],
-        [&](const int64_t face, RasterizeResult &local, const int /*y0*/, const int /*y1*/) {
+        [&](const int64_t face, RasterizeResult &local, const int y0, const int y1) {
+          RasterizeTile clipped[RasterizeTile::fusion_max_consumers];
+          for (int i = 0; i < count; ++i) {
+            clipped[i] = tiles[i];
+            clipped[i].region_y_begin = y0;
+            clipped[i].region_y_end = y1;
+          }
+          int follower = 0;
+          for (int i = 1; i < count; ++i) {
+            if (i != scalar_index) {
+              clipped[0].fusion_follower_tiles[follower++] = &clipped[i];
+            }
+          }
           if (scalar_index >= 0) {
             if (!reference.highres_bake_mesh && geometry.level == 0) {
-              rasterize_base_face(*bakers[scalar_index], tiles[scalar_index], arrays,
+              rasterize_base_face(*bakers[scalar_index], clipped[scalar_index], arrays,
                                   tangents.as_span(), face, local);
             }
             else {
-              rasterize_subdivided_face(*bakers[scalar_index], tiles[scalar_index], arrays,
+              rasterize_subdivided_face(*bakers[scalar_index], clipped[scalar_index], arrays,
                   reference.corner_grid_coords.as_span(), tangents.as_span(), face, local);
             }
           }
           if (!reference.highres_bake_mesh && geometry.level == 0) {
-            rasterize_base_face(*bakers[0], primary, arrays, tangents.as_span(), face, local);
+            rasterize_base_face(*bakers[0], clipped[0], arrays, tangents.as_span(), face, local);
           }
           else {
-            rasterize_subdivided_face(*bakers[0], primary, arrays,
+            rasterize_subdivided_face(*bakers[0], clipped[0], arrays,
                 reference.corner_grid_coords.as_span(), tangents.as_span(), face, local);
           }
-        });
+        }, &primary);
     if (scalar_index >= 0) {
       results[scalar_index].height_min = results[0].height_min;
       results[scalar_index].height_max = results[0].height_max;
