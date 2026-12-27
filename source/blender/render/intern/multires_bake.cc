@@ -2370,7 +2370,8 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
     BLI_spin_unlock(&spin_lock);
   };
 
-  if (regional_tile && bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_FIX02") &&
+  const bool stable_order = bake_vse_flag("BLENDER_MULTIRES_BAKE_STABLE_ORDER_FIX05");
+  if (regional_tile && (stable_order || bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_FIX02")) &&
       !bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02"))
   {
     constexpr int band_height = 32;
@@ -2378,6 +2379,11 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
     if (build_regional_face_index(mesh_arrays, face_indices, regional_tile->uv_offset,
                                   regional_tile->ibuf->y, band_height, 4 * 1024 * 1024, bands))
     {
+      if (stable_order) {
+        for (Vector<int> &band : bands) {
+          std::sort(band.begin(), band.end());
+        }
+      }
       threading::parallel_for(IndexRange(bands.size()), 1, [&](const IndexRange range) {
         for (const int64_t b : range) {
           RasterizeResult local;
@@ -2432,8 +2438,20 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
       publish(range_result, range_count);
     }
   };
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02")) {
-    process_range(IndexRange(face_count));
+  if (stable_order || bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02")) {
+    if (stable_order && face_indices) {
+      Vector<int> ordered = *face_indices;
+      std::sort(ordered.begin(), ordered.end());
+      for (const int face : ordered) {
+        if (multiresbake_test_break(bake)) { break; }
+        RasterizeResult local;
+        rasterize_face(face, local, 0, 2147483647);
+        publish(local, 1);
+      }
+    }
+    else {
+      process_range(IndexRange(face_count));
+    }
   }
   else {
     threading::parallel_for(IndexRange(face_count), batch ? 32 : 1, process_range);
