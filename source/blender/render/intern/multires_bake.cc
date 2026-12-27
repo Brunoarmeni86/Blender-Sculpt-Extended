@@ -3404,11 +3404,38 @@ static bool finish_images(MultiresBakeRender &bake,
         std::fprintf(stderr, "[FIX03_SCALAR] min=%.9g max=%.9g\n",
                      double(result.height_min), double(result.height_max));
       }
+      /* FIX07 diagnostic: compare sampled extrema with final covered texels.
+       * Keep legacy normalization unless explicitly requested. */
+      float normalize_min = result.height_min;
+      float normalize_max = result.height_max;
+      const bool final_extrema = bake_vse_flag("BLENDER_MULTIRES_BAKE_FINAL_EXTREMA_FIX07");
+      if (final_extrema || bake_vse_flag("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03")) {
+        float covered_min = 0.0f;
+        float covered_max = 0.0f;
+        int64_t covered = 0;
+        const auto &values = baked_ibuf.extra_buffers.displacement_buffer;
+        const auto &mask = baked_ibuf.extra_buffers.mask_buffer;
+        for (const int64_t pixel : values.index_range()) {
+          if (mask[pixel] == FILTER_MASK_USED && std::isfinite(values[pixel])) {
+            covered_min = std::min(covered_min, values[pixel]);
+            covered_max = std::max(covered_max, values[pixel]);
+            ++covered;
+          }
+        }
+        std::fprintf(stderr, "[FIX03_EXTREMA] sampled=%.9g,%.9g covered=%.9g,%.9g count=%lld\\n",
+                     double(normalize_min), double(normalize_max), double(covered_min),
+                     double(covered_max), static_cast<long long>(covered));
+        /* Single image only: preserve cross-tile normalization semantics. */
+        if (final_extrema && covered && result.baked_ibufs.size() == 1) {
+          normalize_min = covered_min;
+          normalize_max = covered_max;
+        }
+      }
       bake_ibuf_normalize_displacement(*ibuf,
                                        baked_ibuf.extra_buffers.displacement_buffer,
                                        baked_ibuf.extra_buffers.mask_buffer,
-                                       result.height_min,
-                                       result.height_max);
+                                       normalize_min,
+                                       normalize_max);
     }
 
     fix03_image_fingerprint(bake, *ibuf, "pre_margin");
