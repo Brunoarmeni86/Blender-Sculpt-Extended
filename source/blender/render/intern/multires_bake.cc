@@ -4305,11 +4305,59 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
     images[i] = image;
     for (ImageTile &tile : image->tiles) {
-      if (image_tiles[i]) { return refuse("multiple_tiles"); }
-      image_tiles[i] = &tile;
+      if (!image_tiles[i]) { image_tiles[i] = &tile; }
     }
-    if (!image_tiles[i] || (i && (image_tiles[i]->tile_number != image_tiles[0]->tile_number ||
-        get_tile_uv(*image, *image_tiles[i]) != get_tile_uv(*images[0], *image_tiles[0])))) {
+    if (!image_tiles[i]) { return refuse("tile_layout"); }
+  }
+  int tile_count = 0;
+  for (const ImageTile &tile : images[0]->tiles) {
+    (void)tile;
+    ++tile_count;
+  }
+  if (tile_count > 1 && bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_STREAM_V03")) {
+    for (int i = 0; i < count; ++i) {
+      int other_count = 0;
+      for (const ImageTile &tile : images[i]->tiles) { (void)tile; ++other_count; }
+      if (other_count != tile_count) { return refuse("udim_count"); }
+    }
+    for (ImageTile &base_tile : images[0]->tiles) {
+      int width = 0, height = 0;
+      for (int i = 0; i < count; ++i) {
+        ImageTile *match = nullptr;
+        for (ImageTile &tile : images[i]->tiles) {
+          if (tile.tile_number == base_tile.tile_number) {
+            if (match) { return refuse("udim_duplicate"); }
+            match = &tile;
+          }
+        }
+        if (!match || get_tile_uv(*images[i], *match) != get_tile_uv(*images[0], base_tile)) {
+          return refuse("udim_layout");
+        }
+        ImageUser user;
+        BKE_imageuser_default(&user);
+        user.tile = match->tile_number;
+        ImBuf *buf = BKE_image_acquire_ibuf(images[i], &user, nullptr);
+        const bool valid = buf && buf->x > 0 && buf->y > 0 && buf->channels == 4 &&
+            buf->float_data() && !buf->byte_data() && !buf->exrhandle &&
+            !(buf->userflags & IB_HOST_BUFFER_INVALID) &&
+            (i == 0 || (buf->x == width && buf->y == height));
+        if (buf) {
+          if (i == 0) { width = buf->x; height = buf->y; }
+          BKE_image_release_ibuf(images[i], buf, nullptr);
+        }
+        if (!valid) { return refuse("udim_buffer_layout"); }
+      }
+    }
+    std::fprintf(stderr, "[FUSION06_UDIM] compatible_layout=1 tiles=%d consumers=%d\n",
+                 tile_count, count);
+    return refuse("udim_fusion_not_enabled");
+  }
+  for (int i = 0; i < count; ++i) {
+    int tiles = 0;
+    for (const ImageTile &tile : images[i]->tiles) { (void)tile; ++tiles; }
+    if (tiles != 1) { return refuse("multiple_tiles"); }
+    if (image_tiles[i]->tile_number != image_tiles[0]->tile_number ||
+        get_tile_uv(*images[i], *image_tiles[i]) != get_tile_uv(*images[0], *image_tiles[0])) {
       return refuse("tile_layout");
     }
   }
