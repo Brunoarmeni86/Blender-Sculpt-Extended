@@ -4606,6 +4606,15 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     const uint64_t adaptive = available > reserve ? (available - reserve) / 4 : 0;
     total_budget = std::min(total_budget, adaptive);
 #endif
+    if (deferred_scalar) {
+      uint64_t retained = 0;
+      for (const BakedImBuf &item : deferred_scalar->baked_ibufs) {
+        const uint64_t bytes = extra_buffer_bytes(item.extra_buffers);
+        if (bytes > total_budget - retained) { return refuse("udim_live_retained_budget"); }
+        retained += bytes;
+      }
+      total_budget -= retained;
+    }
     const auto estimate = [&](const int workers, uint64_t &incremental, uint64_t &scratch) {
       const uint64_t owner_pixels = regional_owner ? band_pixels * uint64_t(workers) :
                                                     uint64_t(pixels);
@@ -4624,15 +4633,6 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       }
     }
     if (incremental_bytes > budget) { return refuse("effective_mask_budget"); }
-    if (deferred_scalar) {
-      uint64_t retained = 0;
-      for (const BakedImBuf &item : deferred_scalar->baked_ibufs) {
-        const uint64_t bytes = extra_buffer_bytes(item.extra_buffers);
-        if (bytes > total_budget - retained) { return refuse("udim_live_retained_budget"); }
-        retained += bytes;
-      }
-      total_budget -= retained;
-    }
     if (scratch_bytes > total_budget) { return refuse("total_scratch_budget"); }
     std::fprintf(stderr, "[FUSION06_WORKERS] requested=%d admitted=%d scratch=%llu\n",
                  requested_workers, owner_workers, static_cast<unsigned long long>(scratch_bytes));
