@@ -1371,8 +1371,8 @@ static void rasterize_half_center_reference(const MultiresBaker &baker,
     return;
   }
 
-  const int y0 = y0_in < 0 ? 0 : y0_in;
-  const int y1 = y1_in >= h ? h : y1_in;
+  const int y0 = std::max(std::max(0, y0_in), tile.region_y_begin);
+  const int y1 = std::min(std::min(h, y1_in), tile.region_y_end);
 
   for (int y = y0; y < y1; y++) {
     float xl = s_stable ? s0.x + ((s1.x - s0.x) * (y - s0.y)) / (s1.y - s0.y) : s0.x;
@@ -1466,8 +1466,8 @@ static void rasterize_half_coverage(const MultiresBaker &baker,
     return;
   }
 
-  const int y0 = y0_in < 0 ? 0 : y0_in;
-  const int y1 = y1_in >= h ? h : y1_in;
+  const int y0 = std::max(std::max(0, y0_in), tile.region_y_begin);
+  const int y1 = std::min(std::min(h, y1_in), tile.region_y_end);
   for (int y = y0; y < y1; y++) {
     float xl = s_stable ? s0.x + ((s1.x - s0.x) * (y - s0.y)) / (s1.y - s0.y) : s0.x;
     float xr = l_stable ? l0.x + ((l1.x - l0.x) * (y - l0.y)) / (l1.y - l0.y) : l0.x;
@@ -1638,8 +1638,8 @@ static void rasterize_half(const MultiresBaker &baker,
     return;
   }
 
-  const int y0 = y0_in < 0 ? 0 : y0_in;
-  const int y1 = y1_in >= h ? h : y1_in;
+  const int y0 = std::max(std::max(0, y0_in), tile.region_y_begin);
+  const int y1 = std::min(std::min(h, y1_in), tile.region_y_end);
 
   for (int y = y0; y < y1; y++) {
     /* `-b(x-x0) + a(y-y0) = 0`. */
@@ -1693,8 +1693,10 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
   const double y_min = std::min({py[0], py[1], py[2]});
   const double y_max = std::max({py[0], py[1], py[2]});
   /* Clamp before converting to int: UVs may lie well outside this UDIM tile. */
-  const int y0 = int(std::clamp(std::ceil(y_min - sample_max), 0.0, double(h)));
-  const int y1 = int(std::clamp(std::floor(y_max - sample_min) + 1.0, 0.0, double(h)));
+  const int y0 = std::max(tile.region_y_begin,
+                          int(std::clamp(std::ceil(y_min - sample_max), 0.0, double(h))));
+  const int y1 = std::min(tile.region_y_end,
+                          int(std::clamp(std::floor(y_max - sample_min) + 1.0, 0.0, double(h))));
   for (int y = y0; y < y1; y++) {
     const double row_min = y + sample_min;
     const double row_max = y + sample_max;
