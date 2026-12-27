@@ -594,6 +594,16 @@ struct RasterizeTile {
   bool contains_row(const int y) const { return y >= region_y_begin && y < region_y_end; }
   float *fusion_pixels = nullptr;
   /* Optional band-local ownership. Output and coverage indices remain global. */
+  ExtraBuffers *regional_scalar = nullptr;
+  int64_t regional_scalar_offset = 0;
+  ExtraBuffers &scalar_scratch() const
+  {
+    return regional_scalar ? *regional_scalar : *extra_buffers;
+  }
+  int64_t scalar_index(const int64_t pixel) const
+  {
+    return pixel - regional_scalar_offset;
+  }
   QualityPixelOwners *regional_owner = nullptr;
   int64_t regional_owner_offset = 0;
   QualityPixelOwners &pixel_owners() const
@@ -1336,7 +1346,7 @@ static void coverage_store_sample(const MultiresBaker &baker,
 
   SpinLock &lock = tile.coverage_locks->for_pixel(pixel);
   BLI_spin_lock(&lock);
-  uint16_t &coverage = tile.extra_buffers->displacement_coverage_mask[pixel];
+  uint16_t &coverage = tile.scalar_scratch().displacement_coverage_mask[tile.scalar_index(pixel)];
   if ((coverage & bit) == 0) {
     coverage |= bit;
     tile.extra_buffers->displacement_buffer[pixel] += value.x;
@@ -1370,9 +1380,9 @@ static void coverage_store_center_sample(const MultiresBaker &baker,
 
   SpinLock &lock = tile.coverage_locks->for_pixel(pixel);
   BLI_spin_lock(&lock);
-  if (tile.extra_buffers->displacement_center_valid[pixel] == 0) {
-    tile.extra_buffers->displacement_center_buffer[pixel] = value.x;
-    tile.extra_buffers->displacement_center_valid[pixel] = 1;
+  if (tile.scalar_scratch().displacement_center_valid[tile.scalar_index(pixel)] == 0) {
+    tile.scalar_scratch().displacement_center_buffer[tile.scalar_index(pixel)] = value.x;
+    tile.scalar_scratch().displacement_center_valid[tile.scalar_index(pixel)] = 1;
   }
   BLI_spin_unlock(&lock);
 }
@@ -1588,14 +1598,17 @@ static void finalize_displacement_coverage(const MultiresBaker &baker,
 {
   const int side = multires_bake_quality_sample_side();
   if (!baker.supports_quality_coverage() || side <= 1 || side > 4 ||
-      tile.extra_buffers->displacement_coverage_mask.is_empty())
+      tile.scalar_scratch().displacement_coverage_mask.is_empty())
   {
     return;
   }
 
   const int64_t pixels = IMB_get_pixel_count(tile.ibuf);
-  for (int64_t pixel = 0; pixel < pixels; pixel++) {
-    const uint16_t coverage = tile.extra_buffers->displacement_coverage_mask[pixel];
+  const int64_t begin = tile.regional_scalar ? tile.regional_scalar_offset : 0;
+  const int64_t end = tile.regional_scalar ?
+      std::min(pixels, int64_t(tile.region_y_end) * tile.ibuf->x) : pixels;
+  for (int64_t pixel = begin; pixel < end; pixel++) {
+    const uint16_t coverage = tile.scalar_scratch().displacement_coverage_mask[tile.scalar_index(pixel)];
     if (coverage == 0) {
       continue;
     }
@@ -1604,10 +1617,10 @@ static void finalize_displacement_coverage(const MultiresBaker &baker,
 
     float value;
     if (count == full_sample_count &&
-        !tile.extra_buffers->displacement_center_valid.is_empty() &&
-        tile.extra_buffers->displacement_center_valid[pixel] != 0)
+        !tile.scalar_scratch().displacement_center_valid.is_empty() &&
+        tile.scalar_scratch().displacement_center_valid[tile.scalar_index(pixel)] != 0)
     {
-      value = tile.extra_buffers->displacement_center_buffer[pixel];
+      value = tile.scalar_scratch().displacement_center_buffer[tile.scalar_index(pixel)];
     }
     else {
       value = tile.extra_buffers->displacement_buffer[pixel] / float(count);
