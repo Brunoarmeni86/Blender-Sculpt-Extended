@@ -3422,6 +3422,29 @@ static bool finish_images(MultiresBakeRender &bake,
                           MultiresBakeResult &result)
 {
   const bool use_displacement_buffer = bake.type == R_BAKE_DISPLACEMENT;
+  /* Optional covered-texel reduction across the entire map, never per UDIM.
+   * Keep the original sampled extrema unless explicitly requested. */
+  const bool udim_covered = use_displacement_buffer && result.baked_ibufs.size() > 1 &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_EXTREMA_V03");
+  float udim_min = 0.0f, udim_max = 0.0f;
+  int64_t udim_covered_count = 0;
+  if (udim_covered) {
+    for (const BakedImBuf &item : result.baked_ibufs) {
+      if (multiresbake_test_break(bake)) { return false; }
+      const auto &values = item.extra_buffers.displacement_buffer;
+      const auto &mask = item.extra_buffers.mask_buffer;
+      if (values.size() != mask.size()) { return false; }
+      for (const int64_t pixel : values.index_range()) {
+        if (mask[pixel] == FILTER_MASK_USED && std::isfinite(values[pixel])) {
+          udim_min = std::min(udim_min, values[pixel]);
+          udim_max = std::max(udim_max, values[pixel]);
+          ++udim_covered_count;
+        }
+      }
+    }
+    std::fprintf(stderr, "[FUSION06_UDIM_EXTREMA] min=%.9g max=%.9g covered=%lld\n",
+                 double(udim_min), double(udim_max), static_cast<long long>(udim_covered_count));
+  }
 
   for (BakedImBuf &baked_ibuf : result.baked_ibufs) {
     Image *image = baked_ibuf.image;
@@ -3461,6 +3484,10 @@ static bool finish_images(MultiresBakeRender &bake,
           normalize_min = covered_min;
           normalize_max = covered_max;
         }
+      }
+      if (udim_covered && udim_covered_count > 0) {
+        normalize_min = udim_min;
+        normalize_max = udim_max;
       }
       bake_ibuf_normalize_displacement(*ibuf,
                                        baked_ibuf.extra_buffers.displacement_buffer,
