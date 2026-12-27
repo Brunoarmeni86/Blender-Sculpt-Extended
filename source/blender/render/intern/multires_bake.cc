@@ -3949,6 +3949,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   if (count < 2 || count > capacity) { return refuse("count"); }
   MultiresBakeRender &a = group[0];
   const int side = multires_bake_quality_sample_side();
+  if (side != 4) { return refuse("hq4_required"); }
   if (!G.background || bake_vse_flag("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01") ||
       side <= 1 || side > 4 || !multires_bake_quality_uv_coverage_enabled()) {
     return refuse("mode");
@@ -4070,9 +4071,13 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     const uint64_t scratch_stride = incremental_stride + sizeof(char) +
                                     (compact ? sizeof(uint32_t) : sizeof(uint64_t));
     const char *total_limit = std::getenv("BLENDER_MULTIRES_BAKE_FUSION_TOTAL_MIB");
-    if (total_limit && uint64_t(pixels) > stage_output_budget(total_limit) / scratch_stride) {
+    const uint64_t total_budget = total_limit ? stage_output_budget(total_limit) : 512ULL * 1024 * 1024;
+    if (uint64_t(pixels) > total_budget / scratch_stride) {
       return refuse("total_scratch_budget");
     }
+    std::fprintf(stderr, "[FUSION05_MEMORY] consumers=%d scratch_estimate=%llu budget=%llu scalar=%d\n",
+                 count, static_cast<unsigned long long>(uint64_t(pixels) * scratch_stride),
+                 static_cast<unsigned long long>(total_budget), int(scalar_index >= 0));
     outputs[0]->extra_buffers.quality_pixel_owner.initialize(pixels, compact, false);
     std::unique_ptr<MultiresBaker> bakers[capacity];
     RasterizeTile tiles[capacity];
