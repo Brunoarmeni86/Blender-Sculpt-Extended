@@ -1005,6 +1005,28 @@ static bool multiresbake_batch_image_valid(Image &image)
  * this does not widen the detached async job's ownership contract. */
 static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
 {
+  const bool color_requested = RNA_boolean_get(op->ptr, "polypaint");
+  const auto bake_color = [&]() -> bool {
+    wmOperatorType *type = WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true);
+    if (!type) {
+      BKE_report(op->reports, RPT_ERROR, "Polypaint bake operator unavailable");
+      return false;
+    }
+    PointerRNA props;
+    WM_operator_properties_create_ptr(&props, type);
+    for (const char *name : {"attribute", "attribute_2", "attribute_3", "attribute_4", "uv_map"}) {
+      const std::string source = std::string("polypaint_") + name;
+      const std::string value = RNA_string_get(op->ptr, source.c_str());
+      RNA_string_set(&props, name, value.c_str());
+    }
+    for (const char *name : {"resolution", "tile", "samples", "margin"}) {
+      const std::string source = std::string("polypaint_") + name;
+      RNA_int_set(&props, name, RNA_int_get(op->ptr, source.c_str()));
+    }
+    const int status = WM_operator_name_call_ptr(C, type, WM_OP_EXEC_DEFAULT, &props, nullptr);
+    WM_operator_properties_free(&props);
+    return (status & OPERATOR_FINISHED) != 0;
+  };
   Scene *scene = CTX_data_scene(C);
   const wmWindowManager *wm = CTX_wm_manager(C);
   if (!scene || !(scene->r.bake.flag & R_BAKE_MULTIRES) || G.is_rendering ||
@@ -1026,6 +1048,13 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   {
     BKE_report(op->reports, RPT_ERROR, "Select one active Multires mesh in Object Mode");
     return OPERATOR_CANCELLED;
+  }
+  const bool geometry_requested = !RNA_string_get(op->ptr, "normal_node").empty() ||
+      !RNA_string_get(op->ptr, "vector_tangent_node").empty() ||
+      !RNA_string_get(op->ptr, "vector_object_node").empty() ||
+      !RNA_string_get(op->ptr, "displacement_node").empty();
+  if (color_requested && !geometry_requested) {
+    return bake_color() ? OPERATOR_FINISHED : OPERATOR_CANCELLED;
   }
   if (!multiresbake_check(C, op, false)) {
     return OPERATOR_CANCELLED;
@@ -1141,6 +1170,10 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     BKE_report(op->reports, RPT_ERROR, "Multipass failed; earlier maps may have been updated");
     return OPERATOR_CANCELLED;
   }
+  if (color_requested && !bake_color()) {
+    BKE_report(op->reports, RPT_ERROR, "Polypaint failed; geometric outputs already updated");
+    return OPERATOR_CANCELLED;
+  }
   return OPERATOR_FINISHED;
 }
 
@@ -1158,6 +1191,16 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
   ot->exec = multiresbake_multipass_exec;
   ot->invoke = multiresbake_multipass_invoke;
   ot->poll = ED_operator_object_active;
+  RNA_def_boolean(ot->srna, "polypaint", false, "Polypaint", "Bake independent color outputs");
+  RNA_def_string(ot->srna, "polypaint_attribute", "", 256, "Color Attribute", "Empty uses active attribute");
+  RNA_def_string(ot->srna, "polypaint_attribute_2", "", 256, "Color Attribute 2", "Optional");
+  RNA_def_string(ot->srna, "polypaint_attribute_3", "", 256, "Color Attribute 3", "Optional");
+  RNA_def_string(ot->srna, "polypaint_attribute_4", "", 256, "Color Attribute 4", "Optional");
+  RNA_def_string(ot->srna, "polypaint_uv_map", "", 256, "Color UV Map", "Empty uses active UV");
+  RNA_def_int(ot->srna, "polypaint_resolution", 2048, 64, 16384, "Color Resolution", "", 64, 16384);
+  RNA_def_int(ot->srna, "polypaint_tile", 1001, 1001, 2000, "Color Tile", "", 1001, 1100);
+  RNA_def_int(ot->srna, "polypaint_samples", 2, 1, 4, "Color Samples", "", 1, 4);
+  RNA_def_int(ot->srna, "polypaint_margin", 8, 0, 64, "Color Margin", "", 0, 32);
   RNA_def_string(ot->srna, "normal_node", "", 64, "Normal Node", "Image Texture node name in each used material (blank skips map)");
   RNA_def_string(ot->srna, "vector_tangent_node", "", 64, "Tangent Vector Node", "Image Texture node name in each used material (blank skips map)");
   RNA_def_boolean(ot->srna, "vector_tangent_lowres", false, "Tangent Vector Low Resolution", "Use low-resolution reference for tangent vector displacement");
