@@ -4021,8 +4021,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
   }
   const int64_t pixels = int64_t(outputs[0]->ibuf->x) * outputs[0]->ibuf->y;
-  if (uint64_t(pixels) > stage_output_budget(std::getenv("BLENDER_MULTIRES_BAKE_FUSION_MIB")) /
-                             uint64_t(count - 1 + (scalar_index >= 0 ? 11 : 0))) {
+  const uint64_t incremental_stride = uint64_t(count - 1) +
+      (scalar_index >= 0 ? 2 * sizeof(float) + sizeof(uint16_t) + sizeof(char) : 0);
+  const uint64_t budget = stage_output_budget(std::getenv("BLENDER_MULTIRES_BAKE_FUSION_MIB"));
+  if (uint64_t(pixels) > budget / incremental_stride) {
     return refuse("mask_budget");
   }
 
@@ -4065,6 +4067,12 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                           (geometry.level == 0 ? level_mesh.corners_num : level_mesh.faces_num);
     const bool compact = bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") &&
                          QualityPixelOwners::compact_admitted(quads);
+    const uint64_t scratch_stride = incremental_stride + sizeof(char) +
+                                    (compact ? sizeof(uint32_t) : sizeof(uint64_t));
+    const char *total_limit = std::getenv("BLENDER_MULTIRES_BAKE_FUSION_TOTAL_MIB");
+    if (total_limit && uint64_t(pixels) > stage_output_budget(total_limit) / scratch_stride) {
+      return refuse("total_scratch_budget");
+    }
     outputs[0]->extra_buffers.quality_pixel_owner.initialize(pixels, compact, false);
     std::unique_ptr<MultiresBaker> bakers[capacity];
     RasterizeTile tiles[capacity];
@@ -4133,6 +4141,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       results[scalar_index].height_min = results[0].height_min;
       results[scalar_index].height_max = results[0].height_max;
       finalize_displacement_coverage(*bakers[scalar_index], tiles[scalar_index]);
+      auto &scratch = outputs[scalar_index]->extra_buffers;
+      scratch.displacement_coverage_mask = {};
+      scratch.displacement_center_buffer = {};
+      scratch.displacement_center_valid = {};
     }
   }
   outputs[0]->extra_buffers.quality_pixel_owner = {};
@@ -4144,6 +4156,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     BakeStageTimer timer("fusion_group_finish");
     for (int i = 0; i < count; ++i) {
       if (!finish_images(group[i], raster_mesh, results[i])) { return FusionPairStatus::Failed; }
+      outputs[i]->extra_buffers = {};
       if (group[i].do_update) { *group[i].do_update = true; }
     }
   }
