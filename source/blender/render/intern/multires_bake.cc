@@ -3344,6 +3344,12 @@ static bool finish_images(MultiresBakeRender &bake,
 
     fix03_image_fingerprint(bake, *ibuf, "pre_normalize");
     if (use_displacement_buffer) {
+      if (bake_vse_flag("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03")) {
+        fix03_geometry_hash("scalar_displacement", baked_ibuf.extra_buffers.displacement_buffer.as_span());
+        fix03_geometry_hash("scalar_mask", baked_ibuf.extra_buffers.mask_buffer.as_span());
+        std::fprintf(stderr, "[FIX03_SCALAR] min=%.9g max=%.9g\n",
+                     double(result.height_min), double(result.height_max));
+      }
       bake_ibuf_normalize_displacement(*ibuf,
                                        baked_ibuf.extra_buffers.displacement_buffer,
                                        baked_ibuf.extra_buffers.mask_buffer,
