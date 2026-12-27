@@ -4143,8 +4143,15 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
     }
     const int64_t quads = reference.highres_bake_mesh ? raster_mesh.faces_num :
                           (geometry.level == 0 ? level_mesh.corners_num : level_mesh.faces_num);
-    const bool compact = bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") &&
+    const bool compact = (bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") ||
+                          bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03")) &&
                          QualityPixelOwners::compact_admitted(quads);
+    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03")) {
+      std::fprintf(stderr, "[FUSION06_OWNER] compact=%d pixels=%lld bytes=%llu\n",
+                   int(compact), static_cast<long long>(pixels),
+                   static_cast<unsigned long long>(uint64_t(pixels) *
+                                                   (compact ? sizeof(uint32_t) : sizeof(uint64_t))));
+    }
     oa.extra_buffers.quality_pixel_owner.initialize(pixels, compact, false);
     std::unique_ptr<MultiresBaker> ba = create_baker(a, samples, *oa.ibuf, oa.extra_buffers);
     std::unique_ptr<MultiresBaker> bb = create_baker(b, samples, *ob.ibuf, ob.extra_buffers);
@@ -4361,8 +4368,15 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
     const int64_t quads = reference.highres_bake_mesh ? raster_mesh.faces_num :
                           (geometry.level == 0 ? level_mesh.corners_num : level_mesh.faces_num);
-    const bool compact = bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") &&
+    const bool compact = (bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") ||
+                          bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03")) &&
                          QualityPixelOwners::compact_admitted(quads);
+    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03")) {
+      std::fprintf(stderr, "[FUSION06_OWNER] compact=%d pixels=%lld bytes=%llu\n",
+                   int(compact), static_cast<long long>(pixels),
+                   static_cast<unsigned long long>(uint64_t(pixels) *
+                                                   (compact ? sizeof(uint32_t) : sizeof(uint64_t))));
+    }
     const uint64_t scratch_stride = incremental_stride + sizeof(char) +
                                     (compact ? sizeof(uint32_t) : sizeof(uint64_t));
     const char *total_limit = std::getenv("BLENDER_MULTIRES_BAKE_FUSION_TOTAL_MIB");
