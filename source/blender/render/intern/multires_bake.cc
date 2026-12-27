@@ -399,7 +399,8 @@ static void fix03_geometry_hash(const char *phase, const Span<T> values)
 
 Array<float4> calc_uv_tangents(const MeshArrays &mesh_arrays)
 {
-  Array<Array<float4>> tangent_data = bke::mesh::calc_uv_tangents(mesh_arrays.vert_positions,
+  const auto calculate = [&]() {
+    return bke::mesh::calc_uv_tangents(mesh_arrays.vert_positions,
                                                                   mesh_arrays.faces,
                                                                   mesh_arrays.corner_verts,
                                                                   mesh_arrays.corner_tris,
@@ -409,6 +410,18 @@ Array<float4> calc_uv_tangents(const MeshArrays &mesh_arrays)
                                                                   mesh_arrays.face_normals,
                                                                   mesh_arrays.corner_normals,
                                                                   {mesh_arrays.uv_map});
+  };
+  Array<Array<float4>> tangent_data;
+#ifdef WITH_TBB
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_TANGENT_FIX04")) {
+    tbb::task_arena arena(1);
+    tangent_data = arena.execute(calculate);
+  }
+  else
+#endif
+  {
+    tangent_data = calculate();
+  }
 
   fix03_geometry_hash("tangent_input_positions", mesh_arrays.vert_positions);
   fix03_geometry_hash("tangent_input_vertex_normals", mesh_arrays.vert_normals);
