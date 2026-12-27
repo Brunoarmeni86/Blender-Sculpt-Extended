@@ -4349,6 +4349,8 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       for (const ImageTile &tile : images[i]->tiles) { (void)tile; ++other_count; }
       if (other_count != tile_count) { return refuse("udim_count"); }
     }
+    Set<const ImBuf *> udim_buffers;
+    Set<const float *> udim_storage;
     uint64_t retained_estimate = 0;
     uint64_t largest_tile_scratch = 0;
     const char *udim_limit = std::getenv("BLENDER_MULTIRES_BAKE_FUSION_TOTAL_MIB");
@@ -4383,11 +4385,14 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
             buf->float_data() && !buf->byte_data() && !buf->exrhandle &&
             !(buf->userflags & IB_HOST_BUFFER_INVALID) &&
             (i == 0 || (buf->x == width && buf->y == height));
+        const bool alias = valid &&
+            (!udim_buffers.add(buf) || !udim_storage.add(buf->float_data()));
         if (buf) {
           if (i == 0) { width = buf->x; height = buf->y; }
           BKE_image_release_ibuf(images[i], buf, nullptr);
         }
         if (!valid) { return refuse("udim_buffer_layout"); }
+        if (alias) { return refuse("udim_buffer_alias"); }
       }
       const uint64_t tile_pixels = uint64_t(width) * uint64_t(height);
       const uint64_t retained_stride = scalar_index >= 0 ? sizeof(float) + sizeof(char) : 0;
@@ -4434,6 +4439,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       if (!finish_images(group[scalar_index], filter_mesh, scalar_result)) {
         return FusionPairStatus::Failed;
       }
+      if (group[scalar_index].do_update) { *group[scalar_index].do_update = true; }
       reference.clear();
     }
     for (int i = 0; i < count; ++i) {
@@ -4490,7 +4496,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   /* Experimental crossover: prefer the established pair path at 4K and above
    * when its first two consumers satisfy the cheap semantic admission checks.
    * Refusal happens before reference preparation or any output write. */
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03") &&
+  if (selected_tile < 0 && bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03") &&
       pixels >= int64_t(4096) * 4096 &&
       ELEM(group[0].type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) &&
       ELEM(group[1].type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) &&
@@ -4686,7 +4692,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     primary.cull_disjoint_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
     /* No native fallback after this boundary. */
     for (int i = 0; i < count; ++i) {
-      if (selected_tile < 0) { initialize_images(group[i]); }
+      initialize_images(group[i]);
       clear_bake_tile(*outputs[i]->ibuf, group[i].type);
       tiles[i].fusion_pixels = outputs[i]->ibuf->float_data_for_write();
       if (!tiles[i].fusion_pixels) { return FusionPairStatus::Failed; }
