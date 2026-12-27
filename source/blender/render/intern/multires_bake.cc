@@ -4417,25 +4417,14 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                                   4 * 1024 * 1024, owner_bands);
     constexpr int max_owner_workers = 6;
     QualityPixelOwners band_owners[max_owner_workers];
-    const int owner_workers = regional_owner ? int(std::min<int64_t>(owner_bands.size(),
+    ExtraBuffers scalar_bands[max_owner_workers];
+    int owner_workers = regional_owner ? int(std::min<int64_t>(owner_bands.size(),
         bake_vse_flag("BLENDER_MULTIRES_BAKE_PARALLEL_OWNER_V03") ? max_owner_workers : 1)) : 0;
-    const uint64_t owner_pixels = regional_owner ?
-        uint64_t(outputs[0]->ibuf->x) * std::min(owner_band_height, outputs[0]->ibuf->y) *
-            uint64_t(owner_workers) : uint64_t(pixels);
     const bool regional_scalar = regional_owner && scalar_index >= 0 &&
         bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_SCALAR_V03");
-    ExtraBuffers scalar_bands[max_owner_workers];
-    const uint64_t scalar_pixels = regional_scalar ? owner_pixels : uint64_t(pixels);
-    const uint64_t incremental_bytes = uint64_t(pixels) * base_stride +
-        scalar_pixels * scalar_stride;
-    if (incremental_bytes > budget) {
-      return refuse("effective_mask_budget");
-    }
-    const uint64_t scratch_bytes = incremental_bytes + uint64_t(pixels) * sizeof(char) +
-        owner_pixels * (compact ? sizeof(uint32_t) : sizeof(uint64_t));
-    std::fprintf(stderr, "[FUSION06_SCALAR_MEMORY] regional=%d bytes=%llu\n",
-                 int(regional_scalar),
-                 static_cast<unsigned long long>(scalar_pixels * scalar_stride));
+    const uint64_t band_pixels = uint64_t(outputs[0]->ibuf->x) *
+        std::min(owner_band_height, outputs[0]->ibuf->y);
+    const uint64_t owner_stride = compact ? sizeof(uint32_t) : sizeof(uint64_t);
     const char *total_limit = std::getenv("BLENDER_MULTIRES_BAKE_FUSION_TOTAL_MIB");
     uint64_t total_budget = total_limit ? stage_output_budget(total_limit) : 512ULL * 1024 * 1024;
 #ifdef _WIN32
@@ -4449,9 +4438,31 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     const uint64_t adaptive = available > reserve ? (available - reserve) / 4 : 0;
     total_budget = std::min(total_budget, adaptive);
 #endif
-    if (scratch_bytes > total_budget) {
-      return refuse("total_scratch_budget");
+    const auto estimate = [&](const int workers, uint64_t &incremental, uint64_t &scratch) {
+      const uint64_t owner_pixels = regional_owner ? band_pixels * uint64_t(workers) :
+                                                    uint64_t(pixels);
+      const uint64_t scalar_pixels = regional_scalar ? owner_pixels : uint64_t(pixels);
+      incremental = uint64_t(pixels) * base_stride + scalar_pixels * scalar_stride;
+      scratch = incremental + uint64_t(pixels) * sizeof(char) + owner_pixels * owner_stride;
+    };
+    uint64_t incremental_bytes = 0, scratch_bytes = 0;
+    estimate(owner_workers, incremental_bytes, scratch_bytes);
+    const int requested_workers = owner_workers;
+    if (regional_owner && bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_WORKERS_V03")) {
+      while (owner_workers > 1 &&
+             (incremental_bytes > budget || scratch_bytes > total_budget)) {
+        --owner_workers;
+        estimate(owner_workers, incremental_bytes, scratch_bytes);
+      }
     }
+    if (incremental_bytes > budget) { return refuse("effective_mask_budget"); }
+    if (scratch_bytes > total_budget) { return refuse("total_scratch_budget"); }
+    std::fprintf(stderr, "[FUSION06_WORKERS] requested=%d admitted=%d scratch=%llu\n",
+                 requested_workers, owner_workers, static_cast<unsigned long long>(scratch_bytes));
+    std::fprintf(stderr, "[FUSION06_SCALAR_MEMORY] regional=%d bytes=%llu\n",
+                 int(regional_scalar), static_cast<unsigned long long>(
+                     (regional_scalar ? band_pixels * uint64_t(owner_workers) : uint64_t(pixels)) *
+                     scalar_stride));
     std::fprintf(stderr, "[FUSION05_MEMORY] consumers=%d scratch_estimate=%llu budget=%llu scalar=%d\n",
                  count, static_cast<unsigned long long>(scratch_bytes),
                  static_cast<unsigned long long>(total_budget), int(scalar_index >= 0));
