@@ -1097,15 +1097,28 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       return OPERATOR_CANCELLED;
     }
     const Mesh &color_mesh = *id_cast<Mesh *>(object->data);
-    std::string uv_name = RNA_string_get(op->ptr, "polypaint_uv_map");
-    if (uv_name.empty()) {
-      const char *active = CustomData_get_active_layer_name(&color_mesh.corner_data, CD_PROP_FLOAT2);
-      if (active) uv_name = active;
-    }
-    const auto uv = color_mesh.attributes().lookup<float2>(uv_name, bke::AttrDomain::Corner);
-    if (!uv || (*uv).size() != color_mesh.corners_num) {
-      BKE_report(op->reports, RPT_ERROR, "Invalid Polypaint UV map");
-      return OPERATOR_CANCELLED;
+    const std::string default_uv = RNA_string_get(op->ptr,"polypaint_uv_map");
+    for (int i=1;i<=4;++i) {
+      const std::string suffix=i==1 ? "" : "_"+std::to_string(i);
+      if (i>1 && RNA_string_get(op->ptr,("polypaint_attribute"+suffix).c_str()).empty()) continue;
+      std::string uv_name=i==1 ? default_uv : RNA_string_get(op->ptr,("polypaint_uv_map"+suffix).c_str());
+      if (uv_name.empty()) uv_name=default_uv;
+      if (uv_name.empty()) {
+        const char *active=CustomData_get_active_layer_name(&color_mesh.corner_data,CD_PROP_FLOAT2);
+        if (active) uv_name=active;
+      }
+      const auto uv=color_mesh.attributes().lookup<float2>(uv_name,bke::AttrDomain::Corner);
+      if (!uv || (*uv).size()!=color_mesh.corners_num) {
+        BKE_report(op->reports,RPT_ERROR,"Invalid Polypaint UV map");
+        return OPERATOR_CANCELLED;
+      }
+      for (int corner=0;corner<color_mesh.corners_num;++corner) {
+        const float2 value=(*uv)[corner];
+        if (!std::isfinite(value.x) || !std::isfinite(value.y)) {
+          BKE_report(op->reports,RPT_ERROR,"Non-finite Polypaint UV coordinate");
+          return OPERATOR_CANCELLED;
+        }
+      }
     }
     Set<std::string> names;
     for (const char *property : {"polypaint_attribute", "polypaint_attribute_2",
