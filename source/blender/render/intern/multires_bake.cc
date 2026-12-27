@@ -514,12 +514,18 @@ struct CoverageLockPool {
   }
 };
 
+class MultiresBaker;
+
 struct RasterizeTile {
   ImBuf *ibuf = nullptr; /* Image buffer of the tile. */
   ExtraBuffers *extra_buffers = nullptr;
   float2 uv_offset; /* UV coordinate of the tile origin. */
   CoverageLockPool *coverage_locks = nullptr;
   bool cull_disjoint_uv = false;
+  /* FUSION04: only bound for a validated synchronous HQ pair. */
+  const MultiresBaker *fusion_secondary = nullptr;
+  const RasterizeTile *fusion_secondary_tile = nullptr;
+  float *fusion_pixels = nullptr;
 };
 
 struct RasterizeTriangle {
@@ -1032,6 +1038,7 @@ struct FusionPixelSamples {
   float2 grid[16];
   float2 reference;
   int count = 0;
+  bool center_fallback = false;
 };
 
 struct FusionPixelConsumer {
@@ -1074,6 +1081,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     packet.grid[0] = interp_barycentric_triangle(triangle.grid_uvs, center);
     bary_sum = center;
     packet.count = 1;
+    packet.center_fallback = true;
   }
   packet.reference = (inside || tile.extra_buffers->quality_pixel_owner.is_empty()) ?
                          center : bary_sum / float(packet.count);
@@ -1081,7 +1089,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
 }
 
 /* Caller must establish identical raster geometry, coverage ownership and
- * tile dimensions before admitting multiple consumers. B1 admits one only. */
+ * tile dimensions before admitting multiple consumers. */
 static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
                                   const RasterizeTriangle &triangle,
                                   const int2 &coord,
@@ -1089,14 +1097,30 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
 {
   for (const FusionPixelConsumer &consumer : consumers) {
     float3 sum(0.0f, 0.0f, 0.0f);
-    for (int i = 0; i < packet.count; ++i) {
-      sum += consumer.baker->bake_quality_sample(
-          triangle, packet.bary[i], packet.grid[i], *consumer.result);
+    if (packet.center_fallback) {
+      sum = consumer.baker->bake_quality_sample(
+          triangle, packet.bary[0], packet.grid[0], *consumer.result);
     }
-    consumer.baker->write_pixel(
-        *consumer.tile, coord,
-        consumer.baker->finalize_quality_samples_at_pixel(
-            triangle, packet.reference, sum, packet.count));
+    else {
+      for (int i = 0; i < packet.count; ++i) {
+        sum += consumer.baker->bake_quality_sample(
+            triangle, packet.bary[i], packet.grid[i], *consumer.result);
+      }
+    }
+    const float3 value = consumer.baker->finalize_quality_samples_at_pixel(
+        triangle, packet.reference, sum, packet.count);
+    if (float *pixels = consumer.tile->fusion_pixels) {
+      /* Exclusive storage was bound before workers started. The common
+       * owner lock serializes both outputs; no per-pixel ImBuf metadata writes. */
+      float *dst = pixels + (int64_t(coord.y) * consumer.tile->ibuf->x + coord.x) * 4;
+      dst[0] = value.x;
+      dst[1] = value.y;
+      dst[2] = value.z;
+      dst[3] = 1.0f;
+    }
+    else {
+      consumer.baker->write_pixel(*consumer.tile, coord, value);
+    }
   }
 }
 
@@ -1123,14 +1147,17 @@ static bool flush_pixel(const MultiresBaker &baker,
     return true;
   }
 
-  if (quality_side <= 4 && bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V01")) {
+  if (quality_side <= 4 && tile.fusion_secondary) {
     FusionPixelSamples packet;
     if (!fusion_collect_pixel(tile, triangle, x, y, quality_side, packet)) {
       return false;
     }
-    const FusionPixelConsumer consumer{&baker, &tile, &result};
+    RasterizeResult secondary_result;
+    const FusionPixelConsumer consumers[2] = {
+        {&baker, &tile, &result},
+        {tile.fusion_secondary, tile.fusion_secondary_tile, &secondary_result}};
     fusion_evaluate_pixel(packet, triangle, int2(x, y),
-                          Span<FusionPixelConsumer>(&consumer, 1));
+                          Span<FusionPixelConsumer>(consumers, 2));
     return true;
   }
 
@@ -1539,6 +1566,9 @@ static void set_rast_triangle(const MultiresBaker &baker,
       if (owners.better(pixel, owner) && flush_pixel(baker, tile, triangle, x, y, result)) {
         owners.publish(pixel, owner);
         tile.extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
+        if (tile.fusion_secondary_tile) {
+          tile.fusion_secondary_tile->extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
+        }
       }
       BLI_spin_unlock(&lock);
       return;
@@ -3694,6 +3724,207 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
   });
 }
 
+/* FUSION04-B2: two HQ consumers, one raster traversal, one owner array.
+ * Narrow synchronous direct-output route. All refusals precede pixel writes;
+ * staging, cancellation, UDIM, scalar and incompatible reference stay native. */
+enum class FusionPairStatus { Refused, Failed, Done };
+
+static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
+                                        MultiresBakeRender &b,
+                                        const render::BakeGeometrySettings &geometry,
+                                        const SubdivCCG &ccg,
+                                        const Mesh &source_cage,
+                                        Mesh &level_mesh,
+                                        render::BakeReferenceCache &reference)
+{
+  using namespace blender::render;
+  const auto refuse = [](const char *reason) {
+    std::fprintf(stderr, "[FUSION04_PAIR] route=native reason=%s\n", reason);
+    return FusionPairStatus::Refused;
+  };
+  const int side = multires_bake_quality_sample_side();
+  if (!G.background || a.stop || b.stop ||
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01") ||
+      side <= 1 || side > 4 || !multires_bake_quality_uv_coverage_enabled() ||
+      !ELEM(a.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) ||
+      !ELEM(b.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) ||
+      bake_uses_highres_reference(a, geometry) != bake_uses_highres_reference(b, geometry) ||
+      need_tangent(a) != need_tangent(b))
+  {
+    return refuse("mode");
+  }
+  if (a.ob_image.is_empty() || a.ob_image.size() != b.ob_image.size()) {
+    return refuse("slots");
+  }
+  Image *ia = a.ob_image[0];
+  Image *ib = b.ob_image[0];
+  if (!ia || !ib || ia == ib || !a.cleared_images || !b.cleared_images ||
+      a.cleared_images->contains(ia) || b.cleared_images->contains(ib))
+  {
+    return refuse("clear_or_alias");
+  }
+  for (const int64_t i : a.ob_image.index_range()) {
+    if (a.ob_image[i] != ia || b.ob_image[i] != ib) {
+      return refuse("material_partition");
+    }
+  }
+  ImageTile *ta = nullptr;
+  ImageTile *tb = nullptr;
+  for (ImageTile &tile : ia->tiles) {
+    if (ta) {
+      return refuse("multiple_tiles");
+    }
+    ta = &tile;
+  }
+  for (ImageTile &tile : ib->tiles) {
+    if (tb) {
+      return refuse("multiple_tiles");
+    }
+    tb = &tile;
+  }
+  if (!ta || !tb || ta->tile_number != tb->tile_number ||
+      get_tile_uv(*ia, *ta) != get_tile_uv(*ib, *tb))
+  {
+    return refuse("tile_layout");
+  }
+
+  /* RAII owns both acquired buffers even on admission refusal. */
+  MultiresBakeResult ra, rb;
+  const auto acquire = [](Image &image, ImageTile &tile, MultiresBakeResult &result) {
+    ImageUser user;
+    BKE_imageuser_default(&user);
+    user.tile = tile.tile_number;
+    result.baked_ibufs.append({});
+    BakedImBuf &item = result.baked_ibufs.last();
+    item.image = &image;
+    item.uv_offset = get_tile_uv(image, tile);
+    item.ibuf = BKE_image_acquire_ibuf(&image, &user, nullptr);
+  };
+  acquire(*ia, *ta, ra);
+  acquire(*ib, *tb, rb);
+  BakedImBuf &oa = ra.baked_ibufs.last();
+  BakedImBuf &ob = rb.baked_ibufs.last();
+  const auto valid = [](const ImBuf *buf) {
+    return buf && buf->x > 0 && buf->y > 0 && buf->channels == 4 &&
+           buf->float_data() && !buf->byte_data() && !buf->exrhandle &&
+           !(buf->userflags & IB_HOST_BUFFER_INVALID);
+  };
+  if (!valid(oa.ibuf) || !valid(ob.ibuf) || oa.ibuf == ob.ibuf ||
+      oa.ibuf->float_data() == ob.ibuf->float_data() ||
+      oa.ibuf->x != ob.ibuf->x || oa.ibuf->y != ob.ibuf->y)
+  {
+    return refuse("buffer_layout");
+  }
+  const int64_t pixels = int64_t(oa.ibuf->x) * oa.ibuf->y;
+  /* The second mask costs one byte per pixel; cap incremental scratch. */
+  if (uint64_t(pixels) > stage_output_budget(std::getenv("BLENDER_MULTIRES_BAKE_FUSION_MIB"))) {
+    return refuse("mask_budget");
+  }
+
+  if (!prepare_bake_reference(a, geometry, ccg, source_cage, level_mesh, reference)) {
+    reference.clear();
+    return FusionPairStatus::Failed;
+  }
+  const BakeSampledSurface samples = sampled_surface_view(ccg);
+  if (!sampled_surface_valid(samples, a.type) || !sampled_surface_valid(samples, b.type)) {
+    return FusionPairStatus::Failed;
+  }
+  const Mesh &raster_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh : level_mesh;
+  ra.highres_bake_mesh = rb.highres_bake_mesh = reference.highres_bake_mesh;
+  {
+    /* Own exactly one mesh view and tangent array through the raster join. */
+    BakeStageTimer timer("fusion_pair_raster");
+    reference.mesh_arrays.reset();
+    reference.arrays_mesh = nullptr;
+    reference.uv_tangents = {};
+    MeshArrays arrays(raster_mesh, need_tangent(a));
+    if (arrays.uv_map.size() != raster_mesh.corners_num ||
+        arrays.material_indices.size() != raster_mesh.faces_num ||
+        arrays.sharp_faces.size() != raster_mesh.faces_num)
+    {
+      return FusionPairStatus::Failed;
+    }
+    Array<float4> tangents;
+    if (need_tangent(a)) {
+      tangents = calc_uv_tangents(arrays);
+      if (tangents.size() != raster_mesh.corners_num) {
+        return FusionPairStatus::Failed;
+      }
+    }
+    for (BakedImBuf *out : {&oa, &ob}) {
+      out->extra_buffers.mask_buffer.reinitialize(pixels);
+      out->extra_buffers.mask_buffer.fill(FILTER_MASK_NULL);
+    }
+    const int64_t quads = reference.highres_bake_mesh ? raster_mesh.faces_num :
+                          (geometry.level == 0 ? level_mesh.corners_num : level_mesh.faces_num);
+    const bool compact = bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") &&
+                         QualityPixelOwners::compact_admitted(quads);
+    oa.extra_buffers.quality_pixel_owner.initialize(pixels, compact, false);
+    std::unique_ptr<MultiresBaker> ba = create_baker(a, samples, *oa.ibuf, oa.extra_buffers);
+    std::unique_ptr<MultiresBaker> bb = create_baker(b, samples, *ob.ibuf, ob.extra_buffers);
+    if (!ba || !bb || !ba->supports_quality_supersampling() ||
+        !bb->supports_quality_supersampling() || ba->supports_quality_coverage() ||
+        bb->supports_quality_coverage())
+    {
+      return refuse("baker");
+    }
+    if (!oa.ibuf->float_data_for_write() || !ob.ibuf->float_data_for_write()) {
+      return refuse("exclusive_storage");
+    }
+    CoverageLockPool locks;
+    RasterizeTile primary, secondary;
+    primary.ibuf = oa.ibuf;
+    primary.extra_buffers = &oa.extra_buffers;
+    primary.uv_offset = oa.uv_offset;
+    primary.coverage_locks = &locks;
+    primary.cull_disjoint_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
+    secondary.ibuf = ob.ibuf;
+    secondary.extra_buffers = &ob.extra_buffers;
+    secondary.uv_offset = ob.uv_offset;
+    primary.fusion_secondary = bb.get();
+    primary.fusion_secondary_tile = &secondary;
+    initialize_images(a);
+    initialize_images(b);
+    /* Commit boundary: no fallback after clearing or writing either image. */
+    clear_bake_tile(*oa.ibuf, a.type);
+    clear_bake_tile(*ob.ibuf, b.type);
+    primary.fusion_pixels = oa.ibuf->float_data_for_write();
+    secondary.fusion_pixels = ob.ibuf->float_data_for_write();
+    if (!primary.fusion_pixels || !secondary.fusion_pixels ||
+        primary.fusion_pixels == secondary.fusion_pixels)
+    {
+      return FusionPairStatus::Failed;
+    }
+    rasterize_image_faces(a, arrays, *ia, nullptr, ra,
+        [&](const int64_t face, RasterizeResult &local) {
+          if (!reference.highres_bake_mesh && geometry.level == 0) {
+            rasterize_base_face(*ba, primary, arrays, tangents.as_span(), face, local);
+          }
+          else {
+            rasterize_subdivided_face(*ba, primary, arrays,
+                reference.corner_grid_coords.as_span(), tangents.as_span(), face, local);
+          }
+        });
+  }
+  oa.extra_buffers.quality_pixel_owner = {};
+  reference.clear_arrays();
+  a.cleared_images->add(ia);
+  b.cleared_images->add(ib);
+  {
+    BakeStageTimer timer("fusion_pair_finish");
+    if (!finish_images(a, raster_mesh, ra) || !finish_images(b, raster_mesh, rb)) {
+      return FusionPairStatus::Failed;
+    }
+  }
+  if (b.do_update) {
+    *b.do_update = true;
+  }
+  reference.clear();
+  std::fprintf(stderr, "[FUSION04_PAIR] route=fused consumers=2 traversals=1 pixels=%lld owner_arrays=1\n",
+               static_cast<long long>(pixels));
+  return FusionPairStatus::Done;
+}
+
 /* Internal synchronous batch boundary. Callers must hold the same immutable
  * source mesh/modifier snapshot and exclusive output images for the entire
  * call. Pointer equality here is admission, not a persistent cache key. */
@@ -3903,22 +4134,6 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   }
 
   BakeReferenceCache reference;
-  /* FUSION04-A: diagnostic admission only. Do not retain raster samples or
-   * change the existing execution route until shared ownership is qualified. */
-  if (passes.size() > 1 && bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V01")) {
-    for (int64_t i = 0; i + 1 < passes.size(); ++i) {
-      const MultiresBakeRender &a = passes[i];
-      const MultiresBakeRender &b = passes[i + 1];
-      const bool hq_pair = a.type != R_BAKE_DISPLACEMENT && b.type != R_BAKE_DISPLACEMENT;
-      const bool same_reference = bake_uses_highres_reference(a, geometry) ==
-                                  bake_uses_highres_reference(b, geometry);
-      std::fprintf(stderr,
-                   "[FUSION04_ADMISSION] pair=%lld hq_pair=%d same_reference=%d "
-                   "same_tangent_requirement=%d route=native candidate_only=1\n",
-                   static_cast<long long>(i), int(hq_pair), int(same_reference),
-                   int(need_tangent(a) == need_tangent(b)));
-    }
-  }
   const bool reuse_reference = passes.size() > 1 &&
       bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01");
   /* Retire the stitched high normals as soon as the last consumer has
@@ -3932,7 +4147,24 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
       }
     }
   }
-  for (const int64_t i : passes.index_range()) {
+  const bool fusion = bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V01");
+  for (int64_t i = 0; i < passes.size(); ++i) {
+    if (fusion && subdiv_ccg && i + 1 < passes.size()) {
+      const FusionPairStatus status = try_fusion_pair(
+          passes[i], passes[i + 1], geometry, *subdiv_ccg, *source_cage,
+          *bake_level_mesh, reference);
+      if (status == FusionPairStatus::Failed) {
+        return false;
+      }
+      if (status == FusionPairStatus::Done) {
+        if (last_normal_pass >= i && last_normal_pass <= i + 1 &&
+            i + 2 < passes.size()) {
+          subdiv_ccg->normals = {};
+        }
+        ++i;
+        continue;
+      }
+    }
     const bool last_pass = i + 1 == passes.size();
     const bool keep_reference = reuse_reference && !last_pass &&
         bake_uses_highres_reference(passes[i], geometry) ==
