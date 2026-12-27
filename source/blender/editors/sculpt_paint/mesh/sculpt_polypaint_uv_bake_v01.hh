@@ -55,6 +55,35 @@ static bool inverse_patch(const float2 &a, const float2 &b, const float2 &c,
          std::abs(q.x-p.x)+std::abs(q.y-p.y) < 2e-5f;
 }
 
+/* Independent RGBA consumer: coverage and alpha are not geometry ownership.
+ * Caller owns exclusive pixel access and supplies native bilinear samples. */
+struct ColorPixelConsumer {
+  float *pixels;
+  uint16_t *coverage;
+  int sample_count;
+
+  void accumulate(const int index, const uint16_t bit, const float rgba[4]) const
+  {
+    if (coverage[index] & bit) return;
+    float *dst = pixels + int64_t(index)*4;
+    const float alpha = std::clamp(rgba[3], 0.0f, 1.0f);
+    for (int k=0;k<3;k++) dst[k] += rgba[k]*alpha;
+    dst[3] += alpha;
+    coverage[index] |= bit;
+  }
+
+  void finalize(const int index) const
+  {
+    if (!coverage[index]) return;
+    float *dst = pixels + int64_t(index)*4;
+    const float alpha_sum = dst[3];
+    if (alpha_sum > 0.0f) {
+      for (int k=0;k<3;k++) dst[k] /= alpha_sum;
+    }
+    dst[3] = alpha_sum / float(sample_count);
+  }
+};
+
 static wmOperatorStatus exec(bContext *C, wmOperator *op)
 {
   Object *object = CTX_data_active_object(C);
@@ -158,6 +187,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   float *pixels = direct ? image_pixels : staging.data();
   if (direct) std::fill_n(pixels, int64_t(pixels_num)*4, 0.0f);
   Array<uint16_t> covered(pixels_num, uint16_t(0));
+  const ColorPixelConsumer consumer{pixels, covered.data(), sample_count};
   const OffsetIndices<int> faces = mesh.faces();
   const char *prepared_flag = std::getenv("BLENDER_POLYPAINT_PREPARED_V01");
   const bool prepared = prepared_flag && std::strcmp(prepared_flag, "1") == 0;
@@ -208,12 +238,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
             }
             for (int k=0;k<4;k++) if (!std::isfinite(rgba[k])) missing=true;
             if (missing) break;
-            /* Straight RGB output: accumulate premultiplied color to avoid
-             * transparent colors bleeding into opaque samples. */
-            const float alpha = std::clamp(rgba[3],0.0f,1.0f);
-            for(int k=0;k<3;k++) pixels[int64_t(index)*4+k] += rgba[k]*alpha;
-            pixels[int64_t(index)*4+3] += alpha;
-            covered[index] |= bit;
+            consumer.accumulate(index, bit, rgba);
           }
         }
       }
@@ -266,13 +291,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
     BKE_report(op->reports,RPT_ERROR,missing ? "Color samples unavailable or non-finite; no image created" : "No UV coverage in selected tile");
     return OPERATOR_CANCELLED;
   }
-  for (int i=0;i<pixels_num;i++) if (covered[i]) {
-    const float alpha_sum = pixels[int64_t(i)*4+3];
-    if (alpha_sum > 0.0f) {
-      for(int k=0;k<3;k++) pixels[int64_t(i)*4+k] /= alpha_sum;
-    }
-    pixels[int64_t(i)*4+3] = alpha_sum / float(sample_count);
-  }
+  for (int i=0;i<pixels_num;i++) consumer.finalize(i);
   std::vector<int> frontier;
   for(int i=0;i<pixels_num;i++) if(covered[i]) {
     const int x=i%size,y=i/size;
