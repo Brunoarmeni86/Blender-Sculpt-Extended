@@ -1969,7 +1969,18 @@ class MultiresDisplacementBaker : public MultiresBaker {
     const int64_t pixel = int64_t(ibuf.x) * coord.y + coord.x;
     tile.extra_buffers->displacement_buffer[pixel] = value.x;
 
-    write_pixel_to_image_buffer(*tile.ibuf, coord, value);
+    /* Fusion has already acquired exclusive float storage before workers start.
+     * Defer shared ImBuf metadata updates to finish_images after the join. */
+    if (tile.fusion_pixels) {
+      float *rgba = tile.fusion_pixels + pixel * 4;
+      rgba[0] = value.x;
+      rgba[1] = value.y;
+      rgba[2] = value.z;
+      rgba[3] = 1.0f;
+    }
+    else {
+      write_pixel_to_image_buffer(*tile.ibuf, coord, value);
+    }
   }
 };
 
