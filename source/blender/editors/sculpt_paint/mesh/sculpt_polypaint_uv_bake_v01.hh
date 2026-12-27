@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include "BLI_task.hh"
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -100,9 +104,10 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   const int pixels_num = size*size;
   Array<float4> pixels(pixels_num, float4(0.0f));
   Array<uint8_t> covered(pixels_num, uint8_t(0));
-  int painted = 0;
-  bool missing = false;
   const OffsetIndices<int> faces = mesh.faces();
+  std::atomic<bool> failed{false};
+  const auto raster_band = [&](const int row_begin, const int row_end) {
+  bool missing = false;
   for (const int fi : faces.index_range()) {
     const IndexRange face = faces[fi];
     if (face.size() < 3) continue;
@@ -121,8 +126,8 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
       if (maxx < 0 || minx > 1 || maxy < 0 || miny > 1) continue;
       const int x0 = int(std::floor(std::clamp(minx,0.0f,1.0f)*size));
       const int x1 = std::min(size-1,int(std::ceil(std::clamp(maxx,0.0f,1.0f)*size)));
-      const int y0 = int(std::floor(std::clamp(miny,0.0f,1.0f)*size));
-      const int y1 = std::min(size-1,int(std::ceil(std::clamp(maxy,0.0f,1.0f)*size)));
+      const int y0 = std::max(row_begin, int(std::floor(std::clamp(miny,0.0f,1.0f)*size)));
+      const int y1 = std::min(row_end-1,int(std::ceil(std::clamp(maxy,0.0f,1.0f)*size)));
       for (int y=y0;y<=y1;y++) for (int x=x0;x<=x1;x++) {
         const int index=y*size+x;
         if (covered[index] == full_mask) continue;
@@ -140,7 +145,6 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
             }
             for (int k=0;k<4;k++) if (!std::isfinite(rgba[k])) missing=true;
             if (missing) break;
-            if (!covered[index]) painted++;
             /* Straight RGB output: accumulate premultiplied color to avoid
              * transparent colors bleeding into opaque samples. */
             const float alpha = std::clamp(rgba[3],0.0f,1.0f);
@@ -154,6 +158,22 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
     }
     if (missing) break;
   }
+  if (missing) failed.store(true, std::memory_order_relaxed);
+  };
+  const char *regional = std::getenv("BLENDER_POLYPAINT_REGIONAL_V01");
+  if (regional && std::strcmp(regional, "1") == 0) {
+    threading::parallel_for(IndexRange((size + 31) / 32), 1, [&](const IndexRange bands) {
+      for (const int band : bands) {
+        raster_band(band * 32, std::min(size, (band + 1) * 32));
+      }
+    });
+  }
+  else {
+    raster_band(0, size);
+  }
+  const bool missing = failed.load(std::memory_order_relaxed);
+  const int painted = int(std::count_if(covered.begin(), covered.end(),
+                                        [](const uint8_t value) { return value != 0; }));
   if (missing || !painted) {
     BKE_report(op->reports,RPT_ERROR,missing ? "Color samples unavailable or non-finite; no image created" : "No UV coverage in selected tile");
     return OPERATOR_CANCELLED;
