@@ -4342,7 +4342,8 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   }
 
   if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03") &&
-      !adaptive_fusion_scratch_admitted(pixels, incremental_stride + sizeof(char) + sizeof(uint64_t)))
+      !adaptive_fusion_scratch_admitted(pixels, incremental_stride + sizeof(char) +
+          (bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03") ? 0 : sizeof(uint64_t))))
   {
     return refuse("adaptive_scratch_budget");
   }
@@ -4388,8 +4389,21 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                    static_cast<unsigned long long>(uint64_t(pixels) *
                                                    (compact ? sizeof(uint32_t) : sizeof(uint64_t))));
     }
-    const uint64_t scratch_stride = incremental_stride + sizeof(char) +
-                                    (compact ? sizeof(uint32_t) : sizeof(uint64_t));
+    constexpr int owner_band_height = 32;
+    Vector<Vector<int>> owner_bands;
+    const bool regional_owner = bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03") &&
+        build_regional_face_index(arrays, nullptr, outputs[0]->uv_offset,
+                                  outputs[0]->ibuf->y, owner_band_height,
+                                  4 * 1024 * 1024, owner_bands);
+    constexpr int max_owner_workers = 6;
+    QualityPixelOwners band_owners[max_owner_workers];
+    const int owner_workers = regional_owner ? int(std::min<int64_t>(owner_bands.size(),
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_PARALLEL_OWNER_V03") ? max_owner_workers : 1)) : 0;
+    const uint64_t owner_pixels = regional_owner ?
+        uint64_t(outputs[0]->ibuf->x) * std::min(owner_band_height, outputs[0]->ibuf->y) *
+            uint64_t(owner_workers) : uint64_t(pixels);
+    const uint64_t scratch_bytes = uint64_t(pixels) * (incremental_stride + sizeof(char)) +
+        owner_pixels * (compact ? sizeof(uint32_t) : sizeof(uint64_t));
     const char *total_limit = std::getenv("BLENDER_MULTIRES_BAKE_FUSION_TOTAL_MIB");
     uint64_t total_budget = total_limit ? stage_output_budget(total_limit) : 512ULL * 1024 * 1024;
 #ifdef _WIN32
@@ -4403,27 +4417,17 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     const uint64_t adaptive = available > reserve ? (available - reserve) / 4 : 0;
     total_budget = std::min(total_budget, adaptive);
 #endif
-    if (uint64_t(pixels) > total_budget / scratch_stride) {
+    if (scratch_bytes > total_budget) {
       return refuse("total_scratch_budget");
     }
     std::fprintf(stderr, "[FUSION05_MEMORY] consumers=%d scratch_estimate=%llu budget=%llu scalar=%d\n",
-                 count, static_cast<unsigned long long>(uint64_t(pixels) * scratch_stride),
+                 count, static_cast<unsigned long long>(scratch_bytes),
                  static_cast<unsigned long long>(total_budget), int(scalar_index >= 0));
     for (int i = 0; i < count; ++i) {
       BakedImBuf *out = outputs[i];
       out->extra_buffers.mask_buffer.reinitialize(pixels);
       out->extra_buffers.mask_buffer.fill(FILTER_MASK_NULL);
     }
-    constexpr int owner_band_height = 32;
-    Vector<Vector<int>> owner_bands;
-    const bool regional_owner = bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03") &&
-        build_regional_face_index(arrays, nullptr, outputs[0]->uv_offset,
-                                  outputs[0]->ibuf->y, owner_band_height,
-                                  4 * 1024 * 1024, owner_bands);
-    constexpr int max_owner_workers = 6;
-    QualityPixelOwners band_owners[max_owner_workers];
-    const int owner_workers = regional_owner ? int(std::min<int64_t>(owner_bands.size(),
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_PARALLEL_OWNER_V03") ? max_owner_workers : 1)) : 0;
     if (regional_owner) {
       for (int w = 0; w < owner_workers; ++w) {
         band_owners[w].initialize(int64_t(outputs[0]->ibuf->x) *
