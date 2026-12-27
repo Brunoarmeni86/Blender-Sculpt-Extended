@@ -3987,6 +3987,29 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
  * staging, cancellation, UDIM, scalar and incompatible reference stay native. */
 enum class FusionPairStatus { Refused, Failed, Done };
 
+/* Conservative preflight for adaptive fusion scratch, excluding already acquired
+ * output images and geometry. Existing path-specific admission remains active. */
+static bool adaptive_fusion_scratch_admitted(const int64_t pixels, const uint64_t stride)
+{
+  const char *limit = std::getenv("BLENDER_MULTIRES_BAKE_FUSION_TOTAL_MIB");
+  uint64_t budget = limit ? stage_output_budget(limit) : 512ULL * 1024 * 1024;
+#ifdef _WIN32
+  MEMORYSTATUSEX memory = {};
+  memory.dwLength = sizeof(memory);
+  if (!GlobalMemoryStatusEx(&memory)) {
+    return false;
+  }
+  constexpr uint64_t reserve = 2ULL * 1024 * 1024 * 1024;
+  const uint64_t available = uint64_t(memory.ullAvailPhys);
+  budget = std::min(budget, available > reserve ? (available - reserve) / 4 : uint64_t(0));
+#endif
+  const bool admitted = pixels > 0 && stride > 0 && uint64_t(pixels) <= budget / stride;
+  std::fprintf(stderr, "[FUSION06_MEMORY] pixels=%lld stride=%llu budget=%llu admitted=%d\n",
+               static_cast<long long>(pixels), static_cast<unsigned long long>(stride),
+               static_cast<unsigned long long>(budget), int(admitted));
+  return admitted;
+}
+
 static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
                                         MultiresBakeRender &b,
                                         const render::BakeGeometrySettings &geometry,
@@ -4074,6 +4097,11 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
     return refuse("buffer_layout");
   }
   const int64_t pixels = int64_t(oa.ibuf->x) * oa.ibuf->y;
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03") &&
+      !adaptive_fusion_scratch_admitted(pixels, 2 * sizeof(char) + sizeof(uint64_t)))
+  {
+    return refuse("adaptive_scratch_budget");
+  }
   /* The second mask costs one byte per pixel; cap incremental scratch. */
   if (uint64_t(pixels) > stage_output_budget(std::getenv("BLENDER_MULTIRES_BAKE_FUSION_MIB"))) {
     return refuse("mask_budget");
@@ -4293,6 +4321,12 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   const uint64_t budget = stage_output_budget(std::getenv("BLENDER_MULTIRES_BAKE_FUSION_MIB"));
   if (uint64_t(pixels) > budget / incremental_stride) {
     return refuse("mask_budget");
+  }
+
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03") &&
+      !adaptive_fusion_scratch_admitted(pixels, incremental_stride + sizeof(char) + sizeof(uint64_t)))
+  {
+    return refuse("adaptive_scratch_budget");
   }
 
   if (!prepare_bake_reference(a, geometry, ccg, source_cage, level_mesh, reference)) {
