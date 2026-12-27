@@ -4277,6 +4277,17 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
   }
   const int64_t pixels = int64_t(outputs[0]->ibuf->x) * outputs[0]->ibuf->y;
+  /* Experimental crossover: prefer the established pair path at 4K and above
+   * when its first two consumers satisfy the cheap semantic admission checks.
+   * Refusal happens before reference preparation or any output write. */
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03") &&
+      pixels >= int64_t(4096) * 4096 &&
+      ELEM(group[0].type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) &&
+      ELEM(group[1].type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) &&
+      need_tangent(group[0]) == need_tangent(group[1]))
+  {
+    return refuse("adaptive_prefer_pair");
+  }
   const uint64_t incremental_stride = uint64_t(count - 1) +
       (scalar_index >= 0 ? 2 * sizeof(float) + sizeof(uint16_t) + sizeof(char) : 0);
   const uint64_t budget = stage_output_budget(std::getenv("BLENDER_MULTIRES_BAKE_FUSION_MIB"));
@@ -4671,9 +4682,10 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
       }
     }
   }
-  const bool fusion = bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V01");
+  const bool adaptive_fusion = bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03");
+  const bool fusion = adaptive_fusion || bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V01");
   for (int64_t i = 0; i < passes.size(); ++i) {
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V02") && subdiv_ccg) {
+    if ((adaptive_fusion || bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V02")) && subdiv_ccg) {
       const int64_t limit = std::min<int64_t>(RasterizeTile::fusion_max_consumers, passes.size() - i);
       bool done = false;
       for (int64_t count = limit; count >= 2; --count) {
