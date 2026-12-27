@@ -130,6 +130,8 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   Array<float4> pixels(pixels_num, float4(0.0f));
   Array<uint16_t> covered(pixels_num, uint16_t(0));
   const OffsetIndices<int> faces = mesh.faces();
+  const char *prepared_flag = std::getenv("BLENDER_POLYPAINT_PREPARED_V01");
+  const bool prepared = prepared_flag && std::strcmp(prepared_flag, "1") == 0;
   std::atomic<bool> failed{false};
   const auto raster_band = [&](const int row_begin, const int row_end, const Span<int> indexed_faces, const bool indexed) {
   bool missing = false;
@@ -154,6 +156,10 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
       const int x1 = std::min(size-1,int(std::ceil(std::clamp(maxx,0.0f,1.0f)*size)));
       const int y0 = std::max(row_begin, int(std::floor(std::clamp(miny,0.0f,1.0f)*size)));
       const int y1 = std::min(row_end-1,int(std::ceil(std::clamp(maxy,0.0f,1.0f)*size)));
+      if (y0 > y1 || x0 > x1) continue;
+      const auto patch = prepared ?
+          bke::multires_layers::polypaint_bake_patch_prepare(*mmd, mesh, attribute, ci) :
+          bke::multires_layers::PolypaintBakePatch{};
       for (int y=y0;y<=y1;y++) for (int x=x0;x<=x1;x++) {
         const int index=y*size+x;
         if (covered[index] == full_mask) continue;
@@ -166,7 +172,9 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
             const float py = ty+(y+(sy+0.5f)/samples)/size;
             if (!inverse_patch(a,b,c,d,float2(px,py),u,v)) continue;
             u=std::clamp(u,0.0f,1.0f);v=std::clamp(v,0.0f,1.0f);
-            if (!bke::multires_layers::polypaint_sample_with_base(*mmd,mesh,attribute,ci,u,v,rgba)) {
+            if (!(prepared ?
+                bke::multires_layers::polypaint_bake_patch_sample(patch,u,v,rgba) :
+                bke::multires_layers::polypaint_sample_with_base(*mmd,mesh,attribute,ci,u,v,rgba))) {
               missing=true;break;
             }
             for (int k=0;k<4;k++) if (!std::isfinite(rgba[k])) missing=true;
