@@ -4515,6 +4515,13 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   {
     return refuse("adaptive_prefer_pair");
   }
+  /* FIX04: do not expand the established pair into expensive regional scalar
+   * groups at high resolution. Keep the existing native/pair fallback intact. */
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_CROSSOVER_FIX04") &&
+      pixels >= int64_t(4096) * 4096 && scalar_index >= 0)
+  {
+    return refuse("fix04_scalar_crossover");
+  }
   const uint64_t scalar_stride = scalar_index >= 0 ?
       sizeof(float) + sizeof(uint16_t) + sizeof(char) : 0;
   const uint64_t base_stride = uint64_t(count - 1) +
@@ -4750,6 +4757,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                 reference.corner_grid_coords.as_span(), tangents.as_span(), face, local);
           }
         };
+    const auto fix04_raster_start = std::chrono::steady_clock::now();
     if (regional_owner) {
       RasterizeResult worker_results[max_owner_workers];
       threading::parallel_for(IndexRange(owner_workers), 1, [&](const IndexRange range) {
@@ -4803,6 +4811,12 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
           [&](const int64_t face, RasterizeResult &local, const int y0, const int y1) {
             raster_face(face, local, y0, y1, nullptr, nullptr);
           }, &primary);
+    }
+    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PROFILE_FIX04")) {
+      const double ms = std::chrono::duration<double, std::milli>(
+          std::chrono::steady_clock::now() - fix04_raster_start).count();
+      std::fprintf(stderr, "[FUSION06_FIX04_PHASE] raster_ms=%.3f consumers=%d regional=%d scalar=%d\\n",
+                   ms, count, int(regional_owner), int(scalar_index >= 0));
     }
     if (scalar_index >= 0) {
       results[scalar_index].height_min = results[0].height_min;
