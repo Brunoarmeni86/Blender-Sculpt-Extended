@@ -38,4 +38,23 @@ void multires_bake_avx2_resolve(const float *x, const float *y,
     _mm_storeu_ps(v + i, _mm256_cvtpd_ps(_mm256_div_pd(nv, divisor)));
   }
 }
+void multires_bake_avx2_grid(const float *u, const float *v,
+                             const float *gx, const float *gy, float *x, float *y)
+{
+  for (int i = 0; i < 16; i += 8) {
+    const __m256 a = _mm256_loadu_ps(u + i);
+    const __m256 b = _mm256_loadu_ps(v + i);
+    const __m256 c = _mm256_sub_ps(_mm256_sub_ps(_mm256_set1_ps(1.0f), a), b);
+    const __m256 px = _mm256_add_ps(
+        _mm256_add_ps(_mm256_mul_ps(_mm256_set1_ps(gx[0]), a),
+                      _mm256_mul_ps(_mm256_set1_ps(gx[1]), b)),
+        _mm256_mul_ps(_mm256_set1_ps(gx[2]), c));
+    const __m256 py = _mm256_add_ps(
+        _mm256_add_ps(_mm256_mul_ps(_mm256_set1_ps(gy[0]), a),
+                      _mm256_mul_ps(_mm256_set1_ps(gy[1]), b)),
+        _mm256_mul_ps(_mm256_set1_ps(gy[2]), c));
+    _mm256_storeu_ps(x + i, px);
+    _mm256_storeu_ps(y + i, py);
+  }
+}
 }  // namespace blender::render
