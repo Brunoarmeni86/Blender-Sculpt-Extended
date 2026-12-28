@@ -1270,13 +1270,16 @@ struct FusionPreparedUVFix04 {
         c(tri.tex_uvs[0].y - origin.y),
         d(tri.tex_uvs[1].y - origin.y),
         det(a * d - c * b),
-        vector_eligible(std::isfinite(det) && std::abs(det) > 1.0e-5)
+        vector_eligible(std::isfinite(origin.x) && std::isfinite(origin.y) &&
+                        std::isfinite(a) && std::isfinite(b) &&
+                        std::isfinite(c) && std::isfinite(d) &&
+                        std::isfinite(det) && std::abs(det) > 1.0e-5)
   {
   }
 
   float2 resolve(const float2 &st, const RasterizeTriangle &tri) const
   {
-    if (!std::isfinite(det) || std::abs(det) <= 1.0e-5) {
+    if (!vector_eligible) {
       return resolve_tri_uv(st, tri.tex_uvs[0], tri.tex_uvs[1], tri.tex_uvs[2]);
     }
     const double x = st.x - origin.x;
