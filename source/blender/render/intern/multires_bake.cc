@@ -1330,11 +1330,16 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
 #endif
 #ifdef BSE_BAKE_MSVC_AVX2
     if (vector_uv) {
+      float axis_dx[4], axis_dy[4];
+      for (int i = 0; i < 4; ++i) {
+        axis_dx[i] = sample_x[i] - uv_solver.origin.x;
+        axis_dy[i] = sample_y[i] - uv_solver.origin.y;
+      }
       for (int sy = 0; sy < 4; ++sy) {
+        const int row = sy * 4;
         for (int sx = 0; sx < 4; ++sx) {
-          const float2 st{sample_x[sx], sample_y[sy]};
-          dx[sy * 4 + sx] = st.x - uv_solver.origin.x;
-          dy[sy * 4 + sx] = st.y - uv_solver.origin.y;
+          dx[row + sx] = axis_dx[sx];
+          dy[row + sx] = axis_dy[sy];
         }
       }
     }
