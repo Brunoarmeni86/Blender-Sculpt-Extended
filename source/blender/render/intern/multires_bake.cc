@@ -4589,12 +4589,31 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                    static_cast<unsigned long long>(uint64_t(pixels) *
                                                    (compact ? sizeof(uint32_t) : sizeof(uint64_t))));
     }
-    constexpr int owner_band_height = 32;
+    const int owner_band_height = bake_vse_flag("BLENDER_MULTIRES_BAKE_WIDE_BANDS_FIX04") ? 128 : 32;
     Vector<Vector<int>> owner_bands;
+    Vector<int> owner_face_indices;
+    const bool prefilter_owner_faces = bake_vse_flag("BLENDER_MULTIRES_BAKE_PREFILTER_FIX04") &&
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03");
+    const auto index_start = std::chrono::steady_clock::now();
+    if (prefilter_owner_faces) {
+      for (const int face : arrays.faces.index_range()) {
+        if (bake_face_image(a, arrays, face) == images[0]) {
+          owner_face_indices.append(face);
+        }
+      }
+    }
     const bool regional_owner = bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03") &&
-        build_regional_face_index(arrays, nullptr, outputs[0]->uv_offset,
+        build_regional_face_index(arrays, prefilter_owner_faces ? &owner_face_indices : nullptr, outputs[0]->uv_offset,
                                   outputs[0]->ibuf->y, owner_band_height,
                                   4 * 1024 * 1024, owner_bands);
+    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PROFILE_FIX04")) {
+      int64_t entries = 0;
+      for (const auto &band : owner_bands) { entries += band.size(); }
+      const double ms = std::chrono::duration<double, std::milli>(
+          std::chrono::steady_clock::now() - index_start).count();
+      std::fprintf(stderr, "[FUSION06_FIX04_INDEX] ms=%.3f entries=%lld band_height=%d prefilter=%d\n",
+                   ms, static_cast<long long>(entries), owner_band_height, int(prefilter_owner_faces));
+    }
     constexpr int max_owner_workers = 6;
     QualityPixelOwners band_owners[max_owner_workers];
     ExtraBuffers scalar_bands[max_owner_workers];
@@ -4777,7 +4796,8 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
           for (int64_t b = w; b < owner_bands.size(); b += owner_workers) {
             if (multiresbake_test_break(a)) { break; }
             auto &faces = owner_bands[b];
-            std::sort(faces.begin(), faces.end());
+            /* The index is already ascending when built from the full mesh or
+             * the ascending prefiltered face list. */
             owner.initialize(int64_t(outputs[0]->ibuf->x) *
                                std::min(owner_band_height, outputs[0]->ibuf->y), compact, true);
             const int y0 = int(b * owner_band_height);
@@ -4790,7 +4810,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
             }
             for (const int face : faces) {
               if (multiresbake_test_break(a)) { break; }
-              if (bake_face_image(a, arrays, face) == images[0]) {
+              if (prefilter_owner_faces || bake_face_image(a, arrays, face) == images[0]) {
                 raster_face(face, local, y0, y1, &owner, scalar);
               }
             }
