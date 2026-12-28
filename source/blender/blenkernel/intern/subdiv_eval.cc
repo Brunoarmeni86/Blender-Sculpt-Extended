@@ -176,7 +176,7 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
                                           const Mesh *mesh,
                                           const Span<float2> uv_map,
                                           const int layer_index,
-                                          const bool validate_only = false)
+                                          std::vector<float2> *staged_uv = nullptr)
 {
   opensubdiv::TopologyRefinerImpl *topology_refiner = subdiv->topology_refiner;
   OpenSubdiv_Evaluator *evaluator = subdiv->evaluator;
@@ -244,10 +244,6 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
       return corner >= 0 && corner < uv_map.size();
     });
     if (valid) {
-      if (validate_only) {
-        MEM_delete(buffer);
-        return true;
-      }
       if (shared_conflicts != 0) {
         std::fprintf(stderr, "FIX14_UV_SHARED_CONFLICT layer=%d count=%zu\n",
                      layer_index, shared_conflicts);
@@ -279,7 +275,15 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
         0, num_faces, &ctx, set_face_varying_data_from_uv_task, &parallel_range_settings);
   }
 
-  evaluator->eval_output->setFaceVaryingData(layer_index, &buffer[0][0], 0, num_fvar_values);
+  if (staged_uv) {
+    staged_uv->resize(size_t(num_fvar_values));
+    for (int i = 0; i < num_fvar_values; ++i) {
+      (*staged_uv)[i] = float2(buffer[i][0], buffer[i][1]);
+    }
+  }
+  else {
+    evaluator->eval_output->setFaceVaryingData(layer_index, &buffer[0][0], 0, num_fvar_values);
+  }
 
   MEM_delete(buffer);
   return true;
@@ -356,23 +360,26 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
     return false;
   }
   sculpt_cold_v01::Scope profile("subdiv.evaluator_refine", subdiv);
-  subdiv->invalidate_global_frame_v01();
   /* Validate every UV layer before modifying evaluator inputs. */
   const AttributeAccessor attributes = mesh->attributes();
   VectorSet<StringRefNull> uv_map_names = mesh->uv_map_names();
   const char *owner_uv = std::getenv("BLENDER_MULTIRES_BAKE_UV_OWNER_FIX14");
-  if (owner_uv && owner_uv[0] == '1' && owner_uv[1] == '\0') {
+  const bool stage_uv = owner_uv && owner_uv[0] == '1' && owner_uv[1] == '\0';
+  std::vector<std::vector<float2>> staged_layers;
+  if (stage_uv) {
+    staged_layers.resize(size_t(uv_map_names.size()));
     for (const int i : uv_map_names.index_range()) {
       const auto attr = attributes.lookup<float2>(uv_map_names[i], bke::AttrDomain::Corner);
       if (!attr) {
         return false;
       }
       const VArraySpan uv_map = *attr;
-      if (!set_face_varying_data_from_uv(subdiv, mesh, uv_map, i, true)) {
+      if (!set_face_varying_data_from_uv(subdiv, mesh, uv_map, i, &staged_layers[i])) {
         return false;
       }
     }
   }
+  subdiv->invalidate_global_frame_v01();
   /* Set coordinates of base mesh vertices. */
   auto staged_cage = set_coarse_positions(subdiv,
                        coarse_vert_positions.is_empty() ? mesh->vert_positions() :
@@ -382,9 +389,19 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
 
   /* Set face-varying data to UV maps. */
   for (const int i : uv_map_names.index_range()) {
-    const VArraySpan uv_map = *attributes.lookup<float2>(uv_map_names[i], bke::AttrDomain::Corner);
-    if (!set_face_varying_data_from_uv(subdiv, mesh, uv_map, i)) {
-      return false;
+    if (stage_uv) {
+      auto &values = staged_layers[i];
+      if (!values.empty()) {
+        subdiv->evaluator->eval_output->setFaceVaryingData(
+            i, &values[0].x, 0, int(values.size()));
+      }
+      std::vector<float2>().swap(values);
+    }
+    else {
+      const VArraySpan uv_map = *attributes.lookup<float2>(uv_map_names[i], bke::AttrDomain::Corner);
+      if (!set_face_varying_data_from_uv(subdiv, mesh, uv_map, i)) {
+        return false;
+      }
     }
   }
   profile.mark("face_varying_uv");
