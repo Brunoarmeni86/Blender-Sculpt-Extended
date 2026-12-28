@@ -194,8 +194,7 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
   if (staged_uv) {
     staged_uv->resize(size_t(num_fvar_values) * 2);
   }
-  float (*buffer)[2] = staged_uv ?
-                           reinterpret_cast<float (*)[2]>(staged_uv->data()) :
+  float (*buffer)[2] = staged_uv ? nullptr :
                            MEM_new_array_uninitialized<float[2]>(size_t(num_fvar_values), __func__);
 
   FaceVaryingDataFromUVContext ctx;
@@ -214,15 +213,17 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
    * Preserve the canonical ascending-face last-writer order when requested. */
   const char *serial_uv = std::getenv("BLENDER_MULTIRES_BAKE_SERIAL_UV_UPLOAD_FIX12");
   const char *owner_uv = std::getenv("BLENDER_MULTIRES_BAKE_UV_OWNER_FIX14");
-  if (owner_uv && owner_uv[0] == '1' && owner_uv[1] == '\0') {
+  if (staged_uv || (owner_uv && owner_uv[0] == '1' && owner_uv[1] == '\0')) {
     /* Select the same last corner as FIX12, then gather each index exactly once. */
     std::vector<int> owners(size_t(num_fvar_values), -1);
-    bool valid = num_faces == ctx.faces.size();
+    bool valid = num_faces == ctx.faces.size() && uv_map.size() == mesh->corners_num;
+    const Span<int> corner_verts = mesh->corner_verts();
     size_t shared_conflicts = 0;
     for (int face = 0; valid && face < num_faces; ++face) {
       const auto indices = topology_refiner->base_level().GetFaceFVarValues(face, layer_index);
+      const auto vertices = topology_refiner->base_level().GetFaceVertices(face);
       const IndexRange corners = ctx.faces[face];
-      if (indices.size() != corners.size()) {
+      if (indices.size() != corners.size() || vertices.size() != corners.size()) {
         valid = false;
         break;
       }
@@ -234,6 +235,7 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
         }
         const int corner = int(corners.start()) + i;
         if (corner < 0 || corner >= uv_map.size() ||
+            vertices[i] != corner_verts[corner] ||
             !std::isfinite(uv_map[corner].x) || !std::isfinite(uv_map[corner].y)) {
           valid = false;
           break;
@@ -258,11 +260,19 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
         const std::vector<int> *owners;
         Span<float2> uv;
         float (*buffer)[2];
-      } gather{&owners, uv_map, buffer};
+        float *staged;
+      } gather{&owners, uv_map, buffer, staged_uv ? staged_uv->data() : nullptr};
       BLI_task_parallel_range(0, num_fvar_values, &gather,
           [](void *data, const int index, const TaskParallelTLS *) {
             const auto &g = *static_cast<GatherContext *>(data);
-            copy_v2_v2(g.buffer[index], g.uv[(*g.owners)[index]]);
+            const float2 value = g.uv[(*g.owners)[index]];
+            if (g.staged) {
+              g.staged[size_t(index) * 2] = value.x;
+              g.staged[size_t(index) * 2 + 1] = value.y;
+            }
+            else {
+              copy_v2_v2(g.buffer[index], value);
+            }
           }, &parallel_range_settings);
     }
     else {
