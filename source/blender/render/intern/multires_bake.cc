@@ -1134,6 +1134,19 @@ static bool barycentric_inside_triangle(const float2 &uv)
 /** \name Baking pipeline
  * \{ */
 
+/* Keep the original scalar barycentric solver and comparison order.
+ * Fixed-size batches allow compiler vectorization without changing the CPU baseline. */
+static unsigned int fusion_coverage_mask_fix04(const float2 *bary, const int count)
+{
+  unsigned int mask = 0;
+  for (int i = 0; i < count; ++i) {
+    if (barycentric_inside_triangle(bary[i])) {
+      mask |= 1u << i;
+    }
+  }
+  return mask;
+}
+
 /* FUSION04-B1: a bounded, stack-owned geometry packet. Consumers keep
  * independent output ownership and reduction state. No cross-pixel cache. */
 struct FusionPixelSamples {
@@ -1164,19 +1177,43 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
   const bool needs_mean = !bake_vse_flag("BLENDER_MULTIRES_BAKE_INTERIOR_FIX04") ||
                           (!inside && !tile.pixel_owners().is_empty());
   float2 bary_sum(0.0f, 0.0f);
-  for (int sy = 0; sy < side; ++sy) {
-    for (int sx = 0; sx < side; ++sx) {
-      const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
-                      (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
-      const float2 bary = resolve_tri_uv(
-          st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
-      if (!barycentric_inside_triangle(bary)) {
+  if (side == 4 && bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_COVERAGE_FIX04")) {
+    float2 bary_batch[16];
+    for (int sy = 0; sy < 4; ++sy) {
+      for (int sx = 0; sx < 4; ++sx) {
+        const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
+                        (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
+        bary_batch[sy * 4 + sx] = resolve_tri_uv(
+            st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
+      }
+    }
+    const unsigned int mask = fusion_coverage_mask_fix04(bary_batch, 16);
+    for (int i = 0; i < 16; ++i) {
+      if (!(mask & (1u << i))) {
         continue;
       }
+      const float2 bary = bary_batch[i];
       packet.bary[packet.count] = bary;
       packet.grid[packet.count] = interp_barycentric_triangle(triangle.grid_uvs, bary);
       if (needs_mean) { bary_sum += bary; }
       ++packet.count;
+    }
+  }
+  else {
+    for (int sy = 0; sy < side; ++sy) {
+      for (int sx = 0; sx < side; ++sx) {
+        const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
+                        (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
+        const float2 bary = resolve_tri_uv(
+            st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
+        if (!barycentric_inside_triangle(bary)) {
+          continue;
+        }
+        packet.bary[packet.count] = bary;
+        packet.grid[packet.count] = interp_barycentric_triangle(triangle.grid_uvs, bary);
+        if (needs_mean) { bary_sum += bary; }
+        ++packet.count;
+      }
     }
   }
   if (packet.count == 0) {
