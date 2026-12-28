@@ -1937,6 +1937,14 @@ static void coverage_store_sample(const MultiresBaker &baker,
   SpinLock *lock = tile.exclusive_region ? nullptr : &tile.coverage_locks->for_pixel(pixel);
   if (lock) { BLI_spin_lock(lock); }
   uint16_t &coverage = tile.scalar_scratch().displacement_coverage_mask[tile.scalar_index(pixel)];
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09") &&
+      w == 512 && h == 512 && x == 355 && y == 472) {
+    std::fprintf(stderr, "[FIX09_SCALAR] x=%d y=%d triangle=%u grid=%d sample=%d accepted=%d mask=%u bary=(%.9g,%.9g) uv=(%.9g,%.9g) value=%.9g sum_before=%.9g\n",
+                 x, y, triangle.raster_index, triangle.grid_index, sample_index,
+                 int((coverage & bit) == 0), unsigned(coverage),
+                 double(bary_uv.x), double(bary_uv.y), double(grid_uv.x), double(grid_uv.y),
+                 double(value.x), double(tile.extra_buffers->displacement_buffer[pixel]));
+  }
   if ((coverage & bit) == 0) {
     coverage |= bit;
     tile.extra_buffers->displacement_buffer[pixel] += value.x;
@@ -1970,6 +1978,13 @@ static void coverage_store_center_sample(const MultiresBaker &baker,
 
   SpinLock *lock = tile.exclusive_region ? nullptr : &tile.coverage_locks->for_pixel(pixel);
   if (lock) { BLI_spin_lock(lock); }
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09") &&
+      w == 512 && h == 512 && x == 355 && y == 472) {
+    std::fprintf(stderr, "[FIX09_CENTER] x=%d y=%d triangle=%u grid=%d accepted=%d bary=(%.9g,%.9g) uv=(%.9g,%.9g) value=%.9g\n",
+                 x, y, triangle.raster_index, triangle.grid_index,
+                 int(tile.scalar_scratch().displacement_center_valid[tile.scalar_index(pixel)] == 0),
+                 double(bary_uv.x), double(bary_uv.y), double(grid_uv.x), double(grid_uv.y), double(value.x));
+  }
   if (tile.scalar_scratch().displacement_center_valid[tile.scalar_index(pixel)] == 0) {
     tile.scalar_scratch().displacement_center_buffer[tile.scalar_index(pixel)] = value.x;
     tile.scalar_scratch().displacement_center_valid[tile.scalar_index(pixel)] = 1;
