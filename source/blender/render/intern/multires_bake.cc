@@ -4631,7 +4631,24 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                    static_cast<unsigned long long>(uint64_t(pixels) *
                                                    (compact ? sizeof(uint32_t) : sizeof(uint64_t))));
     }
-    const int owner_band_height = bake_vse_flag("BLENDER_MULTIRES_BAKE_WIDE_BANDS_FIX04") ? 128 : 32;
+    int owner_band_height = bake_vse_flag("BLENDER_MULTIRES_BAKE_WIDE_BANDS_FIX04") ? 128 : 32;
+    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_BANDS_FIX04")) {
+      /* Bound per-worker scratch and retain enough bands for load balancing.
+       * The existing admission gate still checks the actual allocation size. */
+      const int width = outputs[0]->ibuf->x;
+      const int height = outputs[0]->ibuf->y;
+      const int64_t row_bytes = int64_t(width) *
+          ((compact ? sizeof(uint32_t) : sizeof(uint64_t)) +
+           (scalar_index >= 0 ? sizeof(float) + sizeof(uint16_t) + sizeof(char) : 0));
+      const int64_t target_rows = (4 * 1024 * 1024) / std::max<int64_t>(1, row_bytes);
+      owner_band_height = 32;
+      while (owner_band_height < 128 &&
+             int64_t(owner_band_height) * 2 <= target_rows &&
+             int64_t(owner_band_height) * 2 * 24 <= height)
+      {
+        owner_band_height *= 2;
+      }
+    }
     Vector<Vector<int>> owner_bands;
     Vector<int> owner_face_indices;
     const bool prefilter_owner_faces = bake_vse_flag("BLENDER_MULTIRES_BAKE_PREFILTER_FIX04") &&
