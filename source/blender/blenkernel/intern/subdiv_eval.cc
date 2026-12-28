@@ -402,6 +402,12 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
         return false;
       }
       const VArraySpan uv_map = *attr;
+      /* Qualification-only fault, before any evaluator input is modified. */
+      const char *fault = std::getenv("BLENDER_MULTIRES_BAKE_UV_FAULT_FIX14");
+      if (fault && std::strcmp(fault, "second_layer") == 0 && i == 1) {
+        std::fprintf(stderr, "FIX14_UV_FAULT second_layer rejected\n");
+        return false;
+      }
       if (!set_face_varying_data_from_uv(subdiv, mesh, uv_map, i, &staged_layers[i])) {
         return false;
       }
