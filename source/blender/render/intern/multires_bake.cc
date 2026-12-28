@@ -1240,6 +1240,33 @@ struct FusionPixelConsumer {
   RasterizeResult *result;
 };
 
+/* Match resolve_tri_uv_v2: float differences, double arithmetic.
+ * Degenerate and non-finite determinants stay on the native path. */
+struct FusionPreparedUVFix04 {
+  float2 origin;
+  double a, b, c, d, det;
+
+  explicit FusionPreparedUVFix04(const RasterizeTriangle &tri)
+      : origin(tri.tex_uvs[2]),
+        a(tri.tex_uvs[0].x - origin.x),
+        b(tri.tex_uvs[1].x - origin.x),
+        c(tri.tex_uvs[0].y - origin.y),
+        d(tri.tex_uvs[1].y - origin.y),
+        det(a * d - c * b)
+  {
+  }
+
+  float2 resolve(const float2 &st, const RasterizeTriangle &tri) const
+  {
+    if (!std::isfinite(det) || std::abs(det) <= 1.0e-5) {
+      return resolve_tri_uv(st, tri.tex_uvs[0], tri.tex_uvs[1], tri.tex_uvs[2]);
+    }
+    const double x = st.x - origin.x;
+    const double y = st.y - origin.y;
+    return float2(float((d * x - b * y) / det), float(((-c) * x + a * y) / det));
+  }
+};
+
 static bool fusion_collect_pixel(const RasterizeTile &tile,
                                  const RasterizeTriangle &triangle,
                                  const int x, const int y, const int side,
@@ -1255,13 +1282,15 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
                           (!inside && !tile.pixel_owners().is_empty());
   float2 bary_sum(0.0f, 0.0f);
   if (side == 4 && bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_COVERAGE_FIX04")) {
+    const bool prepared_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04");
+    const FusionPreparedUVFix04 uv_solver(triangle);
     float2 bary_batch[16];
     for (int sy = 0; sy < 4; ++sy) {
       for (int sx = 0; sx < 4; ++sx) {
         const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
                         (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
-        bary_batch[sy * 4 + sx] = resolve_tri_uv(
-            st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
+        bary_batch[sy * 4 + sx] = prepared_uv ? uv_solver.resolve(st, triangle) :
+            resolve_tri_uv(st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
       }
     }
     const unsigned int mask = fusion_coverage_mask_fix04(bary_batch, 16);
