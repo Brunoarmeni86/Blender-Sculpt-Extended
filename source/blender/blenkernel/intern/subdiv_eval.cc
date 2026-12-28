@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cstring>
 #include <cstdlib>
+#include <vector>
+#include <cstdio>
 
 #include "BKE_attribute.hh"
 #include "BKE_subdiv_eval.hh"
@@ -197,7 +199,57 @@ static void set_face_varying_data_from_uv(Subdiv *subdiv,
   /* FIX12: shared face-varying indices may be written by multiple faces.
    * Preserve the canonical ascending-face last-writer order when requested. */
   const char *serial_uv = std::getenv("BLENDER_MULTIRES_BAKE_SERIAL_UV_UPLOAD_FIX12");
-  if (serial_uv && serial_uv[0] == '1' && serial_uv[1] == '\0') {
+  const char *owner_uv = std::getenv("BLENDER_MULTIRES_BAKE_UV_OWNER_FIX14");
+  if (owner_uv && owner_uv[0] == '1' && owner_uv[1] == '\0') {
+    /* Select the same last corner as FIX12, then gather each index exactly once. */
+    std::vector<int> owners(size_t(num_fvar_values), -1);
+    bool valid = num_faces == ctx.faces.size();
+    for (int face = 0; valid && face < num_faces; ++face) {
+      const auto indices = topology_refiner->base_level().GetFaceFVarValues(face, layer_index);
+      const IndexRange corners = ctx.faces[face];
+      if (indices.size() != corners.size()) {
+        valid = false;
+        break;
+      }
+      for (int i = 0; i < indices.size(); ++i) {
+        const int index = indices[i];
+        if (index < 0 || index >= num_fvar_values) {
+          valid = false;
+          break;
+        }
+        owners[index] = int(corners.start()) + i;
+      }
+    }
+    valid = valid && std::all_of(owners.begin(), owners.end(), [&](const int corner) {
+      return corner >= 0 && corner < uv_map.size();
+    });
+    if (valid) {
+      struct GatherContext {
+        const std::vector<int> *owners;
+        Span<float2> uv;
+        float (*buffer)[2];
+      } gather{&owners, uv_map, buffer};
+      BLI_task_parallel_range(0, num_fvar_values, &gather,
+          [](void *data, const int index, const TaskParallelTLS *) {
+            const auto &g = *static_cast<GatherContext *>(data);
+            copy_v2_v2(g.buffer[index], g.uv[(*g.owners)[index]]);
+          }, &parallel_range_settings);
+    }
+    else {
+      /* Never upload uninitialized UVs. Report unsupported topology explicitly. */
+      std::fprintf(stderr, "FIX14_UV_OWNER_INVALID layer=%d\\n", layer_index);
+      for (int index = 0; index < num_fvar_values; ++index) {
+        buffer[index][0] = buffer[index][1] = 0.0f;
+      }
+      for (int index = 0; index < num_fvar_values; ++index) {
+        const int corner = owners[index];
+        if (corner >= 0 && corner < uv_map.size()) {
+          copy_v2_v2(buffer[index], uv_map[corner]);
+        }
+      }
+    }
+  }
+  else if (serial_uv && serial_uv[0] == '1' && serial_uv[1] == '\0') {
     for (int face_index = 0; face_index < num_faces; ++face_index) {
       set_face_varying_data_from_uv_task(&ctx, face_index, nullptr);
     }
