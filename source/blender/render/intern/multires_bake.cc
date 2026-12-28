@@ -1889,10 +1889,19 @@ static bool flush_pixel(const MultiresBaker &baker,
       (center_inside || tile.pixel_owners().is_empty()) ?
           center_bary_uv :
           bary_sum / float(valid_samples);
-  baker.write_pixel(tile,
-                    int2(x, y),
-                    baker.finalize_quality_samples_at_pixel(
-                        triangle, reference_bary_uv, sum, valid_samples));
+  const float3 final_value = baker.finalize_quality_samples_at_pixel(
+      triangle, reference_bary_uv, sum, valid_samples);
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09") &&
+      tile.ibuf->x == 512 && tile.ibuf->y == 512 &&
+      ((y == 476 && x == 170) || (y == 471 && (x == 435 || x == 462)) ||
+       (y == 472 && x == 355))) {
+    std::fprintf(stderr, "[FIX09_NATIVE] x=%d y=%d triangle=%u grid=%d samples=%d ref=(%.9g,%.9g) sum=(%.9g,%.9g,%.9g) value=(%.9g,%.9g,%.9g)\n",
+                 x, y, triangle.raster_index, triangle.grid_index, valid_samples,
+                 double(reference_bary_uv.x), double(reference_bary_uv.y),
+                 double(sum.x), double(sum.y), double(sum.z),
+                 double(final_value.x), double(final_value.y), double(final_value.z));
+  }
+  baker.write_pixel(tile, int2(x, y), final_value);
   return true;
 }
 
