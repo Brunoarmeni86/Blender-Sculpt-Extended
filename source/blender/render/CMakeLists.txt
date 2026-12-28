@@ -92,5 +92,14 @@ if(WITH_HYDRA)
   add_subdirectory(hydra)
 endif()
 
+if(MSVC AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(x64|X64|X86|x86)$")
+  list(APPEND SRC intern/multires_bake_avx2.cc)
+  set_source_files_properties(intern/multires_bake_avx2.cc PROPERTIES
+    COMPILE_OPTIONS "/arch:AVX2;/fp:precise"
+    SKIP_UNITY_BUILD_INCLUSION ON)
+  set_source_files_properties(intern/multires_bake.cc PROPERTIES
+    COMPILE_DEFINITIONS BSE_BAKE_MSVC_AVX2)
+endif()
+
 blender_add_lib_nolist(bf_render "${SRC}" "${INC}" "${INC_SYS}" "${LIB}")
 add_library(bf::render ALIAS bf_render)
