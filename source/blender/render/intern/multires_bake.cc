@@ -4834,11 +4834,15 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     const auto fix04_raster_start = std::chrono::steady_clock::now();
     if (regional_owner) {
       RasterizeResult worker_results[max_owner_workers];
+      const bool dynamic_bands = bake_vse_flag("BLENDER_MULTIRES_BAKE_DYNAMIC_BANDS_FIX04");
+      std::atomic<int64_t> next_band{0};
       threading::parallel_for(IndexRange(owner_workers), 1, [&](const IndexRange range) {
         for (const int64_t w : range) {
           auto &owner = band_owners[w];
           auto &local = worker_results[w];
-          for (int64_t b = w; b < owner_bands.size(); b += owner_workers) {
+          for (int64_t b = dynamic_bands ? next_band.fetch_add(1, std::memory_order_relaxed) : w;
+               b < owner_bands.size();
+               b = dynamic_bands ? next_band.fetch_add(1, std::memory_order_relaxed) : b + owner_workers) {
             if (multiresbake_test_break(a)) { break; }
             auto &faces = owner_bands[b];
             /* The index is already ascending when built from the full mesh or
