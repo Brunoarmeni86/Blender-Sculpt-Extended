@@ -1155,6 +1155,8 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
   const float2 center = prepared_center ? *prepared_center : resolve_tri_uv(
       center_st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
   const bool inside = barycentric_inside_triangle(center);
+  const bool needs_mean = !bake_vse_flag("BLENDER_MULTIRES_BAKE_INTERIOR_FIX04") ||
+                          (!inside && !tile.pixel_owners().is_empty());
   float2 bary_sum(0.0f, 0.0f);
   for (int sy = 0; sy < side; ++sy) {
     for (int sx = 0; sx < side; ++sx) {
@@ -1167,7 +1169,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
       }
       packet.bary[packet.count] = bary;
       packet.grid[packet.count] = interp_barycentric_triangle(triangle.grid_uvs, bary);
-      bary_sum += bary;
+      if (needs_mean) { bary_sum += bary; }
       ++packet.count;
     }
   }
