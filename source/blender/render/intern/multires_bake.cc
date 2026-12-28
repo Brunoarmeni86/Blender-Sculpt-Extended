@@ -825,6 +825,9 @@ class MultiresBaker {
     return bake_pixel(triangle, bary_uv, grid_uv, result);
   }
 
+  /* Identical non-null keys promise identical HQ object-space samples. */
+  virtual const void *quality_sample_key() const { return nullptr; }
+
   virtual float3 finalize_quality_samples(const float3 &sum, const int samples) const
   {
     return sum / float(samples);
@@ -1186,9 +1189,21 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
                                   const int2 &coord,
                                   Span<FusionPixelConsumer> consumers)
 {
+  const bool reuse = bake_vse_flag("BLENDER_MULTIRES_BAKE_SAMPLE_REUSE_FIX04");
+  const void *keys[4] = {};
+  float3 sums[4];
+  int cached = 0;
   for (const FusionPixelConsumer &consumer : consumers) {
     float3 sum(0.0f, 0.0f, 0.0f);
-    if (packet.center_fallback) {
+    const void *key = reuse ? consumer.baker->quality_sample_key() : nullptr;
+    int hit = -1;
+    if (key) {
+      for (int i = 0; i < cached; ++i) { if (keys[i] == key) { hit = i; break; } }
+    }
+    if (hit >= 0) {
+      sum = sums[hit];
+    }
+    else if (packet.center_fallback) {
       sum = consumer.baker->bake_quality_sample(
           triangle, packet.bary[0], packet.grid[0], *consumer.result);
     }
@@ -1197,6 +1212,10 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
         sum += consumer.baker->bake_quality_sample(
             triangle, packet.bary[i], packet.grid[i], *consumer.result);
       }
+    }
+    if (key && hit < 0 && cached < 4) {
+      keys[cached] = key;
+      sums[cached++] = sum;
     }
     const float3 value = consumer.baker->finalize_quality_samples_at_pixel(
         triangle, packet.reference, sum, packet.count);
@@ -2045,6 +2064,8 @@ class MultiresVectorDisplacementBaker : public MultiresBaker {
     const float3 tbn = get_to_tangent_matrix_vector_tbn(triangle, bary_uv) * displacement;
     return float3(tbn.x, tbn.z, tbn.y);
   }
+
+  const void *quality_sample_key() const override { return &high_subdiv_ccg_; }
 
   float3 bake_quality_sample(const RasterizeTriangle &triangle,
                              const float2 &bary_uv,
