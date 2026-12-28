@@ -577,7 +577,10 @@ struct CoverageLockPool {
 
 class MultiresBaker;
 
+struct RasterizeTriangle;
+
 struct RasterizeTile {
+  Vector<RasterizeTriangle> *prepared_triangles = nullptr;
   ImBuf *ibuf = nullptr; /* Image buffer of the tile. */
   ExtraBuffers *extra_buffers = nullptr;
   float2 uv_offset; /* UV coordinate of the tile origin. */
@@ -640,7 +643,7 @@ struct RasterizeTriangle {
   /* Optional tangents.
    * The uv_tangents might be uninitialized if has_uv_tangents=false. */
   bool has_uv_tangents;
-  float4 uv_tangents[3];
+  float4 uv_tangents[3] = {};
 
   float3 get_position(const float2 &uv) const
   {
@@ -1958,6 +1961,11 @@ static void rasterize_quad(const MultiresBaker &baker,
   }
   RasterizeTriangle triangles[2];
   prepare_quad_triangles(quad, triangles);
+  if (tile.prepared_triangles) {
+    tile.prepared_triangles->append(triangles[0]);
+    tile.prepared_triangles->append(triangles[1]);
+    return;
+  }
   for (const RasterizeTriangle &triangle : triangles) {
     if (tile.shared_scalar_baker && tile.shared_scalar_tile) {
       rasterize_triangle(*tile.shared_scalar_baker, *tile.shared_scalar_tile, triangle, result);
@@ -4799,6 +4807,33 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
     primary.coverage_locks = &locks;
     primary.cull_disjoint_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
+    /* Invocation-local immutable triangle packets. Capture is only enabled
+     * for the primary path when scalar shares its geometry or is absent. */
+    Vector<Vector<RasterizeTriangle>> prepared_faces;
+    const bool prepare_packets = regional_owner &&
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_TRIANGLES_FIX04") &&
+        (scalar_index < 0 ||
+         (bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_QUAD_FIX04") &&
+          tiles[0].cull_disjoint_uv == tiles[scalar_index].cull_disjoint_uv)) &&
+        uint64_t(raster_mesh.corners_num) *
+            (2 * sizeof(RasterizeTriangle) + sizeof(Vector<RasterizeTriangle>)) <=
+            16ULL * 1024 * 1024;
+    if (prepare_packets) {
+      for (const int face : arrays.faces.index_range()) {
+        prepared_faces.append(Vector<RasterizeTriangle>());
+        if (bake_face_image(a, arrays, face) != images[0]) { continue; }
+        RasterizeTile capture = tiles[0];
+        capture.prepared_triangles = &prepared_faces.last();
+        RasterizeResult unused;
+        if (!reference.highres_bake_mesh && geometry.level == 0) {
+          rasterize_base_face(*bakers[0], capture, arrays, tangents.as_span(), face, unused);
+        }
+        else {
+          rasterize_subdivided_face(*bakers[0], capture, arrays,
+              reference.corner_grid_coords.as_span(), tangents.as_span(), face, unused);
+        }
+      }
+    }
     /* No native fallback after this boundary. */
     for (int i = 0; i < count; ++i) {
       initialize_images(group[i]);
@@ -4848,7 +4883,16 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                   reference.corner_grid_coords.as_span(), tangents.as_span(), face, local);
             }
           }
-          if (!reference.highres_bake_mesh && geometry.level == 0) {
+          if (prepare_packets) {
+            for (const RasterizeTriangle &triangle : prepared_faces[face]) {
+              if (clipped[0].shared_scalar_baker) {
+                rasterize_triangle(*clipped[0].shared_scalar_baker,
+                                   *clipped[0].shared_scalar_tile, triangle, local);
+              }
+              rasterize_triangle(*bakers[0], clipped[0], triangle, local);
+            }
+          }
+          else if (!reference.highres_bake_mesh && geometry.level == 0) {
             rasterize_base_face(*bakers[0], clipped[0], arrays, tangents.as_span(), face, local);
           }
           else {
