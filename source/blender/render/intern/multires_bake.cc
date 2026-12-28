@@ -832,6 +832,11 @@ class MultiresBaker {
   /* Identical non-null keys promise identical HQ object-space samples. */
   virtual const void *quality_sample_key() const { return nullptr; }
   virtual bool quality_full_center_only() const { return false; }
+  virtual float3 quality_finalize_center(const RasterizeTriangle &,
+                                         const float2 &, const float3 &value) const
+  {
+    return value;
+  }
 
   virtual float3 finalize_quality_samples(const float3 &sum, const int samples) const
   {
@@ -1200,6 +1205,9 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
   const void *keys[4] = {};
   float3 sums[4];
   int cached = 0;
+  const void *center_keys[4] = {};
+  float3 center_values[4];
+  int center_cached = 0;
   for (const FusionPixelConsumer &consumer : consumers) {
     float3 sum(0.0f, 0.0f, 0.0f);
     const void *key = reuse ? consumer.baker->quality_sample_key() : nullptr;
@@ -1231,8 +1239,34 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
       keys[cached] = key;
       sums[cached++] = sum;
     }
-    const float3 value = consumer.baker->finalize_quality_samples_at_pixel(
-        triangle, packet.reference, sum, packet.count);
+    float3 value;
+    if (center_only && bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_CENTER_FIX04")) {
+      const void *center_key = consumer.baker->quality_sample_key();
+      int center_hit = -1;
+      if (center_key) {
+        for (int i = 0; i < center_cached; ++i) {
+          if (center_keys[i] == center_key) { center_hit = i; break; }
+        }
+      }
+      float3 displacement;
+      if (center_hit >= 0) {
+        displacement = center_values[center_hit];
+      }
+      else {
+        const float2 grid = interp_barycentric_triangle(triangle.grid_uvs, packet.reference);
+        displacement = consumer.baker->bake_quality_sample(
+            triangle, packet.reference, grid, *consumer.result);
+        if (center_key && center_cached < 4) {
+          center_keys[center_cached] = center_key;
+          center_values[center_cached++] = displacement;
+        }
+      }
+      value = consumer.baker->quality_finalize_center(triangle, packet.reference, displacement);
+    }
+    else {
+      value = consumer.baker->finalize_quality_samples_at_pixel(
+          triangle, packet.reference, sum, packet.count);
+    }
     if (float *pixels = consumer.tile->fusion_pixels) {
       /* Exclusive storage was bound before workers started. The common
        * owner lock serializes both outputs; no per-pixel ImBuf metadata writes. */
@@ -2094,6 +2128,13 @@ class MultiresVectorDisplacementBaker : public MultiresBaker {
 
   const void *quality_sample_key() const override { return &high_subdiv_ccg_; }
   bool quality_full_center_only() const override { return true; }
+  float3 quality_finalize_center(const RasterizeTriangle &triangle,
+                                 const float2 &bary, const float3 &value) const override
+  {
+    if (space_ != R_BAKE_SPACE_TANGENT) { return value; }
+    const float3 tbn = get_to_tangent_matrix_vector_tbn(triangle, bary) * value;
+    return float3(tbn.x, tbn.z, tbn.y);
+  }
 
   float3 bake_quality_sample(const RasterizeTriangle &triangle,
                              const float2 &bary_uv,
