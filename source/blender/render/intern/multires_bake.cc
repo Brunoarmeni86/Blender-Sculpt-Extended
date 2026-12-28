@@ -137,6 +137,8 @@ namespace blender {
 #ifdef BSE_BAKE_MSVC_AVX2
 namespace render {
 unsigned int multires_bake_avx2_coverage(const float *x, const float *y);
+void multires_bake_avx2_grid(const float *u, const float *v,
+                             const float *gx, const float *gy, float *x, float *y);
 void multires_bake_avx2_resolve(const float *x, const float *y, double a, double b,
                                double c, double d, double det, float *u, float *v);
 }
@@ -1320,13 +1322,39 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     }
 #endif
     const unsigned int mask = fusion_coverage_mask_fix04(bary_batch, 16);
+#ifdef BSE_BAKE_MSVC_AVX2
+    /* Avoid evaluating rejected lanes: use the vector path only for full coverage. */
+    const bool vector_grid = avx2_available && mask == 0xffffu &&
+                             bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04");
+    float grid_x[16], grid_y[16];
+    if (vector_grid) {
+      float u[16], v[16], gx[3], gy[3];
+      for (int i = 0; i < 16; ++i) {
+        u[i] = bary_batch[i].x;
+        v[i] = bary_batch[i].y;
+      }
+      for (int i = 0; i < 3; ++i) {
+        gx[i] = triangle.grid_uvs[i].x;
+        gy[i] = triangle.grid_uvs[i].y;
+      }
+      ::blender::render::multires_bake_avx2_grid(u, v, gx, gy, grid_x, grid_y);
+    }
+#endif
     for (int i = 0; i < 16; ++i) {
       if (!(mask & (1u << i))) {
         continue;
       }
       const float2 bary = bary_batch[i];
       packet.bary[packet.count] = bary;
-      packet.grid[packet.count] = interp_barycentric_triangle(triangle.grid_uvs, bary);
+#ifdef BSE_BAKE_MSVC_AVX2
+      if (vector_grid) {
+        packet.grid[packet.count] = float2(grid_x[i], grid_y[i]);
+      }
+      else
+#endif
+      {
+        packet.grid[packet.count] = interp_barycentric_triangle(triangle.grid_uvs, bary);
+      }
       if (needs_mean) { bary_sum += bary; }
       ++packet.count;
     }
