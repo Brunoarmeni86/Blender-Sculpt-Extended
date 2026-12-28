@@ -1430,6 +1430,11 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     if (verify_simd) {
       unsigned int native_mask = 0;
       bool mismatch = false;
+#ifdef BSE_BAKE_MSVC_AVX2
+      unsigned int compact_grid_changed = 0, compact_grid_nonfinite = 0;
+      double compact_grid_max = 0.0, compact_grid_squared = 0.0;
+      unsigned int compact_grid_count = 0;
+#endif
       unsigned int changed = 0, nonfinite = 0;
       double max_error = 0.0, sum_squared = 0.0;
       for (int i = 0; i < 16; ++i) {
@@ -1451,6 +1456,24 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
         else {
           ++nonfinite;
         }
+#ifdef BSE_BAKE_MSVC_AVX2
+        const unsigned int group = 15u << (i & ~3);
+        if (compact_axes && (fused_mask & group) == group) {
+          const float2 expected = interp_barycentric_triangle(triangle.grid_uvs, native);
+          const double gx_error = double(expected.x) - double(grid_x[i]);
+          const double gy_error = double(expected.y) - double(grid_y[i]);
+          const double error = gx_error * gx_error + gy_error * gy_error;
+          ++compact_grid_count;
+          compact_grid_changed += unsigned(!(expected.x == grid_x[i] && expected.y == grid_y[i]));
+          if (std::isfinite(error)) {
+            compact_grid_squared += error;
+            compact_grid_max = std::max(compact_grid_max, std::sqrt(error));
+          }
+          else {
+            ++compact_grid_nonfinite;
+          }
+        }
+#endif
         bary_batch[i] = native;
         if (barycentric_inside_triangle(native)) {
           native_mask |= 1u << i;
@@ -1466,6 +1489,21 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
                        nonfinite < 16 ? std::sqrt(sum_squared / double(16 - nonfinite)) : 0.0);
         }
       }
+#ifdef BSE_BAKE_MSVC_AVX2
+      if (compact_axes && compact_grid_changed) {
+        static std::atomic<unsigned int> compact_reports{0};
+        if (compact_reports.fetch_add(1, std::memory_order_relaxed) < 16) {
+          std::fprintf(stderr,
+                       "BSE FIX04 compact grid mismatch at %d,%d count=%u changed=%u "
+                       "nonfinite=%u max=%g rms=%g\n",
+                       x, y, compact_grid_count, compact_grid_changed, compact_grid_nonfinite,
+                       compact_grid_max,
+                       compact_grid_count > compact_grid_nonfinite ?
+                           std::sqrt(compact_grid_squared /
+                                     double(compact_grid_count - compact_grid_nonfinite)) : 0.0);
+        }
+      }
+#endif
       mask = native_mask;
     }
 #ifdef BSE_BAKE_MSVC_AVX2
