@@ -1330,6 +1330,13 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     const bool vector_uv = prepared_uv && avx2_available &&
                            uv_solver.vector_eligible &&
                            (cache_flags ? cached_avx2_uv_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_UV_FIX04"));
+    const bool fused_uv_coverage = vector_uv &&
+        (cache_flags ? cached_avx2_coverage_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04")) &&
+        (cache_flags ? cached_avx2_fused_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_FIX04"));
+    const bool fused_grid = fused_uv_coverage &&
+        (cache_flags ? cached_avx2_grid_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04")) &&
+        (cache_flags ? cached_avx2_fused_grid_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04"));
+    const bool compact_axes = fused_grid && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_AXES_FIX04");
     float dx[16], dy[16];
     float axis_dx[4], axis_dy[4];
 #endif
@@ -1340,6 +1347,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
         axis_dx[i] = sample_x[i] - uv_solver.origin.x;
         axis_dy[i] = sample_y[i] - uv_solver.origin.y;
       }
+      if (!compact_axes) {
       /* Four contiguous lanes per row; keep the existing kernel ABI. */
       for (int sy = 0; sy < 4; ++sy) {
         const int row = sy * 4;
@@ -1352,6 +1360,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
         dy[row + 1] = row_dy;
         dy[row + 2] = row_dy;
         dy[row + 3] = row_dy;
+      }
       }
     }
     else
@@ -1376,12 +1385,6 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     }
     const bool verify_simd = (cache_flags ? cached_simd_verify_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04"));
 #ifdef BSE_BAKE_MSVC_AVX2
-    const bool fused_uv_coverage = vector_uv &&
-        (cache_flags ? cached_avx2_coverage_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04")) &&
-        (cache_flags ? cached_avx2_fused_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_FIX04"));
-    const bool fused_grid = fused_uv_coverage &&
-        (cache_flags ? cached_avx2_grid_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04")) &&
-        (cache_flags ? cached_avx2_fused_grid_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04"));
     float grid_x[16], grid_y[16];
     unsigned int fused_mask = 0;
     float u[16], v[16];
@@ -1392,7 +1395,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
           gx[i] = triangle.grid_uvs[i].x;
           gy[i] = triangle.grid_uvs[i].y;
         }
-        if (bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_AXES_FIX04")) {
+        if (compact_axes) {
           fused_mask = ::blender::render::multires_bake_avx2_resolve_coverage_grid_axes(
               axis_dx, axis_dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d,
               uv_solver.det, u, v, gx, gy, grid_x, grid_y);
