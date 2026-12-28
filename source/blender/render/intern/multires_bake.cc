@@ -1321,7 +1321,31 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
       }
     }
 #endif
-    const unsigned int mask = fusion_coverage_mask_fix04(bary_batch, 16);
+    unsigned int mask = fusion_coverage_mask_fix04(bary_batch, 16);
+    const bool verify_simd = bake_vse_flag("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04");
+    if (verify_simd) {
+      unsigned int native_mask = 0;
+      bool mismatch = false;
+      for (int i = 0; i < 16; ++i) {
+        const int sx = i % 4, sy = i / 4;
+        const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
+                        (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
+        const float2 native = resolve_tri_uv(
+            st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
+        mismatch |= !(native.x == bary_batch[i].x && native.y == bary_batch[i].y);
+        bary_batch[i] = native;
+        if (barycentric_inside_triangle(native)) {
+          native_mask |= 1u << i;
+        }
+      }
+      if (mismatch || native_mask != mask) {
+        static std::atomic<unsigned int> reports{0};
+        if (reports.fetch_add(1, std::memory_order_relaxed) < 16) {
+          std::fprintf(stderr, "BSE FIX04 SIMD UV/mask mismatch at %d,%d\\n", x, y);
+        }
+      }
+      mask = native_mask;
+    }
 #ifdef BSE_BAKE_MSVC_AVX2
     /* Avoid evaluating rejected lanes: use the vector path only for full coverage. */
     const bool vector_grid = avx2_available && mask == 0xffffu &&
@@ -1349,6 +1373,16 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
 #ifdef BSE_BAKE_MSVC_AVX2
       if (vector_grid) {
         packet.grid[packet.count] = float2(grid_x[i], grid_y[i]);
+        if (verify_simd) {
+          const float2 native = interp_barycentric_triangle(triangle.grid_uvs, bary);
+          if (!(native.x == grid_x[i] && native.y == grid_y[i])) {
+            static std::atomic<unsigned int> reports{0};
+            if (reports.fetch_add(1, std::memory_order_relaxed) < 16) {
+              std::fprintf(stderr, "BSE FIX04 SIMD grid mismatch at %d,%d\\n", x, y);
+            }
+          }
+          packet.grid[packet.count] = native;
+        }
       }
       else
 #endif
