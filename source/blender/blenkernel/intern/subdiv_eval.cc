@@ -194,8 +194,18 @@ static void set_face_varying_data_from_uv(Subdiv *subdiv,
   BLI_parallel_range_settings_defaults(&parallel_range_settings);
   parallel_range_settings.min_iter_per_thread = 1;
 
-  BLI_task_parallel_range(
-      0, num_faces, &ctx, set_face_varying_data_from_uv_task, &parallel_range_settings);
+  /* FIX12: shared face-varying indices may be written by multiple faces.
+   * Preserve the canonical ascending-face last-writer order when requested. */
+  const char *serial_uv = std::getenv("BLENDER_MULTIRES_BAKE_SERIAL_UV_UPLOAD_FIX12");
+  if (serial_uv && serial_uv[0] == '1' && serial_uv[1] == '\0') {
+    for (int face_index = 0; face_index < num_faces; ++face_index) {
+      set_face_varying_data_from_uv_task(&ctx, face_index, nullptr);
+    }
+  }
+  else {
+    BLI_task_parallel_range(
+        0, num_faces, &ctx, set_face_varying_data_from_uv_task, &parallel_range_settings);
+  }
 
   evaluator->eval_output->setFaceVaryingData(layer_index, &buffer[0][0], 0, num_fvar_values);
 
