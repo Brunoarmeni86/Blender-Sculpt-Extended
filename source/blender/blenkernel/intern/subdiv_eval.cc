@@ -293,6 +293,23 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
         0, num_faces, &ctx, set_face_varying_data_from_uv_task, &parallel_range_settings);
   }
 
+  const char *verify_uv = std::getenv("BLENDER_MULTIRES_BAKE_UV_VERIFY_FIX14");
+  if (staged_uv && verify_uv && verify_uv[0] == '1' && verify_uv[1] == '\0') {
+    float (*reference)[2] = MEM_new_array_uninitialized<float[2]>(
+        size_t(num_fvar_values), __func__);
+    ctx.buffer = reference;
+    for (int face = 0; face < num_faces; ++face) {
+      set_face_varying_data_from_uv_task(&ctx, face, nullptr);
+    }
+    const bool equal = std::memcmp(reference, staged_uv->data(),
+                                   size_t(num_fvar_values) * 2 * sizeof(float)) == 0;
+    MEM_delete(reference);
+    std::fprintf(stderr, "FIX14_UV_VERIFY layer=%d values=%d result=%s\n",
+                 layer_index, num_fvar_values, equal ? "PASS" : "FAIL");
+    if (!equal) {
+      return false;
+    }
+  }
   if (!staged_uv) {
     evaluator->eval_output->setFaceVaryingData(layer_index, &buffer[0][0], 0, num_fvar_values);
     MEM_delete(buffer);
