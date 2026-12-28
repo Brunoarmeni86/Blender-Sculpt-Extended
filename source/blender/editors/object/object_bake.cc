@@ -1040,8 +1040,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     }
     for (int i=0;i<count;++i) {
       if (requests[i].consumed) continue;
-      PointerRNA props;
-      WM_operator_properties_create_ptr(&props,type);
+      PointerRNA props = WM_operator_properties_create_ptr(type);
       int group_count=0;
       for (int j=i;j<count;++j) {
         if (requests[j].consumed ||
@@ -1059,7 +1058,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       RNA_int_set(&props,"resolution",requests[i].resolution);
       RNA_int_set(&props,"samples",requests[i].samples);
       RNA_int_set(&props,"margin",requests[i].margin);
-      const int status=WM_operator_name_call_ptr(C,type,WM_OP_EXEC_DEFAULT,&props,nullptr);
+      const wmOperatorStatus status = WM_operator_name_call_ptr(C, type, wm::OpCallContext::ExecDefault, &props, nullptr);
       WM_operator_properties_free(&props);
       if (!(status & OPERATOR_FINISHED)) return false;
     }
