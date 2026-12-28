@@ -1333,8 +1333,8 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
         bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04");
     float grid_x[16], grid_y[16];
     unsigned int fused_mask = 0;
+    float u[16], v[16];
     if (vector_uv) {
-      float u[16], v[16];
       if (fused_grid) {
         float gx[3], gy[3];
         for (int i = 0; i < 3; ++i) {
@@ -1410,10 +1410,14 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     const bool vector_grid = avx2_available && mask == 0xffffu &&
                              bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04");
     if (vector_grid && !fused_grid) {
-      float u[16], v[16], gx[3], gy[3];
-      for (int i = 0; i < 16; ++i) {
-        u[i] = bary_batch[i].x;
-        v[i] = bary_batch[i].y;
+      float gx[3], gy[3];
+      /* Verification replaces candidate UVs with native values. Repack only
+       * in that case or when the scalar solver produced the batch. */
+      if (!vector_uv || verify_simd) {
+        for (int i = 0; i < 16; ++i) {
+          u[i] = bary_batch[i].x;
+          v[i] = bary_batch[i].y;
+        }
       }
       for (int i = 0; i < 3; ++i) {
         gx[i] = triangle.grid_uvs[i].x;
