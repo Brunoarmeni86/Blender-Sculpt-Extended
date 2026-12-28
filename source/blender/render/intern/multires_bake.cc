@@ -517,7 +517,7 @@ struct QualityPixelOwners {
     }
   }
 
-  /* Called only under the existing per-pixel coverage lock. */
+  /* Called under the coverage lock or by the exclusive owner of a row band. */
   bool better(const int64_t pixel, const uint64_t key) const
   {
     return compact.is_empty() ? key < wide[pixel] : compact_key(key) < compact[pixel];
@@ -606,6 +606,7 @@ struct RasterizeTile {
   }
   const MultiresBaker *shared_scalar_baker = nullptr;
   const RasterizeTile *shared_scalar_tile = nullptr;
+  bool exclusive_region = false;
   QualityPixelOwners *regional_owner = nullptr;
   int64_t regional_owner_offset = 0;
   QualityPixelOwners &pixel_owners() const
@@ -1367,14 +1368,14 @@ static void coverage_store_sample(const MultiresBaker &baker,
   const int64_t pixel = int64_t(y) * w + x;
   const uint16_t bit = uint16_t(1u << sample_index);
 
-  SpinLock &lock = tile.coverage_locks->for_pixel(pixel);
-  BLI_spin_lock(&lock);
+  SpinLock *lock = tile.exclusive_region ? nullptr : &tile.coverage_locks->for_pixel(pixel);
+  if (lock) { BLI_spin_lock(lock); }
   uint16_t &coverage = tile.scalar_scratch().displacement_coverage_mask[tile.scalar_index(pixel)];
   if ((coverage & bit) == 0) {
     coverage |= bit;
     tile.extra_buffers->displacement_buffer[pixel] += value.x;
   }
-  BLI_spin_unlock(&lock);
+  if (lock) { BLI_spin_unlock(lock); }
 }
 
 static void coverage_store_center_sample(const MultiresBaker &baker,
@@ -1401,13 +1402,13 @@ static void coverage_store_center_sample(const MultiresBaker &baker,
   const float3 value = baker.bake_pixel(triangle, bary_uv, grid_uv, result);
   const int64_t pixel = int64_t(y) * w + x;
 
-  SpinLock &lock = tile.coverage_locks->for_pixel(pixel);
-  BLI_spin_lock(&lock);
+  SpinLock *lock = tile.exclusive_region ? nullptr : &tile.coverage_locks->for_pixel(pixel);
+  if (lock) { BLI_spin_lock(lock); }
   if (tile.scalar_scratch().displacement_center_valid[tile.scalar_index(pixel)] == 0) {
     tile.scalar_scratch().displacement_center_buffer[tile.scalar_index(pixel)] = value.x;
     tile.scalar_scratch().displacement_center_valid[tile.scalar_index(pixel)] = 1;
   }
-  BLI_spin_unlock(&lock);
+  if (lock) { BLI_spin_unlock(lock); }
 }
 
 /* Preserve ordinary scanline rounding, but never convert out-of-range floats
@@ -1678,8 +1679,8 @@ static void set_rast_triangle(const MultiresBaker &baker,
        * by mesh order, never by which worker happens to finish first. */
       const uint64_t owner =
           (uint64_t(!barycentric_inside_triangle(bary_uv)) << 32) | triangle.raster_index;
-      SpinLock &lock = tile.coverage_locks->for_pixel(pixel);
-      BLI_spin_lock(&lock);
+      SpinLock *lock = tile.exclusive_region ? nullptr : &tile.coverage_locks->for_pixel(pixel);
+      if (lock) { BLI_spin_lock(lock); }
       QualityPixelOwners &owners = tile.pixel_owners();
       if (owners.better(tile.owner_index(pixel), owner) && flush_pixel(baker, tile, triangle, x, y, result,
           bake_vse_flag("BLENDER_MULTIRES_BAKE_CENTER_REUSE_FIX04") ? &bary_uv : nullptr)) {
@@ -1689,7 +1690,7 @@ static void set_rast_triangle(const MultiresBaker &baker,
           tile.fusion_follower_tiles[i]->extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
         }
       }
-      BLI_spin_unlock(&lock);
+      if (lock) { BLI_spin_unlock(lock); }
       return;
     }
     if (tile.extra_buffers->mask_buffer[pixel] == FILTER_MASK_NULL) {
@@ -4791,6 +4792,9 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
             clipped[i].region_y_end = y1;
           }
           if (regional_owner) {
+            if (bake_vse_flag("BLENDER_MULTIRES_BAKE_EXCLUSIVE_LOCK_FIX04")) {
+              for (int i = 0; i < count; ++i) { clipped[i].exclusive_region = true; }
+            }
             clipped[0].regional_owner = owner;
             clipped[0].regional_owner_offset = int64_t(y0) * outputs[0]->ibuf->x;
           }
