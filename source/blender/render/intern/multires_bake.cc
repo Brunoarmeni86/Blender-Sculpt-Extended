@@ -1202,6 +1202,13 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
                                   Span<FusionPixelConsumer> consumers)
 {
   const bool reuse = bake_vse_flag("BLENDER_MULTIRES_BAKE_SAMPLE_REUSE_FIX04");
+  const int side = multires_bake_quality_sample_side();
+  const bool full_center = bake_vse_flag("BLENDER_MULTIRES_BAKE_VECTOR_CENTER_FIX04") &&
+                           side > 1 && packet.count == side * side;
+  const bool shared_center = full_center &&
+                             bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_CENTER_FIX04");
+  float2 center_grid(0.0f, 0.0f);
+  bool center_grid_ready = false;
   const void *keys[4] = {};
   float3 sums[4];
   int cached = 0;
@@ -1215,10 +1222,7 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
     if (key) {
       for (int i = 0; i < cached; ++i) { if (keys[i] == key) { hit = i; break; } }
     }
-    const int side = multires_bake_quality_sample_side();
-    const bool center_only = bake_vse_flag("BLENDER_MULTIRES_BAKE_VECTOR_CENTER_FIX04") &&
-        consumer.baker->quality_full_center_only() && side > 1 &&
-        packet.count == side * side;
+    const bool center_only = full_center && consumer.baker->quality_full_center_only();
     if (center_only) {
       /* Vector finalization uses the exact center and ignores the sum. */
     }
@@ -1240,7 +1244,7 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
       sums[cached++] = sum;
     }
     float3 value;
-    if (center_only && bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_CENTER_FIX04")) {
+    if (center_only && shared_center) {
       const void *center_key = consumer.baker->quality_sample_key();
       int center_hit = -1;
       if (center_key) {
@@ -1253,9 +1257,12 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
         displacement = center_values[center_hit];
       }
       else {
-        const float2 grid = interp_barycentric_triangle(triangle.grid_uvs, packet.reference);
+        if (!center_grid_ready) {
+          center_grid = interp_barycentric_triangle(triangle.grid_uvs, packet.reference);
+          center_grid_ready = true;
+        }
         displacement = consumer.baker->bake_quality_sample(
-            triangle, packet.reference, grid, *consumer.result);
+            triangle, packet.reference, center_grid, *consumer.result);
         if (center_key && center_cached < 4) {
           center_keys[center_cached] = center_key;
           center_values[center_cached++] = displacement;
