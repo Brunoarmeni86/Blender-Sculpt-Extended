@@ -176,7 +176,7 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
                                           const Mesh *mesh,
                                           const Span<float2> uv_map,
                                           const int layer_index,
-                                          std::vector<float2> *staged_uv = nullptr)
+                                          std::vector<float> *staged_uv = nullptr)
 {
   opensubdiv::TopologyRefinerImpl *topology_refiner = subdiv->topology_refiner;
   OpenSubdiv_Evaluator *evaluator = subdiv->evaluator;
@@ -190,7 +190,13 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
     return false;
   }
   /* Use a temporary buffer so we do not upload UVs one at a time to the GPU. */
-  float (*buffer)[2] = MEM_new_array_uninitialized<float[2]>(size_t(num_fvar_values), __func__);
+  /* Staged layers own their storage; legacy paths retain the original allocation. */
+  if (staged_uv) {
+    staged_uv->resize(size_t(num_fvar_values) * 2);
+  }
+  float (*buffer)[2] = staged_uv ?
+                           reinterpret_cast<float (*)[2]>(staged_uv->data()) :
+                           MEM_new_array_uninitialized<float[2]>(size_t(num_fvar_values), __func__);
 
   FaceVaryingDataFromUVContext ctx;
   ctx.topology_refiner = topology_refiner;
@@ -261,7 +267,9 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
     }
     else {
       std::fprintf(stderr, "FIX14_UV_OWNER_INVALID layer=%d\n", layer_index);
-      MEM_delete(buffer);
+      if (!staged_uv) {
+        MEM_delete(buffer);
+      }
       return false;
     }
   }
@@ -275,17 +283,10 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
         0, num_faces, &ctx, set_face_varying_data_from_uv_task, &parallel_range_settings);
   }
 
-  if (staged_uv) {
-    staged_uv->resize(size_t(num_fvar_values));
-    for (int i = 0; i < num_fvar_values; ++i) {
-      (*staged_uv)[i] = float2(buffer[i][0], buffer[i][1]);
-    }
-  }
-  else {
+  if (!staged_uv) {
     evaluator->eval_output->setFaceVaryingData(layer_index, &buffer[0][0], 0, num_fvar_values);
+    MEM_delete(buffer);
   }
-
-  MEM_delete(buffer);
   return true;
 }
 
@@ -365,7 +366,7 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
   VectorSet<StringRefNull> uv_map_names = mesh->uv_map_names();
   const char *owner_uv = std::getenv("BLENDER_MULTIRES_BAKE_UV_OWNER_FIX14");
   const bool stage_uv = owner_uv && owner_uv[0] == '1' && owner_uv[1] == '\0';
-  std::vector<std::vector<float2>> staged_layers;
+  std::vector<std::vector<float>> staged_layers;
   if (stage_uv) {
     staged_layers.resize(size_t(uv_map_names.size()));
     for (const int i : uv_map_names.index_range()) {
@@ -393,9 +394,9 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
       auto &values = staged_layers[i];
       if (!values.empty()) {
         subdiv->evaluator->eval_output->setFaceVaryingData(
-            i, &values[0].x, 0, int(values.size()));
+            i, values.data(), 0, int(values.size() / 2));
       }
-      std::vector<float2>().swap(values);
+      std::vector<float>().swap(values);
     }
     else {
       const VArraySpan uv_map = *attributes.lookup<float2>(uv_map_names[i], bke::AttrDomain::Corner);
