@@ -1326,13 +1326,27 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     if (verify_simd) {
       unsigned int native_mask = 0;
       bool mismatch = false;
+      unsigned int changed = 0, nonfinite = 0;
+      double max_error = 0.0, sum_squared = 0.0;
       for (int i = 0; i < 16; ++i) {
         const int sx = i % 4, sy = i / 4;
         const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
                         (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
         const float2 native = resolve_tri_uv(
             st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
-        mismatch |= !(native.x == bary_batch[i].x && native.y == bary_batch[i].y);
+        const bool different = !(native.x == bary_batch[i].x && native.y == bary_batch[i].y);
+        mismatch |= different;
+        changed += unsigned(different);
+        const double ex = double(native.x) - double(bary_batch[i].x);
+        const double ey = double(native.y) - double(bary_batch[i].y);
+        const double squared = ex * ex + ey * ey;
+        if (std::isfinite(squared)) {
+          sum_squared += squared;
+          max_error = std::max(max_error, std::sqrt(squared));
+        }
+        else {
+          ++nonfinite;
+        }
         bary_batch[i] = native;
         if (barycentric_inside_triangle(native)) {
           native_mask |= 1u << i;
@@ -1341,7 +1355,11 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
       if (mismatch || native_mask != mask) {
         static std::atomic<unsigned int> reports{0};
         if (reports.fetch_add(1, std::memory_order_relaxed) < 16) {
-          std::fprintf(stderr, "BSE FIX04 SIMD UV/mask mismatch at %d,%d\\n", x, y);
+          std::fprintf(stderr,
+                       "BSE FIX04 SIMD UV/mask mismatch at %d,%d changed=%u "
+                       "nonfinite=%u native_mask=%04x candidate_mask=%04x max=%g rms=%g\n",
+                       x, y, changed, nonfinite, native_mask, mask, max_error,
+                       nonfinite < 16 ? std::sqrt(sum_squared / double(16 - nonfinite)) : 0.0);
         }
       }
       mask = native_mask;
