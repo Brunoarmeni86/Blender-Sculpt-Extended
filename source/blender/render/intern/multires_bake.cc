@@ -1315,10 +1315,11 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
   if (side == 4 && (cache_flags ? cached_batch_coverage_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_COVERAGE_FIX04"))) {
     const bool prepared_uv = (cache_flags ? cached_prepared_uv_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04"));
     std::optional<FusionPreparedUVFix04> local_uv;
-    if (!shared_uv) {
+    if (prepared_uv && !shared_uv) {
       local_uv.emplace(triangle);
     }
-    const FusionPreparedUVFix04 &uv_solver = shared_uv ? *shared_uv : *local_uv;
+    const FusionPreparedUVFix04 *uv_solver = prepared_uv ?
+        (shared_uv ? shared_uv : &*local_uv) : nullptr;
     float2 bary_batch[16];
     /* Preserve the native arithmetic order, including division and rounding. */
     float sample_x[4], sample_y[4];
@@ -1329,7 +1330,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
 #ifdef BSE_BAKE_MSVC_AVX2
     static const bool avx2_available = msvc_avx2_available_fix04();
     const bool vector_uv = prepared_uv && avx2_available &&
-                           uv_solver.vector_eligible &&
+                           uv_solver->vector_eligible &&
                            (cache_flags ? cached_avx2_uv_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_UV_FIX04"));
     const bool fused_uv_coverage = vector_uv &&
         (cache_flags ? cached_avx2_coverage_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04")) &&
@@ -1345,8 +1346,8 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     if (vector_uv) {
 
       for (int i = 0; i < 4; ++i) {
-        axis_dx[i] = sample_x[i] - uv_solver.origin.x;
-        axis_dy[i] = sample_y[i] - uv_solver.origin.y;
+        axis_dx[i] = sample_x[i] - uv_solver->origin.x;
+        axis_dy[i] = sample_y[i] - uv_solver->origin.y;
       }
       if (!compact_axes) {
       /* Four contiguous lanes per row; keep the existing kernel ABI. */
@@ -1371,7 +1372,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
         for (int sy = 0; sy < 4; ++sy) {
           for (int sx = 0; sx < 4; ++sx) {
             const float2 st{sample_x[sx], sample_y[sy]};
-            bary_batch[sy * 4 + sx] = uv_solver.resolve(st, triangle);
+            bary_batch[sy * 4 + sx] = uv_solver->resolve(st, triangle);
           }
         }
       }
@@ -1398,22 +1399,22 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
         }
         if (compact_axes) {
           fused_mask = ::blender::render::multires_bake_avx2_resolve_coverage_grid_axes(
-              axis_dx, axis_dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d,
-              uv_solver.det, u, v, gx, gy, grid_x, grid_y);
+              axis_dx, axis_dy, uv_solver->a, uv_solver->b, uv_solver->c, uv_solver->d,
+              uv_solver->det, u, v, gx, gy, grid_x, grid_y);
         }
         else {
         fused_mask = ::blender::render::multires_bake_avx2_resolve_coverage_grid(
-            dx, dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d, uv_solver.det,
+            dx, dy, uv_solver->a, uv_solver->b, uv_solver->c, uv_solver->d, uv_solver->det,
             u, v, gx, gy, grid_x, grid_y);
         }
       }
       else if (fused_uv_coverage) {
         fused_mask = ::blender::render::multires_bake_avx2_resolve_coverage(
-            dx, dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d, uv_solver.det, u, v);
+            dx, dy, uv_solver->a, uv_solver->b, uv_solver->c, uv_solver->d, uv_solver->det, u, v);
       }
       else {
         ::blender::render::multires_bake_avx2_resolve(
-            dx, dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d, uv_solver.det, u, v);
+            dx, dy, uv_solver->a, uv_solver->b, uv_solver->c, uv_solver->d, uv_solver->det, u, v);
       }
       if (!fused_uv_coverage || verify_simd) {
         for (int i = 0; i < 16; ++i) {
