@@ -1295,6 +1295,8 @@ struct FusionPreparedUVFix04 {
 struct FusionVerifyBatchFix04 {
   uint64_t pixels = 0, changed = 0, nonfinite = 0, masks = 0;
   double squared = 0.0, maximum = 0.0;
+  uint64_t grid_samples = 0, grid_changed = 0, grid_nonfinite = 0;
+  double grid_squared = 0.0, grid_maximum = 0.0;
   void flush()
   {
     if (!pixels) {
@@ -1306,6 +1308,13 @@ struct FusionVerifyBatchFix04 {
                  (unsigned long long)pixels, (unsigned long long)(pixels * 16),
                  (unsigned long long)changed, (unsigned long long)nonfinite,
                  (unsigned long long)masks, squared, maximum);
+    std::fprintf(stderr,
+                 "BSE FIX04 compact_grid_batch samples=%llu changed=%llu "
+                 "nonfinite=%llu squared=%.17g max=%.17g\n",
+                 (unsigned long long)grid_samples, (unsigned long long)grid_changed,
+                 (unsigned long long)grid_nonfinite, grid_squared, grid_maximum);
+    grid_samples = grid_changed = grid_nonfinite = 0;
+    grid_squared = grid_maximum = 0.0;
     pixels = changed = nonfinite = masks = 0;
     squared = maximum = 0.0;
   }
@@ -1544,6 +1553,13 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
         batch.masks += unsigned(native_mask != mask);
         batch.squared += sum_squared;
         batch.maximum = std::max(batch.maximum, max_error);
+#ifdef BSE_BAKE_MSVC_AVX2
+        batch.grid_samples += compact_grid_count;
+        batch.grid_changed += compact_grid_changed;
+        batch.grid_nonfinite += compact_grid_nonfinite;
+        batch.grid_squared += compact_grid_squared;
+        batch.grid_maximum = std::max(batch.grid_maximum, compact_grid_max);
+#endif
         if (batch.pixels >= 4096) {
           batch.flush();
         }
