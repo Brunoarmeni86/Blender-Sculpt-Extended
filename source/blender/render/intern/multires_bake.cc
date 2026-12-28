@@ -1335,12 +1335,18 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
         axis_dx[i] = sample_x[i] - uv_solver.origin.x;
         axis_dy[i] = sample_y[i] - uv_solver.origin.y;
       }
+      /* Four contiguous lanes per row; keep the existing kernel ABI. */
       for (int sy = 0; sy < 4; ++sy) {
         const int row = sy * 4;
-        for (int sx = 0; sx < 4; ++sx) {
-          dx[row + sx] = axis_dx[sx];
-          dy[row + sx] = axis_dy[sy];
-        }
+        const float row_dy = axis_dy[sy];
+        dx[row + 0] = axis_dx[0];
+        dx[row + 1] = axis_dx[1];
+        dx[row + 2] = axis_dx[2];
+        dx[row + 3] = axis_dx[3];
+        dy[row + 0] = row_dy;
+        dy[row + 1] = row_dy;
+        dy[row + 2] = row_dy;
+        dy[row + 3] = row_dy;
       }
     }
     else
