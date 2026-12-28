@@ -1898,36 +1898,16 @@ static void rasterize_triangle(const MultiresBaker &baker,
       baker, tile, triangle, p_mid, p_high, p_low, p_high, yhi_beg, yhi, is_mid_right, result);
 }
 
-static void rasterize_quad(const MultiresBaker &baker,
-                           const RasterizeTile &tile,
-                           const RasterizeQuad &quad,
-                           RasterizeResult &result)
+static void prepare_quad_triangles(const RasterizeQuad &quad, RasterizeTriangle (&triangles)[2])
 {
-  /* Conservative rejection before constructing triangles. Nonfinite coordinates
-   * retain the original raster path; two pixels cover all HQ sample offsets. */
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_QUAD_CULL_FIX04") &&
-      (tile.region_y_begin > 0 || tile.region_y_end < tile.ibuf->y))
-  {
-    double lo = double(tile.ibuf->y), hi = 0.0;
-    bool finite = true;
-    for (int i = 0; i < 4; ++i) {
-      const double y = double(quad.tex_uvs[i].y) * tile.ibuf->y;
-      if (!std::isfinite(y)) { finite = false; break; }
-      lo = std::min(lo, y);
-      hi = std::max(hi, y);
-    }
-    if (finite && (hi + 2.0 < tile.region_y_begin || lo - 2.0 >= tile.region_y_end)) {
-      return;
-    }
-  }
-  RasterizeTriangle triangle;
-  triangle.grid_index = quad.grid_index;
-  triangle.is_flat = quad.is_flat;
-  triangle.has_uv_tangents = quad.has_uv_tangents;
 
   const int3 quad_split_data[2] = {{0, 1, 2}, {2, 3, 0}};
   uint32_t triangle_index = 0;
   for (const int3 &triangle_idx : Span(quad_split_data, 2)) {
+    RasterizeTriangle &triangle = triangles[triangle_index];
+    triangle.grid_index = quad.grid_index;
+    triangle.is_flat = quad.is_flat;
+    triangle.has_uv_tangents = quad.has_uv_tangents;
     triangle.raster_index = quad.raster_index * 2u + triangle_index++;
     triangle.grid_uvs[0] = quad.grid_uvs[triangle_idx.x];
     triangle.grid_uvs[1] = quad.grid_uvs[triangle_idx.y];
@@ -1951,6 +1931,34 @@ static void rasterize_quad(const MultiresBaker &baker,
       triangle.uv_tangents[2] = quad.uv_tangents[triangle_idx.z];
     }
 
+  }
+}
+
+static void rasterize_quad(const MultiresBaker &baker,
+                           const RasterizeTile &tile,
+                           const RasterizeQuad &quad,
+                           RasterizeResult &result)
+{
+  /* Conservative rejection before constructing triangles. Nonfinite coordinates
+   * retain the original raster path; two pixels cover all HQ sample offsets. */
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_QUAD_CULL_FIX04") &&
+      (tile.region_y_begin > 0 || tile.region_y_end < tile.ibuf->y))
+  {
+    double lo = double(tile.ibuf->y), hi = 0.0;
+    bool finite = true;
+    for (int i = 0; i < 4; ++i) {
+      const double y = double(quad.tex_uvs[i].y) * tile.ibuf->y;
+      if (!std::isfinite(y)) { finite = false; break; }
+      lo = std::min(lo, y);
+      hi = std::max(hi, y);
+    }
+    if (finite && (hi + 2.0 < tile.region_y_begin || lo - 2.0 >= tile.region_y_end)) {
+      return;
+    }
+  }
+  RasterizeTriangle triangles[2];
+  prepare_quad_triangles(quad, triangles);
+  for (const RasterizeTriangle &triangle : triangles) {
     if (tile.shared_scalar_baker && tile.shared_scalar_tile) {
       rasterize_triangle(*tile.shared_scalar_baker, *tile.shared_scalar_tile, triangle, result);
     }
