@@ -3477,6 +3477,14 @@ static const Mesh *create_highres_mesh(const Mesh &bake_level_mesh,
   subdiv::ToMeshSettings mesh_settings;
   mesh_settings.resolution = (1 << subdivide_level) + 1;
 
+#ifdef WITH_TBB
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_GEOMETRY_FIX10")) {
+    tbb::task_arena arena(1);
+    return arena.execute([&]() {
+      return subdiv::subdiv_to_mesh(reference_subdiv.get(), &mesh_settings, &bake_level_mesh);
+    });
+  }
+#endif
   return subdiv::subdiv_to_mesh(reference_subdiv.get(), &mesh_settings, &bake_level_mesh);
 }
 
@@ -4382,7 +4390,19 @@ static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
   }
   /* Both routes enter the native mesh converter. Its eval_begin_from_mesh
    * initializes displacement and refines the exact same coarse geometry. */
-  Mesh *result = subdiv::subdiv_to_mesh(subdiv, &mesh_settings, &base_mesh);
+  Mesh *result = nullptr;
+#ifdef WITH_TBB
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_GEOMETRY_FIX10")) {
+    tbb::task_arena arena(1);
+    result = arena.execute([&]() {
+      return subdiv::subdiv_to_mesh(subdiv, &mesh_settings, &base_mesh);
+    });
+  }
+  else
+#endif
+  {
+    result = subdiv::subdiv_to_mesh(subdiv, &mesh_settings, &base_mesh);
+  }
   if (reused && (!result || result == &base_mesh ||
                  !subdiv::uses_retained_cpu_assets_perf06(*subdiv, *retained)))
   {
@@ -4547,6 +4567,29 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
       {
         return false;
       }
+    }
+    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03")) {
+      const MeshArrays input_arrays(bake_level_mesh, false);
+      const MeshArrays raster_arrays(raster_mesh, false);
+      fix03_geometry_hash("fix10_input_uv", Span<float2>(input_arrays.uv_map));
+      fix03_geometry_hash("fix10_raster_uv", Span<float2>(raster_arrays.uv_map));
+      fix03_geometry_hash("fix10_raster_positions", raster_arrays.vert_positions);
+      fix03_geometry_hash("fix10_raster_corners", raster_arrays.corner_verts);
+      uint64_t hash = 14695981039346656037ULL;
+      for (const GridCoord &coord : corner_grid_coords) {
+        const auto append = [&](const auto &value) {
+          const auto *bytes = reinterpret_cast<const unsigned char *>(&value);
+          for (size_t i = 0; i < sizeof(value); ++i) {
+            hash = (hash ^ bytes[i]) * 1099511628211ULL;
+          }
+        };
+        append(coord.grid_index);
+        append(coord.uv.x);
+        append(coord.uv.y);
+      }
+      std::fprintf(stderr, "[FIX03_GEOMETRY] phase=fix10_grid_mapping count=%lld hash=%016llx\n",
+                   static_cast<long long>(corner_grid_coords.size()),
+                   static_cast<unsigned long long>(hash));
     }
     reference_subdiv.reset();
     reference.high_reference = high_reference;
