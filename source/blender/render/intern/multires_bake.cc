@@ -1332,6 +1332,12 @@ struct FusionVerifyBatchFix04 {
   }
 };
 
+static FusionVerifyBatchFix04 &fusion_verify_worker_batch_fix04()
+{
+  static thread_local FusionVerifyBatchFix04 batch;
+  return batch;
+}
+
 static bool fusion_collect_pixel(const RasterizeTile &tile,
                                  const RasterizeTriangle &triangle,
                                  const int x, const int y, const int side,
@@ -1554,7 +1560,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
       }
 #endif
       if (bake_vse_flag("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04")) {
-        static thread_local FusionVerifyBatchFix04 batch;
+        auto &batch = fusion_verify_worker_batch_fix04();
         ++batch.pixels;
         batch.prepared += unsigned(prepared_uv && uv_solver->vector_eligible);
         batch.native_uv += unsigned(!prepared_uv || !uv_solver->vector_eligible);
@@ -5511,6 +5517,9 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
               finalize_displacement_coverage(*bakers[scalar_index], clipped);
             }
           }
+        }
+        if (bake_vse_flag("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04")) {
+          fusion_verify_worker_batch_fix04().flush();
         }
       });
       if (multiresbake_test_break(a)) { return FusionPairStatus::Failed; }
