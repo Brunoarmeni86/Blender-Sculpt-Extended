@@ -1294,6 +1294,7 @@ struct FusionPreparedUVFix04 {
  * so the qualification harness can merge reports without averaging RMS values. */
 struct FusionVerifyBatchFix04 {
   uint64_t pixels = 0, changed = 0, nonfinite = 0, masks = 0;
+  uint64_t prepared = 0, vector = 0, fused = 0, compact = 0, native_uv = 0;
   double squared = 0.0, maximum = 0.0;
   uint64_t grid_samples = 0, grid_changed = 0, grid_nonfinite = 0;
   double grid_squared = 0.0, grid_maximum = 0.0;
@@ -1315,6 +1316,13 @@ struct FusionVerifyBatchFix04 {
                  (unsigned long long)grid_nonfinite, grid_squared, grid_maximum);
     grid_samples = grid_changed = grid_nonfinite = 0;
     grid_squared = grid_maximum = 0.0;
+    std::fprintf(stderr,
+                 "BSE FIX04 activation_batch pixels=%llu prepared=%llu vector=%llu "
+                 "fused=%llu compact=%llu native_uv=%llu\n",
+                 (unsigned long long)pixels, (unsigned long long)prepared,
+                 (unsigned long long)vector, (unsigned long long)fused,
+                 (unsigned long long)compact, (unsigned long long)native_uv);
+    prepared = vector = fused = compact = native_uv = 0;
     pixels = changed = nonfinite = masks = 0;
     squared = maximum = 0.0;
   }
@@ -1548,6 +1556,13 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
       if (bake_vse_flag("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04")) {
         static thread_local FusionVerifyBatchFix04 batch;
         ++batch.pixels;
+        batch.prepared += unsigned(prepared_uv && uv_solver->vector_eligible);
+        batch.native_uv += unsigned(!prepared_uv || !uv_solver->vector_eligible);
+#ifdef BSE_BAKE_MSVC_AVX2
+        batch.vector += unsigned(vector_uv);
+        batch.fused += unsigned(fused_uv_coverage);
+        batch.compact += unsigned(compact_axes);
+#endif
         batch.changed += changed;
         batch.nonfinite += nonfinite;
         batch.masks += unsigned(native_mask != mask);
