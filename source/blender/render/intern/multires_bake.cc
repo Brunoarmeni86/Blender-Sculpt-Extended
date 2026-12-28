@@ -5875,7 +5875,17 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
 
 bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
 {
-  return bake_passes_impl(passes, nullptr);
+  const bool diagnostic = bake_vse_flag("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04") &&
+                          bake_vse_flag("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04");
+  if (diagnostic) {
+    std::fprintf(stderr, "BSE FIX04 verify_session_begin\n");
+  }
+  const bool ok = bake_passes_impl(passes, nullptr);
+  if (diagnostic) {
+    fusion_verify_worker_batch_fix04().flush();
+    std::fprintf(stderr, "BSE FIX04 verify_session_end status=%s\n", ok ? "ok" : "failed");
+  }
+  return ok;
 }
 
 MultiresBakePrepared *RE_multires_bake_prepare(MultiresBakeRender &bake)
