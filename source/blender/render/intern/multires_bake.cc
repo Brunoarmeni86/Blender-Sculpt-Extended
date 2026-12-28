@@ -1275,7 +1275,8 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
                                  const RasterizeTriangle &triangle,
                                  const int x, const int y, const int side,
                                  FusionPixelSamples &packet,
-                                 const float2 *prepared_center = nullptr)
+                                 const float2 *prepared_center = nullptr,
+                                 const FusionPreparedUVFix04 *shared_uv = nullptr)
 {
   const float inv = 1.0f / float(side);
   const float2 center_st{(x + 0.5f) / tile.ibuf->x, (y + 0.5f) / tile.ibuf->y};
@@ -1287,7 +1288,8 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
   float2 bary_sum(0.0f, 0.0f);
   if (side == 4 && bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_COVERAGE_FIX04")) {
     const bool prepared_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04");
-    const FusionPreparedUVFix04 uv_solver(triangle);
+    const FusionPreparedUVFix04 local_uv = shared_uv ? *shared_uv : FusionPreparedUVFix04(triangle);
+    const FusionPreparedUVFix04 &uv_solver = local_uv;
     float2 bary_batch[16];
 #ifdef BSE_BAKE_MSVC_AVX2
     static const bool avx2_available = msvc_avx2_available_fix04();
@@ -1544,7 +1546,8 @@ static bool flush_pixel(const MultiresBaker &baker,
                         const int x,
                         const int y,
                         RasterizeResult &result,
-                        const float2 *prepared_center = nullptr)
+                        const float2 *prepared_center = nullptr,
+                                 const FusionPreparedUVFix04 *shared_uv = nullptr)
 {
   const int quality_side = baker.supports_quality_supersampling() ?
                                multires_bake_quality_sample_side() :
@@ -1564,7 +1567,7 @@ static bool flush_pixel(const MultiresBaker &baker,
 
   if (quality_side <= 4 && tile.fusion_follower_count > 0) {
     FusionPixelSamples packet;
-    if (!fusion_collect_pixel(tile, triangle, x, y, quality_side, packet, prepared_center)) {
+    if (!fusion_collect_pixel(tile, triangle, x, y, quality_side, packet, prepared_center, shared_uv)) {
       return false;
     }
     BLI_assert(tile.fusion_follower_count < RasterizeTile::fusion_max_consumers);
@@ -1967,7 +1970,8 @@ static void set_rast_triangle(const MultiresBaker &baker,
                               const RasterizeTriangle &triangle,
                               const int x,
                               const int y,
-                              RasterizeResult &result)
+                              RasterizeResult &result,
+                              const FusionPreparedUVFix04 *shared_uv = nullptr)
 {
   const int w = tile.ibuf->x;
   const int h = tile.ibuf->y;
@@ -1986,7 +1990,7 @@ static void set_rast_triangle(const MultiresBaker &baker,
       if (lock) { BLI_spin_lock(lock); }
       QualityPixelOwners &owners = tile.pixel_owners();
       if (owners.better(tile.owner_index(pixel), owner) && flush_pixel(baker, tile, triangle, x, y, result,
-          bake_vse_flag("BLENDER_MULTIRES_BAKE_CENTER_REUSE_FIX04") ? &bary_uv : nullptr)) {
+          bake_vse_flag("BLENDER_MULTIRES_BAKE_CENTER_REUSE_FIX04") ? &bary_uv : nullptr, shared_uv)) {
         owners.publish(tile.owner_index(pixel), owner);
         tile.extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
         for (int i = 0; i < tile.fusion_follower_count; ++i) {
@@ -1998,7 +2002,7 @@ static void set_rast_triangle(const MultiresBaker &baker,
     }
     if (tile.extra_buffers->mask_buffer[pixel] == FILTER_MASK_NULL) {
       tile.extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
-      flush_pixel(baker, tile, triangle, x, y, result);
+      flush_pixel(baker, tile, triangle, x, y, result, nullptr, shared_uv);
     }
   }
 }
@@ -2059,6 +2063,10 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
                                               const int side,
                                               RasterizeResult &result)
 {
+  const bool reuse_uv = side == 4 && tile.fusion_follower_count > 0 &&
+                        bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04") &&
+                        bake_vse_flag("BLENDER_MULTIRES_BAKE_TRIANGLE_UV_FIX04");
+  const FusionPreparedUVFix04 shared_uv(triangle);
   const int w = tile.ibuf->x;
   const int h = tile.ibuf->y;
   double px[3], py[3];
@@ -2113,7 +2121,7 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
     const int x0 = int(std::clamp(std::ceil(x_min - sample_max), 0.0, double(w)));
     const int x1 = int(std::clamp(std::floor(x_max - sample_min) + 1.0, 0.0, double(w)));
     for (int x = x0; x < x1; x++) {
-      set_rast_triangle(baker, tile, triangle, x, y, result);
+      set_rast_triangle(baker, tile, triangle, x, y, result, reuse_uv ? &shared_uv : nullptr);
     }
   }
 }
