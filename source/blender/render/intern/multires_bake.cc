@@ -1315,6 +1315,12 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     }
     const FusionPreparedUVFix04 &uv_solver = shared_uv ? *shared_uv : *local_uv;
     float2 bary_batch[16];
+    /* Preserve the native arithmetic order, including division and rounding. */
+    float sample_x[4], sample_y[4];
+    for (int i = 0; i < 4; ++i) {
+      sample_x[i] = (x + (float(i) + 0.5f) * inv) / tile.ibuf->x;
+      sample_y[i] = (y + (float(i) + 0.5f) * inv) / tile.ibuf->y;
+    }
 #ifdef BSE_BAKE_MSVC_AVX2
     static const bool avx2_available = msvc_avx2_available_fix04();
     const bool vector_uv = prepared_uv && avx2_available &&
@@ -1326,8 +1332,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     if (vector_uv) {
       for (int sy = 0; sy < 4; ++sy) {
         for (int sx = 0; sx < 4; ++sx) {
-          const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
-                          (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
+          const float2 st{sample_x[sx], sample_y[sy]};
           dx[sy * 4 + sx] = st.x - uv_solver.origin.x;
           dy[sy * 4 + sx] = st.y - uv_solver.origin.y;
         }
@@ -1339,8 +1344,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
       if (prepared_uv) {
         for (int sy = 0; sy < 4; ++sy) {
           for (int sx = 0; sx < 4; ++sx) {
-            const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
-                            (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
+            const float2 st{sample_x[sx], sample_y[sy]};
             bary_batch[sy * 4 + sx] = uv_solver.resolve(st, triangle);
           }
         }
@@ -1348,8 +1352,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
       else {
         for (int sy = 0; sy < 4; ++sy) {
           for (int sx = 0; sx < 4; ++sx) {
-            const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
-                            (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
+            const float2 st{sample_x[sx], sample_y[sy]};
             bary_batch[sy * 4 + sx] = resolve_tri_uv(st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
           }
         }
