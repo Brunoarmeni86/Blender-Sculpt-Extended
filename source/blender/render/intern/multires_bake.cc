@@ -1336,14 +1336,24 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     else
 #endif
     {
-    for (int sy = 0; sy < 4; ++sy) {
-      for (int sx = 0; sx < 4; ++sx) {
-        const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
-                        (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
-        bary_batch[sy * 4 + sx] = prepared_uv ? uv_solver.resolve(st, triangle) :
-            resolve_tri_uv(st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
+      if (prepared_uv) {
+        for (int sy = 0; sy < 4; ++sy) {
+          for (int sx = 0; sx < 4; ++sx) {
+            const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
+                            (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
+            bary_batch[sy * 4 + sx] = uv_solver.resolve(st, triangle);
+          }
+        }
       }
-    }
+      else {
+        for (int sy = 0; sy < 4; ++sy) {
+          for (int sx = 0; sx < 4; ++sx) {
+            const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
+                            (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
+            bary_batch[sy * 4 + sx] = resolve_tri_uv(st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
+          }
+        }
+      }
     }
     const bool verify_simd = (cache_flags ? cached_simd_verify_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04"));
 #ifdef BSE_BAKE_MSVC_AVX2
