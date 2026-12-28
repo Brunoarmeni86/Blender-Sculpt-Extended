@@ -1767,6 +1767,24 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
       value = consumer.baker->finalize_quality_samples_at_pixel(
           triangle, packet.reference, sum, packet.count);
     }
+    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09") &&
+        consumer.tile->ibuf->x == 512 && consumer.tile->ibuf->y == 512 &&
+        ((coord.y == 476 && coord.x == 170) ||
+         (coord.y == 471 && (coord.x == 435 || coord.x == 462)) ||
+         (coord.y == 472 && coord.x == 355))) {
+      std::fprintf(stderr,
+                   "[FIX09_VECTOR] x=%d y=%d triangle=%u grid=%d samples=%d ref=(%.9g,%.9g) sum=(%.9g,%.9g,%.9g) value=(%.9g,%.9g,%.9g)\n",
+                   coord.x, coord.y, triangle.raster_index, triangle.grid_index, packet.count,
+                   double(packet.reference.x), double(packet.reference.y),
+                   double(sum.x), double(sum.y), double(sum.z),
+                   double(value.x), double(value.y), double(value.z));
+      for (int j = 0; j < packet.count; ++j) {
+        std::fprintf(stderr, "[FIX09_SAMPLE] x=%d y=%d triangle=%u sample=%d bary=(%.9g,%.9g) grid=(%.9g,%.9g)\n",
+                     coord.x, coord.y, triangle.raster_index, j,
+                     double(packet.bary[j].x), double(packet.bary[j].y),
+                     double(packet.grid[j].x), double(packet.grid[j].y));
+      }
+    }
     if (float *pixels = consumer.tile->fusion_pixels) {
       /* Exclusive storage was bound before workers started. The common
        * owner lock serializes both outputs; no per-pixel ImBuf metadata writes. */
@@ -5264,7 +5282,8 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     QualityPixelOwners band_owners[max_owner_workers];
     ExtraBuffers scalar_bands[max_owner_workers];
     int owner_workers = regional_owner ? int(std::min<int64_t>(owner_bands.size(),
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_PARALLEL_OWNER_V03") ? max_owner_workers : 1)) : 0;
+        (bake_vse_flag("BLENDER_MULTIRES_BAKE_PARALLEL_OWNER_V03") &&
+         !bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02")) ? max_owner_workers : 1)) : 0;
     const bool regional_scalar = regional_owner && scalar_index >= 0 &&
         bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_SCALAR_V03");
     const uint64_t band_pixels = uint64_t(outputs[0]->ibuf->x) *
