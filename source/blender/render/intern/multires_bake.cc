@@ -1201,7 +1201,9 @@ static bool msvc_avx2_available_fix04()
   __cpuid(regs, 0);
   if (regs[0] < 7) { return false; }
   __cpuid(regs, 1);
-  if ((regs[2] & ((1 << 27) | (1 << 28))) != ((1 << 27) | (1 << 28))) {
+  /* XSAVE, OSXSAVE and AVX must all be present before reading XCR0. */
+  constexpr int required = (1 << 26) | (1 << 27) | (1 << 28);
+  if ((regs[2] & required) != required) {
     return false;
   }
   if ((_xgetbv(0) & 6) != 6) { return false; }
