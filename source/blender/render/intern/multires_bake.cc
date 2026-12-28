@@ -609,7 +609,42 @@ struct CoverageLockPool {
 
 class MultiresBaker;
 
-struct RasterizeTriangle;
+struct RasterizeTriangle {
+  uint32_t raster_index;
+
+  /* UV coordinates with the CCG. All vertices belong to the same grid. */
+  int grid_index;
+  float2 grid_uvs[3];
+
+  /* UV texture coordinates of the triangle vertices within the tile. */
+  float2 tex_uvs[3];
+
+  /* Positions and normals of the vertices, at the bake level. */
+  float3 positions[3];
+  float3 normals[3];
+
+  /* Triangle is shaded flat: it has the same normal at every point of its surface.
+   * Face normal is stored in all elements of the normals array. */
+  bool is_flat;
+
+  /* Optional tangents.
+   * The uv_tangents might be uninitialized if has_uv_tangents=false. */
+  bool has_uv_tangents;
+  float4 uv_tangents[3] = {};
+
+  float3 get_position(const float2 &uv) const
+  {
+    return interp_barycentric_triangle(positions, uv);
+  }
+
+  float3 get_normal(const float2 &uv) const
+  {
+    if (is_flat) {
+      return normals[0];
+    }
+    return math::normalize(interp_barycentric_triangle(normals, uv));
+  }
+};
 
 struct RasterizeTile {
   Vector<RasterizeTriangle> *prepared_triangles = nullptr;
@@ -654,42 +689,7 @@ struct RasterizeTile {
   }
 };
 
-struct RasterizeTriangle {
-  uint32_t raster_index;
 
-  /* UV coordinates with the CCG. All vertices belong to the same grid. */
-  int grid_index;
-  float2 grid_uvs[3];
-
-  /* UV texture coordinates of the triangle vertices within the tile. */
-  float2 tex_uvs[3];
-
-  /* Positions and normals of the vertices, at the bake level. */
-  float3 positions[3];
-  float3 normals[3];
-
-  /* Triangle is shaded flat: it has the same normal at every point of its surface.
-   * Face normal is stored in all elements of the normals array. */
-  bool is_flat;
-
-  /* Optional tangents.
-   * The uv_tangents might be uninitialized if has_uv_tangents=false. */
-  bool has_uv_tangents;
-  float4 uv_tangents[3] = {};
-
-  float3 get_position(const float2 &uv) const
-  {
-    return interp_barycentric_triangle(positions, uv);
-  }
-
-  float3 get_normal(const float2 &uv) const
-  {
-    if (is_flat) {
-      return normals[0];
-    }
-    return math::normalize(interp_barycentric_triangle(normals, uv));
-  }
-};
 
 struct RasterizeQuad {
   uint32_t raster_index;
@@ -5875,6 +5875,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
 
 bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
 {
+  using namespace blender::render;
   const bool diagnostic = bake_vse_flag("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04") &&
                           bake_vse_flag("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04");
   if (diagnostic) {
