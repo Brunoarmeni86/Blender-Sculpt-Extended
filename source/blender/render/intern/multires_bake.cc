@@ -140,6 +140,10 @@ namespace render {
 unsigned int multires_bake_avx2_coverage(const float *x, const float *y);
 void multires_bake_avx2_grid(const float *u, const float *v,
                              const float *gx, const float *gy, float *x, float *y);
+unsigned int multires_bake_avx2_resolve_coverage_grid(
+    const float *x, const float *y, double a, double b, double c, double d,
+    double det, float *u, float *v, const float *gx, const float *gy,
+    float *grid_x, float *grid_y);
 unsigned int multires_bake_avx2_resolve_coverage(const float *x, const float *y,
                                                 double a, double b, double c, double d,
                                                 double det, float *u, float *v);
@@ -1324,10 +1328,24 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     const bool fused_uv_coverage = vector_uv &&
         bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04") &&
         bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_FIX04");
+    const bool fused_grid = fused_uv_coverage &&
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04") &&
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04");
+    float fused_grid_x[16], fused_grid_y[16];
     unsigned int fused_mask = 0;
     if (vector_uv) {
       float u[16], v[16];
-      if (fused_uv_coverage) {
+      if (fused_grid) {
+        float gx[3], gy[3];
+        for (int i = 0; i < 3; ++i) {
+          gx[i] = triangle.grid_uvs[i].x;
+          gy[i] = triangle.grid_uvs[i].y;
+        }
+        fused_mask = ::blender::render::multires_bake_avx2_resolve_coverage_grid(
+            dx, dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d, uv_solver.det,
+            u, v, gx, gy, fused_grid_x, fused_grid_y);
+      }
+      else if (fused_uv_coverage) {
         fused_mask = ::blender::render::multires_bake_avx2_resolve_coverage(
             dx, dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d, uv_solver.det, u, v);
       }
@@ -1392,7 +1410,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     const bool vector_grid = avx2_available && mask == 0xffffu &&
                              bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04");
     float grid_x[16], grid_y[16];
-    if (vector_grid) {
+    if (vector_grid && !fused_grid) {
       float u[16], v[16], gx[3], gy[3];
       for (int i = 0; i < 16; ++i) {
         u[i] = bary_batch[i].x;
@@ -1412,7 +1430,21 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
       const float2 bary = bary_batch[i];
       packet.bary[packet.count] = bary;
 #ifdef BSE_BAKE_MSVC_AVX2
-      if (vector_grid) {
+      const unsigned int group_mask = 15u << (i & ~3);
+      if (fused_grid && (fused_mask & group_mask) == group_mask) {
+        packet.grid[packet.count] = float2(fused_grid_x[i], fused_grid_y[i]);
+        if (verify_simd) {
+          const float2 native = interp_barycentric_triangle(triangle.grid_uvs, bary);
+          if (!(native.x == fused_grid_x[i] && native.y == fused_grid_y[i])) {
+            static std::atomic<unsigned int> reports{0};
+            if (reports.fetch_add(1, std::memory_order_relaxed) < 16) {
+              std::fprintf(stderr, "BSE FIX04 fused grid mismatch at %d,%d\n", x, y);
+            }
+          }
+          packet.grid[packet.count] = native;
+        }
+      }
+      else if (vector_grid && !fused_grid) {
         packet.grid[packet.count] = float2(grid_x[i], grid_y[i]);
         if (verify_simd) {
           const float2 native = interp_barycentric_triangle(triangle.grid_uvs, bary);
