@@ -4810,14 +4810,19 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     /* Invocation-local immutable triangle packets. Capture is only enabled
      * for the primary path when scalar shares its geometry or is absent. */
     Vector<Vector<RasterizeTriangle>> prepared_faces;
-    const bool prepare_packets = regional_owner &&
+    const uint64_t packet_budget = std::min<uint64_t>(
+        16ULL * 1024 * 1024, total_budget - scratch_bytes);
+    /* Include vector growth headroom and per-face container storage. */
+    const uint64_t packet_estimate = uint64_t(raster_mesh.corners_num) *
+        (4 * sizeof(RasterizeTriangle) + 2 * sizeof(Vector<RasterizeTriangle>));
+    bool prepare_packets = regional_owner &&
         bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_TRIANGLES_FIX04") &&
         (scalar_index < 0 ||
          (bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_QUAD_FIX04") &&
           tiles[0].cull_disjoint_uv == tiles[scalar_index].cull_disjoint_uv)) &&
-        uint64_t(raster_mesh.corners_num) *
-            (2 * sizeof(RasterizeTriangle) + sizeof(Vector<RasterizeTriangle>)) <=
-            16ULL * 1024 * 1024;
+        packet_estimate <= packet_budget;
+    uint64_t packet_count = 0;
+    const auto packet_start = std::chrono::steady_clock::now();
     if (prepare_packets) {
       for (const int face : arrays.faces.index_range()) {
         prepared_faces.append(Vector<RasterizeTriangle>());
@@ -4832,7 +4837,17 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
           rasterize_subdivided_face(*bakers[0], capture, arrays,
               reference.corner_grid_coords.as_span(), tangents.as_span(), face, unused);
         }
+        packet_count += prepared_faces.last().size();
       }
+    }
+    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_TRIANGLES_FIX04")) {
+      const double packet_ms = std::chrono::duration<double, std::milli>(
+          std::chrono::steady_clock::now() - packet_start).count();
+      std::fprintf(stderr,
+                   "[FUSION06_FIX04_PACKETS] admitted=%d triangles=%llu estimate=%llu budget=%llu ms=%.3f\n",
+                   int(prepare_packets), static_cast<unsigned long long>(packet_count),
+                   static_cast<unsigned long long>(packet_estimate),
+                   static_cast<unsigned long long>(packet_budget), packet_ms);
     }
     /* No native fallback after this boundary. */
     for (int i = 0; i < count; ++i) {
