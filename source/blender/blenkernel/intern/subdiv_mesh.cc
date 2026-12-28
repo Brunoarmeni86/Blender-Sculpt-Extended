@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
+#include <mutex>
 #include <vector>
 
 #include "DNA_key_types.h"
@@ -95,6 +97,11 @@ struct SubdivMeshContext {
 
   /* UV maps on the result mesh. Base mesh data was prepared in #eval_begin_from_mesh. */
   Vector<bke::SpanAttributeWriter<float2>> uv_maps;
+  std::mutex fix11_uv_mutex;
+  bool fix11_serial_uv = []() {
+    const char *flag = std::getenv("BLENDER_MULTIRES_BAKE_SERIAL_UV_FIX11");
+    return flag && flag[0] == '1' && flag[1] == '\0';
+  }();
 
   /* CD_ORCO/CD_CLOTH_ORCO interpolation. Base mesh data was prepared in #eval_begin_from_mesh. */
   float (*orco)[3];
@@ -1347,8 +1354,17 @@ static void subdiv_eval_uv_layer(SubdivMeshContext *ctx,
                                  const float v)
 {
   Subdiv *subdiv = ctx->subdiv;
-  for (const int i : ctx->uv_maps.index_range()) {
-    eval_face_varying(subdiv, i, ptex_face_index, u, v, ctx->uv_maps[i].span[corner_index]);
+  const auto evaluate = [&]() {
+    for (const int i : ctx->uv_maps.index_range()) {
+      eval_face_varying(subdiv, i, ptex_face_index, u, v, ctx->uv_maps[i].span[corner_index]);
+    }
+  };
+  if (ctx->fix11_serial_uv && !ctx->uv_maps.is_empty()) {
+    std::lock_guard<std::mutex> lock(ctx->fix11_uv_mutex);
+    evaluate();
+  }
+  else {
+    evaluate();
   }
 }
 
