@@ -80,6 +80,10 @@
 #  define BSE_BAKE_AVX2_TARGET 1
 #endif
 
+#ifdef BSE_BAKE_MSVC_AVX2
+#  include <intrin.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -130,6 +134,12 @@
 #include "RE_texture_margin.h"
 
 namespace blender {
+#ifdef BSE_BAKE_MSVC_AVX2
+namespace render {
+unsigned int multires_bake_avx2_coverage(const float *x, const float *y);
+}
+#endif
+
 
 bool RE_multires_bake_source_supported(const MultiresModifierData &mmd)
 {
@@ -1168,8 +1178,36 @@ static unsigned int fusion_coverage_mask_avx2_fix04(const float2 *bary)
 }
 #endif
 
+#ifdef BSE_BAKE_MSVC_AVX2
+static bool msvc_avx2_available_fix04()
+{
+  int regs[4];
+  __cpuid(regs, 0);
+  if (regs[0] < 7) { return false; }
+  __cpuid(regs, 1);
+  if ((regs[2] & ((1 << 27) | (1 << 28))) != ((1 << 27) | (1 << 28))) {
+    return false;
+  }
+  if ((_xgetbv(0) & 6) != 6) { return false; }
+  __cpuidex(regs, 7, 0);
+  return (regs[1] & (1 << 5)) != 0;
+}
+#endif
+
 static unsigned int fusion_coverage_mask_fix04(const float2 *bary, const int count)
 {
+#ifdef BSE_BAKE_MSVC_AVX2
+  static const bool avx2_available = msvc_avx2_available_fix04();
+  if (count == 16 && avx2_available &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04")) {
+    float x[16], y[16];
+    for (int i = 0; i < 16; ++i) {
+      x[i] = bary[i].x;
+      y[i] = bary[i].y;
+    }
+    return ::blender::render::multires_bake_avx2_coverage(x, y);
+  }
+#endif
 #ifdef BSE_BAKE_AVX2_TARGET
   static const bool avx2_available = __builtin_cpu_supports("avx2");
   if (count == 16 && avx2_available &&
