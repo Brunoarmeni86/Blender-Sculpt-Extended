@@ -604,6 +604,8 @@ struct RasterizeTile {
   {
     return pixel - regional_scalar_offset;
   }
+  const MultiresBaker *shared_scalar_baker = nullptr;
+  const RasterizeTile *shared_scalar_tile = nullptr;
   QualityPixelOwners *regional_owner = nullptr;
   int64_t regional_owner_offset = 0;
   QualityPixelOwners &pixel_owners() const
@@ -1909,6 +1911,9 @@ static void rasterize_quad(const MultiresBaker &baker,
       triangle.uv_tangents[2] = quad.uv_tangents[triangle_idx.z];
     }
 
+    if (tile.shared_scalar_baker && tile.shared_scalar_tile) {
+      rasterize_triangle(*tile.shared_scalar_baker, *tile.shared_scalar_tile, triangle, result);
+    }
     rasterize_triangle(baker, tile, triangle, result);
   }
 }
@@ -4739,7 +4744,12 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
               clipped[0].fusion_follower_tiles[follower++] = &clipped[i];
             }
           }
-          if (scalar_index >= 0) {
+          if (scalar_index >= 0 && bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_QUAD_FIX04") &&
+              clipped[0].cull_disjoint_uv == clipped[scalar_index].cull_disjoint_uv) {
+            clipped[0].shared_scalar_baker = bakers[scalar_index].get();
+            clipped[0].shared_scalar_tile = &clipped[scalar_index];
+          }
+          else if (scalar_index >= 0) {
             if (!reference.highres_bake_mesh && geometry.level == 0) {
               rasterize_base_face(*bakers[scalar_index], clipped[scalar_index], arrays,
                                   tangents.as_span(), face, local);
