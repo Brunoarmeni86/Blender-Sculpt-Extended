@@ -1880,6 +1880,23 @@ static void rasterize_quad(const MultiresBaker &baker,
                            const RasterizeQuad &quad,
                            RasterizeResult &result)
 {
+  /* Conservative rejection before constructing triangles. Nonfinite coordinates
+   * retain the original raster path; two pixels cover all HQ sample offsets. */
+  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_QUAD_CULL_FIX04") &&
+      (tile.region_y_begin > 0 || tile.region_y_end < tile.ibuf->y))
+  {
+    double lo = double(tile.ibuf->y), hi = 0.0;
+    bool finite = true;
+    for (int i = 0; i < 4; ++i) {
+      const double y = double(quad.tex_uvs[i].y) * tile.ibuf->y;
+      if (!std::isfinite(y)) { finite = false; break; }
+      lo = std::min(lo, y);
+      hi = std::max(hi, y);
+    }
+    if (finite && (hi + 2.0 < tile.region_y_begin || lo - 2.0 >= tile.region_y_end)) {
+      return;
+    }
+  }
   RasterizeTriangle triangle;
   triangle.grid_index = quad.grid_index;
   triangle.is_flat = quad.is_flat;
