@@ -93,6 +93,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 #include <utility>
 
 #include "DNA_mesh_types.h"
@@ -1288,8 +1289,11 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
   float2 bary_sum(0.0f, 0.0f);
   if (side == 4 && bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_COVERAGE_FIX04")) {
     const bool prepared_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04");
-    const FusionPreparedUVFix04 local_uv = shared_uv ? *shared_uv : FusionPreparedUVFix04(triangle);
-    const FusionPreparedUVFix04 &uv_solver = local_uv;
+    std::optional<FusionPreparedUVFix04> local_uv;
+    if (!shared_uv) {
+      local_uv.emplace(triangle);
+    }
+    const FusionPreparedUVFix04 &uv_solver = shared_uv ? *shared_uv : *local_uv;
     float2 bary_batch[16];
 #ifdef BSE_BAKE_MSVC_AVX2
     static const bool avx2_available = msvc_avx2_available_fix04();
@@ -2066,7 +2070,10 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
   const bool reuse_uv = side == 4 && tile.fusion_follower_count > 0 &&
                         bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04") &&
                         bake_vse_flag("BLENDER_MULTIRES_BAKE_TRIANGLE_UV_FIX04");
-  const FusionPreparedUVFix04 shared_uv(triangle);
+  std::optional<FusionPreparedUVFix04> shared_uv;
+  if (reuse_uv) {
+    shared_uv.emplace(triangle);
+  }
   const int w = tile.ibuf->x;
   const int h = tile.ibuf->y;
   double px[3], py[3];
@@ -2121,7 +2128,7 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
     const int x0 = int(std::clamp(std::ceil(x_min - sample_max), 0.0, double(w)));
     const int x1 = int(std::clamp(std::floor(x_max - sample_min) + 1.0, 0.0, double(w)));
     for (int x = x0; x < x1; x++) {
-      set_rast_triangle(baker, tile, triangle, x, y, result, reuse_uv ? &shared_uv : nullptr);
+      set_rast_triangle(baker, tile, triangle, x, y, result, shared_uv ? &*shared_uv : nullptr);
     }
   }
 }
