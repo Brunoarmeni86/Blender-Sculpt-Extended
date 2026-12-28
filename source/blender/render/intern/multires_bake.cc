@@ -3018,6 +3018,7 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
                                   const RasterizeFace &rasterize_face,
                                   const RasterizeTile *regional_tile = nullptr)
 {
+  const bool verify_batches = bake_vse_flag("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04");
   const bool batch = bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_REDUCE_V01");
   const int64_t face_count = face_indices ? face_indices->size() : mesh_arrays.faces.size();
   SpinLock spin_lock;
@@ -3074,6 +3075,9 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
           result.height_max = std::max(result.height_max, local.height_max);
           BLI_spin_unlock(&spin_lock);
         }
+        if (verify_batches) {
+          fusion_verify_worker_batch_fix04().flush();
+        }
       });
       if (bake.do_update) {
         *bake.do_update = true;
@@ -3109,6 +3113,9 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
     if (batch) {
       publish(range_result, range_count);
     }
+    if (verify_batches) {
+      fusion_verify_worker_batch_fix04().flush();
+    }
   };
   if (stable_order || bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02")) {
     if (stable_order && face_indices) {
@@ -3119,6 +3126,9 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
         RasterizeResult local;
         rasterize_face(face, local, 0, 2147483647);
         publish(local, 1);
+      }
+      if (verify_batches) {
+        fusion_verify_worker_batch_fix04().flush();
       }
     }
     else {
