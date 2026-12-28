@@ -140,6 +140,9 @@ namespace render {
 unsigned int multires_bake_avx2_coverage(const float *x, const float *y);
 void multires_bake_avx2_grid(const float *u, const float *v,
                              const float *gx, const float *gy, float *x, float *y);
+unsigned int multires_bake_avx2_resolve_coverage(const float *x, const float *y,
+                                                double a, double b, double c, double d,
+                                                double det, float *u, float *v);
 void multires_bake_avx2_resolve(const float *x, const float *y, double a, double b,
                                double c, double d, double det, float *u, float *v);
 }
@@ -1318,16 +1321,30 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
       }
     }
 #ifdef BSE_BAKE_MSVC_AVX2
+    const bool fused_uv_coverage = vector_uv &&
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04") &&
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_FIX04");
+    unsigned int fused_mask = 0;
     if (vector_uv) {
       float u[16], v[16];
-      ::blender::render::multires_bake_avx2_resolve(
-          dx, dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d, uv_solver.det, u, v);
+      if (fused_uv_coverage) {
+        fused_mask = ::blender::render::multires_bake_avx2_resolve_coverage(
+            dx, dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d, uv_solver.det, u, v);
+      }
+      else {
+        ::blender::render::multires_bake_avx2_resolve(
+            dx, dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d, uv_solver.det, u, v);
+      }
       for (int i = 0; i < 16; ++i) {
         bary_batch[i] = float2(u[i], v[i]);
       }
     }
 #endif
-    unsigned int mask = fusion_coverage_mask_fix04(bary_batch, 16);
+    unsigned int mask =
+#ifdef BSE_BAKE_MSVC_AVX2
+        fused_uv_coverage ? fused_mask :
+#endif
+        fusion_coverage_mask_fix04(bary_batch, 16);
     const bool verify_simd = bake_vse_flag("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04");
     if (verify_simd) {
       unsigned int native_mask = 0;
