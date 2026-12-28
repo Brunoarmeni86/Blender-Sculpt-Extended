@@ -1303,6 +1303,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
   static const bool cached_avx2_fused_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_FIX04");
   static const bool cached_avx2_grid_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04");
   static const bool cached_avx2_fused_grid_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04");
+  static const bool cached_avx2_axes_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_AXES_FIX04");
   const float inv = 1.0f / float(side);
   const float2 center_st{(x + 0.5f) / tile.ibuf->x, (y + 0.5f) / tile.ibuf->y};
   const float2 center = prepared_center ? *prepared_center : resolve_tri_uv(
@@ -1336,7 +1337,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     const bool fused_grid = fused_uv_coverage &&
         (cache_flags ? cached_avx2_grid_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04")) &&
         (cache_flags ? cached_avx2_fused_grid_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04"));
-    const bool compact_axes = fused_grid && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_AXES_FIX04");
+    const bool compact_axes = fused_grid && (cache_flags ? cached_avx2_axes_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_AXES_FIX04"));
     float dx[16], dy[16];
     float axis_dx[4], axis_dy[4];
 #endif
