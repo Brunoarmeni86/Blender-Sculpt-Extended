@@ -4061,7 +4061,7 @@ enum class FusionPairStatus { Refused, Failed, Done };
 static bool adaptive_fusion_scratch_admitted(const int64_t pixels, const uint64_t stride)
 {
   const char *limit = std::getenv("BLENDER_MULTIRES_BAKE_FUSION_TOTAL_MIB");
-  uint64_t budget = limit ? stage_output_budget(limit) : 512ULL * 1024 * 1024;
+  uint64_t budget = limit ? render::stage_output_budget(limit) : 512ULL * 1024 * 1024;
 #ifdef _WIN32
   MEMORYSTATUSEX memory = {};
   memory.dwLength = sizeof(memory);
@@ -4295,7 +4295,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                                         Mesh &level_mesh,
                                         render::BakeReferenceCache &reference,
                                         const int selected_tile = -1,
-                                        MultiresBakeResult *deferred_scalar = nullptr)
+                                        render::MultiresBakeResult *deferred_scalar = nullptr)
 {
   using namespace blender::render;
   const auto refuse = [](const char *reason) {
