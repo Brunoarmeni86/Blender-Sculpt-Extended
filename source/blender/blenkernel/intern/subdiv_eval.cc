@@ -7,6 +7,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <cstdlib>
 #include <vector>
@@ -171,7 +172,7 @@ static void set_face_varying_data_from_uv_task(void *__restrict userdata,
   }
 }
 
-static void set_face_varying_data_from_uv(Subdiv *subdiv,
+static bool set_face_varying_data_from_uv(Subdiv *subdiv,
                                           const Mesh *mesh,
                                           const Span<float2> uv_map,
                                           const int layer_index)
@@ -181,6 +182,12 @@ static void set_face_varying_data_from_uv(Subdiv *subdiv,
   const int num_faces = topology_refiner->base_level().GetNumFaces();
 
   const int num_fvar_values = topology_refiner->base_level().GetNumFVarValues(layer_index);
+  if (num_fvar_values == 0) {
+    return num_faces == 0;
+  }
+  if (num_fvar_values < 0) {
+    return false;
+  }
   /* Use a temporary buffer so we do not upload UVs one at a time to the GPU. */
   float (*buffer)[2] = MEM_new_array_uninitialized<float[2]>(size_t(num_fvar_values), __func__);
 
@@ -204,6 +211,7 @@ static void set_face_varying_data_from_uv(Subdiv *subdiv,
     /* Select the same last corner as FIX12, then gather each index exactly once. */
     std::vector<int> owners(size_t(num_fvar_values), -1);
     bool valid = num_faces == ctx.faces.size();
+    size_t shared_conflicts = 0;
     for (int face = 0; valid && face < num_faces; ++face) {
       const auto indices = topology_refiner->base_level().GetFaceFVarValues(face, layer_index);
       const IndexRange corners = ctx.faces[face];
@@ -217,13 +225,28 @@ static void set_face_varying_data_from_uv(Subdiv *subdiv,
           valid = false;
           break;
         }
-        owners[index] = int(corners.start()) + i;
+        const int corner = int(corners.start()) + i;
+        if (corner < 0 || corner >= uv_map.size() ||
+            !std::isfinite(uv_map[corner].x) || !std::isfinite(uv_map[corner].y)) {
+          valid = false;
+          break;
+        }
+        const int previous = owners[index];
+        if (previous >= 0 &&
+            (uv_map[previous].x != uv_map[corner].x || uv_map[previous].y != uv_map[corner].y)) {
+          ++shared_conflicts;
+        }
+        owners[index] = corner;
       }
     }
     valid = valid && std::all_of(owners.begin(), owners.end(), [&](const int corner) {
       return corner >= 0 && corner < uv_map.size();
     });
     if (valid) {
+      if (shared_conflicts != 0) {
+        std::fprintf(stderr, "FIX14_UV_SHARED_CONFLICT layer=%d count=%zu\n",
+                     layer_index, shared_conflicts);
+      }
       struct GatherContext {
         const std::vector<int> *owners;
         Span<float2> uv;
@@ -236,17 +259,9 @@ static void set_face_varying_data_from_uv(Subdiv *subdiv,
           }, &parallel_range_settings);
     }
     else {
-      /* Never upload uninitialized UVs. Report unsupported topology explicitly. */
-      std::fprintf(stderr, "FIX14_UV_OWNER_INVALID layer=%d\\n", layer_index);
-      for (int index = 0; index < num_fvar_values; ++index) {
-        buffer[index][0] = buffer[index][1] = 0.0f;
-      }
-      for (int index = 0; index < num_fvar_values; ++index) {
-        const int corner = owners[index];
-        if (corner >= 0 && corner < uv_map.size()) {
-          copy_v2_v2(buffer[index], uv_map[corner]);
-        }
-      }
+      std::fprintf(stderr, "FIX14_UV_OWNER_INVALID layer=%d\n", layer_index);
+      MEM_delete(buffer);
+      return false;
     }
   }
   else if (serial_uv && serial_uv[0] == '1' && serial_uv[1] == '\0') {
@@ -262,6 +277,7 @@ static void set_face_varying_data_from_uv(Subdiv *subdiv,
   evaluator->eval_output->setFaceVaryingData(layer_index, &buffer[0][0], 0, num_fvar_values);
 
   MEM_delete(buffer);
+  return true;
 }
 
 static void set_vert_data_from_orco(Subdiv *subdiv, const Mesh *mesh)
@@ -348,7 +364,9 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
   VectorSet<StringRefNull> uv_map_names = mesh->uv_map_names();
   for (const int i : uv_map_names.index_range()) {
     const VArraySpan uv_map = *attributes.lookup<float2>(uv_map_names[i], bke::AttrDomain::Corner);
-    set_face_varying_data_from_uv(subdiv, mesh, uv_map, i);
+    if (!set_face_varying_data_from_uv(subdiv, mesh, uv_map, i)) {
+      return false;
+    }
   }
   profile.mark("face_varying_uv");
   /* Set vertex data to orco. */
