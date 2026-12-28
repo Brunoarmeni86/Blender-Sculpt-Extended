@@ -1290,6 +1290,31 @@ struct FusionPreparedUVFix04 {
   }
 };
 
+/* Worker-local diagnostic batches. Emit additive counters and squared errors
+ * so the qualification harness can merge reports without averaging RMS values. */
+struct FusionVerifyBatchFix04 {
+  uint64_t pixels = 0, changed = 0, nonfinite = 0, masks = 0;
+  double squared = 0.0, maximum = 0.0;
+  void flush()
+  {
+    if (!pixels) {
+      return;
+    }
+    std::fprintf(stderr,
+                 "BSE FIX04 verify_batch pixels=%llu samples=%llu changed=%llu "
+                 "nonfinite=%llu masks=%llu squared=%.17g max=%.17g\n",
+                 (unsigned long long)pixels, (unsigned long long)(pixels * 16),
+                 (unsigned long long)changed, (unsigned long long)nonfinite,
+                 (unsigned long long)masks, squared, maximum);
+    pixels = changed = nonfinite = masks = 0;
+    squared = maximum = 0.0;
+  }
+  ~FusionVerifyBatchFix04()
+  {
+    flush();
+  }
+};
+
 static bool fusion_collect_pixel(const RasterizeTile &tile,
                                  const RasterizeTriangle &triangle,
                                  const int x, const int y, const int side,
@@ -1511,6 +1536,18 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
         }
       }
 #endif
+      if (bake_vse_flag("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04")) {
+        static thread_local FusionVerifyBatchFix04 batch;
+        ++batch.pixels;
+        batch.changed += changed;
+        batch.nonfinite += nonfinite;
+        batch.masks += unsigned(native_mask != mask);
+        batch.squared += sum_squared;
+        batch.maximum = std::max(batch.maximum, max_error);
+        if (batch.pixels >= 4096) {
+          batch.flush();
+        }
+      }
       mask = native_mask;
     }
 #ifdef BSE_BAKE_MSVC_AVX2
