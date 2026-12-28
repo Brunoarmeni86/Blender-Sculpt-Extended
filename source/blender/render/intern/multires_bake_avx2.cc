@@ -57,4 +57,33 @@ void multires_bake_avx2_grid(const float *u, const float *v,
     _mm256_storeu_ps(y + i, py);
   }
 }
+/* Keep rounded barycentric coordinates in registers for coverage testing. */
+unsigned int multires_bake_avx2_resolve_coverage(const float *x, const float *y,
+                                                const double a, const double b,
+                                                const double c, const double d,
+                                                const double det, float *u, float *v)
+{
+  const __m256d divisor = _mm256_set1_pd(det);
+  const __m128 epsilon = _mm_set1_ps(-1.0e-6f);
+  const __m128 one = _mm_set1_ps(1.0f);
+  unsigned int mask = 0;
+  for (int i = 0; i < 16; i += 4) {
+    const __m256d dx = _mm256_cvtps_pd(_mm_loadu_ps(x + i));
+    const __m256d dy = _mm256_cvtps_pd(_mm_loadu_ps(y + i));
+    const __m256d nu = _mm256_sub_pd(_mm256_mul_pd(_mm256_set1_pd(d), dx),
+                                     _mm256_mul_pd(_mm256_set1_pd(b), dy));
+    const __m256d nv = _mm256_add_pd(_mm256_mul_pd(_mm256_set1_pd(-c), dx),
+                                     _mm256_mul_pd(_mm256_set1_pd(a), dy));
+    const __m128 bu = _mm256_cvtpd_ps(_mm256_div_pd(nu, divisor));
+    const __m128 bv = _mm256_cvtpd_ps(_mm256_div_pd(nv, divisor));
+    const __m128 bw = _mm_sub_ps(_mm_sub_ps(one, bu), bv);
+    const __m128 valid = _mm_and_ps(_mm_and_ps(_mm_cmpge_ps(bu, epsilon),
+                                               _mm_cmpge_ps(bv, epsilon)),
+                                    _mm_cmpge_ps(bw, epsilon));
+    mask |= unsigned(_mm_movemask_ps(valid)) << i;
+    _mm_storeu_ps(u + i, bu);
+    _mm_storeu_ps(v + i, bv);
+  }
+  return mask;
+}
 }  // namespace blender::render
