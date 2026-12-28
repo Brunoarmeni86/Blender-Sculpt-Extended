@@ -137,6 +137,8 @@ namespace blender {
 #ifdef BSE_BAKE_MSVC_AVX2
 namespace render {
 unsigned int multires_bake_avx2_coverage(const float *x, const float *y);
+void multires_bake_avx2_resolve(const float *x, const float *y, double a, double b,
+                               double c, double d, double det, float *u, float *v);
 }
 #endif
 
@@ -1285,14 +1287,38 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     const bool prepared_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04");
     const FusionPreparedUVFix04 uv_solver(triangle);
     float2 bary_batch[16];
+#ifdef BSE_BAKE_MSVC_AVX2
+    static const bool avx2_available = msvc_avx2_available_fix04();
+    const bool vector_uv = prepared_uv && avx2_available &&
+                           std::isfinite(uv_solver.det) && std::abs(uv_solver.det) > 1.0e-5 &&
+                           bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_UV_FIX04");
+    float dx[16], dy[16];
+#endif
     for (int sy = 0; sy < 4; ++sy) {
       for (int sx = 0; sx < 4; ++sx) {
         const float2 st{(x + (float(sx) + 0.5f) * inv) / tile.ibuf->x,
                         (y + (float(sy) + 0.5f) * inv) / tile.ibuf->y};
+#ifdef BSE_BAKE_MSVC_AVX2
+        if (vector_uv) {
+          dx[sy * 4 + sx] = st.x - uv_solver.origin.x;
+          dy[sy * 4 + sx] = st.y - uv_solver.origin.y;
+          continue;
+        }
+#endif
         bary_batch[sy * 4 + sx] = prepared_uv ? uv_solver.resolve(st, triangle) :
             resolve_tri_uv(st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
       }
     }
+#ifdef BSE_BAKE_MSVC_AVX2
+    if (vector_uv) {
+      float u[16], v[16];
+      ::blender::render::multires_bake_avx2_resolve(
+          dx, dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d, uv_solver.det, u, v);
+      for (int i = 0; i < 16; ++i) {
+        bary_batch[i] = float2(u[i], v[i]);
+      }
+    }
+#endif
     const unsigned int mask = fusion_coverage_mask_fix04(bary_batch, 16);
     for (int i = 0; i < 16; ++i) {
       if (!(mask & (1u << i))) {
