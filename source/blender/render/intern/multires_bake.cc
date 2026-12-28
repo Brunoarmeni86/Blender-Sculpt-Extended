@@ -1140,11 +1140,12 @@ struct FusionPixelConsumer {
 static bool fusion_collect_pixel(const RasterizeTile &tile,
                                  const RasterizeTriangle &triangle,
                                  const int x, const int y, const int side,
-                                 FusionPixelSamples &packet)
+                                 FusionPixelSamples &packet,
+                                 const float2 *prepared_center = nullptr)
 {
   const float inv = 1.0f / float(side);
   const float2 center_st{(x + 0.5f) / tile.ibuf->x, (y + 0.5f) / tile.ibuf->y};
-  const float2 center = resolve_tri_uv(
+  const float2 center = prepared_center ? *prepared_center : resolve_tri_uv(
       center_st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
   const bool inside = barycentric_inside_triangle(center);
   float2 bary_sum(0.0f, 0.0f);
@@ -1219,7 +1220,8 @@ static bool flush_pixel(const MultiresBaker &baker,
                         const RasterizeTriangle &triangle,
                         const int x,
                         const int y,
-                        RasterizeResult &result)
+                        RasterizeResult &result,
+                        const float2 *prepared_center = nullptr)
 {
   const int quality_side = baker.supports_quality_supersampling() ?
                                multires_bake_quality_sample_side() :
@@ -1239,7 +1241,7 @@ static bool flush_pixel(const MultiresBaker &baker,
 
   if (quality_side <= 4 && tile.fusion_follower_count > 0) {
     FusionPixelSamples packet;
-    if (!fusion_collect_pixel(tile, triangle, x, y, quality_side, packet)) {
+    if (!fusion_collect_pixel(tile, triangle, x, y, quality_side, packet, prepared_center)) {
       return false;
     }
     BLI_assert(tile.fusion_follower_count < RasterizeTile::fusion_max_consumers);
@@ -1260,7 +1262,7 @@ static bool flush_pixel(const MultiresBaker &baker,
   int valid_samples = 0;
   const float inv_side = 1.0f / float(quality_side);
   const float2 center_st{(x + 0.5f) / tile.ibuf->x, (y + 0.5f) / tile.ibuf->y};
-  const float2 center_bary_uv = resolve_tri_uv(
+  const float2 center_bary_uv = prepared_center ? *prepared_center : resolve_tri_uv(
       center_st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
   const bool center_inside = barycentric_inside_triangle(center_bary_uv);
 
@@ -1660,7 +1662,8 @@ static void set_rast_triangle(const MultiresBaker &baker,
       SpinLock &lock = tile.coverage_locks->for_pixel(pixel);
       BLI_spin_lock(&lock);
       QualityPixelOwners &owners = tile.pixel_owners();
-      if (owners.better(tile.owner_index(pixel), owner) && flush_pixel(baker, tile, triangle, x, y, result)) {
+      if (owners.better(tile.owner_index(pixel), owner) && flush_pixel(baker, tile, triangle, x, y, result,
+          bake_vse_flag("BLENDER_MULTIRES_BAKE_CENTER_REUSE_FIX04") ? &bary_uv : nullptr)) {
         owners.publish(tile.owner_index(pixel), owner);
         tile.extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
         for (int i = 0; i < tile.fusion_follower_count; ++i) {
