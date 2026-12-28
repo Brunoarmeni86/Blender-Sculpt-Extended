@@ -144,6 +144,10 @@ unsigned int multires_bake_avx2_resolve_coverage_grid(
     const float *x, const float *y, double a, double b, double c, double d,
     double det, float *u, float *v, const float *gx, const float *gy,
     float *grid_x, float *grid_y);
+unsigned int multires_bake_avx2_resolve_coverage_grid_axes(
+    const float *x, const float *y, double a, double b, double c, double d,
+    double det, float *u, float *v, const float *gx, const float *gy,
+    float *grid_x, float *grid_y);
 unsigned int multires_bake_avx2_resolve_coverage(const float *x, const float *y,
                                                 double a, double b, double c, double d,
                                                 double det, float *u, float *v);
@@ -1327,10 +1331,11 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
                            uv_solver.vector_eligible &&
                            (cache_flags ? cached_avx2_uv_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_UV_FIX04"));
     float dx[16], dy[16];
+    float axis_dx[4], axis_dy[4];
 #endif
 #ifdef BSE_BAKE_MSVC_AVX2
     if (vector_uv) {
-      float axis_dx[4], axis_dy[4];
+
       for (int i = 0; i < 4; ++i) {
         axis_dx[i] = sample_x[i] - uv_solver.origin.x;
         axis_dy[i] = sample_y[i] - uv_solver.origin.y;
@@ -1387,9 +1392,16 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
           gx[i] = triangle.grid_uvs[i].x;
           gy[i] = triangle.grid_uvs[i].y;
         }
+        if (bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_AXES_FIX04")) {
+          fused_mask = ::blender::render::multires_bake_avx2_resolve_coverage_grid_axes(
+              axis_dx, axis_dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d,
+              uv_solver.det, u, v, gx, gy, grid_x, grid_y);
+        }
+        else {
         fused_mask = ::blender::render::multires_bake_avx2_resolve_coverage_grid(
             dx, dy, uv_solver.a, uv_solver.b, uv_solver.c, uv_solver.d, uv_solver.det,
             u, v, gx, gy, grid_x, grid_y);
+        }
       }
       else if (fused_uv_coverage) {
         fused_mask = ::blender::render::multires_bake_avx2_resolve_coverage(
