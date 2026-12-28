@@ -1286,16 +1286,27 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
                                  const float2 *prepared_center = nullptr,
                                  const FusionPreparedUVFix04 *shared_uv = nullptr)
 {
+  /* Opt-in process-lifetime snapshot for fixed-environment benchmark runs. */
+  static const bool cache_flags = bake_vse_flag("BLENDER_MULTIRES_BAKE_CACHE_FLAGS_FIX04");
+  static const bool cached_interior_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_INTERIOR_FIX04");
+  static const bool cached_batch_coverage_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_COVERAGE_FIX04");
+  static const bool cached_prepared_uv_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04");
+  static const bool cached_avx2_uv_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_UV_FIX04");
+  static const bool cached_simd_verify_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04");
+  static const bool cached_avx2_coverage_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04");
+  static const bool cached_avx2_fused_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_FIX04");
+  static const bool cached_avx2_grid_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04");
+  static const bool cached_avx2_fused_grid_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04");
   const float inv = 1.0f / float(side);
   const float2 center_st{(x + 0.5f) / tile.ibuf->x, (y + 0.5f) / tile.ibuf->y};
   const float2 center = prepared_center ? *prepared_center : resolve_tri_uv(
       center_st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
   const bool inside = barycentric_inside_triangle(center);
-  const bool needs_mean = !bake_vse_flag("BLENDER_MULTIRES_BAKE_INTERIOR_FIX04") ||
+  const bool needs_mean = !(cache_flags ? cached_interior_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_INTERIOR_FIX04")) ||
                           (!inside && !tile.pixel_owners().is_empty());
   float2 bary_sum(0.0f, 0.0f);
-  if (side == 4 && bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_COVERAGE_FIX04")) {
-    const bool prepared_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04");
+  if (side == 4 && (cache_flags ? cached_batch_coverage_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_COVERAGE_FIX04"))) {
+    const bool prepared_uv = (cache_flags ? cached_prepared_uv_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04"));
     std::optional<FusionPreparedUVFix04> local_uv;
     if (!shared_uv) {
       local_uv.emplace(triangle);
@@ -1306,7 +1317,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     static const bool avx2_available = msvc_avx2_available_fix04();
     const bool vector_uv = prepared_uv && avx2_available &&
                            std::isfinite(uv_solver.det) && std::abs(uv_solver.det) > 1.0e-5 &&
-                           bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_UV_FIX04");
+                           (cache_flags ? cached_avx2_uv_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_UV_FIX04"));
     float dx[16], dy[16];
 #endif
 #ifdef BSE_BAKE_MSVC_AVX2
@@ -1332,14 +1343,14 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
       }
     }
     }
-    const bool verify_simd = bake_vse_flag("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04");
+    const bool verify_simd = (cache_flags ? cached_simd_verify_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04"));
 #ifdef BSE_BAKE_MSVC_AVX2
     const bool fused_uv_coverage = vector_uv &&
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04") &&
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_FIX04");
+        (cache_flags ? cached_avx2_coverage_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04")) &&
+        (cache_flags ? cached_avx2_fused_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_FIX04"));
     const bool fused_grid = fused_uv_coverage &&
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04") &&
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04");
+        (cache_flags ? cached_avx2_grid_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04")) &&
+        (cache_flags ? cached_avx2_fused_grid_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04"));
     float grid_x[16], grid_y[16];
     unsigned int fused_mask = 0;
     float u[16], v[16];
@@ -1419,7 +1430,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
 #ifdef BSE_BAKE_MSVC_AVX2
     /* Avoid evaluating rejected lanes: use the vector path only for full coverage. */
     const bool vector_grid = avx2_available && mask == 0xffffu &&
-                             bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04");
+                             (cache_flags ? cached_avx2_grid_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04"));
     if (vector_grid && !fused_grid) {
       float gx[3], gy[3];
       /* Verification replaces candidate UVs with native values. Repack only
