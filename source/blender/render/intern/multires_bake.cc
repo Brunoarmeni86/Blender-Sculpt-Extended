@@ -1257,6 +1257,7 @@ struct FusionPixelConsumer {
 struct FusionPreparedUVFix04 {
   float2 origin;
   double a, b, c, d, det;
+  bool vector_eligible;
 
   explicit FusionPreparedUVFix04(const RasterizeTriangle &tri)
       : origin(tri.tex_uvs[2]),
@@ -1264,7 +1265,8 @@ struct FusionPreparedUVFix04 {
         b(tri.tex_uvs[1].x - origin.x),
         c(tri.tex_uvs[0].y - origin.y),
         d(tri.tex_uvs[1].y - origin.y),
-        det(a * d - c * b)
+        det(a * d - c * b),
+        vector_eligible(std::isfinite(det) && std::abs(det) > 1.0e-5)
   {
   }
 
@@ -1316,7 +1318,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
 #ifdef BSE_BAKE_MSVC_AVX2
     static const bool avx2_available = msvc_avx2_available_fix04();
     const bool vector_uv = prepared_uv && avx2_available &&
-                           std::isfinite(uv_solver.det) && std::abs(uv_solver.det) > 1.0e-5 &&
+                           uv_solver.vector_eligible &&
                            (cache_flags ? cached_avx2_uv_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_UV_FIX04"));
     float dx[16], dy[16];
 #endif
