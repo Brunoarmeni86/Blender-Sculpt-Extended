@@ -831,6 +831,7 @@ class MultiresBaker {
 
   /* Identical non-null keys promise identical HQ object-space samples. */
   virtual const void *quality_sample_key() const { return nullptr; }
+  virtual bool quality_full_center_only() const { return false; }
 
   virtual float3 finalize_quality_samples(const float3 &sum, const int samples) const
   {
@@ -1206,7 +1207,14 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
     if (key) {
       for (int i = 0; i < cached; ++i) { if (keys[i] == key) { hit = i; break; } }
     }
-    if (hit >= 0) {
+    const int side = multires_bake_quality_sample_side();
+    const bool center_only = bake_vse_flag("BLENDER_MULTIRES_BAKE_VECTOR_CENTER_FIX04") &&
+        consumer.baker->quality_full_center_only() && side > 1 &&
+        packet.count == side * side;
+    if (center_only) {
+      /* Vector finalization uses the exact center and ignores the sum. */
+    }
+    else if (hit >= 0) {
       sum = sums[hit];
     }
     else if (packet.center_fallback) {
@@ -1219,7 +1227,7 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
             triangle, packet.bary[i], packet.grid[i], *consumer.result);
       }
     }
-    if (key && hit < 0 && cached < 4) {
+    if (!center_only && key && hit < 0 && cached < 4) {
       keys[cached] = key;
       sums[cached++] = sum;
     }
@@ -2085,6 +2093,7 @@ class MultiresVectorDisplacementBaker : public MultiresBaker {
   }
 
   const void *quality_sample_key() const override { return &high_subdiv_ccg_; }
+  bool quality_full_center_only() const override { return true; }
 
   float3 bake_quality_sample(const RasterizeTriangle &triangle,
                              const float2 &bary_uv,
