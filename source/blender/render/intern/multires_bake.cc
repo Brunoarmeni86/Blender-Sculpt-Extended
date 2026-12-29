@@ -4804,8 +4804,12 @@ struct MultiresBakePrepared {
  * Both remain reference-owned for the duration of synchronous raster work. */
 static GridCoordRasterView bake_reference_raster_view(const render::BakeReferenceCache &reference)
 {
-  const bool use_compact =
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16") &&
+  /* Once legacy storage has been released, the validated compact payload is
+   * the only remaining representation. Do not let an environment change
+   * between passes select an empty legacy span. */
+  const bool legacy_released = reference.corner_grid_coords.is_empty() &&
+                               reference.verified_grid_corner_count > 0;
+  const bool compact_valid =
       reference.compact_shadow_verified &&
       reference.compact_grid_coords.compact &&
       reference.verified_grid_corner_count > 0 &&
@@ -4813,10 +4817,11 @@ static GridCoordRasterView bake_reference_raster_view(const render::BakeReferenc
       reference.compact_grid_coords.corner_uvs.size() ==
           reference.verified_grid_corner_count &&
       reference.compact_grid_coords.face_grid_indices.size() ==
-          reference.verified_grid_face_count &&
-      (reference.corner_grid_coords.size() == reference.verified_grid_corner_count ||
-       (reference.corner_grid_coords.is_empty() &&
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_RELEASE_FIX16")));
+          reference.verified_grid_face_count;
+  const bool use_compact =
+      compact_valid &&
+      (legacy_released || bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16"));
+  BLI_assert(!legacy_released || compact_valid);
   return use_compact ? GridCoordRasterView(reference.compact_grid_coords) :
                        GridCoordRasterView(reference.corner_grid_coords.as_span());
 }
