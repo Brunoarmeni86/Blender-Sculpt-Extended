@@ -1,0 +1,37 @@
+# FIX16-B2 — Q01 cumulative qualification gate
+
+Static audit checkpoint, 2026-12-29. Branch: `experiment/bakemaster01-fix16-b2`. No native compilation, tests, benchmark or GitHub Actions executed by this audit.
+
+## Source routes inspected
+
+- `bake_passes_impl`: the fusion-group attempt precedes fusion-pair, followed by ordinary `bake_prepared_pass`; `FusionPairStatus::Failed` terminates the batch, whereas refusal allows another route.
+- The ordinary multipass route keeps a reference only for consecutive passes with matching high-reference mode and with `BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01` enabled.
+- `prepare_bake_reference` now checks pointer identity (cage, level mesh, evaluator), level/top level, source and level element counts, and coordinate payload size/availability. It rebuilds on mismatch.
+- The compact reader is selected after shadow verification and validates raster face/corner sizes; opt-in release requires both compact read and compact release flags.
+- Fusion pair/group pixel availability and alias checks precede destructive tile clears; the tiled scalar finish branch has explicit cleanup.
+
+## Unresolved blockers (do not promote)
+
+**Q01-01 — Geometry revisions:** pointer/count checks cannot detect in-place vertex, UV, topology or evaluator edits. Establish an authoritative invalidation/revision contract or constrain reference reuse to a provably immutable invocation scope. Do not add a per-pass O(N) fingerprint without measurements.
+
+**Q01-02 — Native compilation:** MSVC Release/Debug build on the intended Windows runner, including local RAII destructor, mesh/evaluator pointer types, array/Span constructors, and nested fusion/tiled paths.
+
+**Q01-03 — Lifetime:** verify that no borrowed `MeshArrays`, `GridCoordRasterView`, worker, or filtering view survives `reference.clear()`; include prepared, tiled, failure and cancellation paths.
+
+**Q01-04 — Output semantics:** `Failed` blocks fallback but does not restore already-written pixels. Validate cancellation, buffer alias/unavailable, finish failure and sequential group partial commits.
+
+**Q01-05 — Correctness:** pixel-exact parity where required (normal/displacement/vector), mixed batches, UDIM/tiled, L0 and high-reference, sparse/degenerate UVs and invalid compact layouts.
+
+**Q01-06 — Memory/performance:** compare legacy, compact shadow and compact release; report peak process RSS/commit, mesh/reference bytes, raster time and full bake time. The shadow allocation budget is not a process-wide peak-memory bound.
+
+## Proposed one-campaign sequence — requires explicit user approval
+
+1. Build and compile smoke on Windows/MSVC, collect compiler errors before any benchmarks.
+2. Run focused correctness/lifetime/failure-injection tests; stop promotion on first correctness failure.
+3. Run output parity matrix, including multipass, fusion, UDIM, cancellation and prepared handoff.
+4. Only after correctness, run a single A/B/C performance campaign (legacy/shadow/release) with memory peaks and confidence intervals.
+5. Publish run IDs, exact commit, flags, logs, artifacts and a PASS/FAIL/UNVERIFIED table. Never infer PASS from successful compilation alone.
+
+## Status
+
+Implementation on experimental branch only. **Q01 is UNVERIFIED.** BUILD10 and main are protected. No automatic test/Action launch.
