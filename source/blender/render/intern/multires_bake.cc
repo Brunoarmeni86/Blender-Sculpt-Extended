@@ -5259,12 +5259,15 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
   {
     BakeStageTimer timer("image_finish");
     if (result.staged && !raster_ok) {
+      /* Raster workers and their mesh views have unwound at this point. */
+      reference.clear();
       return false;
     }
     raster_ok = finish_images(bake, *filter_mesh, result) && raster_ok;
   }
 
-  if (!keep_reference) {
+  /* A failed raster/finish must never leave a ready cache for the next pass. */
+  if (!keep_reference || !raster_ok) {
     reference.clear();
   }
   return raster_ok;
