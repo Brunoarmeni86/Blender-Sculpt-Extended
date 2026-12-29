@@ -5362,6 +5362,7 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
   }
   const BakeSampledSurface samples = sampled_surface_view(ccg);
   if (!sampled_surface_valid(samples, a.type) || !sampled_surface_valid(samples, b.type)) {
+    reference.clear();
     return FusionPairStatus::Failed;
   }
   const Mesh &raster_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh : level_mesh;
@@ -5369,6 +5370,7 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
   if ((reference.highres_bake_mesh || geometry.level != 0) &&
       !bake_reference_raster_view_checked(reference, raster_mesh, raster_coords))
   {
+    reference.clear();
     return FusionPairStatus::Failed;
   }
   ra.highres_bake_mesh = rb.highres_bake_mesh = reference.highres_bake_mesh;
@@ -5735,13 +5737,17 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   }
   const BakeSampledSurface samples = sampled_surface_view(ccg);
   for (auto &pass : group) {
-    if (!sampled_surface_valid(samples, pass.type)) { return FusionPairStatus::Failed; }
+    if (!sampled_surface_valid(samples, pass.type)) {
+      reference.clear();
+      return FusionPairStatus::Failed;
+    }
   }
   const Mesh &raster_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh : level_mesh;
   GridCoordRasterView raster_coords(reference.corner_grid_coords.as_span());
   if ((reference.highres_bake_mesh || geometry.level != 0) &&
       !bake_reference_raster_view_checked(reference, raster_mesh, raster_coords))
   {
+    reference.clear();
     return FusionPairStatus::Failed;
   }
   for (int i = 0; i < count; ++i) { results[i].highres_bake_mesh = reference.highres_bake_mesh; }
