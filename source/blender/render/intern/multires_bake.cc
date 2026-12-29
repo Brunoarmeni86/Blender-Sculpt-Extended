@@ -4794,6 +4794,20 @@ struct MultiresBakePrepared {
 /* Preparation-only boundary: the raster phase consumes the mapped mesh
  * and sampled CCG arrays, never the displacement evaluator. A later
  * asynchronous handoff may prepare this reference on the owning thread. */
+/* FIX16-B2-B6: Central selection policy shared by all raster paths.
+ * The shadow-verified compact data and the legacy data have equal corners.
+ * Both remain reference-owned for the duration of synchronous raster work. */
+static GridCoordRasterView bake_reference_raster_view(const render::BakeReferenceCache &reference)
+{
+  const bool use_compact =
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16") &&
+      reference.compact_shadow_verified &&
+      reference.compact_grid_coords.compact &&
+      reference.compact_grid_coords.corner_uvs.size() == reference.corner_grid_coords.size();
+  return use_compact ? GridCoordRasterView(reference.compact_grid_coords) :
+                       GridCoordRasterView(reference.corner_grid_coords.as_span());
+}
+
 static bool prepare_bake_reference(const MultiresBakeRender &bake,
                                    const render::BakeGeometrySettings &geometry,
                                    const SubdivCCG &subdiv_ccg,
@@ -5006,19 +5020,7 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
   result.highres_bake_mesh = reference.highres_bake_mesh;
   const Mesh &raster_mesh = result.highres_bake_mesh ? *result.highres_bake_mesh :
                                                        *bake_level_mesh;
-  const Array<GridCoord> &corner_grid_coords = reference.corner_grid_coords;
-  /* FIX16-B2-B4: The compact view is permitted only after shadow equality
-   * has been established during preparation. It is never reconstructed from
-   * an unvalidated or partially initialized compact payload. */
-  const bool use_compact_view =
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16") &&
-      reference.compact_shadow_verified &&
-      reference.compact_grid_coords.compact &&
-      reference.compact_grid_coords.corner_uvs.size() == raster_mesh.corners_num &&
-      reference.compact_grid_coords.face_grid_indices.size() == raster_mesh.faces_num;
-  const GridCoordRasterView raster_coords = use_compact_view ?
-      GridCoordRasterView(reference.compact_grid_coords) :
-      GridCoordRasterView(corner_grid_coords.as_span());
+  const GridCoordRasterView raster_coords = bake_reference_raster_view(reference);
   bool raster_ok = false;
 
   /* These owned arrays are scoped to one bake invocation. Never reuse
@@ -5375,7 +5377,7 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
           }
           else {
             rasterize_subdivided_face(*ba, primary, arrays,
-                reference.corner_grid_coords.as_span(), tangents.as_span(), face, local);
+                bake_reference_raster_view(reference), tangents.as_span(), face, local);
           }
         });
   }
@@ -5883,7 +5885,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         }
         else {
           rasterize_subdivided_face(*bakers[0], capture, arrays,
-              reference.corner_grid_coords.as_span(), tangents.as_span(), face, unused);
+              bake_reference_raster_view(reference), tangents.as_span(), face, unused);
         }
         packet_count += prepared_faces.last().size();
       }
@@ -5943,7 +5945,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
             }
             else {
               rasterize_subdivided_face(*bakers[scalar_index], clipped[scalar_index], arrays,
-                  reference.corner_grid_coords.as_span(), tangents.as_span(), face, local);
+                  bake_reference_raster_view(reference), tangents.as_span(), face, local);
             }
           }
           if (prepare_packets) {
@@ -5960,7 +5962,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
           }
           else {
             rasterize_subdivided_face(*bakers[0], clipped[0], arrays,
-                reference.corner_grid_coords.as_span(), tangents.as_span(), face, local);
+                bake_reference_raster_view(reference), tangents.as_span(), face, local);
           }
         };
     const auto fix04_raster_start = std::chrono::steady_clock::now();
