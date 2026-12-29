@@ -3594,8 +3594,11 @@ static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
         RasterizeTile clipped = tile;
         clipped.region_y_begin = y0;
         clipped.region_y_end = y1;
-        rasterize_subdivided_face(*baker, clipped, mesh_arrays, corner_grid_coords,
-                                 uv_tangents, face_index, face_result);
+        const auto read_coord = [&](const int face, const int corner) -> GridCoord {
+          return corner_grid_coords.read(face, corner);
+        };
+        rasterize_subdivided_face_with_reader(*baker, clipped, mesh_arrays, read_coord,
+                                             uv_tangents, face_index, face_result);
       }, &tile);
   finalize_displacement_coverage(*baker, tile);
 }
