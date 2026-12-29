@@ -4848,7 +4848,17 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
     return false;
   }
   const bool high_reference = bake_uses_highres_reference(bake, geometry);
-  if (reference.ready && reference.high_reference != high_reference) {
+  const bool needs_grid_coords = high_reference || geometry.level != 0;
+  /* A previous pass may have retired the raster arrays while retaining the
+   * high-resolution mesh for filtering. Never reuse that cache as a ready
+   * raster reference: rebuild against the current geometry instead. */
+  if (reference.ready &&
+      (reference.high_reference != high_reference ||
+       (needs_grid_coords && reference.corner_grid_coords.is_empty() &&
+        !(reference.compact_shadow_verified && reference.compact_grid_coords.compact &&
+          reference.verified_grid_corner_count > 0 &&
+          reference.verified_grid_face_count > 0))))
+  {
     reference.clear();
   }
   if (!reference.ready) {
@@ -4869,7 +4879,6 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
 
     const Mesh &raster_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh :
                                                               bake_level_mesh;
-    const bool needs_grid_coords = high_reference || geometry.level != 0;
     Array<GridCoord> &corner_grid_coords = reference.corner_grid_coords;
     if (bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_FIX16")) {
       std::fprintf(stderr,
