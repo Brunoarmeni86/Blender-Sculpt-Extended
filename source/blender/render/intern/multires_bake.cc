@@ -4740,6 +4740,16 @@ struct BakeReferenceCache {
   const Mesh *level_mesh_identity = nullptr;
   int geometry_level_identity = -1;
   int geometry_top_level_identity = -1;
+  /* O(1) topology shape checks complement pointer identity; they do not
+   * detect edits that preserve element counts or mesh addresses. */
+  int64_t source_verts_identity = -1;
+  int64_t source_edges_identity = -1;
+  int64_t source_faces_identity = -1;
+  int64_t source_corners_identity = -1;
+  int64_t level_verts_identity = -1;
+  int64_t level_edges_identity = -1;
+  int64_t level_faces_identity = -1;
+  int64_t level_corners_identity = -1;
 
   BakeReferenceCache() = default;
   BakeReferenceCache(const BakeReferenceCache &) = delete;
@@ -4771,6 +4781,10 @@ struct BakeReferenceCache {
     level_mesh_identity = nullptr;
     geometry_level_identity = -1;
     geometry_top_level_identity = -1;
+    source_verts_identity = source_edges_identity = source_faces_identity =
+        source_corners_identity = -1;
+    level_verts_identity = level_edges_identity = level_faces_identity =
+        level_corners_identity = -1;
   }
 
   ~BakeReferenceCache()
@@ -4867,6 +4881,14 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
        reference.level_mesh_identity != &bake_level_mesh ||
        reference.geometry_level_identity != geometry.level ||
        reference.geometry_top_level_identity != geometry.top_level ||
+       reference.source_verts_identity != source_cage.verts_num ||
+       reference.source_edges_identity != source_cage.edges_num ||
+       reference.source_faces_identity != source_cage.faces_num ||
+       reference.source_corners_identity != source_cage.corners_num ||
+       reference.level_verts_identity != bake_level_mesh.verts_num ||
+       reference.level_edges_identity != bake_level_mesh.edges_num ||
+       reference.level_faces_identity != bake_level_mesh.faces_num ||
+       reference.level_corners_identity != bake_level_mesh.corners_num ||
        (needs_grid_coords && reference.corner_grid_coords.is_empty() &&
         !(reference.compact_shadow_verified && reference.compact_grid_coords.compact &&
           reference.verified_grid_corner_count > 0 &&
@@ -5075,6 +5097,14 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
     reference.level_mesh_identity = &bake_level_mesh;
     reference.geometry_level_identity = geometry.level;
     reference.geometry_top_level_identity = geometry.top_level;
+    reference.source_verts_identity = source_cage.verts_num;
+    reference.source_edges_identity = source_cage.edges_num;
+    reference.source_faces_identity = source_cage.faces_num;
+    reference.source_corners_identity = source_cage.corners_num;
+    reference.level_verts_identity = bake_level_mesh.verts_num;
+    reference.level_edges_identity = bake_level_mesh.edges_num;
+    reference.level_faces_identity = bake_level_mesh.faces_num;
+    reference.level_corners_identity = bake_level_mesh.corners_num;
     reference.ready = true;
   }
   return reference.ready;
