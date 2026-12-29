@@ -1852,11 +1852,22 @@ static bool flush_pixel(const MultiresBaker &baker,
       center_st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
   const bool center_inside = barycentric_inside_triangle(center_bary_uv);
 
+  const bool reuse_axes = quality_side <= 4 &&
+                          bake_vse_flag("BLENDER_MULTIRES_BAKE_SCALAR_UV_AXES_FIX16");
+  float axis_x[4], axis_y[4];
+  if (reuse_axes) {
+    for (int i = 0; i < quality_side; ++i) {
+      const float offset = (float(i) + 0.5f) * inv_side;
+      axis_x[i] = (x + offset) / tile.ibuf->x;
+      axis_y[i] = (y + offset) / tile.ibuf->y;
+    }
+  }
   for (int sample_y = 0; sample_y < quality_side; sample_y++) {
     for (int sample_x = 0; sample_x < quality_side; sample_x++) {
-      const float subpixel_x = (float(sample_x) + 0.5f) * inv_side;
-      const float subpixel_y = (float(sample_y) + 0.5f) * inv_side;
-      const float2 st{(x + subpixel_x) / tile.ibuf->x, (y + subpixel_y) / tile.ibuf->y};
+      const float2 st = reuse_axes ?
+          float2(axis_x[sample_x], axis_y[sample_y]) :
+          float2((x + (float(sample_x) + 0.5f) * inv_side) / tile.ibuf->x,
+                 (y + (float(sample_y) + 0.5f) * inv_side) / tile.ibuf->y);
 
       const float2 bary_uv = shared_uv ? shared_uv->resolve(st, triangle) : resolve_tri_uv(
           st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
