@@ -6499,8 +6499,16 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   }
 
   BakeReferenceCache reference;
+  /* Strict ownership mode: the reference may span passes only if both the
+   * composed cage and bake-level mesh are private to this synchronous batch.
+   * Pointer/count identity alone cannot detect edits to caller-owned geometry.
+   * This is an opt-in safety gate; the existing path remains available for A/B. */
+  const bool strict_reference_ownership =
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_STRICT_REFERENCE_OWNER_FIX16");
+  const bool private_reference_geometry = bool(owned_cage) && bool(owned_level_mesh);
   const bool reuse_reference = passes.size() > 1 &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01");
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01") &&
+      (!strict_reference_ownership || private_reference_geometry);
   /* Retire the stitched high normals as soon as the last consumer has
    * returned, not before CCG construction or while any raster worker reads
    * them. Displacement-only batches already release them above. */
