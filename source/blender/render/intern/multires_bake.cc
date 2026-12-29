@@ -3099,7 +3099,9 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
           std::sort(band.begin(), band.end());
         }
       }
-      threading::parallel_for(IndexRange(bands.size()), 1, [&](const IndexRange range) {
+      const bool adaptive_bands = bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_BANDS_FIX16");
+      const auto process_bands = [&](const IndexRange range) {
+        RasterizeResult aggregate;
         for (const int64_t b : range) {
           RasterizeResult local;
           for (const int face : bands[b]) {
@@ -3112,15 +3114,33 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
             rasterize_face(face, local, int(b * band_height),
                            int(std::min<int64_t>((b + 1) * band_height, regional_tile->ibuf->y)));
           }
+          if (adaptive_bands) {
+            aggregate.height_min = std::min(aggregate.height_min, local.height_min);
+            aggregate.height_max = std::max(aggregate.height_max, local.height_max);
+          }
+          else {
+            BLI_spin_lock(&spin_lock);
+            result.height_min = std::min(result.height_min, local.height_min);
+            result.height_max = std::max(result.height_max, local.height_max);
+            BLI_spin_unlock(&spin_lock);
+          }
+        }
+        if (adaptive_bands) {
           BLI_spin_lock(&spin_lock);
-          result.height_min = std::min(result.height_min, local.height_min);
-          result.height_max = std::max(result.height_max, local.height_max);
+          result.height_min = std::min(result.height_min, aggregate.height_min);
+          result.height_max = std::max(result.height_max, aggregate.height_max);
           BLI_spin_unlock(&spin_lock);
         }
         if (verify_batches) {
           fusion_verify_worker_batch_fix04().flush();
         }
-      });
+      };
+      if (adaptive_bands && bands.size() <= 2) {
+        process_bands(IndexRange(bands.size()));
+      }
+      else {
+        threading::parallel_for(IndexRange(bands.size()), 1, process_bands);
+      }
       if (bake.do_update) {
         *bake.do_update = true;
       }
