@@ -3734,6 +3734,99 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
   return std::move(data.corner_grid_coords);
 }
 
+/* FIX16-B2-A2: Direct compact high-reference producer (opt-in wiring pending).
+ * Every output face is a quad, so its first corner owns the face grid index.
+ * Only that callback writes the index, avoiding concurrent writes to the
+ * same location; all four callbacks own disjoint UV slots. */
+static bool get_highres_compact_grid_coords(
+    subdiv::Subdiv &base_subdiv,
+    subdiv::Subdiv &reference_subdiv,
+    const BakeGeometrySettings &geometry,
+    const Mesh &base_mesh,
+    const Mesh &bake_level_mesh,
+    const Mesh &highres_bake_mesh,
+    CompactGridCoords &output)
+{
+  if (geometry.level == 0 || geometry.top_level <= geometry.level) {
+    return false;
+  }
+  const OffsetIndices<int> high_faces = highres_bake_mesh.faces();
+  for (const int face_index : high_faces.index_range()) {
+    if (high_faces[face_index].size() != 4 ||
+        high_faces[face_index].start() != int64_t(face_index) * 4)
+    {
+      return false;
+    }
+  }
+
+  struct DirectData {
+    OffsetIndices<int> bake_faces;
+    Array<GridCoord> bake_coords;
+    Array<float2> uvs;
+    Array<int> indices;
+  };
+  DirectData data;
+  data.bake_faces = bake_level_mesh.faces();
+  data.bake_coords = get_subdivided_corner_grid_coords(
+      base_subdiv, base_mesh, geometry.level);
+  if (data.bake_coords.size() != bake_level_mesh.corners_num) {
+    return false;
+  }
+  for (const int face_index : data.bake_faces.index_range()) {
+    const IndexRange face = data.bake_faces[face_index];
+    if (face.size() != 4) {
+      return false;
+    }
+    const int grid = data.bake_coords[face.start()].grid_index;
+    if (grid < 0) {
+      return false;
+    }
+    for (const int corner : face) {
+      if (data.bake_coords[corner].grid_index != grid) {
+        return false;
+      }
+    }
+  }
+
+  subdiv::ToMeshSettings settings;
+  settings.resolution = (1 << (geometry.top_level - geometry.level)) + 1;
+  subdiv::ForeachContext context;
+  context.user_data = &data;
+  context.topology_info = [](const subdiv::ForeachContext *context,
+                             const int /*verts*/, const int /*edges*/,
+                             const int corners, const int faces,
+                             const Span<int> /*offsets*/) -> bool {
+    DirectData &data = *static_cast<DirectData *>(context->user_data);
+    data.uvs.reinitialize(corners);
+    data.indices.reinitialize(faces);
+    return true;
+  };
+  context.loop = [](const subdiv::ForeachContext *context,
+                    void * /*tls*/, const int /*ptex*/, const float u, const float v,
+                    const int /*coarse_corner*/, const int coarse_face,
+                    const int /*corner_in_face*/, const int output_corner,
+                    const int /*vert*/, const int /*edge*/) {
+    DirectData &data = *static_cast<DirectData *>(context->user_data);
+    const IndexRange face = data.bake_faces[coarse_face];
+    const int start = face.start();
+    if (output_corner % 4 == 0) {
+      data.indices[output_corner / 4] = data.bake_coords[start].grid_index;
+    }
+    data.uvs[output_corner] = interp_bilinear_quad(
+        u, v, data.bake_coords[start].uv, data.bake_coords[start + 1].uv,
+        data.bake_coords[start + 2].uv, data.bake_coords[start + 3].uv);
+  };
+  if (!foreach_subdiv_geometry(
+          &reference_subdiv, &context, &settings, &bake_level_mesh) ||
+      data.uvs.size() != highres_bake_mesh.corners_num ||
+      data.indices.size() != highres_bake_mesh.faces_num)
+  {
+    return false;
+  }
+  return output.initialize_direct(
+      std::move(data.uvs), std::move(data.indices), high_faces);
+}
+
 static void bake_single_image_displacement(MultiresBakeRender &bake,
                                            const MeshArrays &mesh_arrays,
                                            const BakeSampledSurface &subdiv_ccg,
