@@ -4885,43 +4885,49 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
   /* A previous pass may have retired the raster arrays while retaining the
    * high-resolution mesh for filtering. Never reuse that cache as a ready
    * raster reference: rebuild against the current geometry instead. */
-  if (reference.ready &&
-      (reference.high_reference != high_reference ||
-       reference.source_cage_identity != &source_cage ||
-       reference.level_mesh_identity != &bake_level_mesh ||
-       reference.subdiv_identity != subdiv_ccg.subdiv ||
-       reference.geometry_level_identity != geometry.level ||
-       reference.geometry_top_level_identity != geometry.top_level ||
-       reference.source_verts_identity != source_cage.verts_num ||
-       reference.source_edges_identity != source_cage.edges_num ||
-       reference.source_faces_identity != source_cage.faces_num ||
-       reference.source_corners_identity != source_cage.corners_num ||
-       reference.level_verts_identity != bake_level_mesh.verts_num ||
-       reference.level_edges_identity != bake_level_mesh.edges_num ||
-       reference.level_faces_identity != bake_level_mesh.faces_num ||
-       reference.level_corners_identity != bake_level_mesh.corners_num ||
-       /* A high-reference cache must retain its owned raster mesh for all readers. */
-       (high_reference && reference.highres_bake_mesh == nullptr) ||
-       /* Reject a materialized view whose backing mesh was changed or retired. */
-       (reference.mesh_arrays &&
-        (reference.arrays_mesh == nullptr ||
-         (reference.highres_bake_mesh &&
-          reference.arrays_mesh != reference.highres_bake_mesh &&
-          reference.arrays_mesh != &bake_level_mesh))) ||
-       (needs_grid_coords &&
-        (reference.corner_grid_coords.is_empty() ?
-             !(reference.compact_shadow_verified && reference.compact_grid_coords.compact &&
-               reference.verified_grid_corner_count > 0 &&
-               reference.verified_grid_face_count > 0 &&
-               reference.compact_grid_coords.corner_uvs.size() ==
-                   reference.verified_grid_corner_count &&
-               reference.compact_grid_coords.face_grid_indices.size() ==
-                   reference.verified_grid_face_count) :
-             (reference.corner_grid_coords.size() !=
-              (reference.highres_bake_mesh ? reference.highres_bake_mesh->corners_num :
-                                             bake_level_mesh.corners_num)))))
-  {
-    reference.clear();
+  if (reference.ready) {
+    const bool identity_changed =
+        reference.high_reference != high_reference ||
+        reference.source_cage_identity != &source_cage ||
+        reference.level_mesh_identity != &bake_level_mesh ||
+        reference.subdiv_identity != subdiv_ccg.subdiv ||
+        reference.geometry_level_identity != geometry.level ||
+        reference.geometry_top_level_identity != geometry.top_level ||
+        reference.source_verts_identity != source_cage.verts_num ||
+        reference.source_edges_identity != source_cage.edges_num ||
+        reference.source_faces_identity != source_cage.faces_num ||
+        reference.source_corners_identity != source_cage.corners_num ||
+        reference.level_verts_identity != bake_level_mesh.verts_num ||
+        reference.level_edges_identity != bake_level_mesh.edges_num ||
+        reference.level_faces_identity != bake_level_mesh.faces_num ||
+        reference.level_corners_identity != bake_level_mesh.corners_num;
+    const Mesh *expected_raster_mesh = reference.highres_bake_mesh ?
+                                           reference.highres_bake_mesh : &bake_level_mesh;
+    const bool missing_high_mesh = high_reference && !reference.highres_bake_mesh;
+    const bool invalid_arrays = reference.mesh_arrays &&
+                                reference.arrays_mesh != expected_raster_mesh;
+    bool invalid_grid_coords = false;
+    if (needs_grid_coords) {
+      if (reference.corner_grid_coords.is_empty()) {
+        invalid_grid_coords =
+            !reference.compact_shadow_verified || !reference.compact_grid_coords.compact ||
+            reference.verified_grid_corner_count != expected_raster_mesh->corners_num ||
+            reference.verified_grid_face_count != expected_raster_mesh->faces_num ||
+            reference.verified_grid_corner_count <= 0 ||
+            reference.verified_grid_face_count <= 0 ||
+            reference.compact_grid_coords.corner_uvs.size() !=
+                reference.verified_grid_corner_count ||
+            reference.compact_grid_coords.face_grid_indices.size() !=
+                reference.verified_grid_face_count;
+      }
+      else {
+        invalid_grid_coords =
+            reference.corner_grid_coords.size() != expected_raster_mesh->corners_num;
+      }
+    }
+    if (identity_changed || missing_high_mesh || invalid_arrays || invalid_grid_coords) {
+      reference.clear();
+    }
   }
   if (!reference.ready) {
     ScopedBakeSubdiv reference_subdiv(nullptr, subdiv::free);
