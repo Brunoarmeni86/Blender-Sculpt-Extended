@@ -2263,6 +2263,15 @@ static void set_rast_triangle(const MultiresBaker &baker,
   if (x >= 0 && x < w && y >= 0 && y < h && tile.contains_row(y)) {
     const int64_t pixel = int64_t(y) * w + x;
     if (!tile.pixel_owners().is_empty()) {
+      /* Exclusive row bands can reject a losing triangle before computing
+       * barycentrics. Its best possible key assumes center containment.
+       * Shared bands retain the original locked path to avoid a data race. */
+      if (tile.exclusive_region &&
+          bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_OWNER_REJECT_FIX16") &&
+          !tile.pixel_owners().better(tile.owner_index(pixel), uint64_t(triangle.raster_index)))
+      {
+        return;
+      }
       const float2 st{(x + 0.5f) / w, (y + 0.5f) / h};
       const float2 bary_uv = resolve_tri_uv(
           st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
