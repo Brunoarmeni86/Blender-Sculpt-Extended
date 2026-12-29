@@ -3441,10 +3441,11 @@ static bool bake_quad_outside_tile(const float2 uv[4])
          max_y < -guard || min_y > 1.0f + guard;
 }
 
-static void rasterize_subdivided_face(const MultiresBaker &baker,
+template<typename ReadGridCoord>
+static void rasterize_subdivided_face_with_reader(const MultiresBaker &baker,
                                       const RasterizeTile &tile,
                                       const MeshArrays &mesh_arrays,
-                                      const Span<GridCoord> &corner_grid_coords,
+                                      const ReadGridCoord &read_coord,
                                       const Span<float4> uv_tangents,
                                       const int face_index,
                                       RasterizeResult &result)
@@ -3470,14 +3471,14 @@ static void rasterize_subdivided_face(const MultiresBaker &baker,
   quad.raster_index = uint32_t(face_index);
   quad.is_flat = mesh_arrays.sharp_faces[face_index];
   quad.has_uv_tangents = !uv_tangents.is_empty();
-  quad.grid_index = corner_grid_coords[face.start()].grid_index;
+  quad.grid_index = read_coord(face_index, face.start()).grid_index;
 
   for (int i = 0; i < 4; ++i) {
     const int corner = face[i];
     const int vert = mesh_arrays.corner_verts[corner];
 
-    BLI_assert(corner_grid_coords[corner].grid_index == quad.grid_index);
-    quad.grid_uvs[i] = corner_grid_coords[corner].uv;
+    BLI_assert(read_coord(face_index, corner).grid_index == quad.grid_index);
+    quad.grid_uvs[i] = read_coord(face_index, corner).uv;
 
     if (!tile.cull_disjoint_uv) {
       quad.tex_uvs[i] = mesh_arrays.uv_map[corner] - tile.uv_offset;
@@ -3500,6 +3501,38 @@ static void rasterize_subdivided_face(const MultiresBaker &baker,
   }
 
   rasterize_quad(baker, tile, quad, result);
+}
+
+/* FIX16-B2-B1: Both representations share the same quad raster math.
+ * The compact reader is deliberately not wired into the production bake yet. */
+static void rasterize_subdivided_face(const MultiresBaker &baker,
+                                      const RasterizeTile &tile,
+                                      const MeshArrays &mesh_arrays,
+                                      const Span<GridCoord> &corner_grid_coords,
+                                      const Span<float4> uv_tangents,
+                                      const int face_index,
+                                      RasterizeResult &result)
+{
+  const auto read_coord = [&](const int /*face*/, const int corner) -> GridCoord {
+    return corner_grid_coords[corner];
+  };
+  rasterize_subdivided_face_with_reader(
+      baker, tile, mesh_arrays, read_coord, uv_tangents, face_index, result);
+}
+
+static void rasterize_subdivided_face(const MultiresBaker &baker,
+                                      const RasterizeTile &tile,
+                                      const MeshArrays &mesh_arrays,
+                                      const CompactGridCoords &corner_grid_coords,
+                                      const Span<float4> uv_tangents,
+                                      const int face_index,
+                                      RasterizeResult &result)
+{
+  const auto read_coord = [&](const int face, const int corner) -> GridCoord {
+    return corner_grid_coords.read(face, corner);
+  };
+  rasterize_subdivided_face_with_reader(
+      baker, tile, mesh_arrays, read_coord, uv_tangents, face_index, result);
 }
 
 static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
