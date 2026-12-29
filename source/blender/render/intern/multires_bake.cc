@@ -3351,6 +3351,22 @@ struct CompactGridCoords {
   }
 };
 
+/* FIX16-B2-B3: Borrowed, allocation-free raster view. The owning cache must
+ * outlive every raster worker; no expanded coordinate array is produced.
+ * Exactly one backing representation is selected by the caller. */
+struct GridCoordRasterView {
+  Span<GridCoord> legacy;
+  const CompactGridCoords *compact = nullptr;
+
+  explicit GridCoordRasterView(const Span<GridCoord> coords) : legacy(coords) {}
+  explicit GridCoordRasterView(const CompactGridCoords &coords) : compact(&coords) {}
+
+  GridCoord read(const int face, const int corner) const
+  {
+    return compact ? compact->read(face, corner) : legacy[corner];
+  }
+};
+
 static Array<GridCoord> get_subdivided_corner_grid_coords(subdiv::Subdiv &subdiv,
                                                           const Mesh &coarse_mesh,
                                                           const int level)
@@ -3513,8 +3529,9 @@ static void rasterize_subdivided_face(const MultiresBaker &baker,
                                       const int face_index,
                                       RasterizeResult &result)
 {
-  const auto read_coord = [&](const int /*face*/, const int corner) -> GridCoord {
-    return corner_grid_coords[corner];
+  const GridCoordRasterView view(corner_grid_coords);
+  const auto read_coord = [&](const int face, const int corner) -> GridCoord {
+    return view.read(face, corner);
   };
   rasterize_subdivided_face_with_reader(
       baker, tile, mesh_arrays, read_coord, uv_tangents, face_index, result);
@@ -3528,8 +3545,9 @@ static void rasterize_subdivided_face(const MultiresBaker &baker,
                                       const int face_index,
                                       RasterizeResult &result)
 {
+  const GridCoordRasterView view(corner_grid_coords);
   const auto read_coord = [&](const int face, const int corner) -> GridCoord {
-    return corner_grid_coords.read(face, corner);
+    return view.read(face, corner);
   };
   rasterize_subdivided_face_with_reader(
       baker, tile, mesh_arrays, read_coord, uv_tangents, face_index, result);
