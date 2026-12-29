@@ -5284,6 +5284,8 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
 {
   using namespace blender::render;
   if (!subdiv_ccg || !bake_level_mesh || multiresbake_test_break(bake)) {
+    /* No raster borrower has been created; a cancelled pass cannot retain a cache. */
+    reference.clear();
     return false;
   }
   if (multires_bake_quality_trace_enabled()) {
@@ -5293,6 +5295,7 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
                  int(bake.type), side, side, side * side);
   }
   if (!prepare_bake_reference(bake, geometry, *subdiv_ccg, source_cage, *bake_level_mesh, reference)) {
+    reference.clear();
     return false;
   }
   /* All mapping traversals have completed. A final pass can transfer the
@@ -5300,6 +5303,7 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
    * Keep the baseline lifetime available for native same-binary A/B. */
   BakeSampledSurface samples = sampled_surface_view(*subdiv_ccg);
   if (!sampled_surface_valid(samples, bake.type)) {
+    reference.clear();
     return false;
   }
   BakeOwnedSamples owned_samples;
