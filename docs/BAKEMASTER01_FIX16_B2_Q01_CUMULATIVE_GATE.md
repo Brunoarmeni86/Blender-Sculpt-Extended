@@ -64,3 +64,9 @@ Implementation on experimental branch only. **Q01 is UNVERIFIED.** BUILD10 and m
 - B2-C1 authoritative geometry revision/in-place invalidation remains **OPEN**: these guards cannot detect vertex/UV/connectivity edits preserving pointer and counts. No unsupported claim of geometry correctness or speedup.
 - B2-C2 borrowed-view lifetime, cancellation, and worker synchronization remain **OPEN** until native verification. Do not equate guard presence with complete ownership proof.
 - Infrastructure workflow `bakemaster01-fix16-b2-q01.yml` is currently pinned to `0db4630173cc961fb24e43909e34a30193f01807` to isolate the syntax correction; the newer `39473024` source change is deliberately **not included** in that compilation gate. Do not start an Action automatically. Keep BUILD10 and main unchanged.
+
+## B2-C2 failure-lifetime checkpoint — 2026-12-30
+
+- Source commit `c1d78c90b3f74d19e81d569a4652cc80d0d4611a`: in `raster_prepared_pass`, a failed staged raster clears the reference after the raster scope unwinds; a failed raster or `finish_images` also clears the reference even if `keep_reference` was requested. This prevents a failed pass from retaining a ready cache for a subsequent pass. It does **not** make already-written pixels atomic or provide rollback.
+- The reference is still borrowed by synchronous raster views only; asynchronous handoff, in-place geometry revisions and cancellation races remain open gates. Native compile/parity/lifetime verification **NOT RUN** for this commit.
+- Preserve the manually dispatched compile workflow pinned to earlier syntax-only commit `0db46301`; qualify later source commits separately after the syntax baseline compiles. No Actions launched.
