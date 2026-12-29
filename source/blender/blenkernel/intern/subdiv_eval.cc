@@ -262,8 +262,7 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
         float (*buffer)[2];
         float *staged;
       } gather{&owners, uv_map, buffer, staged_uv ? staged_uv->data() : nullptr};
-      BLI_task_parallel_range(0, num_fvar_values, &gather,
-          [](void *data, const int index, const TaskParallelTLS *) {
+      const auto gather_one = [](void *data, const int index, const TaskParallelTLS *) {
             const auto &g = *static_cast<GatherContext *>(data);
             const float2 value = g.uv[(*g.owners)[index]];
             if (g.staged) {
@@ -273,7 +272,23 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
             else {
               copy_v2_v2(g.buffer[index], value);
             }
-          }, &parallel_range_settings);
+          };
+      /* FIX16-A: avoid scheduling tiny independent UV gathers. Keep owner selection
+       * and floating-point copies identical to FIX14. */
+      const char *adaptive = std::getenv("BLENDER_MULTIRES_BAKE_UV_ADAPTIVE_FIX16");
+      const bool adaptive_enabled = adaptive && adaptive[0] == '1' && adaptive[1] == '\0';
+      if (adaptive_enabled && num_fvar_values <= 4096) {
+        for (int index = 0; index < num_fvar_values; ++index) {
+          gather_one(&gather, index, nullptr);
+        }
+      }
+      else {
+        TaskParallelSettings gather_settings = parallel_range_settings;
+        if (adaptive_enabled) {
+          gather_settings.min_iter_per_thread = 1024;
+        }
+        BLI_task_parallel_range(0, num_fvar_values, &gather, gather_one, &gather_settings);
+      }
     }
     else {
       std::fprintf(stderr, "FIX14_UV_OWNER_INVALID layer=%d\n", layer_index);
