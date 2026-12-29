@@ -70,3 +70,8 @@ Implementation on experimental branch only. **Q01 is UNVERIFIED.** BUILD10 and m
 - Source commit `c1d78c90b3f74d19e81d569a4652cc80d0d4611a`: in `raster_prepared_pass`, a failed staged raster clears the reference after the raster scope unwinds; a failed raster or `finish_images` also clears the reference even if `keep_reference` was requested. This prevents a failed pass from retaining a ready cache for a subsequent pass. It does **not** make already-written pixels atomic or provide rollback.
 - The reference is still borrowed by synchronous raster views only; asynchronous handoff, in-place geometry revisions and cancellation races remain open gates. Native compile/parity/lifetime verification **NOT RUN** for this commit.
 - Preserve the manually dispatched compile workflow pinned to earlier syntax-only commit `0db46301`; qualify later source commits separately after the syntax baseline compiles. No Actions launched.
+
+## B2-C2 early-exit cleanup — 2026-12-30
+
+- Source `e1d352567db27a1ea7f97e951f40a240e3ee8864`: `bake_prepared_pass` clears `BakeReferenceCache` on entry guard failure/cancellation, `prepare_bake_reference` failure, and invalid sampled-surface data, before any raster-local borrower is constructed. Complements the prior raster/finish failure invalidation in `c1d78c90`.
+- Status: **implemented on experimental branch, not compiled or native-tested**. Does not provide output rollback, asynchronous lifetime guarantees or revision-based invalidation. Q01 remains blocked; isolated compile workflow still pins `0db46301`. No test or Action was started.
