@@ -4925,18 +4925,32 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
       }
       /* All mesh counts are nonnegative and fit in int, but use an
        * overflow-checked sum so the budget gate cannot wrap on large data. */
-      const uint64_t shadow_uv_bytes = uint64_t(raster_mesh.corners_num) * sizeof(float2);
-      const uint64_t shadow_index_bytes = uint64_t(raster_mesh.faces_num) * sizeof(int);
-      const uint64_t shadow_producer_bytes =
-          uint64_t(bake_level_mesh.corners_num) * sizeof(GridCoord);
+      /* Check each product as well as the sum. The budget limits additional
+       * shadow storage, not total process RSS: legacy coordinates, the raster
+       * mesh and subdivision caches are already resident. */
       const uint64_t shadow_max = std::numeric_limits<uint64_t>::max();
+      const auto checked_bytes = [&](const int count, const uint64_t stride, uint64_t &bytes) {
+        if (count < 0 || uint64_t(count) > shadow_max / stride) {
+          return false;
+        }
+        bytes = uint64_t(count) * stride;
+        return true;
+      };
+      uint64_t shadow_uv_bytes = 0;
+      uint64_t shadow_index_bytes = 0;
+      uint64_t shadow_producer_bytes = 0;
+      const bool shadow_products_safe =
+          checked_bytes(raster_mesh.corners_num, sizeof(float2), shadow_uv_bytes) &&
+          checked_bytes(raster_mesh.faces_num, sizeof(int), shadow_index_bytes) &&
+          checked_bytes(bake_level_mesh.corners_num, sizeof(GridCoord), shadow_producer_bytes);
       const bool shadow_sum_safe =
+          shadow_products_safe &&
           shadow_uv_bytes <= shadow_max - shadow_index_bytes &&
           shadow_uv_bytes + shadow_index_bytes <= shadow_max - shadow_producer_bytes;
-      const uint64_t shadow_total_bytes = shadow_sum_safe ?
+      const uint64_t shadow_additional_bytes = shadow_sum_safe ?
           shadow_uv_bytes + shadow_index_bytes + shadow_producer_bytes : shadow_max;
       const bool shadow_budget_ok = shadow_budget_mib > 0 && shadow_sum_safe &&
-          shadow_total_bytes <= (shadow_budget_mib << 20);
+          shadow_additional_bytes <= (shadow_budget_mib << 20);
       if (high_reference && geometry.level > 0 && shadow_budget_ok &&
           bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_SHADOW_FIX16"))
       {
