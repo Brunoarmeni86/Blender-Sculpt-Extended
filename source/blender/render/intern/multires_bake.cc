@@ -4827,7 +4827,19 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
       /* FIX16-B2-B2: optional shadow verification. Never substitute compact
        * data into the production raster path before all pass consumers are
        * converted. The reference cache owns this candidate until clear(). */
-      if (high_reference && geometry.level > 0 &&
+      /* Shadow comparison deliberately holds two mappings simultaneously.
+       * Require an explicit byte ceiling to prevent surprise memory spikes. */
+      const char *shadow_budget_env = std::getenv(
+          "BLENDER_MULTIRES_BAKE_COMPACT_SHADOW_MAX_MIB_FIX16");
+      const uint64_t shadow_budget_mib = shadow_budget_env ?
+          std::strtoull(shadow_budget_env, nullptr, 10) : 0;
+      const uint64_t shadow_extra_bytes =
+          uint64_t(raster_mesh.corners_num) * sizeof(float2) +
+          uint64_t(raster_mesh.faces_num) * sizeof(int);
+      const bool shadow_budget_ok = shadow_budget_mib > 0 &&
+          shadow_budget_mib <= (UINT64_MAX >> 20) &&
+          shadow_extra_bytes <= (shadow_budget_mib << 20);
+      if (high_reference && geometry.level > 0 && shadow_budget_ok &&
           bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_SHADOW_FIX16"))
       {
         CompactGridCoords candidate;
