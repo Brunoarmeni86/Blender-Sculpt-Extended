@@ -4893,10 +4893,18 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
        reference.level_edges_identity != bake_level_mesh.edges_num ||
        reference.level_faces_identity != bake_level_mesh.faces_num ||
        reference.level_corners_identity != bake_level_mesh.corners_num ||
-       (needs_grid_coords && reference.corner_grid_coords.is_empty() &&
-        !(reference.compact_shadow_verified && reference.compact_grid_coords.compact &&
-          reference.verified_grid_corner_count > 0 &&
-          reference.verified_grid_face_count > 0))))
+       (needs_grid_coords &&
+        (reference.corner_grid_coords.is_empty() ?
+             !(reference.compact_shadow_verified && reference.compact_grid_coords.compact &&
+               reference.verified_grid_corner_count > 0 &&
+               reference.verified_grid_face_count > 0 &&
+               reference.compact_grid_coords.corner_uvs.size() ==
+                   reference.verified_grid_corner_count &&
+               reference.compact_grid_coords.face_grid_indices.size() ==
+                   reference.verified_grid_face_count) :
+             (reference.corner_grid_coords.size() !=
+              (reference.highres_bake_mesh ? reference.highres_bake_mesh->corners_num :
+                                             bake_level_mesh.corners_num)))))
   {
     reference.clear();
   }
