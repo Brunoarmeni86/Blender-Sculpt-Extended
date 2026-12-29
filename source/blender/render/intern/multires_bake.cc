@@ -4911,7 +4911,7 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
                    reference.verified_grid_face_count) :
              (reference.corner_grid_coords.size() !=
               (reference.highres_bake_mesh ? reference.highres_bake_mesh->corners_num :
-                                             bake_level_mesh.corners_num))))
+                                             bake_level_mesh.corners_num)))))
   {
     reference.clear();
   }
