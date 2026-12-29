@@ -4567,6 +4567,18 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
                                                               bake_level_mesh;
     const bool needs_grid_coords = high_reference || geometry.level != 0;
     Array<GridCoord> &corner_grid_coords = reference.corner_grid_coords;
+    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_FIX16")) {
+      std::fprintf(stderr,
+                   "[FIX16_REFERENCE] high=%d level=%d source_faces=%d source_corners=%d "
+                   "level_faces=%d level_corners=%d raster_faces=%d raster_corners=%d "
+                   "raster_verts=%d grids=%d expected_grid_coord_bytes=%llu\n",
+                   int(high_reference), geometry.level, source_cage.faces_num,
+                   source_cage.corners_num, bake_level_mesh.faces_num,
+                   bake_level_mesh.corners_num, raster_mesh.faces_num,
+                   raster_mesh.corners_num, raster_mesh.verts_num, subdiv_ccg.grids_num,
+                   static_cast<unsigned long long>(needs_grid_coords ? raster_mesh.corners_num : 0) *
+                       sizeof(GridCoord));
+    }
     if (needs_grid_coords) {
       BakeStageTimer timer("grid_coordinates");
       if (high_reference) {
