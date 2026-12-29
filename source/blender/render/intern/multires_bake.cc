@@ -5371,12 +5371,6 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
   {
     return FusionPairStatus::Failed;
   }
-  GridCoordRasterView raster_coords(reference.corner_grid_coords.as_span());
-  if ((reference.highres_bake_mesh || geometry.level != 0) &&
-      !bake_reference_raster_view_checked(reference, raster_mesh, raster_coords))
-  {
-    return FusionPairStatus::Failed;
-  }
   ra.highres_bake_mesh = rb.highres_bake_mesh = reference.highres_bake_mesh;
   {
     /* Own exactly one mesh view and tangent array through the raster join. */
@@ -5744,6 +5738,12 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     if (!sampled_surface_valid(samples, pass.type)) { return FusionPairStatus::Failed; }
   }
   const Mesh &raster_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh : level_mesh;
+  GridCoordRasterView raster_coords(reference.corner_grid_coords.as_span());
+  if ((reference.highres_bake_mesh || geometry.level != 0) &&
+      !bake_reference_raster_view_checked(reference, raster_mesh, raster_coords))
+  {
+    return FusionPairStatus::Failed;
+  }
   for (int i = 0; i < count; ++i) { results[i].highres_bake_mesh = reference.highres_bake_mesh; }
   {
     /* Own exactly one mesh view and tangent array through the raster join. */
