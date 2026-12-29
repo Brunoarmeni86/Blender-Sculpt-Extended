@@ -5360,9 +5360,15 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
     reference.clear();
     return FusionPairStatus::Failed;
   }
+  /* Clear only after raster-local mesh views and workers have unwound.
+   * In particular, never free highres_bake_mesh from inside their scope. */
+  struct ReferenceExitCleanup {
+    render::BakeReferenceCache &cache;
+    ~ReferenceExitCleanup() { cache.clear(); }
+  } reference_exit_cleanup{reference};
   const BakeSampledSurface samples = sampled_surface_view(ccg);
   if (!sampled_surface_valid(samples, a.type) || !sampled_surface_valid(samples, b.type)) {
-    reference.clear();
+    /* ReferenceExitCleanup clears after local destructors. */
     return FusionPairStatus::Failed;
   }
   const Mesh &raster_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh : level_mesh;
@@ -5370,7 +5376,7 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
   if ((reference.highres_bake_mesh || geometry.level != 0) &&
       !bake_reference_raster_view_checked(reference, raster_mesh, raster_coords))
   {
-    reference.clear();
+    /* ReferenceExitCleanup clears after local destructors. */
     return FusionPairStatus::Failed;
   }
   ra.highres_bake_mesh = rb.highres_bake_mesh = reference.highres_bake_mesh;
@@ -5445,7 +5451,7 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
         primary.fusion_pixels == secondary.fusion_pixels)
     {
       /* Both outputs crossed the clear boundary; failure is not retryable. */
-      reference.clear();
+      /* ReferenceExitCleanup clears after local destructors. */
       return FusionPairStatus::Failed;
     }
     rasterize_image_faces(a, arrays, *ia, nullptr, ra,
@@ -5467,14 +5473,14 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
     BakeStageTimer timer("fusion_pair_finish");
     if (!finish_images(a, raster_mesh, ra) || !finish_images(b, raster_mesh, rb)) {
       /* Output may already be modified. Do not retry via an unfused fallback. */
-      reference.clear();
+      /* ReferenceExitCleanup clears after local destructors. */
       return FusionPairStatus::Failed;
     }
   }
   if (b.do_update) {
     *b.do_update = true;
   }
-  reference.clear();
+  /* ReferenceExitCleanup clears after local destructors. */
   std::fprintf(stderr, "[FUSION04_PAIR] route=fused consumers=2 traversals=1 pixels=%lld owner_arrays=1\n",
                static_cast<long long>(pixels));
   return FusionPairStatus::Done;
@@ -5643,7 +5649,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         return FusionPairStatus::Failed;
       }
       if (group[scalar_index].do_update) { *group[scalar_index].do_update = true; }
-      reference.clear();
+      /* ReferenceExitCleanup clears after local destructors. */
     }
     for (int i = 0; i < count; ++i) {
       group[i].cleared_images->add(images[i]);
@@ -5739,10 +5745,16 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     reference.clear();
     return FusionPairStatus::Failed;
   }
+  /* Clear only after raster-local mesh views and workers have unwound.
+   * In particular, never free highres_bake_mesh from inside their scope. */
+  struct ReferenceExitCleanup {
+    render::BakeReferenceCache &cache;
+    ~ReferenceExitCleanup() { cache.clear(); }
+  } reference_exit_cleanup{reference};
   const BakeSampledSurface samples = sampled_surface_view(ccg);
   for (auto &pass : group) {
     if (!sampled_surface_valid(samples, pass.type)) {
-      reference.clear();
+      /* ReferenceExitCleanup clears after local destructors. */
       return FusionPairStatus::Failed;
     }
   }
@@ -5751,7 +5763,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   if ((reference.highres_bake_mesh || geometry.level != 0) &&
       !bake_reference_raster_view_checked(reference, raster_mesh, raster_coords))
   {
-    reference.clear();
+    /* ReferenceExitCleanup clears after local destructors. */
     return FusionPairStatus::Failed;
   }
   for (int i = 0; i < count; ++i) { results[i].highres_bake_mesh = reference.highres_bake_mesh; }
@@ -5995,12 +6007,12 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       clear_bake_tile(*outputs[i]->ibuf, group[i].type);
       tiles[i].fusion_pixels = outputs[i]->ibuf->float_data_for_write();
       if (!tiles[i].fusion_pixels) {
-        reference.clear();
+        /* ReferenceExitCleanup clears after local destructors. */
         return FusionPairStatus::Failed;
       }
       for (int j = 0; j < i; ++j) {
         if (tiles[i].fusion_pixels == tiles[j].fusion_pixels) {
-          reference.clear();
+          /* ReferenceExitCleanup clears after local destructors. */
           return FusionPairStatus::Failed;
         }
       }
@@ -6109,7 +6121,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       });
       if (multiresbake_test_break(a)) {
         /* Workers have joined; invalidate the reference before returning. */
-        reference.clear();
+        /* ReferenceExitCleanup clears after local destructors. */
         return FusionPairStatus::Failed;
       }
       uint64_t owner_bytes = 0;
@@ -6165,14 +6177,14 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       }
       if (!finish_images(group[i], raster_mesh, results[i])) {
         /* Earlier group outputs may have committed; never signal a retry. */
-        reference.clear();
+        /* ReferenceExitCleanup clears after local destructors. */
         return FusionPairStatus::Failed;
       }
       outputs[i]->extra_buffers = {};
       if (group[i].do_update) { *group[i].do_update = true; }
     }
   }
-  reference.clear();
+  /* ReferenceExitCleanup clears after local destructors. */
   std::fprintf(stderr, "[FUSION05_GROUP] route=fused consumers=%d traversals=1 pixels=%lld owner_arrays=1\n",
                count, static_cast<long long>(pixels));
   return FusionPairStatus::Done;
