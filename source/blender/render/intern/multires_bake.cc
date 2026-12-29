@@ -4739,7 +4739,7 @@ struct BakeReferenceCache {
   const Mesh *source_cage_identity = nullptr;
   const Mesh *level_mesh_identity = nullptr;
   /* Distinguish different subdivision evaluators with identical mesh counts. */
-  const Subdiv *subdiv_identity = nullptr;
+  const subdiv::Subdiv *subdiv_identity = nullptr;
   int geometry_level_identity = -1;
   int geometry_top_level_identity = -1;
   /* O(1) topology shape checks complement pointer identity; they do not
@@ -4833,8 +4833,9 @@ struct MultiresBakePrepared {
 static bool bake_reference_raster_view_checked(
     const render::BakeReferenceCache &reference,
     const Mesh &raster_mesh,
-    GridCoordRasterView &r_view)
+    render::GridCoordRasterView &r_view)
 {
+  using namespace blender::render;
   const bool legacy_released = reference.corner_grid_coords.is_empty() &&
                                reference.verified_grid_corner_count > 0;
   const bool compact_valid =
@@ -4904,7 +4905,7 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
                    reference.verified_grid_face_count) :
              (reference.corner_grid_coords.size() !=
               (reference.highres_bake_mesh ? reference.highres_bake_mesh->corners_num :
-                                             bake_level_mesh.corners_num)))))
+                                             bake_level_mesh.corners_num))))
   {
     reference.clear();
   }
