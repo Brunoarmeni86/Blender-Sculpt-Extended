@@ -4735,6 +4735,11 @@ struct BakeReferenceCache {
   bool arrays_need_tangents = false;
   bool ready = false;
   bool high_reference = false;
+  /* Invocation-local identity only; borrowed pointers are never dereferenced. */
+  const Mesh *source_cage_identity = nullptr;
+  const Mesh *level_mesh_identity = nullptr;
+  int geometry_level_identity = -1;
+  int geometry_top_level_identity = -1;
 
   BakeReferenceCache() = default;
   BakeReferenceCache(const BakeReferenceCache &) = delete;
@@ -4762,6 +4767,10 @@ struct BakeReferenceCache {
     }
     ready = false;
     high_reference = false;
+    source_cage_identity = nullptr;
+    level_mesh_identity = nullptr;
+    geometry_level_identity = -1;
+    geometry_top_level_identity = -1;
   }
 
   ~BakeReferenceCache()
@@ -4854,6 +4863,10 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
    * raster reference: rebuild against the current geometry instead. */
   if (reference.ready &&
       (reference.high_reference != high_reference ||
+       reference.source_cage_identity != &source_cage ||
+       reference.level_mesh_identity != &bake_level_mesh ||
+       reference.geometry_level_identity != geometry.level ||
+       reference.geometry_top_level_identity != geometry.top_level ||
        (needs_grid_coords && reference.corner_grid_coords.is_empty() &&
         !(reference.compact_shadow_verified && reference.compact_grid_coords.compact &&
           reference.verified_grid_corner_count > 0 &&
@@ -5058,6 +5071,10 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
     }
     reference_subdiv.reset();
     reference.high_reference = high_reference;
+    reference.source_cage_identity = &source_cage;
+    reference.level_mesh_identity = &bake_level_mesh;
+    reference.geometry_level_identity = geometry.level;
+    reference.geometry_top_level_identity = geometry.top_level;
     reference.ready = true;
   }
   return reference.ready;
