@@ -5649,7 +5649,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         return FusionPairStatus::Failed;
       }
       if (group[scalar_index].do_update) { *group[scalar_index].do_update = true; }
-      /* ReferenceExitCleanup clears after local destructors. */
+      reference.clear(); /* Tiled path exits before the scoped cleanup guard. */
     }
     for (int i = 0; i < count; ++i) {
       group[i].cleared_images->add(images[i]);
