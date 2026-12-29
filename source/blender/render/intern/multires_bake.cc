@@ -1846,6 +1846,12 @@ static bool flush_pixel(const MultiresBaker &baker,
   float3 sum(0.0f, 0.0f, 0.0f);
   float2 bary_sum(0.0f, 0.0f);
   int valid_samples = 0;
+  /* Vector displacement uses the exact center for fully covered pixels.
+   * Defer geometric sampling until coverage is known, retaining sample order
+   * for partial coverage. Other bakers keep their original evaluation path. */
+  const bool defer_geometry = quality_side <= 4 && baker.quality_full_center_only() &&
+                              bake_vse_flag("BLENDER_MULTIRES_BAKE_SCALAR_CENTER_ONLY_FIX16");
+  float2 deferred_bary[16];
   const float inv_side = 1.0f / float(quality_side);
   const float2 center_st{(x + 0.5f) / tile.ibuf->x, (y + 0.5f) / tile.ibuf->y};
   const float2 center_bary_uv = prepared_center ? *prepared_center : resolve_tri_uv(
@@ -1876,10 +1882,22 @@ static bool flush_pixel(const MultiresBaker &baker,
         continue;
       }
 
-      const float2 grid_uv = interp_barycentric_triangle(triangle.grid_uvs, bary_uv);
-      sum += baker.bake_quality_sample(triangle, bary_uv, grid_uv, result);
+      if (defer_geometry) {
+        deferred_bary[valid_samples] = bary_uv;
+      }
+      else {
+        const float2 grid_uv = interp_barycentric_triangle(triangle.grid_uvs, bary_uv);
+        sum += baker.bake_quality_sample(triangle, bary_uv, grid_uv, result);
+      }
       bary_sum += bary_uv;
       valid_samples++;
+    }
+  }
+
+  if (defer_geometry && valid_samples != quality_side * quality_side) {
+    for (int i = 0; i < valid_samples; ++i) {
+      const float2 grid_uv = interp_barycentric_triangle(triangle.grid_uvs, deferred_bary[i]);
+      sum += baker.bake_quality_sample(triangle, deferred_bary[i], grid_uv, result);
     }
   }
 
