@@ -1858,7 +1858,7 @@ static bool flush_pixel(const MultiresBaker &baker,
       const float subpixel_y = (float(sample_y) + 0.5f) * inv_side;
       const float2 st{(x + subpixel_x) / tile.ibuf->x, (y + subpixel_y) / tile.ibuf->y};
 
-      const float2 bary_uv = resolve_tri_uv(
+      const float2 bary_uv = shared_uv ? shared_uv->resolve(st, triangle) : resolve_tri_uv(
           st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
 
       if (!barycentric_inside_triangle(bary_uv)) {
@@ -2358,9 +2358,11 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
                                               const int side,
                                               RasterizeResult &result)
 {
-  const bool reuse_uv = side == 4 && tile.fusion_follower_count > 0 &&
-                        bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04") &&
-                        bake_vse_flag("BLENDER_MULTIRES_BAKE_TRIANGLE_UV_FIX04");
+  const bool reuse_uv = (side == 4 && tile.fusion_follower_count > 0 &&
+                         bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04") &&
+                         bake_vse_flag("BLENDER_MULTIRES_BAKE_TRIANGLE_UV_FIX04")) ||
+                        (side > 1 && tile.fusion_follower_count == 0 &&
+                         bake_vse_flag("BLENDER_MULTIRES_BAKE_SCALAR_TRIANGLE_UV_FIX16"));
   std::optional<FusionPreparedUVFix04> shared_uv;
   if (reuse_uv) {
     shared_uv.emplace(triangle);
