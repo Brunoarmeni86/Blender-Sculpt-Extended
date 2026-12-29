@@ -80,3 +80,9 @@ Implementation on experimental branch only. **Q01 is UNVERIFIED.** BUILD10 and m
 
 - Source `f165decd44589e6a7a5caef0db364fdb6a14d20f` clears the batch-local reference on `multiresbake_test_break(passes[i])` after a successful ordinary prepared pass and before returning from `bake_passes_impl`. This closes the explicit post-pass cancellation exit when a reference was retained for the next pass.
 - Status: source published, **not compiled/tested**. No output rollback; already completed image writes may remain. Fusion failure/cancellation, in-place geometry revision and borrowed-view lifetime still require independent native verification. The Q01 compile workflow stays pinned to `0db46301` for isolation. No Action launched.
+
+## B2-C1 strict reference ownership gate — 2026-12-30
+
+- Source `6eb9fae7924c64247f0d53407198e5e1e84eb0e8` adds opt-in `BLENDER_MULTIRES_BAKE_STRICT_REFERENCE_OWNER_FIX16`: ordinary multipass reference reuse is permitted only if both `owned_cage` and `owned_level_mesh` are private to the synchronous batch. Without the flag the existing reuse path is unchanged for comparison. This can reduce reuse frequency and is **not** a performance optimization by itself.
+- Scope limitation: this gate applies to ordinary multipass reuse; it does not yet constrain fusion group/pair or prove in-place immutability of privately owned geometry. No authoritative revision counter, per-pass O(N) fingerprint, or asynchronous ownership guarantee is claimed.
+- **Not compiled/tested.** Existing isolated compile workflow still pins `0db46301`; update its pin only in a distinct qualification step after syntax baseline passes. No Action launched, BUILD10/main untouched.
