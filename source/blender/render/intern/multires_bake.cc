@@ -4722,6 +4722,8 @@ struct BakeReferenceCache {
   /* FIX16-B2-B2: reserved reference-owned compact payload. This remains
    * inactive until every raster pass can consume the compact reader. */
   CompactGridCoords compact_grid_coords;
+  /* Set only after a full corner-by-corner equality check. */
+  bool compact_shadow_verified = false;
   Array<float4> uv_tangents;
   /* Optional batch-local materialized views, never owned by an image pass.
    * Their backing mesh must outlive the views. */
@@ -4742,6 +4744,7 @@ struct BakeReferenceCache {
     arrays_need_tangents = false;
     corner_grid_coords = {};
     compact_grid_coords = {};
+    compact_shadow_verified = false;
     uv_tangents = {};
   }
 
@@ -4928,6 +4931,11 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
         }
         if (equivalent) {
           reference.compact_grid_coords = std::move(candidate);
+          reference.compact_shadow_verified = true;
+        }
+        else {
+          reference.compact_grid_coords = {};
+          reference.compact_shadow_verified = false;
         }
         std::fprintf(stderr,
                      "[FIX16_COMPACT_SHADOW] equivalent=%d compact_bytes=%llu legacy_bytes=%llu\\n",
@@ -5004,6 +5012,7 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
    * an unvalidated or partially initialized compact payload. */
   const bool use_compact_view =
       bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16") &&
+      reference.compact_shadow_verified &&
       reference.compact_grid_coords.compact &&
       reference.compact_grid_coords.corner_uvs.size() == raster_mesh.corners_num &&
       reference.compact_grid_coords.face_grid_indices.size() == raster_mesh.faces_num;
