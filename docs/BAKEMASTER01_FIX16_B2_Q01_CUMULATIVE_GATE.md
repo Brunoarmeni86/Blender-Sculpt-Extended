@@ -56,3 +56,11 @@ Implementation on experimental branch only. **Q01 is UNVERIFIED.** BUILD10 and m
 | Artifact upload | FAIL (quota) | Action logs |
 
 **Next authorized step:** manually dispatch a **new** FIX16-B2 Q01 workflow run on infrastructure `main` (not rerun an older pinned workflow revision), then inspect compiler diagnostics. No tests or Actions were launched as part of this documentation update. Do not promote FIX16-B2 until all required gates pass.
+
+## B2-C1/C2 incremental checkpoint — 2026-12-30
+
+- Source commit `0db4630173cc961fb24e43909e34a30193f01807` fixed a missing closing parenthesis in the reference-reuse condition after native run [52631517803](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/52631517803) reported `C1075` near line 4889 and cascading `C2187` errors. This correction remains **uncompiled**.
+- Source commit `39473024a21108fc2b7412e984cb2392ca966aa2` adds conservative cache-reuse guards: high-reference mode requires a retained high-resolution mesh, and a materialized mesh view must have a consistent backing mesh identity. On mismatch, the cache is cleared and rebuilt. **Not compiled/tested.**
+- B2-C1 authoritative geometry revision/in-place invalidation remains **OPEN**: these guards cannot detect vertex/UV/connectivity edits preserving pointer and counts. No unsupported claim of geometry correctness or speedup.
+- B2-C2 borrowed-view lifetime, cancellation, and worker synchronization remain **OPEN** until native verification. Do not equate guard presence with complete ownership proof.
+- Infrastructure workflow `bakemaster01-fix16-b2-q01.yml` is currently pinned to `0db4630173cc961fb24e43909e34a30193f01807` to isolate the syntax correction; the newer `39473024` source change is deliberately **not included** in that compilation gate. Do not start an Action automatically. Keep BUILD10 and main unchanged.
