@@ -75,3 +75,8 @@ Implementation on experimental branch only. **Q01 is UNVERIFIED.** BUILD10 and m
 
 - Source `e1d352567db27a1ea7f97e951f40a240e3ee8864`: `bake_prepared_pass` clears `BakeReferenceCache` on entry guard failure/cancellation, `prepare_bake_reference` failure, and invalid sampled-surface data, before any raster-local borrower is constructed. Complements the prior raster/finish failure invalidation in `c1d78c90`.
 - Status: **implemented on experimental branch, not compiled or native-tested**. Does not provide output rollback, asynchronous lifetime guarantees or revision-based invalidation. Q01 remains blocked; isolated compile workflow still pins `0db46301`. No test or Action was started.
+
+## B2-C2 post-pass cancellation checkpoint — 2026-12-30
+
+- Source `f165decd44589e6a7a5caef0db364fdb6a14d20f` clears the batch-local reference on `multiresbake_test_break(passes[i])` after a successful ordinary prepared pass and before returning from `bake_passes_impl`. This closes the explicit post-pass cancellation exit when a reference was retained for the next pass.
+- Status: source published, **not compiled/tested**. No output rollback; already completed image writes may remain. Fusion failure/cancellation, in-place geometry revision and borrowed-view lifetime still require independent native verification. The Q01 compile workflow stays pinned to `0db46301` for isolation. No Action launched.
