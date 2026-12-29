@@ -4738,6 +4738,8 @@ struct BakeReferenceCache {
   /* Invocation-local identity only; borrowed pointers are never dereferenced. */
   const Mesh *source_cage_identity = nullptr;
   const Mesh *level_mesh_identity = nullptr;
+  /* Distinguish different subdivision evaluators with identical mesh counts. */
+  const Subdiv *subdiv_identity = nullptr;
   int geometry_level_identity = -1;
   int geometry_top_level_identity = -1;
   /* O(1) topology shape checks complement pointer identity; they do not
@@ -4779,6 +4781,7 @@ struct BakeReferenceCache {
     high_reference = false;
     source_cage_identity = nullptr;
     level_mesh_identity = nullptr;
+    subdiv_identity = nullptr;
     geometry_level_identity = -1;
     geometry_top_level_identity = -1;
     source_verts_identity = source_edges_identity = source_faces_identity =
@@ -4879,6 +4882,7 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
       (reference.high_reference != high_reference ||
        reference.source_cage_identity != &source_cage ||
        reference.level_mesh_identity != &bake_level_mesh ||
+       reference.subdiv_identity != subdiv_ccg.subdiv ||
        reference.geometry_level_identity != geometry.level ||
        reference.geometry_top_level_identity != geometry.top_level ||
        reference.source_verts_identity != source_cage.verts_num ||
@@ -5095,6 +5099,7 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
     reference.high_reference = high_reference;
     reference.source_cage_identity = &source_cage;
     reference.level_mesh_identity = &bake_level_mesh;
+    reference.subdiv_identity = subdiv_ccg.subdiv;
     reference.geometry_level_identity = geometry.level;
     reference.geometry_top_level_identity = geometry.top_level;
     reference.source_verts_identity = source_cage.verts_num;
