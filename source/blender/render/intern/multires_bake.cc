@@ -6522,8 +6522,14 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   }
   const bool adaptive_fusion = bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03");
   const bool fusion = adaptive_fusion || bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V01");
+  /* Fusion consumers share the same reference within a synchronous raster join.
+   * In strict mode, do not enter those paths with caller-owned geometry:
+   * fall back to ordinary sequential passes instead. */
+  const bool fusion_reference_admitted =
+      !strict_reference_ownership || private_reference_geometry;
   for (int64_t i = 0; i < passes.size(); ++i) {
-    if ((adaptive_fusion || bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V02")) && subdiv_ccg) {
+    if (fusion_reference_admitted &&
+        (adaptive_fusion || bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V02")) && subdiv_ccg) {
       const int64_t limit = std::min<int64_t>(RasterizeTile::fusion_max_consumers, passes.size() - i);
       bool done = false;
       for (int64_t count = limit; count >= 2; --count) {
@@ -6541,7 +6547,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
       }
       if (done) { continue; }
     }
-    if (fusion && subdiv_ccg && i + 1 < passes.size()) {
+    if (fusion_reference_admitted && fusion && subdiv_ccg && i + 1 < passes.size()) {
       const FusionPairStatus status = try_fusion_pair(
           passes[i], passes[i + 1], geometry, *subdiv_ccg, *source_cage,
           *bake_level_mesh, reference);
