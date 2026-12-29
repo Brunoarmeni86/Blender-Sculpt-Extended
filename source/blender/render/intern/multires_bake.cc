@@ -4999,6 +4999,17 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
   const Mesh &raster_mesh = result.highres_bake_mesh ? *result.highres_bake_mesh :
                                                        *bake_level_mesh;
   const Array<GridCoord> &corner_grid_coords = reference.corner_grid_coords;
+  /* FIX16-B2-B4: The compact view is permitted only after shadow equality
+   * has been established during preparation. It is never reconstructed from
+   * an unvalidated or partially initialized compact payload. */
+  const bool use_compact_view =
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16") &&
+      reference.compact_grid_coords.compact &&
+      reference.compact_grid_coords.corner_uvs.size() == raster_mesh.corners_num &&
+      reference.compact_grid_coords.face_grid_indices.size() == raster_mesh.faces_num;
+  const GridCoordRasterView raster_coords = use_compact_view ?
+      GridCoordRasterView(reference.compact_grid_coords) :
+      GridCoordRasterView(corner_grid_coords.as_span());
   bool raster_ok = false;
 
   /* These owned arrays are scoped to one bake invocation. Never reuse
@@ -5050,7 +5061,7 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
     {
       BakeStageTimer timer("image_evaluate");
       raster_ok = bake_images(bake, geometry, *bake_level_mesh, *mesh_arrays, samples,
-                              GridCoordRasterView(corner_grid_coords.as_span()), uv_tangents, result);
+                              raster_coords, uv_tangents, result);
     }
     if (raster_ok && reuse_arrays && keep_reference && !multiresbake_test_break(bake)) {
       reference.mesh_arrays = std::move(mesh_arrays);
