@@ -5444,6 +5444,8 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
     if (!primary.fusion_pixels || !secondary.fusion_pixels ||
         primary.fusion_pixels == secondary.fusion_pixels)
     {
+      /* Both outputs crossed the clear boundary; failure is not retryable. */
+      reference.clear();
       return FusionPairStatus::Failed;
     }
     rasterize_image_faces(a, arrays, *ia, nullptr, ra,
@@ -5992,9 +5994,15 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       initialize_images(group[i]);
       clear_bake_tile(*outputs[i]->ibuf, group[i].type);
       tiles[i].fusion_pixels = outputs[i]->ibuf->float_data_for_write();
-      if (!tiles[i].fusion_pixels) { return FusionPairStatus::Failed; }
+      if (!tiles[i].fusion_pixels) {
+        reference.clear();
+        return FusionPairStatus::Failed;
+      }
       for (int j = 0; j < i; ++j) {
-        if (tiles[i].fusion_pixels == tiles[j].fusion_pixels) { return FusionPairStatus::Failed; }
+        if (tiles[i].fusion_pixels == tiles[j].fusion_pixels) {
+          reference.clear();
+          return FusionPairStatus::Failed;
+        }
       }
     }
     const auto raster_face = [&](const int64_t face, RasterizeResult &local, const int y0, const int y1, QualityPixelOwners *owner, ExtraBuffers *scalar) {
