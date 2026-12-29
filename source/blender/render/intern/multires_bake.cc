@@ -5442,18 +5442,18 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
     primary.fusion_follower_count = 1;
     initialize_images(a);
     initialize_images(b);
-    /* Commit boundary: no fallback after clearing or writing either image. */
-    clear_bake_tile(*oa.ibuf, a.type);
-    clear_bake_tile(*ob.ibuf, b.type);
+    /* Validate writable, distinct storage before mutating either tile. */
     primary.fusion_pixels = oa.ibuf->float_data_for_write();
     secondary.fusion_pixels = ob.ibuf->float_data_for_write();
     if (!primary.fusion_pixels || !secondary.fusion_pixels ||
         primary.fusion_pixels == secondary.fusion_pixels)
     {
-      /* Both outputs crossed the clear boundary; failure is not retryable. */
       /* ReferenceExitCleanup clears after local destructors. */
       return FusionPairStatus::Failed;
     }
+    /* Commit boundary: no fallback after clearing or writing either image. */
+    clear_bake_tile(*oa.ibuf, a.type);
+    clear_bake_tile(*ob.ibuf, b.type);
     rasterize_image_faces(a, arrays, *ia, nullptr, ra,
         [&](const int64_t face, RasterizeResult &local, const int /*y0*/, const int /*y1*/) {
           if (!reference.highres_bake_mesh && geometry.level == 0) {
@@ -6001,10 +6001,12 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                    static_cast<unsigned long long>(packet_estimate),
                    static_cast<unsigned long long>(packet_budget), packet_ms);
     }
-    /* No native fallback after this boundary. */
+    /* Initialize all consumers, then validate writable and non-aliased
+     * storage before the first destructive tile clear. */
     for (int i = 0; i < count; ++i) {
       initialize_images(group[i]);
-      clear_bake_tile(*outputs[i]->ibuf, group[i].type);
+    }
+    for (int i = 0; i < count; ++i) {
       tiles[i].fusion_pixels = outputs[i]->ibuf->float_data_for_write();
       if (!tiles[i].fusion_pixels) {
         /* ReferenceExitCleanup clears after local destructors. */
@@ -6016,6 +6018,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
           return FusionPairStatus::Failed;
         }
       }
+    }
+    /* No native fallback after this boundary. */
+    for (int i = 0; i < count; ++i) {
+      clear_bake_tile(*outputs[i]->ibuf, group[i].type);
     }
     const auto raster_face = [&](const int64_t face, RasterizeResult &local, const int y0, const int y1, QualityPixelOwners *owner, ExtraBuffers *scalar) {
           RasterizeTile clipped[RasterizeTile::fusion_max_consumers];
