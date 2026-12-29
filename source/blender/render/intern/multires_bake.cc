@@ -4724,6 +4724,9 @@ struct BakeReferenceCache {
   CompactGridCoords compact_grid_coords;
   /* Set only after a full corner-by-corner equality check. */
   bool compact_shadow_verified = false;
+  /* Retained after an explicitly authorized release of the legacy buffer. */
+  int64_t verified_grid_corner_count = 0;
+  int64_t verified_grid_face_count = 0;
   Array<float4> uv_tangents;
   /* Optional batch-local materialized views, never owned by an image pass.
    * Their backing mesh must outlive the views. */
@@ -4745,6 +4748,8 @@ struct BakeReferenceCache {
     corner_grid_coords = {};
     compact_grid_coords = {};
     compact_shadow_verified = false;
+    verified_grid_corner_count = 0;
+    verified_grid_face_count = 0;
     uv_tangents = {};
   }
 
@@ -4803,10 +4808,15 @@ static GridCoordRasterView bake_reference_raster_view(const render::BakeReferenc
       bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16") &&
       reference.compact_shadow_verified &&
       reference.compact_grid_coords.compact &&
+      reference.verified_grid_corner_count > 0 &&
+      reference.verified_grid_face_count > 0 &&
       reference.compact_grid_coords.corner_uvs.size() ==
-          (reference.corner_grid_coords.is_empty() ?
-               reference.compact_grid_coords.corner_uvs.size() :
-               reference.corner_grid_coords.size());
+          reference.verified_grid_corner_count &&
+      reference.compact_grid_coords.face_grid_indices.size() ==
+          reference.verified_grid_face_count &&
+      (reference.corner_grid_coords.size() == reference.verified_grid_corner_count ||
+       (reference.corner_grid_coords.is_empty() &&
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_RELEASE_FIX16")));
   return use_compact ? GridCoordRasterView(reference.compact_grid_coords) :
                        GridCoordRasterView(reference.corner_grid_coords.as_span());
 }
@@ -4949,10 +4959,14 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
         if (equivalent) {
           reference.compact_grid_coords = std::move(candidate);
           reference.compact_shadow_verified = true;
+          reference.verified_grid_corner_count = raster_mesh.corners_num;
+          reference.verified_grid_face_count = raster_mesh.faces_num;
         }
         else {
           reference.compact_grid_coords = {};
           reference.compact_shadow_verified = false;
+          reference.verified_grid_corner_count = 0;
+          reference.verified_grid_face_count = 0;
         }
         std::fprintf(stderr,
                      "[FIX16_COMPACT_SHADOW] equivalent=%d compact_bytes=%llu legacy_bytes=%llu\\n",
