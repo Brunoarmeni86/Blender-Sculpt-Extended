@@ -1816,7 +1816,7 @@ static bool flush_pixel(const MultiresBaker &baker,
   if (quality_side <= 1) {
     const float2 st{(x + 0.5f) / tile.ibuf->x, (y + 0.5f) / tile.ibuf->y};
 
-    const float2 bary_uv = resolve_tri_uv(
+    const float2 bary_uv = prepared_center ? *prepared_center : resolve_tri_uv(
         st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
     const float2 grid_uv = interp_barycentric_triangle(triangle.grid_uvs, bary_uv);
 
@@ -2283,7 +2283,9 @@ static void set_rast_triangle(const MultiresBaker &baker,
       if (lock) { BLI_spin_lock(lock); }
       QualityPixelOwners &owners = tile.pixel_owners();
       if (owners.better(tile.owner_index(pixel), owner) && flush_pixel(baker, tile, triangle, x, y, result,
-          bake_vse_flag("BLENDER_MULTIRES_BAKE_CENTER_REUSE_FIX04") ? &bary_uv : nullptr, shared_uv)) {
+          (bake_vse_flag("BLENDER_MULTIRES_BAKE_CENTER_REUSE_FIX04") ||
+           bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CENTER_REUSE_FIX16")) ?
+              &bary_uv : nullptr, shared_uv)) {
         owners.publish(tile.owner_index(pixel), owner);
         tile.extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
         for (int i = 0; i < tile.fusion_follower_count; ++i) {
