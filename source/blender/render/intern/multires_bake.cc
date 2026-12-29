@@ -3269,6 +3269,35 @@ struct CompactGridCoords {
   Array<GridCoord> legacy_coords;
   bool compact = false;
 
+  /* Direct producer entry point: caller owns one grid index per quad and
+   * one UV per corner. No expanded GridCoord array is needed on this route.
+   * Invalid input is rejected without publishing a partially compact view. */
+  bool initialize_direct(Array<float2> &&uvs,
+                         Array<int> &&indices,
+                         const OffsetIndices<int> faces)
+  {
+    if (uvs.size() != faces.total_size() || indices.size() != faces.size()) {
+      return false;
+    }
+    for (const int face_index : faces.index_range()) {
+      if (faces[face_index].size() != 4 || indices[face_index] < 0) {
+        return false;
+      }
+    }
+    for (const float2 uv : uvs) {
+      if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) {
+        return false;
+      }
+    }
+
+    /* Commit only after validating all input, including empty meshes. */
+    corner_uvs = std::move(uvs);
+    face_grid_indices = std::move(indices);
+    legacy_coords = {};
+    compact = true;
+    return true;
+  }
+
   bool initialize(Array<GridCoord> &&source, const OffsetIndices<int> faces)
   {
     compact = false;
