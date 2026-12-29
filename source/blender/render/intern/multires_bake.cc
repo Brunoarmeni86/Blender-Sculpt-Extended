@@ -4803,7 +4803,10 @@ static GridCoordRasterView bake_reference_raster_view(const render::BakeReferenc
       bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16") &&
       reference.compact_shadow_verified &&
       reference.compact_grid_coords.compact &&
-      reference.compact_grid_coords.corner_uvs.size() == reference.corner_grid_coords.size();
+      reference.compact_grid_coords.corner_uvs.size() ==
+          (reference.corner_grid_coords.is_empty() ?
+               reference.compact_grid_coords.corner_uvs.size() :
+               reference.corner_grid_coords.size());
   return use_compact ? GridCoordRasterView(reference.compact_grid_coords) :
                        GridCoordRasterView(reference.corner_grid_coords.as_span());
 }
@@ -4983,6 +4986,21 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
       std::fprintf(stderr, "[FIX03_GEOMETRY] phase=fix10_grid_mapping count=%lld hash=%016llx\n",
                    static_cast<long long>(corner_grid_coords.size()),
                    static_cast<unsigned long long>(hash));
+    }
+    /* FIX16-B2-B7: Opt-in release only after the complete shadow comparison
+     * and optional legacy fingerprint have finished. The compact view is
+     * reference-owned and all raster consumers use the shared selector.
+     * Without every explicit opt-in, preserve the original allocation. */
+    if (needs_grid_coords &&
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_RELEASE_FIX16") &&
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16") &&
+        reference.compact_shadow_verified &&
+        reference.compact_grid_coords.compact &&
+        reference.compact_grid_coords.corner_uvs.size() == raster_mesh.corners_num &&
+        reference.compact_grid_coords.face_grid_indices.size() == raster_mesh.faces_num &&
+        corner_grid_coords.size() == raster_mesh.corners_num)
+    {
+      corner_grid_coords = {};
     }
     reference_subdiv.reset();
     reference.high_reference = high_reference;
