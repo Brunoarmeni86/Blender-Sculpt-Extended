@@ -3259,6 +3259,69 @@ struct GridCoord {
   float2 uv;
 };
 
+/* FIX16-B2-A1: Owned compact representation for quad-only grid coordinates.
+ * This is a preparatory, inactive storage contract. Production callers still
+ * consume Span<GridCoord> until all raster paths have a compact reader.
+ * A failed conversion retains the complete legacy payload without loss. */
+struct CompactGridCoords {
+  Array<float2> corner_uvs;
+  Array<int> face_grid_indices;
+  Array<GridCoord> legacy_coords;
+  bool compact = false;
+
+  bool initialize(Array<GridCoord> &&source, const OffsetIndices<int> faces)
+  {
+    compact = false;
+    corner_uvs = {};
+    face_grid_indices = {};
+    legacy_coords = std::move(source);
+
+    if (legacy_coords.size() != faces.total_size()) {
+      return false;
+    }
+    for (const int face_index : faces.index_range()) {
+      const IndexRange face = faces[face_index];
+      if (face.size() != 4) {
+        return false;
+      }
+      const int grid_index = legacy_coords[face.start()].grid_index;
+      if (grid_index < 0) {
+        return false;
+      }
+      for (const int corner : face) {
+        const GridCoord &coord = legacy_coords[corner];
+        if (coord.grid_index != grid_index || !std::isfinite(coord.uv.x) ||
+            !std::isfinite(coord.uv.y))
+        {
+          return false;
+        }
+      }
+    }
+
+    /* All validation is complete before publishing the compact layout. */
+    corner_uvs.reinitialize(legacy_coords.size());
+    face_grid_indices.reinitialize(faces.size());
+    for (const int face_index : faces.index_range()) {
+      const IndexRange face = faces[face_index];
+      face_grid_indices[face_index] = legacy_coords[face.start()].grid_index;
+      for (const int corner : face) {
+        corner_uvs[corner] = legacy_coords[corner].uv;
+      }
+    }
+    legacy_coords = {};
+    compact = true;
+    return true;
+  }
+
+  GridCoord read(const int face_index, const int corner_index) const
+  {
+    if (compact) {
+      return {face_grid_indices[face_index], corner_uvs[corner_index]};
+    }
+    return legacy_coords[corner_index];
+  }
+};
+
 static Array<GridCoord> get_subdivided_corner_grid_coords(subdiv::Subdiv &subdiv,
                                                           const Mesh &coarse_mesh,
                                                           const int level)
