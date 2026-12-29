@@ -3520,7 +3520,7 @@ static void rasterize_subdivided_face(const MultiresBaker &baker,
       baker, tile, mesh_arrays, read_coord, uv_tangents, face_index, result);
 }
 
-static void rasterize_subdivided_face(const MultiresBaker &baker,
+[[maybe_unused]] static void rasterize_subdivided_face(const MultiresBaker &baker,
                                       const RasterizeTile &tile,
                                       const MeshArrays &mesh_arrays,
                                       const CompactGridCoords &corner_grid_coords,
@@ -3771,7 +3771,7 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
  * Every output face is a quad, so its first corner owns the face grid index.
  * Only that callback writes the index, avoiding concurrent writes to the
  * same location; all four callbacks own disjoint UV slots. */
-static bool get_highres_compact_grid_coords(
+[[maybe_unused]] static bool get_highres_compact_grid_coords(
     subdiv::Subdiv &base_subdiv,
     subdiv::Subdiv &reference_subdiv,
     const BakeGeometrySettings &geometry,
