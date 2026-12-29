@@ -114,3 +114,7 @@ Source `5ea706079090e842208c61f69ae4d623e73534a3` adds opt-in `BLENDER_MULTIRES_
 ## FIX16-C1-B prepared center reuse
 
 Source `3941b1d860eecc4e6b5734b9c82ca1d5caeb1159` makes the single-sample `flush_pixel` path consume its existing optional `prepared_center` rather than unconditionally recomputing center barycentrics. `BLENDER_MULTIRES_BAKE_UV_CENTER_REUSE_FIX16` enables forwarding from the owner-selection path, alongside existing CENTER_REUSE_FIX04. Existing FIX04 flag users also gain the single-sample change. No new buffers. Verify exact pixel parity for single sample, supersampling, fusion, seams and degenerate UVs, and measure flag overhead and actual owner-path coverage. Source published, not compiled/tested; Q01 pin unchanged. No Action launched.
+
+## FIX16-C1-C scalar supersampling prepared UV
+
+Source `9312631f300ee9bc66204c1274a3b716c3d3b677` adds opt-in `BLENDER_MULTIRES_BAKE_SCALAR_TRIANGLE_UV_FIX16`. For non-fused quality pixel traversal (side > 1), prepare existing FusionPreparedUVFix04 coefficients once per triangle and reuse in scalar subpixel evaluation. Existing native fallback for degenerate/nonfinite determinants retained; center and fusion paths unchanged. No new heap buffers. Exact parity against active native UV solver modes, coverage masks, seams and timing must be established before promotion. Source published, not compiled/tested. Q01 pin remains `1804a556`; no Action launched.
