@@ -35,3 +35,24 @@ Static audit checkpoint, 2026-12-29. Branch: `experiment/bakemaster01-fix16-b2`.
 ## Status
 
 Implementation on experimental branch only. **Q01 is UNVERIFIED.** BUILD10 and main are protected. No automatic test/Action launch.
+
+## Native Q01 execution log — 2026-12-29
+
+- Infrastructure workflow: `Brunoarmeni86/BSE-Build-Infrastructure/.github/workflows/bakemaster01-fix16-b2-q01.yml`, manual `workflow_dispatch` only; runner `BRUNO-BSE-01`.
+- Run [52628378318](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/52628378318): **FAIL before compilation**. The initial workflow called `.Trim()` on a null `git branch --show-current` result in detached HEAD. Fixed in infrastructure commit `1d3612d34e65b7165863429604515ff341eb9d3f`.
+- Run [52630116471](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/52630116471): **FAIL in MSVC Release compilation**. Runner, idle, disk, RAM, BUILD10 hash and clean checkout preflights passed. Compiler diagnostics included `C2665` near `multires_bake.cc:3597` (raster overload), `C4430/C2143` near 4742 (subdivision type), `C2061` near 4836 (raster view), and parsing errors near 4909. Checkout restoration, original HEAD and BUILD10 integrity checks passed. Artifact upload also failed because GitHub Actions storage quota was exhausted; workflow logs remain available.
+- Source corrections: commits `d855c116aec40362eda7dccbd2ddfe0b5d900093`, `8a1ee6a65c91358131b4ec28722403d640ca16ba`, `012247a35e6ca862d746230f5831ef98bde1ba94`. Qualified `subdiv::Subdiv` and raster view types, corrected preflight parentheses, and routed displacement raster through the generic reader. **These corrections have not yet passed native compilation.**
+- Infrastructure commit `bf8b39fdbf962880133a33eca7fe1f1adbd6c3c4` pins source `012247a35e6ca862d746230f5831ef98bde1ba94` and marks artifact upload `continue-on-error`, preventing exhausted storage from obscuring compilation results. This does not resolve artifact storage quota.
+
+### Updated qualification status
+
+| Gate | State | Evidence |
+| --- | --- | --- |
+| Runner and resource preflight | PASS (run 52630116471) | Action logs |
+| BUILD10 unchanged after failure | PASS (run 52630116471) | Action logs |
+| MSVC build of prior source `f716af65` | FAIL | Compiler diagnostics in run 52630116471 |
+| MSVC build of corrected source `012247a3` | NOT RUN / UNVERIFIED | Awaiting manually dispatched new run |
+| Native startup, pixel parity, lifetime, A/B/C performance | NOT RUN / UNVERIFIED | Q01 gates remain open |
+| Artifact upload | FAIL (quota) | Action logs |
+
+**Next authorized step:** manually dispatch a **new** FIX16-B2 Q01 workflow run on infrastructure `main` (not rerun an older pinned workflow revision), then inspect compiler diagnostics. No tests or Actions were launched as part of this documentation update. Do not promote FIX16-B2 until all required gates pass.
