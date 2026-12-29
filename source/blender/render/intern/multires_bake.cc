@@ -6558,6 +6558,9 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
       return false;
     }
     if (multiresbake_test_break(passes[i])) {
+      /* A completed raster can still be cancelled before the next pass.
+       * Do not leave a retained high-resolution reference alive on this exit. */
+      reference.clear();
       return false;
     }
     if (!last_pass && i == last_normal_pass && subdiv_ccg) {
