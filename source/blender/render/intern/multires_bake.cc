@@ -4824,6 +4824,46 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
       {
         return false;
       }
+      /* FIX16-B2-B2: optional shadow verification. Never substitute compact
+       * data into the production raster path before all pass consumers are
+       * converted. The reference cache owns this candidate until clear(). */
+      if (high_reference && geometry.level > 0 &&
+          bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_SHADOW_FIX16"))
+      {
+        CompactGridCoords candidate;
+        bool equivalent = get_highres_compact_grid_coords(
+            *subdiv_ccg.subdiv, *reference_subdiv, geometry,
+            source_cage, bake_level_mesh, raster_mesh, candidate);
+        if (equivalent) {
+          const OffsetIndices<int> faces = raster_mesh.faces();
+          for (const int face_index : faces.index_range()) {
+            for (const int corner : faces[face_index]) {
+              const GridCoord value = candidate.read(face_index, corner);
+              const GridCoord &original = corner_grid_coords[corner];
+              if (value.grid_index != original.grid_index ||
+                  value.uv.x != original.uv.x || value.uv.y != original.uv.y)
+              {
+                equivalent = false;
+                break;
+              }
+            }
+            if (!equivalent) {
+              break;
+            }
+          }
+        }
+        if (equivalent) {
+          reference.compact_grid_coords = std::move(candidate);
+        }
+        std::fprintf(stderr,
+                     "[FIX16_COMPACT_SHADOW] equivalent=%d compact_bytes=%llu legacy_bytes=%llu\\n",
+                     int(equivalent),
+                     static_cast<unsigned long long>(
+                         reference.compact_grid_coords.corner_uvs.size() * sizeof(float2) +
+                         reference.compact_grid_coords.face_grid_indices.size() * sizeof(int)),
+                     static_cast<unsigned long long>(corner_grid_coords.size() *
+                                                     sizeof(GridCoord)));
+      }
     }
     if (bake_vse_flag("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03")) {
       const MeshArrays input_arrays(bake_level_mesh, false);
