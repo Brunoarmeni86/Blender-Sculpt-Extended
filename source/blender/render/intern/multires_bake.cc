@@ -5464,6 +5464,8 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
   {
     BakeStageTimer timer("fusion_pair_finish");
     if (!finish_images(a, raster_mesh, ra) || !finish_images(b, raster_mesh, rb)) {
+      /* Output may already be modified. Do not retry via an unfused fallback. */
+      reference.clear();
       return FusionPairStatus::Failed;
     }
   }
@@ -6097,7 +6099,11 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
           fusion_verify_worker_batch_fix04().flush();
         }
       });
-      if (multiresbake_test_break(a)) { return FusionPairStatus::Failed; }
+      if (multiresbake_test_break(a)) {
+        /* Workers have joined; invalidate the reference before returning. */
+        reference.clear();
+        return FusionPairStatus::Failed;
+      }
       uint64_t owner_bytes = 0;
       for (int w = 0; w < owner_workers; ++w) {
         results[0].height_min = std::min(results[0].height_min, worker_results[w].height_min);
@@ -6149,7 +6155,11 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         outputs[i]->ibuf = nullptr;
         continue;
       }
-      if (!finish_images(group[i], raster_mesh, results[i])) { return FusionPairStatus::Failed; }
+      if (!finish_images(group[i], raster_mesh, results[i])) {
+        /* Earlier group outputs may have committed; never signal a retry. */
+        reference.clear();
+        return FusionPairStatus::Failed;
+      }
       outputs[i]->extra_buffers = {};
       if (group[i].do_update) { *group[i].do_update = true; }
     }
