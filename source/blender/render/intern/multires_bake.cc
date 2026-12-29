@@ -3556,7 +3556,7 @@ static void rasterize_subdivided_face(const MultiresBaker &baker,
 static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
                                                  const MeshArrays &mesh_arrays,
                                                  const BakeSampledSurface &subdiv_ccg,
-                                                 Span<GridCoord> corner_grid_coords,
+                                                 const GridCoordRasterView &corner_grid_coords,
                                                  Span<float4> uv_tangents,
                                                  const Vector<int> *face_indices,
                                                  Image &image,
@@ -3881,10 +3881,26 @@ static Array<GridCoord> get_highres_mesh_loop_grid_coords(
       std::move(data.uvs), std::move(data.indices), high_faces);
 }
 
+/* FIX16-B2-B3: Single reader entry point for both raster storage formats. */
+static void rasterize_subdivided_face(const MultiresBaker &baker,
+                                      const RasterizeTile &tile,
+                                      const MeshArrays &mesh_arrays,
+                                      const GridCoordRasterView &coords,
+                                      const Span<float4> uv_tangents,
+                                      const int face_index,
+                                      RasterizeResult &result)
+{
+  const auto read_coord = [&](const int face, const int corner) -> GridCoord {
+    return coords.read(face, corner);
+  };
+  rasterize_subdivided_face_with_reader(
+      baker, tile, mesh_arrays, read_coord, uv_tangents, face_index, result);
+}
+
 static void bake_single_image_displacement(MultiresBakeRender &bake,
                                            const MeshArrays &mesh_arrays,
                                            const BakeSampledSurface &subdiv_ccg,
-                                           Span<GridCoord> corner_grid_coords,
+                                           const GridCoordRasterView &corner_grid_coords,
                                            Span<float4> uv_tangents,
                                            const Vector<int> *face_indices,
                                            Image &image,
@@ -3946,7 +3962,7 @@ static void bake_single_image(MultiresBakeRender &bake,
                               const BakeGeometrySettings &geometry,
                               const MeshArrays &mesh_arrays,
                               const BakeSampledSurface &subdiv_ccg,
-                              Span<GridCoord> corner_grid_coords,
+                              const GridCoordRasterView &corner_grid_coords,
                               Span<float4> uv_tangents,
                               const Vector<int> *face_indices,
                               Image &image,
@@ -4046,7 +4062,7 @@ static bool bake_images(MultiresBakeRender &bake,
                         const Mesh &bake_level_mesh,
                         const MeshArrays &mesh_arrays,
                         const BakeSampledSurface &subdiv_ccg,
-                        const Span<GridCoord> corner_grid_coords,
+                        const GridCoordRasterView &corner_grid_coords,
                         const Span<float4> uv_tangents,
                         MultiresBakeResult &result)
 {
@@ -5034,7 +5050,7 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
     {
       BakeStageTimer timer("image_evaluate");
       raster_ok = bake_images(bake, geometry, *bake_level_mesh, *mesh_arrays, samples,
-                              corner_grid_coords.as_span(), uv_tangents, result);
+                              GridCoordRasterView(corner_grid_coords.as_span()), uv_tangents, result);
     }
     if (raster_ok && reuse_arrays && keep_reference && !multiresbake_test_break(bake)) {
       reference.mesh_arrays = std::move(mesh_arrays);
