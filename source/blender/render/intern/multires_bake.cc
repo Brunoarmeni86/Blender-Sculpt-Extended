@@ -4819,7 +4819,7 @@ static bool bake_reference_raster_view_checked(
       reference.compact_grid_coords.corner_uvs.size() == raster_mesh.corners_num &&
       reference.compact_grid_coords.face_grid_indices.size() == raster_mesh.faces_num;
   if (legacy_released && !compact_valid) {
-    std::fprintf(stderr, "[FIX16_COMPACT_READER] invalid_released_reference\\n");
+    std::fprintf(stderr, "[FIX16_COMPACT_READER] invalid_released_reference\n");
     return false;
   }
   if (compact_valid &&
@@ -4829,7 +4829,7 @@ static bool bake_reference_raster_view_checked(
     return true;
   }
   if (reference.corner_grid_coords.size() != raster_mesh.corners_num) {
-    std::fprintf(stderr, "[FIX16_COMPACT_READER] invalid_legacy_reference\\n");
+    std::fprintf(stderr, "[FIX16_COMPACT_READER] invalid_legacy_reference\n");
     return false;
   }
   r_view = GridCoordRasterView(reference.corner_grid_coords.as_span());
