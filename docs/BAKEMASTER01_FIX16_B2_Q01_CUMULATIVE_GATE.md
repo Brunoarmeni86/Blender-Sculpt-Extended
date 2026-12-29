@@ -86,3 +86,9 @@ Implementation on experimental branch only. **Q01 is UNVERIFIED.** BUILD10 and m
 - Source `6eb9fae7924c64247f0d53407198e5e1e84eb0e8` adds opt-in `BLENDER_MULTIRES_BAKE_STRICT_REFERENCE_OWNER_FIX16`: ordinary multipass reference reuse is permitted only if both `owned_cage` and `owned_level_mesh` are private to the synchronous batch. Without the flag the existing reuse path is unchanged for comparison. This can reduce reuse frequency and is **not** a performance optimization by itself.
 - Scope limitation: this gate applies to ordinary multipass reuse; it does not yet constrain fusion group/pair or prove in-place immutability of privately owned geometry. No authoritative revision counter, per-pass O(N) fingerprint, or asynchronous ownership guarantee is claimed.
 - **Not compiled/tested.** Existing isolated compile workflow still pins `0db46301`; update its pin only in a distinct qualification step after syntax baseline passes. No Action launched, BUILD10/main untouched.
+
+## B2-C1 fusion dispatch ownership gate — 2026-12-30
+
+- Source `1c13d01f05f7bee44005420d1eb3d1c2c08e6443`: the opt-in strict reference owner flag now gates fusion-group and fusion-pair dispatch in `bake_passes_impl`, in addition to ordinary multipass reference reuse. When `owned_cage` and `owned_level_mesh` are not both present, strict mode falls back to sequential baking rather than entering fusion. Default behavior is unchanged.
+- Important limitation: private batch ownership does not by itself prove in-place immutability or worker lifetime correctness. It may suppress fusion and affect performance; measure fallback rates and output parity before promotion.
+- Implementation published only; **no native compile, tests, benchmark or Action launched**. Existing Q01 compile workflow stays pinned to earlier syntax baseline `0db46301`; BUILD10/main untouched.
