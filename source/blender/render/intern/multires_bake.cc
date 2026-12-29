@@ -3832,6 +3832,9 @@ static bool get_highres_compact_grid_coords(
     DirectData &data = *static_cast<DirectData *>(context->user_data);
     data.uvs.reinitialize(corners);
     data.indices.reinitialize(faces);
+    /* Detect missing first-corner callbacks instead of reading uninitialized
+     * grid indices when the traversal topology differs from the mesh. */
+    data.indices.fill(-1);
     return true;
   };
   context.loop = [](const subdiv::ForeachContext *context,
@@ -4682,6 +4685,9 @@ namespace {
 struct BakeReferenceCache {
   const Mesh *highres_bake_mesh = nullptr;
   Array<GridCoord> corner_grid_coords;
+  /* FIX16-B2-B2: reserved reference-owned compact payload. This remains
+   * inactive until every raster pass can consume the compact reader. */
+  CompactGridCoords compact_grid_coords;
   Array<float4> uv_tangents;
   /* Optional batch-local materialized views, never owned by an image pass.
    * Their backing mesh must outlive the views. */
@@ -4701,6 +4707,7 @@ struct BakeReferenceCache {
     arrays_mesh = nullptr;
     arrays_need_tangents = false;
     corner_grid_coords = {};
+    compact_grid_coords = {};
     uv_tangents = {};
   }
 
