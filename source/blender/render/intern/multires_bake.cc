@@ -4900,6 +4900,14 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
        reference.level_edges_identity != bake_level_mesh.edges_num ||
        reference.level_faces_identity != bake_level_mesh.faces_num ||
        reference.level_corners_identity != bake_level_mesh.corners_num ||
+       /* A high-reference cache must retain its owned raster mesh for all readers. */
+       (high_reference && reference.highres_bake_mesh == nullptr) ||
+       /* Reject a materialized view whose backing mesh was changed or retired. */
+       (reference.mesh_arrays &&
+        (reference.arrays_mesh == nullptr ||
+         (reference.highres_bake_mesh &&
+          reference.arrays_mesh != reference.highres_bake_mesh &&
+          reference.arrays_mesh != &bake_level_mesh))) ||
        (needs_grid_coords &&
         (reference.corner_grid_coords.is_empty() ?
              !(reference.compact_shadow_verified && reference.compact_grid_coords.compact &&
