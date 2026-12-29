@@ -92,3 +92,9 @@ Implementation on experimental branch only. **Q01 is UNVERIFIED.** BUILD10 and m
 - Source `1c13d01f05f7bee44005420d1eb3d1c2c08e6443`: the opt-in strict reference owner flag now gates fusion-group and fusion-pair dispatch in `bake_passes_impl`, in addition to ordinary multipass reference reuse. When `owned_cage` and `owned_level_mesh` are not both present, strict mode falls back to sequential baking rather than entering fusion. Default behavior is unchanged.
 - Important limitation: private batch ownership does not by itself prove in-place immutability or worker lifetime correctness. It may suppress fusion and affect performance; measure fallback rates and output parity before promotion.
 - Implementation published only; **no native compile, tests, benchmark or Action launched**. Existing Q01 compile workflow stays pinned to earlier syntax baseline `0db46301`; BUILD10/main untouched.
+
+## Q01 cumulative compile candidate — 2026-12-30
+
+Run [52632547224](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/52632547224) on `0db46301` failed MSVC compilation (first C2059 at line 4916, cascading errors, C1003). Checkout restoration and BUILD10 integrity passed; artifact quota remains exhausted.
+
+Source `1804a5569a7452071bf99267376bf6189ec8bd58` replaces the nested invalidation predicate with independent identity, missing high mesh, materialized view and grid-coordinate checks. Compact counts must match the actual raster mesh; view backing identity is checked against that mesh. This is a conservative semantic tightening, not merely formatting. Infrastructure `98bb1b47ca55310bc19aee140c103c4f09fd5226` pins this cumulative candidate, including intervening B2-C1/C2 changes, superseding the isolated syntax pin. Native compile and correctness remain unverified. No Action launched.
