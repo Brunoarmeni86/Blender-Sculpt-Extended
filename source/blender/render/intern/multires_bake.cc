@@ -4802,28 +4802,38 @@ struct MultiresBakePrepared {
 /* FIX16-B2-B6: Central selection policy shared by all raster paths.
  * The shadow-verified compact data and the legacy data have equal corners.
  * Both remain reference-owned for the duration of synchronous raster work. */
-static GridCoordRasterView bake_reference_raster_view(const render::BakeReferenceCache &reference)
+/* FIX16-B2-Q01: Validate once before raster dispatch, including Release builds.
+ * The view borrows reference-owned storage and must not outlive the cache. */
+static bool bake_reference_raster_view_checked(
+    const render::BakeReferenceCache &reference,
+    const Mesh &raster_mesh,
+    GridCoordRasterView &r_view)
 {
-  /* Once legacy storage has been released, the validated compact payload is
-   * the only remaining representation. Do not let an environment change
-   * between passes select an empty legacy span. */
   const bool legacy_released = reference.corner_grid_coords.is_empty() &&
                                reference.verified_grid_corner_count > 0;
   const bool compact_valid =
       reference.compact_shadow_verified &&
       reference.compact_grid_coords.compact &&
-      reference.verified_grid_corner_count > 0 &&
-      reference.verified_grid_face_count > 0 &&
-      reference.compact_grid_coords.corner_uvs.size() ==
-          reference.verified_grid_corner_count &&
-      reference.compact_grid_coords.face_grid_indices.size() ==
-          reference.verified_grid_face_count;
-  const bool use_compact =
-      compact_valid &&
-      (legacy_released || bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16"));
-  BLI_assert(!legacy_released || compact_valid);
-  return use_compact ? GridCoordRasterView(reference.compact_grid_coords) :
-                       GridCoordRasterView(reference.corner_grid_coords.as_span());
+      reference.verified_grid_corner_count == raster_mesh.corners_num &&
+      reference.verified_grid_face_count == raster_mesh.faces_num &&
+      reference.compact_grid_coords.corner_uvs.size() == raster_mesh.corners_num &&
+      reference.compact_grid_coords.face_grid_indices.size() == raster_mesh.faces_num;
+  if (legacy_released && !compact_valid) {
+    std::fprintf(stderr, "[FIX16_COMPACT_READER] invalid_released_reference\\n");
+    return false;
+  }
+  if (compact_valid &&
+      (legacy_released || bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16")))
+  {
+    r_view = GridCoordRasterView(reference.compact_grid_coords);
+    return true;
+  }
+  if (reference.corner_grid_coords.size() != raster_mesh.corners_num) {
+    std::fprintf(stderr, "[FIX16_COMPACT_READER] invalid_legacy_reference\\n");
+    return false;
+  }
+  r_view = GridCoordRasterView(reference.corner_grid_coords.as_span());
+  return true;
 }
 
 static bool prepare_bake_reference(const MultiresBakeRender &bake,
@@ -5073,7 +5083,12 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
   result.highres_bake_mesh = reference.highres_bake_mesh;
   const Mesh &raster_mesh = result.highres_bake_mesh ? *result.highres_bake_mesh :
                                                        *bake_level_mesh;
-  const GridCoordRasterView raster_coords = bake_reference_raster_view(reference);
+  GridCoordRasterView raster_coords(reference.corner_grid_coords.as_span());
+  if ((reference.highres_bake_mesh || geometry.level != 0) &&
+      !bake_reference_raster_view_checked(reference, raster_mesh, raster_coords))
+  {
+    return false;
+  }
   bool raster_ok = false;
 
   /* These owned arrays are scoped to one bake invocation. Never reuse
@@ -5350,6 +5365,18 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
     return FusionPairStatus::Failed;
   }
   const Mesh &raster_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh : level_mesh;
+  GridCoordRasterView raster_coords(reference.corner_grid_coords.as_span());
+  if ((reference.highres_bake_mesh || geometry.level != 0) &&
+      !bake_reference_raster_view_checked(reference, raster_mesh, raster_coords))
+  {
+    return FusionPairStatus::Failed;
+  }
+  GridCoordRasterView raster_coords(reference.corner_grid_coords.as_span());
+  if ((reference.highres_bake_mesh || geometry.level != 0) &&
+      !bake_reference_raster_view_checked(reference, raster_mesh, raster_coords))
+  {
+    return FusionPairStatus::Failed;
+  }
   ra.highres_bake_mesh = rb.highres_bake_mesh = reference.highres_bake_mesh;
   {
     /* Own exactly one mesh view and tangent array through the raster join. */
@@ -5430,7 +5457,7 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
           }
           else {
             rasterize_subdivided_face(*ba, primary, arrays,
-                bake_reference_raster_view(reference), tangents.as_span(), face, local);
+                raster_coords, tangents.as_span(), face, local);
           }
         });
   }
@@ -5938,7 +5965,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         }
         else {
           rasterize_subdivided_face(*bakers[0], capture, arrays,
-              bake_reference_raster_view(reference), tangents.as_span(), face, unused);
+              raster_coords, tangents.as_span(), face, unused);
         }
         packet_count += prepared_faces.last().size();
       }
@@ -5998,7 +6025,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
             }
             else {
               rasterize_subdivided_face(*bakers[scalar_index], clipped[scalar_index], arrays,
-                  bake_reference_raster_view(reference), tangents.as_span(), face, local);
+                  raster_coords, tangents.as_span(), face, local);
             }
           }
           if (prepare_packets) {
@@ -6015,7 +6042,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
           }
           else {
             rasterize_subdivided_face(*bakers[0], clipped[0], arrays,
-                bake_reference_raster_view(reference), tangents.as_span(), face, local);
+                raster_coords, tangents.as_span(), face, local);
           }
         };
     const auto fix04_raster_start = std::chrono::steady_clock::now();
