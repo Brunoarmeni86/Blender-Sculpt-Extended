@@ -5642,10 +5642,13 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
     if (scalar_index >= 0) {
       if (!prepare_bake_reference(a, geometry, ccg, source_cage, level_mesh, reference)) {
+        reference.clear();
         return FusionPairStatus::Failed;
       }
       const Mesh &filter_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh : level_mesh;
       if (!finish_images(group[scalar_index], filter_mesh, scalar_result)) {
+        /* No mesh-borrowing raster locals are active in this tiled finish path. */
+        reference.clear();
         return FusionPairStatus::Failed;
       }
       if (group[scalar_index].do_update) { *group[scalar_index].do_update = true; }
