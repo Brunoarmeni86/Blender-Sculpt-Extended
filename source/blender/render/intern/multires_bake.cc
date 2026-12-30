@@ -1741,6 +1741,8 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
                                   Span<FusionPixelConsumer> consumers)
 {
   const bool reuse = bake_vse_flag("BLENDER_MULTIRES_BAKE_SAMPLE_REUSE_FIX04");
+  const bool reuse_normals = bake_vse_flag("BLENDER_MULTIRES_BAKE_NORMAL_SAMPLE_REUSE_FIX16");
+  const bool trace_pixel = bake_vse_flag("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09");
   const int side = multires_bake_quality_sample_side();
   const bool full_center = bake_vse_flag("BLENDER_MULTIRES_BAKE_VECTOR_CENTER_FIX04") &&
                            side > 1 && packet.count == side * side;
@@ -1775,7 +1777,7 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
       }
       const void *candidate_key = reuse ? consumer.baker->quality_sample_key() : nullptr;
       bool candidate_normal = false;
-      if (!candidate_key && bake_vse_flag("BLENDER_MULTIRES_BAKE_NORMAL_SAMPLE_REUSE_FIX16")) {
+      if (!candidate_key && reuse_normals) {
         candidate_key = consumer.baker->quality_normal_sample_key();
         candidate_normal = candidate_key != nullptr;
       }
@@ -1837,7 +1839,7 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
     float3 sum(0.0f, 0.0f, 0.0f);
     const void *key = reuse ? consumer.baker->quality_sample_key() : nullptr;
     bool normal_key = false;
-    if (!key && bake_vse_flag("BLENDER_MULTIRES_BAKE_NORMAL_SAMPLE_REUSE_FIX16")) {
+    if (!key && reuse_normals) {
       key = consumer.baker->quality_normal_sample_key();
       normal_key = key != nullptr;
     }
@@ -1898,7 +1900,7 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
       value = consumer.baker->finalize_quality_samples_at_pixel(
           triangle, packet.reference, sum, packet.count);
     }
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09") &&
+    if (trace_pixel &&
         consumer.tile->ibuf->x == 512 && consumer.tile->ibuf->y == 512 &&
         ((coord.y == 476 && coord.x == 170) ||
          (coord.y == 471 && (coord.x == 435 || coord.x == 462)) ||
