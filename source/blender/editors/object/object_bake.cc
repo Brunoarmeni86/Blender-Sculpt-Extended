@@ -1558,6 +1558,24 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     pass.cleared_images = (scene->r.bake.flag & R_BAKE_CLEAR) ? &cleared_images : nullptr;
   }
 
+  /* Generated targets are independent and have a common tile layout.
+   * Keep legacy named destinations in their original order. Group only
+   * compatible resolutions; the renderer still owns semantic admission. */
+  if (new_targets && RNA_boolean_get(op->ptr, "group_compatible_maps")) {
+    const auto resolution_key = [](const MultiresBakeRender &pass) {
+      for (const Image *image : pass.ob_image) {
+        if (image && image->tiles.first) {
+          const ImageTile *tile = static_cast<const ImageTile *>(image->tiles.first);
+          return tile->gen_x;
+        }
+      }
+      return 0;
+    };
+    std::stable_sort(passes.begin(), passes.end(),
+                     [&](const MultiresBakeRender &a, const MultiresBakeRender &b) {
+                       return resolution_key(a) < resolution_key(b);
+                     });
+  }
   const bool ok = RE_multires_bake_passes(passes.as_mutable_span());
   WM_event_add_notifier(C, NC_SCENE | ND_RENDER_RESULT, scene);
   if (!ok) {
@@ -1653,6 +1671,7 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
     if (create) {
       geometry.prop(op->ptr, "geometry_resolution", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       geometry.prop(op->ptr, "insert_image_nodes", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      geometry.prop(op->ptr, "group_compatible_maps", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     }
     else {
       geometry.label("Existing images keep their dimensions", ICON_INFO);
@@ -1767,6 +1786,8 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
               "Last allowed UDIM tile", 1001, 2000);
   RNA_def_string(ot->srna, "geometry_uv_map", nullptr, 256, "Geometry UV",
                  "Empty uses active UV; selection applies only to private bake cage");
+  RNA_def_boolean(ot->srna, "group_compatible_maps", false, "Group Compatible Maps",
+                  "Experimentally group independent generated maps by resolution");
   RNA_def_boolean(ot->srna, "insert_image_nodes", false, "Add Image Texture Nodes",
                   "Add unconnected nodes to editable used materials after successful bake");
   RNA_def_int(ot->srna, "geometry_resolution", 2048, 64, 16384, "Default Resolution",
