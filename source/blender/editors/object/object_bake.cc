@@ -1045,9 +1045,9 @@ static int multipass_map_resolution(wmOperator *op, const MultipassMapInput &inp
 
 /* Conservative tile discovery: clip each UV triangle against tile bounds.
  * Boundary-only contact does not allocate a tile. */
-static bool multipass_udim_tiles(const Mesh &mesh, Set<int> &tiles)
+static bool multipass_udim_tiles(const Mesh &mesh, StringRef uv_name, Set<int> &tiles)
 {
-  const auto uv = mesh.attributes().lookup<float2>(mesh.active_uv_map_name(),
+  const auto uv = mesh.attributes().lookup<float2>(uv_name,
                                                   bke::AttrDomain::Corner);
   if (!uv || (*uv).size() != mesh.corners_num) {
     return false;
@@ -1281,10 +1281,20 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       }
     }
   }
+  const Mesh &geometry_mesh = *id_cast<Mesh *>(object->data);
+  std::string geometry_uv = RNA_string_get(op->ptr, "geometry_uv_map");
+  if (geometry_uv.empty()) {
+    geometry_uv = std::string(geometry_mesh.active_uv_map_name());
+  }
+  if (geometry_requested &&
+      CustomData_get_named_layer_index(&geometry_mesh.corner_data, CD_PROP_FLOAT2, geometry_uv) < 0) {
+    BKE_report(op->reports, RPT_ERROR, "Invalid geometry UV map");
+    return OPERATOR_CANCELLED;
+  }
   Set<int> occupied_tiles;
   const bool auto_udim = new_targets && RNA_boolean_get(op->ptr, "auto_udim");
   if (geometry_requested && auto_udim &&
-      !multipass_udim_tiles(*id_cast<Mesh *>(object->data), occupied_tiles)) {
+      !multipass_udim_tiles(geometry_mesh, geometry_uv, occupied_tiles)) {
     BKE_report(op->reports, RPT_ERROR, "Invalid or empty UDIM UV coverage");
     return OPERATOR_CANCELLED;
   }
@@ -1366,7 +1376,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   if (new_targets && !auto_udim) {
     /* Automatic targets currently cover tile 1001 only. Reject UDIM UVs
      * rather than silently dropping faces outside the generated atlas. */
-    const auto uv = attributes.lookup<float2>(mesh->active_uv_map_name(), bke::AttrDomain::Corner);
+    const auto uv = attributes.lookup<float2>(geometry_uv, bke::AttrDomain::Corner);
     if (!uv || (*uv).size() != mesh->corners_num) {
       BKE_report(op->reports, RPT_ERROR, "Missing active geometry UV map");
       return OPERATOR_CANCELLED;
@@ -1502,6 +1512,25 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   if (owned_frame) {
     source.multires_modifier = &owned_frame->modifier;
   }
+  /* Select UVs only on an invocation-owned cage, never on the original ID. */
+  if (source.base_mesh->active_uv_map_name() != geometry_uv) {
+    if (!owned_cage) {
+      owned_cage.reset(BKE_mesh_copy_for_eval(*source.base_mesh));
+      if (!owned_cage) return OPERATOR_CANCELLED;
+      source.base_mesh = owned_cage.get();
+    }
+    const int index = CustomData_get_named_layer_index(
+        &source.base_mesh->corner_data, CD_PROP_FLOAT2, geometry_uv);
+    if (index < 0) {
+      BKE_report(op->reports, RPT_ERROR, "Selected UV missing from evaluated cage");
+      return OPERATOR_CANCELLED;
+    }
+    CustomData_set_layer_active_index(&source.base_mesh->corner_data, CD_PROP_FLOAT2, index);
+    if (source.base_mesh->active_uv_map_name() != geometry_uv) {
+      BKE_report(op->reports, RPT_ERROR, "Cannot select UV on private bake cage");
+      return OPERATOR_CANCELLED;
+    }
+  }
   Set<Image *> cleared_images;
   for (MultiresBakeRender &pass : passes) {
     pass.base_mesh = source.base_mesh;
@@ -1560,6 +1589,7 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
   layout.use_property_split_set(true);
   ui::Layout &geometry = layout.box();
   geometry.label("Geometry Maps", ICON_NONE);
+  uv_selector(geometry, "geometry_uv_map");
   if (mesh) {
     const std::string uv_name = std::string(mesh->active_uv_map_name());
     geometry.label(uv_name.empty() ? "No active geometry UV" : uv_name.c_str(), ICON_INFO);
@@ -1682,6 +1712,8 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
               "First allowed UDIM tile", 1001, 2000);
   RNA_def_int(ot->srna, "udim_last", 2000, 1001, 2000, "Last Tile",
               "Last allowed UDIM tile", 1001, 2000);
+  RNA_def_string(ot->srna, "geometry_uv_map", nullptr, 256, "Geometry UV",
+                 "Empty uses active UV; selection applies only to private bake cage");
   RNA_def_int(ot->srna, "geometry_resolution", 2048, 64, 16384, "Default Resolution",
               "Default square size for new geometry maps", 64, 16384);
   for (const MultipassMapInput &input : multipass_map_inputs) {
