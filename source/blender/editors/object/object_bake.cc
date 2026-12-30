@@ -1548,6 +1548,14 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
       layout.prop(op->ptr, property, UI_ITEM_NONE, std::nullopt, ICON_NONE);
     }
   };
+  const auto color_selector = [&](ui::Layout &layout, const char *property) {
+    if (mesh) {
+      layout.prop_search(op->ptr, property, &mesh_ptr, "color_attributes", std::nullopt, ICON_NONE);
+    }
+    else {
+      layout.prop(op->ptr, property, UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    }
+  };
   ui::Layout &layout = *op->layout;
   layout.use_property_split_set(true);
   ui::Layout &geometry = layout.box();
@@ -1591,7 +1599,7 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
   ui::Layout &color = layout.box();
   color.prop(op->ptr, "polypaint", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   if (RNA_boolean_get(op->ptr, "polypaint")) {
-    color.prop(op->ptr, "polypaint_attribute", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    color_selector(color, "polypaint_attribute");
     uv_selector(color, "polypaint_uv_map");
     color.prop(op->ptr, "polypaint_resolution", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     color.prop(op->ptr, "polypaint_tile", UI_ITEM_NONE, std::nullopt, ICON_NONE);
@@ -1599,19 +1607,19 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
     color.prop(op->ptr, "polypaint_margin", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     color.prop(op->ptr, "show_color_advanced", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     if (RNA_boolean_get(op->ptr, "show_color_advanced")) {
-      color.prop(op->ptr, "polypaint_attribute_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color_selector(color, "polypaint_attribute_2");
       uv_selector(color, "polypaint_uv_map_2");
       color.prop(op->ptr, "polypaint_resolution_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_tile_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_samples_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_margin_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr, "polypaint_attribute_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color_selector(color, "polypaint_attribute_3");
       uv_selector(color, "polypaint_uv_map_3");
       color.prop(op->ptr, "polypaint_resolution_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_tile_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_samples_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_margin_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr, "polypaint_attribute_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color_selector(color, "polypaint_attribute_4");
       uv_selector(color, "polypaint_uv_map_4");
       color.prop(op->ptr, "polypaint_resolution_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_tile_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
