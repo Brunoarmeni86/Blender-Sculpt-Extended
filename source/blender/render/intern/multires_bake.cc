@@ -5749,7 +5749,8 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
     return FusionPairStatus::Refused;
   };
   const int side = multires_bake_quality_sample_side();
-  if (!G.background || a.stop || b.stop ||
+  if ((!G.background && !(BLI_thread_is_main() &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01"))) || a.stop || b.stop ||
       bake_vse_flag("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01") ||
       side <= 1 || side > 4 || !multires_bake_quality_uv_coverage_enabled() ||
       !ELEM(a.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) ||
@@ -5982,7 +5983,9 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   MultiresBakeRender &a = group[0];
   const int side = multires_bake_quality_sample_side();
   if (side != 4) { return refuse("hq4_required"); }
-  if (!G.background || bake_vse_flag("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01") ||
+  if ((!G.background && !(BLI_thread_is_main() &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01"))) ||
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01") ||
       side <= 1 || side > 4 || !multires_bake_quality_uv_coverage_enabled()) {
     return refuse("mode");
   }
@@ -6994,8 +6997,18 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   /* Fusion consumers share the same reference within a synchronous raster join.
    * In strict mode, do not enter those paths with caller-owned geometry:
    * fall back to ordinary sequential passes instead. */
-  const bool fusion_reference_admitted =
-      !strict_reference_ownership || private_reference_geometry;
+  /* GUI admission is experimental and requires synchronous main-thread
+   * execution with private geometry. Background behavior is unchanged. */
+  bool gui_sync = !G.background && BLI_thread_is_main() && !prepare_only &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01");
+  for (const MultiresBakeRender &pass : passes) {
+    gui_sync = gui_sync && !pass.stop && !pass.progress && !pass.do_update;
+  }
+  const bool gui_private = bool(owned_cage) &&
+      (bool(owned_level_mesh) || bake_level_mesh == owned_cage.get());
+  const bool fusion_reference_admitted = G.background ?
+      (!strict_reference_ownership || private_reference_geometry) :
+      (gui_sync && gui_private);
   for (int64_t i = 0; i < passes.size(); ++i) {
     if (fusion_reference_admitted &&
         (adaptive_fusion || bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V02")) && subdiv_ccg) {
