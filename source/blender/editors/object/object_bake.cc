@@ -48,6 +48,8 @@
 #include "BKE_material.hh"
 #include "BKE_mesh.hh"
 #include "BKE_node_legacy_types.hh"
+#include "BKE_node.hh"
+#include "DEG_depsgraph.hh"
 #include "BKE_mesh_runtime.hh"
 #include "BKE_multires.hh"
 #include "BKE_object_types.hh"
@@ -1403,6 +1405,20 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     used_slots.add(slot);
   }
 
+  const bool insert_nodes = new_targets && RNA_boolean_get(op->ptr, "insert_image_nodes");
+  Set<bNodeTree *> target_trees;
+  if (insert_nodes) {
+    for (int slot : used_slots) {
+      Material *material = BKE_object_material_get(object, slot + 1);
+      if (!material || !material->nodetree || !ID_IS_EDITABLE(&material->id) ||
+          !ID_IS_EDITABLE(&material->nodetree->id)) {
+        BKE_report(op->reports, RPT_ERROR,
+                   "Node insertion requires editable node materials in every used slot");
+        return OPERATOR_CANCELLED;
+      }
+      target_trees.add(material->nodetree);
+    }
+  }
   MultipassNewImages generated{CTX_data_main(C), {}, false};
   Vector<MultiresBakeRender> passes;
   Set<Image *> all_images;
@@ -1553,6 +1569,42 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   } /* Release evaluated cage and layer snapshot before color allocation. */
   if (new_targets) {
     generated.publish();
+    if (insert_nodes) {
+      struct AddedNode { bNodeTree *tree; bNode *node; };
+      Vector<AddedNode> added;
+      bool complete = true;
+      for (bNodeTree *tree : target_trees) {
+        float right = 0.0f;
+        for (const bNode &node : tree->nodes) {
+          right = std::max(right, node.location[0] + node.width);
+        }
+        int row = 0;
+        for (Image *image : generated.images) {
+          bNode *node = bke::node_add_static_node(C, *tree, SH_NODE_TEX_IMAGE);
+          if (!node) {
+            complete = false;
+            break;
+          }
+          added.append({tree, node});
+          node->id = &image->id;
+          id_us_plus(&image->id);
+          node->location[0] = right + 240.0f;
+          node->location[1] = -320.0f * row++;
+          node->flag &= ~NODE_SELECT;
+          bke::node_tag_update_id(*node);
+        }
+        if (!complete) break;
+      }
+      if (!complete) {
+        for (const AddedNode &entry : added) {
+          bke::node_remove_node(generated.bmain, *entry.tree, *entry.node, true);
+        }
+        BKE_report(op->reports, RPT_WARNING,
+                   "Node insertion rolled back; baked images remain available");
+      }
+      DEG_relations_tag_update(generated.bmain);
+      WM_event_add_notifier(C, NC_NODE | NA_EDITED, nullptr);
+    }
     WM_event_add_notifier(C, NC_ID | NA_ADDED, nullptr);
     BKE_report(op->reports, RPT_INFO,
                "Geometry images created; select them in the Image Editor and save or pack them");
@@ -1600,6 +1652,7 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
     geometry.prop(op->ptr, "create_new_images", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     if (create) {
       geometry.prop(op->ptr, "geometry_resolution", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      geometry.prop(op->ptr, "insert_image_nodes", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     }
     else {
       geometry.label("Existing images keep their dimensions", ICON_INFO);
@@ -1714,6 +1767,8 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
               "Last allowed UDIM tile", 1001, 2000);
   RNA_def_string(ot->srna, "geometry_uv_map", nullptr, 256, "Geometry UV",
                  "Empty uses active UV; selection applies only to private bake cage");
+  RNA_def_boolean(ot->srna, "insert_image_nodes", false, "Add Image Texture Nodes",
+                  "Add unconnected nodes to editable used materials after successful bake");
   RNA_def_int(ot->srna, "geometry_resolution", 2048, 64, 16384, "Default Resolution",
               "Default square size for new geometry maps", 64, 16384);
   for (const MultipassMapInput &input : multipass_map_inputs) {
