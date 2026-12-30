@@ -146,3 +146,11 @@ Source `c62f4ea849a51f6dee7f550bcfc5122e5d1aff9a` stores four float bilinear wei
 ## FIX16-C2-C4 packet validation and dispatch reduction
 
 Source `0625115cb4989f8ab179e18bd22554b41115a79a` hoists quality_grid_side query per consumer and validates finite normalized UVs and supported grid side 2..4097 before sharing prepared cells. Invalid packet marks prepared_side=-1 and falls back to original sampler; this does not repair malformed input in legacy sampler. Standalone GRID_CELL flag path unchanged. No heap, no persistent geometry pointers. Validate boundary parity, malformed input handling separately, flag combinations, compilation and real performance. Q01 pin unchanged; no tests or Actions launched.
+
+## FIX16-C2-D coincident grid loads
+
+Source `c862534601b68a6d3733d1d7f0f285b852acd7d3` reuses coincident corner values in the prepared descriptor; weighted expression unchanged. Interior samples add index comparisons, so benefit is not established.
+
+## FIX16-C2-E tangent frame audit
+
+Do not share inverse matrices across normal and vector consumers by default: normal Cycles TBN uses its own reconstruction, vector Cycles TBN normalizes N/B but not T, and HQ orthonormalizes T. Vector output also packs T,N,B. Existing HQ finalizers already transform once per output pixel. Identical HQ fallback matrices could theoretically be reused, but no demonstrated workload benefit; defer production changes pending actual consumer/admission profiling. Preserve mirrored islands, degeneracy fallbacks and channel packing. No compilation or Actions. Next C2-F cumulative audit.
