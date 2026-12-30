@@ -1582,10 +1582,13 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       }
       return 0;
     };
-    std::stable_sort(passes.begin(), passes.end(),
-                     [&](const MultiresBakeRender &a, const MultiresBakeRender &b) {
-                       return resolution_key(a) < resolution_key(b);
-                     });
+    /* At most four maps: stable insertion by adjacent swaps avoids the
+     * MSVC stable_sort temporary buffer for over-aligned render descriptors. */
+    for (int i = 1; i < passes.size(); ++i) {
+      for (int j = i; j > 0 && resolution_key(passes[j]) < resolution_key(passes[j - 1]); --j) {
+        std::swap(passes[j], passes[j - 1]);
+      }
+    }
   }
   const bool ok = RE_multires_bake_passes(passes.as_mutable_span());
   WM_event_add_notifier(C, NC_SCENE | ND_RENDER_RESULT, scene);
