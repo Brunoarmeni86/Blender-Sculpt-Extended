@@ -213,7 +213,7 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
    * Preserve the canonical ascending-face last-writer order when requested. */
   const char *serial_uv = std::getenv("BLENDER_MULTIRES_BAKE_SERIAL_UV_UPLOAD_FIX12");
   const char *owner_uv = std::getenv("BLENDER_MULTIRES_BAKE_UV_OWNER_FIX14");
-  if (staged_uv || (owner_uv && owner_uv[0] == '1' && owner_uv[1] == '\0')) {
+  if (staged_uv || (!owner_uv || (owner_uv[0] == '1' && owner_uv[1] == '\0'))) {
     /* Select the same last corner as FIX12, then gather each index exactly once. */
     std::vector<int> owners(size_t(num_fvar_values), -1);
     bool valid = num_faces == ctx.faces.size() && uv_map.size() == mesh->corners_num;
@@ -298,7 +298,7 @@ static bool set_face_varying_data_from_uv(Subdiv *subdiv,
       return false;
     }
   }
-  else if (serial_uv && serial_uv[0] == '1' && serial_uv[1] == '\0') {
+  else if (!serial_uv || (serial_uv[0] == '1' && serial_uv[1] == '\0')) {
     for (int face_index = 0; face_index < num_faces; ++face_index) {
       set_face_varying_data_from_uv_task(&ctx, face_index, nullptr);
     }
@@ -407,7 +407,7 @@ bool eval_refine_from_mesh(Subdiv *subdiv,
   const AttributeAccessor attributes = mesh->attributes();
   VectorSet<StringRefNull> uv_map_names = mesh->uv_map_names();
   const char *owner_uv = std::getenv("BLENDER_MULTIRES_BAKE_UV_OWNER_FIX14");
-  const bool stage_uv = owner_uv && owner_uv[0] == '1' && owner_uv[1] == '\0';
+  const bool stage_uv = !owner_uv || (owner_uv[0] == '1' && owner_uv[1] == '\0');
   std::vector<std::vector<float>> staged_layers;
   if (stage_uv) {
     staged_layers.resize(size_t(uv_map_names.size()));
