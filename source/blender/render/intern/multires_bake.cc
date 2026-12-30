@@ -4582,8 +4582,12 @@ static bool bake_images(MultiresBakeRender &bake,
         /* All three raster routes join their workers and finalize scalar
          * coverage before returning. Only displacement_buffer and mask_buffer
          * are used by finish_images. Keep the cross-image height range. */
+        /* Native conservative streaming for tiled images. Keep the explicit
+         * diagnostic override and do not enable experimental fusion/extrema. */
+        const char *stream_override = std::getenv("BLENDER_MULTIRES_BAKE_UDIM_STREAM_V03");
         const bool udim_stream = !result.staged &&
-            bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_STREAM_V03");
+            (stream_override ? std::strcmp(stream_override, "1") == 0 :
+                               image->source == IMA_SRC_TILED);
         const bool early_release = udim_stream ||
             bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
         if (early_release) {
