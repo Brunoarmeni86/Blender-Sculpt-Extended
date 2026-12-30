@@ -6255,9 +6255,33 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   {
     /* Own exactly one mesh view and tangent array through the raster join. */
     BakeStageTimer timer("fusion_pair_raster");
-    const bool reuse_arrays = selected_tile >= 0 &&
+    const bool reuse_requested = selected_tile >= 0 &&
         bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04") &&
         bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_ARRAY_REUSE_V04");
+    /* Conservative estimate of retained mesh views and tangent payload,
+     * not a measurement of total process or mesh memory. */
+    const uint64_t cache_estimate = uint64_t(raster_mesh.corners_num) * 96 +
+        uint64_t(raster_mesh.verts_num) * 64 +
+        uint64_t(raster_mesh.faces_num) * 64;
+    uint64_t cache_budget = 256ULL * 1024 * 1024;
+#ifdef _WIN32
+    MEMORYSTATUSEX cache_memory{};
+    cache_memory.dwLength = sizeof(cache_memory);
+    if (GlobalMemoryStatusEx(&cache_memory)) {
+      const uint64_t available = uint64_t(cache_memory.ullAvailPhys);
+      const uint64_t reserve = 2ULL * 1024 * 1024 * 1024;
+      cache_budget = std::min(cache_budget, available > reserve ? (available - reserve) / 8 : uint64_t(0));
+    }
+    else {
+      cache_budget = 0;
+    }
+#endif
+    const bool reuse_arrays = reuse_requested && cache_estimate <= cache_budget;
+    if (reuse_requested && !reuse_arrays) {
+      std::fprintf(stderr, "[TITAN_UDIM_ARRAYS] budget_refused=1 estimate=%llu budget=%llu\n",
+                   static_cast<unsigned long long>(cache_estimate),
+                   static_cast<unsigned long long>(cache_budget));
+    }
     const bool hit = reuse_arrays && reference.mesh_arrays &&
         reference.arrays_mesh == &raster_mesh &&
         reference.arrays_need_tangents == group_needs_tangent &&
@@ -6273,6 +6297,19 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         reference.uv_tangents = calc_uv_tangents(*reference.mesh_arrays);
       }
     }
+    /* Destroy non-admitted arrays after raster locals unwind, before the next tile. */
+    struct ArrayRetentionGuard {
+      render::BakeReferenceCache &cache;
+      bool retain;
+      ~ArrayRetentionGuard() {
+        if (!retain) {
+          cache.mesh_arrays.reset();
+          cache.arrays_mesh = nullptr;
+          cache.arrays_need_tangents = false;
+          cache.uv_tangents = {};
+        }
+      }
+    } array_retention_guard{reference, reuse_arrays};
     const MeshArrays &arrays = *reference.mesh_arrays;
     const Array<float4> &tangents = reference.uv_tangents;
     if (arrays.uv_map.size() != raster_mesh.corners_num ||
