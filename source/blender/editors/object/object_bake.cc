@@ -1288,6 +1288,21 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     BKE_report(op->reports, RPT_ERROR, "Invalid or empty UDIM UV coverage");
     return OPERATOR_CANCELLED;
   }
+  if (geometry_requested && auto_udim && RNA_boolean_get(op->ptr, "limit_udim_tiles")) {
+    const int first = RNA_int_get(op->ptr, "udim_first");
+    const int last = RNA_int_get(op->ptr, "udim_last");
+    Set<int> selected;
+    for (const int number : occupied_tiles) {
+      if (number >= first && number <= last) {
+        selected.add(number);
+      }
+    }
+    if (first > last || selected.is_empty()) {
+      BKE_report(op->reports, RPT_ERROR, "Selected UDIM range contains no occupied tiles");
+      return OPERATOR_CANCELLED;
+    }
+    occupied_tiles = std::move(selected);
+  }
   if (color_requested || (geometry_requested && new_targets)) {
     uint64_t estimate = 64ull << 20;
     if (color_requested) {
@@ -1549,6 +1564,13 @@ static void multiresbake_multipass_ui(bContext * /*C*/, wmOperator *op)
   }
   if (create) {
     geometry.prop(op->ptr, "auto_udim", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    if (RNA_boolean_get(op->ptr, "auto_udim")) {
+      geometry.prop(op->ptr, "limit_udim_tiles", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      if (RNA_boolean_get(op->ptr, "limit_udim_tiles")) {
+        geometry.prop(op->ptr, "udim_first", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+        geometry.prop(op->ptr, "udim_last", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      }
+    }
     geometry.label("0 inherits default resolution; resolution is per tile", ICON_INFO);
   }
   ui::Layout &color = layout.box();
@@ -1631,6 +1653,12 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
                   "Create separate float data images without editing existing materials or nodes");
   RNA_def_boolean(ot->srna, "auto_udim", false, "Automatic UDIM",
                   "Create tiles from occupied active UV triangles");
+  RNA_def_boolean(ot->srna, "limit_udim_tiles", false, "Limit UDIM Range",
+                  "Bake only occupied tiles inside the selected inclusive range");
+  RNA_def_int(ot->srna, "udim_first", 1001, 1001, 2000, "First Tile",
+              "First allowed UDIM tile", 1001, 2000);
+  RNA_def_int(ot->srna, "udim_last", 2000, 1001, 2000, "Last Tile",
+              "Last allowed UDIM tile", 1001, 2000);
   RNA_def_int(ot->srna, "geometry_resolution", 2048, 64, 16384, "Default Resolution",
               "Default square size for new geometry maps", 64, 16384);
   for (const MultipassMapInput &input : multipass_map_inputs) {
