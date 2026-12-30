@@ -1290,11 +1290,12 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   }
   const Mesh &geometry_mesh = *id_cast<Mesh *>(object->data);
   std::string geometry_uv = RNA_string_get(op->ptr, "geometry_uv_map");
+  const bool explicit_geometry_uv = !geometry_uv.empty();
   if (geometry_uv.empty()) {
     geometry_uv = std::string(geometry_mesh.active_uv_map_name());
   }
-  if (geometry_requested &&
-      CustomData_get_named_layer_index(&geometry_mesh.corner_data, CD_PROP_FLOAT2, geometry_uv) < 0) {
+  if (geometry_requested && (new_targets || explicit_geometry_uv) &&
+      !geometry_mesh.attributes().lookup<float2>(geometry_uv, bke::AttrDomain::Corner)) {
     BKE_report(op->reports, RPT_ERROR, "Invalid geometry UV map");
     return OPERATOR_CANCELLED;
   }
@@ -1537,7 +1538,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     source.multires_modifier = &owned_frame->modifier;
   }
   /* Select UVs only on an invocation-owned cage, never on the original ID. */
-  if (source.base_mesh->active_uv_map_name() != geometry_uv) {
+  if (explicit_geometry_uv && source.base_mesh->active_uv_map_name() != geometry_uv) {
     if (!owned_cage) {
       owned_cage.reset(BKE_mesh_copy_for_eval(*source.base_mesh));
       if (!owned_cage) return OPERATOR_CANCELLED;
@@ -1818,11 +1819,11 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
   RNA_def_boolean(ot->srna, "show_geometry_advanced", false, "Advanced Geometry Settings", "Show reference options");
   ot->poll = ED_operator_object_active;
   RNA_def_boolean(ot->srna, "polypaint", false, "Polypaint", "Bake independent color outputs");
-  RNA_def_string(ot->srna, "polypaint_attribute", "", 256, "Color Attribute", "Empty uses active attribute");
-  RNA_def_string(ot->srna, "polypaint_attribute_2", "", 256, "Color Attribute 2", "Optional");
-  RNA_def_string(ot->srna, "polypaint_attribute_3", "", 256, "Color Attribute 3", "Optional");
-  RNA_def_string(ot->srna, "polypaint_attribute_4", "", 256, "Color Attribute 4", "Optional");
-  RNA_def_string(ot->srna, "polypaint_uv_map", "", 256, "Color UV Map", "Empty uses active UV");
+  RNA_def_string(ot->srna, "polypaint_attribute", nullptr, 256, "Color Attribute", "Empty uses active attribute");
+  RNA_def_string(ot->srna, "polypaint_attribute_2", nullptr, 256, "Color Attribute 2", "Optional");
+  RNA_def_string(ot->srna, "polypaint_attribute_3", nullptr, 256, "Color Attribute 3", "Optional");
+  RNA_def_string(ot->srna, "polypaint_attribute_4", nullptr, 256, "Color Attribute 4", "Optional");
+  RNA_def_string(ot->srna, "polypaint_uv_map", nullptr, 256, "Color UV Map", "Empty uses active UV");
   RNA_def_int(ot->srna, "polypaint_resolution", 2048, 64, 16384, "Color Resolution", "", 64, 16384);
   RNA_def_int(ot->srna, "polypaint_tile", 1001, 1001, 2000, "Color Tile", "", 1001, 1100);
   RNA_def_int(ot->srna, "polypaint_samples", 2, 1, 4, "Color Samples", "", 1, 4);
@@ -1836,11 +1837,11 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
   RNA_def_int(ot->srna, "polypaint_resolution_4", -1, -1, 16384, "Color resolution 4", "-1 inherits group setting", -1, 16384);
   RNA_def_int(ot->srna, "polypaint_samples_4", -1, -1, 4, "Color samples 4", "-1 inherits group setting", -1, 4);
   RNA_def_int(ot->srna, "polypaint_margin_4", -1, -1, 64, "Color margin 4", "-1 inherits group setting", -1, 64);
-  RNA_def_string(ot->srna, "polypaint_uv_map_2", "", 256, "Color UV 2", "Empty inherits group UV");
+  RNA_def_string(ot->srna, "polypaint_uv_map_2", nullptr, 256, "Color UV 2", "Empty inherits group UV");
   RNA_def_int(ot->srna, "polypaint_tile_2", -1, -1, 2000, "Color Tile 2", "-1 inherits group tile", -1, 2000);
-  RNA_def_string(ot->srna, "polypaint_uv_map_3", "", 256, "Color UV 3", "Empty inherits group UV");
+  RNA_def_string(ot->srna, "polypaint_uv_map_3", nullptr, 256, "Color UV 3", "Empty inherits group UV");
   RNA_def_int(ot->srna, "polypaint_tile_3", -1, -1, 2000, "Color Tile 3", "-1 inherits group tile", -1, 2000);
-  RNA_def_string(ot->srna, "polypaint_uv_map_4", "", 256, "Color UV 4", "Empty inherits group UV");
+  RNA_def_string(ot->srna, "polypaint_uv_map_4", nullptr, 256, "Color UV 4", "Empty inherits group UV");
   RNA_def_int(ot->srna, "polypaint_tile_4", -1, -1, 2000, "Color Tile 4", "-1 inherits group tile", -1, 2000);
   RNA_def_string(ot->srna, "normal_node", nullptr, 64, "Normal Node", "Image Texture node name in each used material (blank skips map)");
   RNA_def_string(ot->srna, "vector_tangent_node", nullptr, 64, "Tangent Vector Node", "Image Texture node name in each used material (blank skips map)");
