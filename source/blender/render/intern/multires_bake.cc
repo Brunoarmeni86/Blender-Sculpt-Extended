@@ -7006,9 +7006,13 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   }
   const bool gui_private = bool(owned_cage) &&
       (bool(owned_level_mesh) || bake_level_mesh == owned_cage.get());
+  bool editor_contract = gui_sync && !live_shrinkwrap;
+  for (const MultiresBakeRender &pass : passes) {
+    editor_contract = editor_contract && pass.synchronous_editor_fusion;
+  }
   const bool fusion_reference_admitted = G.background ?
       (!strict_reference_ownership || private_reference_geometry) :
-      (gui_sync && gui_private);
+      (gui_sync && (gui_private || (!strict_reference_ownership && editor_contract)));
   for (int64_t i = 0; i < passes.size(); ++i) {
     if (fusion_reference_admitted &&
         (adaptive_fusion || bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V02")) && subdiv_ccg) {
