@@ -1555,6 +1555,9 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   }
   Set<Image *> cleared_images;
   for (MultiresBakeRender &pass : passes) {
+    /* Only independent generated targets in this blocking editor operator.
+     * The renderer additionally checks main thread, job pointers and shrinkwrap. */
+    pass.synchronous_editor_fusion = new_targets;
     pass.base_mesh = source.base_mesh;
     pass.multires_modifier = source.multires_modifier;
     pass.texture_mapping_matrix = source.texture_mapping_matrix;
