@@ -1762,6 +1762,8 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
   int eligible_side = 0;
   if (share_cells) {
     int sides[4] = {};
+    const void *sample_keys[4] = {};
+    bool sample_normal_keys[4] = {};
     int count = 0;
     for (const FusionPixelConsumer &consumer : consumers) {
       if (full_center && consumer.baker->quality_full_center_only()) {
@@ -1769,6 +1771,23 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
       }
       const int candidate = consumer.baker->quality_grid_side();
       if (candidate < 2 || candidate > 4097) {
+        continue;
+      }
+      const void *candidate_key = reuse ? consumer.baker->quality_sample_key() : nullptr;
+      bool candidate_normal = false;
+      if (!candidate_key && bake_vse_flag("BLENDER_MULTIRES_BAKE_NORMAL_SAMPLE_REUSE_FIX16")) {
+        candidate_key = consumer.baker->quality_normal_sample_key();
+        candidate_normal = candidate_key != nullptr;
+      }
+      bool duplicate = false;
+      for (int j = 0; j < count; ++j) {
+        if (candidate_key && sample_keys[j] == candidate_key &&
+            sample_normal_keys[j] == candidate_normal) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (duplicate) {
         continue;
       }
       for (int j = 0; j < count; ++j) {
@@ -1781,7 +1800,9 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
         break;
       }
       if (count < 4) {
-        sides[count++] = candidate;
+        sides[count] = candidate;
+        sample_keys[count] = candidate_key;
+        sample_normal_keys[count++] = candidate_normal;
       }
     }
   }
