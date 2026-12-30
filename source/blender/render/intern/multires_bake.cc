@@ -218,7 +218,7 @@ static bool bake_vse_flag(const char *name);
 /* Value-only interpolation descriptor: no borrowed grid storage. */
 struct BakeGridCellFix16 {
   int64_t i0, i1, i2, i3;
-  float u, v;
+  float w0, w1, w2, w3;
 
   static BakeGridCellFix16 prepare(const float2 uv, const int side_size)
   {
@@ -229,12 +229,15 @@ struct BakeGridCellFix16 {
     const int y1 = y0 >= side_size - 1 ? side_size - 1 : y0 + 1;
     const int64_t row0 = int64_t(y0) * side_size;
     const int64_t row1 = int64_t(y1) * side_size;
-    return {row0 + x0, row0 + x1, row1 + x1, row1 + x0, xy.x - x0, xy.y - y0};
+    const float u = xy.x - x0;
+    const float v = xy.y - y0;
+    return {row0 + x0, row0 + x1, row1 + x1, row1 + x0,
+            (1 - u) * (1 - v), u * (1 - v), u * v, (1 - u) * v};
   }
 
   template<class T> T sample(const Span<T> data) const
   {
-    return interp_bilinear_quad(u, v, data[i0], data[i1], data[i2], data[i3]);
+    return data[i0] * w0 + data[i1] * w1 + data[i2] * w2 + data[i3] * w3;
   }
 };
 
