@@ -154,3 +154,7 @@ Source `c862534601b68a6d3733d1d7f0f285b852acd7d3` reuses coincident corner value
 ## FIX16-C2-E tangent frame audit
 
 Do not share inverse matrices across normal and vector consumers by default: normal Cycles TBN uses its own reconstruction, vector Cycles TBN normalizes N/B but not T, and HQ orthonormalizes T. Vector output also packs T,N,B. Existing HQ finalizers already transform once per output pixel. Identical HQ fallback matrices could theoretically be reused, but no demonstrated workload benefit; defer production changes pending actual consumer/admission profiling. Preserve mirrored islands, degeneracy fallbacks and channel packing. No compilation or Actions. Next C2-F cumulative audit.
+
+## FIX16-C2-F1 shared-cell admission audit
+
+Source `b0f919c04ab088628dccc3346883a8553b38fa33` requires at least two active consumers advertising the same supported grid side before preparing shared subpixel cells. Full-center-only consumers are excluded from admission. The first matching side is selected; other sides fall back. This is conservative but does not account for sample-sum cache hits, so actual reuse is not guaranteed. Admission adds virtual queries; profile separately. No compile or Actions; Q01 pin unchanged.
