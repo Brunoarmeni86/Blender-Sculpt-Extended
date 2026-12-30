@@ -1535,12 +1535,27 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   return OPERATOR_FINISHED;
 }
 
-static void multiresbake_multipass_ui(bContext * /*C*/, wmOperator *op)
+static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
 {
+  Object *object = CTX_data_active_object(C);
+  Mesh *mesh = object && object->type == OB_MESH ? id_cast<Mesh *>(object->data) : nullptr;
+  PointerRNA mesh_ptr = mesh ? RNA_id_pointer_create(&mesh->id) : PointerRNA{};
+  const auto uv_selector = [&](ui::Layout &layout, const char *property) {
+    if (mesh) {
+      layout.prop_search(op->ptr, property, &mesh_ptr, "uv_layers", std::nullopt, ICON_NONE);
+    }
+    else {
+      layout.prop(op->ptr, property, UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    }
+  };
   ui::Layout &layout = *op->layout;
   layout.use_property_split_set(true);
   ui::Layout &geometry = layout.box();
   geometry.label("Geometry Maps", ICON_NONE);
+  if (mesh) {
+    const std::string uv_name = std::string(mesh->active_uv_map_name());
+    geometry.label(uv_name.empty() ? "No active geometry UV" : uv_name.c_str(), ICON_INFO);
+  }
   const bool selection = RNA_boolean_get(op->ptr, "use_map_selection");
   const bool create = selection && RNA_boolean_get(op->ptr, "create_new_images");
   if (selection) {
@@ -1577,7 +1592,7 @@ static void multiresbake_multipass_ui(bContext * /*C*/, wmOperator *op)
   color.prop(op->ptr, "polypaint", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   if (RNA_boolean_get(op->ptr, "polypaint")) {
     color.prop(op->ptr, "polypaint_attribute", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-    color.prop(op->ptr, "polypaint_uv_map", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    uv_selector(color, "polypaint_uv_map");
     color.prop(op->ptr, "polypaint_resolution", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     color.prop(op->ptr, "polypaint_tile", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     color.prop(op->ptr, "polypaint_samples", UI_ITEM_NONE, std::nullopt, ICON_NONE);
@@ -1585,19 +1600,19 @@ static void multiresbake_multipass_ui(bContext * /*C*/, wmOperator *op)
     color.prop(op->ptr, "show_color_advanced", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     if (RNA_boolean_get(op->ptr, "show_color_advanced")) {
       color.prop(op->ptr, "polypaint_attribute_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr, "polypaint_uv_map_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      uv_selector(color, "polypaint_uv_map_2");
       color.prop(op->ptr, "polypaint_resolution_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_tile_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_samples_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_margin_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_attribute_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr, "polypaint_uv_map_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      uv_selector(color, "polypaint_uv_map_3");
       color.prop(op->ptr, "polypaint_resolution_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_tile_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_samples_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_margin_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_attribute_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr, "polypaint_uv_map_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      uv_selector(color, "polypaint_uv_map_4");
       color.prop(op->ptr, "polypaint_resolution_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_tile_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_samples_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
