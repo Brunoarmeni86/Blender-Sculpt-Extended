@@ -158,3 +158,7 @@ Do not share inverse matrices across normal and vector consumers by default: nor
 ## FIX16-C2-F1 shared-cell admission audit
 
 Source `b0f919c04ab088628dccc3346883a8553b38fa33` requires at least two active consumers advertising the same supported grid side before preparing shared subpixel cells. Full-center-only consumers are excluded from admission. The first matching side is selected; other sides fall back. This is conservative but does not account for sample-sum cache hits, so actual reuse is not guaranteed. Admission adds virtual queries; profile separately. No compile or Actions; Q01 pin unchanged.
+
+## FIX16-C2-F2/F3 admission and flag overhead
+
+F2 source `46d2eef3848f4a01c75652da38fdae93c704eb29` excludes duplicate typed sample-cache keys from shared-cell admission. This is an admission heuristic, not a proof of actual cache hits. F3 source `109055f32994ac5f361e1e23792d8dd0506a2263` hoists normal reuse and pixel trace flag queries once per fusion pixel. Queries are now unconditional per pixel, so workloads previously skipping them may incur extra overhead; profile before promotion. Consumer capability queries remain for F4 audit. No arithmetic change, compilation, tests or Actions. Q01 pin unchanged.
