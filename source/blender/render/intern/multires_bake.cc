@@ -237,23 +237,23 @@ struct BakeHotFlagsFix17 {
 
 static inline bool bake_hot_flag_fix17(bool BakeHotFlagsFix17::*member, const char *name)
 {
-  static const bool enabled = bake_vse_flag("BLENDER_MULTIRES_BAKE_CACHE_FLAGS_FIX17");
+  static const bool enabled = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_CACHE_FLAGS_FIX17", true);
   if (!enabled) {
     return bake_vse_flag(name);
   }
   static const BakeHotFlagsFix17 flags = {
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_GRID_CELL_FIX16"),
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_SAMPLE_REUSE_FIX04"),
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_NORMAL_SAMPLE_REUSE_FIX16"),
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09"),
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_VECTOR_CENTER_FIX04"),
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_CENTER_FIX04"),
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_GRID_CELL_FIX16"),
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_SCALAR_CENTER_ONLY_FIX16"),
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_SCALAR_UV_AXES_FIX16"),
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_OWNER_REJECT_FIX16"),
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_CENTER_REUSE_FIX04"),
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CENTER_REUSE_FIX16"),
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_GRID_CELL_FIX16", true),
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SAMPLE_REUSE_FIX04", true),
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_NORMAL_SAMPLE_REUSE_FIX16", true),
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09", false),
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_VECTOR_CENTER_FIX04", true),
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SHARED_CENTER_FIX04", true),
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SHARED_GRID_CELL_FIX16", true),
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SCALAR_CENTER_ONLY_FIX16", true),
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SCALAR_UV_AXES_FIX16", true),
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UV_OWNER_REJECT_FIX16", true),
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_CENTER_REUSE_FIX04", true),
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UV_CENTER_REUSE_FIX16", true),
   };
   return flags.*member;
 }
@@ -507,7 +507,7 @@ static float3 face_center_smooth_normal_calc(const MeshArrays &mesh_arrays, cons
 template<typename T>
 static void fix03_geometry_hash(const char *phase, const Span<T> values)
 {
-  if (!bake_vse_flag("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03")) {
+  if (!bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03", false)) {
     return;
   }
   const auto *bytes = reinterpret_cast<const unsigned char *>(values.data());
@@ -536,7 +536,7 @@ Array<float4> calc_uv_tangents(const MeshArrays &mesh_arrays)
   };
   Array<Array<float4>> tangent_data;
 #ifdef WITH_TBB
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_TANGENT_FIX04")) {
+  if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SERIAL_TANGENT_FIX04", true)) {
     tbb::task_arena arena(1);
     tangent_data = arena.execute(calculate);
   }
@@ -795,6 +795,14 @@ struct RasterizeQuad {
 
 /* VSE03: independent opt-in switches. Do not mix the memory experiment
  * with quality/supersampling or margin changes. */
+/* Literal call sites carry the same qualified default without scanning the list.
+ * Keep environment overrides live, including explicit disable values. */
+static inline bool bake_vse_flag_literal(const char *name, const bool native_default)
+{
+  const char *value = std::getenv(name);
+  return value ? (value[0] == '1' && value[1] == '\0') : native_default;
+}
+
 static bool bake_vse_flag(const char *name)
 {
   const char *value = std::getenv(name);
@@ -1360,7 +1368,7 @@ static unsigned int fusion_coverage_mask_fix04(const float2 *bary, const int cou
 #ifdef BSE_BAKE_MSVC_AVX2
   static const bool avx2_available = msvc_avx2_available_fix04();
   if (count == 16 && avx2_available &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04")) {
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04", true)) {
     float x[16], y[16];
     for (int i = 0; i < 16; ++i) {
       x[i] = bary[i].x;
@@ -1372,7 +1380,7 @@ static unsigned int fusion_coverage_mask_fix04(const float2 *bary, const int cou
 #ifdef BSE_BAKE_AVX2_TARGET
   static const bool avx2_available = __builtin_cpu_supports("avx2");
   if (count == 16 && avx2_available &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04")) {
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04", true)) {
     return fusion_coverage_mask_avx2_fix04(bary);
   }
 #endif
@@ -1519,27 +1527,27 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
                                  const FusionPreparedUVFix04 *shared_uv = nullptr)
 {
   /* Opt-in process-lifetime snapshot for fixed-environment benchmark runs. */
-  static const bool cache_flags = bake_vse_flag("BLENDER_MULTIRES_BAKE_CACHE_FLAGS_FIX04");
-  static const bool cached_interior_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_INTERIOR_FIX04");
-  static const bool cached_batch_coverage_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_COVERAGE_FIX04");
-  static const bool cached_prepared_uv_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04");
-  static const bool cached_avx2_uv_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_UV_FIX04");
-  static const bool cached_simd_verify_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04");
-  static const bool cached_avx2_coverage_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04");
-  static const bool cached_avx2_fused_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_FIX04");
-  static const bool cached_avx2_grid_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04");
-  static const bool cached_avx2_fused_grid_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04");
-  static const bool cached_avx2_axes_fix04 = cache_flags && bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_AXES_FIX04");
+  static const bool cache_flags = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_CACHE_FLAGS_FIX04", true);
+  static const bool cached_interior_fix04 = cache_flags && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_INTERIOR_FIX04", true);
+  static const bool cached_batch_coverage_fix04 = cache_flags && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_BATCH_COVERAGE_FIX04", true);
+  static const bool cached_prepared_uv_fix04 = cache_flags && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04", true);
+  static const bool cached_avx2_uv_fix04 = cache_flags && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_UV_FIX04", true);
+  static const bool cached_simd_verify_fix04 = cache_flags && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04", false);
+  static const bool cached_avx2_coverage_fix04 = cache_flags && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04", true);
+  static const bool cached_avx2_fused_fix04 = cache_flags && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_FUSED_FIX04", true);
+  static const bool cached_avx2_grid_fix04 = cache_flags && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04", true);
+  static const bool cached_avx2_fused_grid_fix04 = cache_flags && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04", true);
+  static const bool cached_avx2_axes_fix04 = cache_flags && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_AXES_FIX04", true);
   const float inv = 1.0f / float(side);
   const float2 center_st{(x + 0.5f) / tile.ibuf->x, (y + 0.5f) / tile.ibuf->y};
   const float2 center = prepared_center ? *prepared_center : resolve_tri_uv(
       center_st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
   const bool inside = barycentric_inside_triangle(center);
-  const bool needs_mean = !(cache_flags ? cached_interior_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_INTERIOR_FIX04")) ||
+  const bool needs_mean = !(cache_flags ? cached_interior_fix04 : bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_INTERIOR_FIX04", true)) ||
                           (!inside && !tile.pixel_owners().is_empty());
   float2 bary_sum(0.0f, 0.0f);
-  if (side == 4 && (cache_flags ? cached_batch_coverage_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_COVERAGE_FIX04"))) {
-    const bool prepared_uv = (cache_flags ? cached_prepared_uv_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04"));
+  if (side == 4 && (cache_flags ? cached_batch_coverage_fix04 : bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_BATCH_COVERAGE_FIX04", true))) {
+    const bool prepared_uv = (cache_flags ? cached_prepared_uv_fix04 : bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04", true));
     std::optional<FusionPreparedUVFix04> local_uv;
     if (prepared_uv && !shared_uv) {
       local_uv.emplace(triangle);
@@ -1557,14 +1565,14 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
     static const bool avx2_available = msvc_avx2_available_fix04();
     const bool vector_uv = prepared_uv && avx2_available &&
                            uv_solver->vector_eligible &&
-                           (cache_flags ? cached_avx2_uv_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_UV_FIX04"));
+                           (cache_flags ? cached_avx2_uv_fix04 : bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_UV_FIX04", true));
     const bool fused_uv_coverage = vector_uv &&
-        (cache_flags ? cached_avx2_coverage_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04")) &&
-        (cache_flags ? cached_avx2_fused_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_FIX04"));
+        (cache_flags ? cached_avx2_coverage_fix04 : bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04", true)) &&
+        (cache_flags ? cached_avx2_fused_fix04 : bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_FUSED_FIX04", true));
     const bool fused_grid = fused_uv_coverage &&
-        (cache_flags ? cached_avx2_grid_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04")) &&
-        (cache_flags ? cached_avx2_fused_grid_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04"));
-    const bool compact_axes = fused_grid && (cache_flags ? cached_avx2_axes_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_AXES_FIX04"));
+        (cache_flags ? cached_avx2_grid_fix04 : bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04", true)) &&
+        (cache_flags ? cached_avx2_fused_grid_fix04 : bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_FUSED_GRID_FIX04", true));
+    const bool compact_axes = fused_grid && (cache_flags ? cached_avx2_axes_fix04 : bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_AXES_FIX04", true));
     float dx[16], dy[16];
     float axis_dx[4], axis_dy[4];
 #endif
@@ -1611,7 +1619,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
         }
       }
     }
-    const bool verify_simd = (cache_flags ? cached_simd_verify_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04"));
+    const bool verify_simd = (cache_flags ? cached_simd_verify_fix04 : bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04", false));
 #ifdef BSE_BAKE_MSVC_AVX2
     float grid_x[16], grid_y[16];
     unsigned int fused_mask = 0;
@@ -1732,7 +1740,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
         }
       }
 #endif
-      if (bake_vse_flag("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04")) {
+      if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04", false)) {
         auto &batch = fusion_verify_worker_batch_fix04();
         ++batch.pixels;
         batch.prepared += unsigned(prepared_uv && uv_solver->vector_eligible);
@@ -1763,7 +1771,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
 #ifdef BSE_BAKE_MSVC_AVX2
     /* Avoid evaluating rejected lanes: use the vector path only for full coverage. */
     const bool vector_grid = avx2_available && mask == 0xffffu &&
-                             (cache_flags ? cached_avx2_grid_fix04 : bake_vse_flag("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04"));
+                             (cache_flags ? cached_avx2_grid_fix04 : bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_GRID_FIX04", true));
     if (vector_grid && !fused_grid) {
       float gx[3], gy[3];
       /* Verification replaces candidate UVs with native values. Repack only
@@ -2654,10 +2662,10 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
                                               RasterizeResult &result)
 {
   const bool reuse_uv = (side == 4 && tile.fusion_follower_count > 0 &&
-                         bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04") &&
-                         bake_vse_flag("BLENDER_MULTIRES_BAKE_TRIANGLE_UV_FIX04")) ||
+                         bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04", true) &&
+                         bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_TRIANGLE_UV_FIX04", true)) ||
                         (side > 1 && tile.fusion_follower_count == 0 &&
-                         bake_vse_flag("BLENDER_MULTIRES_BAKE_SCALAR_TRIANGLE_UV_FIX16"));
+                         bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SCALAR_TRIANGLE_UV_FIX16", true));
   std::optional<FusionPreparedUVFix04> shared_uv;
   if (reuse_uv) {
     shared_uv.emplace(triangle);
@@ -2688,7 +2696,7 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
                           int(std::clamp(std::floor(y_max - sample_min) + 1.0, 0.0, double(h))));
   /* FIX17-A01: cache invariant edge differences without changing division
    * order or sample bounds. Keep the original path available for A/B. */
-  const bool reuse_edges = bake_vse_flag("BLENDER_MULTIRES_BAKE_ROW_EDGE_REUSE_FIX17");
+  const bool reuse_edges = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ROW_EDGE_REUSE_FIX17", true);
   double edge_dx[3] = {}, edge_dy[3] = {};
   if (reuse_edges) {
     for (int i = 0; i < 3; i++) {
@@ -2747,7 +2755,7 @@ static void rasterize_triangle(const MultiresBaker &baker,
     /* FIX17-B01: prepare the native scalar UV solver once per coverage
      * triangle, not once per sample; preserve sample order and extrema. */
     std::optional<CoveragePreparedUVFix17> coverage_uv;
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_COVERAGE_UV_REUSE_FIX17")) {
+    if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_COVERAGE_UV_REUSE_FIX17", true)) {
       coverage_uv.emplace(triangle);
     }
     const CoveragePreparedUVFix17 *coverage_solver = coverage_uv ? &*coverage_uv : nullptr;
@@ -2865,7 +2873,7 @@ static void rasterize_quad(const MultiresBaker &baker,
 {
   /* Conservative rejection before constructing triangles. Nonfinite coordinates
    * retain the original raster path; two pixels cover all HQ sample offsets. */
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_QUAD_CULL_FIX04") &&
+  if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_QUAD_CULL_FIX04", true) &&
       (tile.region_y_begin > 0 || tile.region_y_end < tile.ibuf->y))
   {
     double lo = double(tile.ibuf->y), hi = 0.0;
@@ -3424,8 +3432,8 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
                                   const RasterizeFace &rasterize_face,
                                   const RasterizeTile *regional_tile = nullptr)
 {
-  const bool verify_batches = bake_vse_flag("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04");
-  const bool batch = bake_vse_flag("BLENDER_MULTIRES_BAKE_BATCH_REDUCE_V01");
+  const bool verify_batches = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04", false);
+  const bool batch = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_BATCH_REDUCE_V01", false);
   const int64_t face_count = face_indices ? face_indices->size() : mesh_arrays.faces.size();
   SpinLock spin_lock;
   BLI_spin_init(&spin_lock);
@@ -3449,9 +3457,9 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
     BLI_spin_unlock(&spin_lock);
   };
 
-  const bool stable_order = bake_vse_flag("BLENDER_MULTIRES_BAKE_STABLE_ORDER_FIX05");
-  if (regional_tile && (stable_order || bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_FIX02")) &&
-      !bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02"))
+  const bool stable_order = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_STABLE_ORDER_FIX05", true);
+  if (regional_tile && (stable_order || bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REGIONAL_FIX02", true)) &&
+      !bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02", false))
   {
     constexpr int band_height = 32;
     Vector<Vector<int>> bands;
@@ -3463,7 +3471,7 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
           std::sort(band.begin(), band.end());
         }
       }
-      const bool adaptive_bands = bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_BANDS_FIX16");
+      const bool adaptive_bands = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ADAPTIVE_BANDS_FIX16", false);
       const auto process_bands = [&](const IndexRange range) {
         RasterizeResult aggregate;
         for (const int64_t b : range) {
@@ -3543,7 +3551,7 @@ static void rasterize_image_faces(MultiresBakeRender &bake,
       fusion_verify_worker_batch_fix04().flush();
     }
   };
-  if (stable_order || bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02")) {
+  if (stable_order || bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02", false)) {
     if (stable_order && face_indices) {
       Vector<int> ordered = *face_indices;
       std::sort(ordered.begin(), ordered.end());
@@ -3596,7 +3604,7 @@ static void bake_single_image_to_base_mesh(MultiresBakeRender &bake,
   /* Only the HQ normal/vector ownership route is qualified for this candidate.
    * Keep the legacy and scalar scanline paths untouched. */
   tile.cull_disjoint_uv = !extra_buffers.quality_pixel_owner.is_empty() &&
-                         bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
+                         bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UV_CULL_V01", false);
 
   CoverageLockPool coverage_locks;
   tile.coverage_locks = &coverage_locks;
@@ -3853,7 +3861,7 @@ static void rasterize_subdivided_face_with_reader(const MultiresBaker &baker,
   quad.has_uv_tangents = !uv_tangents.is_empty();
   /* FIX17-C01: the compact and legacy views both return immutable values.
    * Reuse the first corner and each decoded coordinate without changing UVs. */
-  const bool reuse_coords = bake_vse_flag("BLENDER_MULTIRES_BAKE_GRID_COORD_REUSE_FIX17");
+  const bool reuse_coords = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_GRID_COORD_REUSE_FIX17", true);
   const GridCoord first_coord = read_coord(face_index, face.start());
   quad.grid_index = first_coord.grid_index;
 
@@ -3958,7 +3966,7 @@ static void bake_single_image_to_subdivided_mesh(MultiresBakeRender &bake,
   /* Only the HQ normal/vector ownership route is qualified for this candidate.
    * Keep the legacy and scalar scanline paths untouched. */
   tile.cull_disjoint_uv = !extra_buffers.quality_pixel_owner.is_empty() &&
-                         bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
+                         bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UV_CULL_V01", false);
 
   CoverageLockPool coverage_locks;
   tile.coverage_locks = &coverage_locks;
@@ -4019,7 +4027,7 @@ static const Mesh *create_highres_mesh(const Mesh &bake_level_mesh,
   mesh_settings.resolution = (1 << subdivide_level) + 1;
 
 #ifdef WITH_TBB
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_GEOMETRY_FIX10")) {
+  if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SERIAL_GEOMETRY_FIX10", false)) {
     tbb::task_arena arena(1);
     return arena.execute([&]() {
       return subdiv::subdiv_to_mesh(reference_subdiv.get(), &mesh_settings, &bake_level_mesh);
@@ -4305,7 +4313,7 @@ static void bake_single_image_displacement(MultiresBakeRender &bake,
   /* Only the HQ normal/vector ownership route is qualified for this candidate.
    * Keep the legacy and scalar scanline paths untouched. */
   tile.cull_disjoint_uv = !extra_buffers.quality_pixel_owner.is_empty() &&
-                         bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
+                         bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UV_CULL_V01", false);
 
   CoverageLockPool coverage_locks;
   tile.coverage_locks = &coverage_locks;
@@ -4383,7 +4391,7 @@ class BakeStageTimer {
  public:
   explicit BakeStageTimer(const char *stage)
       : stage_(stage),
-        enabled_(bake_vse_flag("BLENDER_EXTENDED_BAKE_PROFILE")),
+        enabled_(bake_vse_flag_literal("BLENDER_EXTENDED_BAKE_PROFILE", false)),
         start_(enabled_ ? Clock::now() : Clock::time_point{})
   {
   }
@@ -4449,7 +4457,7 @@ static bool bake_images(MultiresBakeRender &bake,
 {
   /* Cap indexed face payload at 32 MiB (container capacity/metadata extra).
    * For a single image the extra partition has little value. */
-  const bool indexed = bake_vse_flag("BLENDER_MULTIRES_BAKE_IMAGE_INDEX_V01") &&
+  const bool indexed = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_IMAGE_INDEX_V01", false) &&
                        bake.images.size() > 1 &&
                        int64_t(mesh_arrays.faces.size()) <= (int64_t(32) * 1024 * 1024) / int64_t(sizeof(int));
   BakeImageFaces image_faces;
@@ -4460,7 +4468,7 @@ static bool bake_images(MultiresBakeRender &bake,
   const Vector<int> empty_faces;
   /* Only one tile owns this scratch at a time; all its workers have joined
    * before it is moved back. No retained per-tile ownership or image alias. */
-  const bool reuse_owner = bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_OWNER_V01");
+  const bool reuse_owner = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REUSE_OWNER_V01", false);
   QualityPixelOwners reusable_owner;
   for (Image *image : bake.images) {
     const bool clear = bake.cleared_images && !bake.cleared_images->contains(image);
@@ -4544,7 +4552,7 @@ static bool bake_images(MultiresBakeRender &bake,
                                          (geometry.level == 0 ?
                                               bake_level_mesh.corners_num :
                                               bake_level_mesh.faces_num);
-          const bool compact = bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") &&
+          const bool compact = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01", true) &&
                                QualityPixelOwners::compact_admitted(quad_count);
           if (reuse_owner) {
             extra_buffers.quality_pixel_owner = std::move(reusable_owner);
@@ -4589,7 +4597,7 @@ static bool bake_images(MultiresBakeRender &bake,
             (stream_override ? std::strcmp(stream_override, "1") == 0 :
                                image->source == IMA_SRC_TILED);
         const bool early_release = udim_stream ||
-            bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
+            bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03", true);
         if (early_release) {
           extra_buffers.displacement_coverage_mask = {};
           extra_buffers.displacement_center_buffer = {};
@@ -4613,7 +4621,7 @@ static bool bake_images(MultiresBakeRender &bake,
                          image_tile.tile_number);
           }
         }
-        if (bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03")) {
+        if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03", false)) {
           std::fprintf(stderr,
                        "[VSE03_BAKE_TILE] tile=%d pixels=%lld retained_scratch_bytes=%llu "
                        "early_release=%d authority=0\n",
@@ -4703,7 +4711,7 @@ static void bake_ibuf_normalize_displacement(ImBuf &ibuf,
                                  max_distance, byte_data, float_data);
   };
   if (pixel_count >= 262144 &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_PARALLEL_NORMALIZE_V01"))
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PARALLEL_NORMALIZE_V01", false))
   {
     threading::parallel_for(IndexRange(pixel_count), 32768, normalize);
   }
@@ -4758,7 +4766,7 @@ static void fix03_image_fingerprint(const MultiresBakeRender &bake,
                                     const ImBuf &ibuf,
                                     const char *phase)
 {
-  if (!bake_vse_flag("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03") || !ibuf.float_data()) {
+  if (!bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03", false) || !ibuf.float_data()) {
     return;
   }
   const auto *bytes = reinterpret_cast<const unsigned char *>(ibuf.float_data());
@@ -4780,7 +4788,7 @@ static bool finish_images(MultiresBakeRender &bake,
   /* Optional covered-texel reduction across the entire map, never per UDIM.
    * Keep the original sampled extrema unless explicitly requested. */
   const bool udim_covered = use_displacement_buffer && result.baked_ibufs.size() > 1 &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_EXTREMA_V03");
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UDIM_EXTREMA_V03", false);
   float udim_min = 0.0f, udim_max = 0.0f;
   int64_t udim_covered_count = 0;
   if (udim_covered) {
@@ -4807,7 +4815,7 @@ static bool finish_images(MultiresBakeRender &bake,
 
     fix03_image_fingerprint(bake, *ibuf, "pre_normalize");
     if (use_displacement_buffer) {
-      if (bake_vse_flag("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03")) {
+      if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03", false)) {
         fix03_geometry_hash("scalar_displacement", baked_ibuf.extra_buffers.displacement_buffer.as_span());
         fix03_geometry_hash("scalar_mask", baked_ibuf.extra_buffers.mask_buffer.as_span());
         std::fprintf(stderr, "[FIX03_SCALAR] min=%.9g max=%.9g\n",
@@ -4817,8 +4825,8 @@ static bool finish_images(MultiresBakeRender &bake,
        * Keep legacy normalization unless explicitly requested. */
       float normalize_min = result.height_min;
       float normalize_max = result.height_max;
-      const bool final_extrema = bake_vse_flag("BLENDER_MULTIRES_BAKE_FINAL_EXTREMA_FIX07");
-      if (final_extrema || bake_vse_flag("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03")) {
+      const bool final_extrema = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FINAL_EXTREMA_FIX07", false);
+      if (final_extrema || bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03", false)) {
         float covered_min = 0.0f;
         float covered_max = 0.0f;
         int64_t covered = 0;
@@ -4879,7 +4887,7 @@ static bool finish_images(MultiresBakeRender &bake,
     BKE_image_release_ibuf(image, ibuf, nullptr);
     baked_ibuf.ibuf = nullptr;
     DEG_id_tag_update(&image->id, 0);
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03")) {
+    if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03", true)) {
       /* No later image references these per-image arrays. */
       baked_ibuf.extra_buffers = {};
     }
@@ -4973,7 +4981,7 @@ static subdiv::Subdiv *create_subdiv(const Mesh &mesh,
   }
   /* eval_begin_from_mesh already calls eval_init_displacement through
    * eval_begin. Retain the historical explicit call for native A/B. */
-  if (!bake_vse_flag("BLENDER_MULTIRES_BAKE_SINGLE_INIT_V01")) {
+  if (!bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SINGLE_INIT_V01", false)) {
     subdiv::eval_init_displacement(subdiv);
   }
 
@@ -5014,13 +5022,13 @@ static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
                                     const MultiresBakeRender &bake,
                                     subdiv::Subdiv *high_subdiv)
 {
-  const bool single_init = bake_vse_flag("BLENDER_MULTIRES_BAKE_SINGLE_INIT_V01");
+  const bool single_init = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SINGLE_INIT_V01", false);
   /* Reuse only invocation-local immutable assets. The low evaluator and its
    * displacement binding must have independent numerical state. */
   ScopedBakeSubdiv retained(nullptr, subdiv::free);
   ScopedBakeSubdiv owner(nullptr, subdiv::free);
   bool reused = false;
-  if (high_subdiv && bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_CPU_ASSETS_V01")) {
+  if (high_subdiv && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REUSE_CPU_ASSETS_V01", false)) {
     BakeStageTimer timer("low_topology_reuse");
     retained.reset(subdiv::retain_cpu_topology_s02(*high_subdiv));
     if (retained) {
@@ -5052,7 +5060,7 @@ static Mesh *create_bake_level_mesh(const Mesh &base_mesh,
    * initializes displacement and refines the exact same coarse geometry. */
   Mesh *result = nullptr;
 #ifdef WITH_TBB
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_GEOMETRY_FIX10")) {
+  if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SERIAL_GEOMETRY_FIX10", false)) {
     tbb::task_arena arena(1);
     result = arena.execute([&]() {
       return subdiv::subdiv_to_mesh(subdiv, &mesh_settings, &base_mesh);
@@ -5235,7 +5243,7 @@ static bool bake_reference_raster_view_checked(
     return false;
   }
   if (compact_valid &&
-      (legacy_released || bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16")))
+      (legacy_released || bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16", false)))
   {
     r_view = GridCoordRasterView(reference.compact_grid_coords);
     return true;
@@ -5327,7 +5335,7 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
     const Mesh &raster_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh :
                                                               bake_level_mesh;
     Array<GridCoord> &corner_grid_coords = reference.corner_grid_coords;
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_FIX16")) {
+    if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_FIX16", false)) {
       std::fprintf(stderr,
                    "[FIX16_REFERENCE] high=%d level=%d source_faces=%d source_corners=%d "
                    "level_faces=%d level_corners=%d raster_faces=%d raster_corners=%d "
@@ -5418,7 +5426,7 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
       const bool shadow_budget_ok = shadow_budget_mib > 0 && shadow_sum_safe &&
           shadow_additional_bytes <= (shadow_budget_mib << 20);
       if (high_reference && geometry.level > 0 && shadow_budget_ok &&
-          bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_SHADOW_FIX16"))
+          bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_COMPACT_SHADOW_FIX16", false))
       {
         CompactGridCoords candidate;
         bool equivalent = get_highres_compact_grid_coords(
@@ -5465,7 +5473,7 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
                                                      sizeof(GridCoord)));
       }
     }
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03")) {
+    if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FINGERPRINT_FIX03", false)) {
       const MeshArrays input_arrays(bake_level_mesh, false);
       const MeshArrays raster_arrays(raster_mesh, false);
       fix03_geometry_hash("fix10_input_uv", Span<float2>(input_arrays.uv_map));
@@ -5493,8 +5501,8 @@ static bool prepare_bake_reference(const MultiresBakeRender &bake,
      * reference-owned and all raster consumers use the shared selector.
      * Without every explicit opt-in, preserve the original allocation. */
     if (needs_grid_coords &&
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_RELEASE_FIX16") &&
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16") &&
+        bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_COMPACT_RELEASE_FIX16", false) &&
+        bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_COMPACT_READ_FIX16", false) &&
         reference.compact_shadow_verified &&
         reference.compact_grid_coords.compact &&
         reference.compact_grid_coords.corner_uvs.size() == raster_mesh.corners_num &&
@@ -5539,10 +5547,10 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
   {
     return false;
   }
-  const bool early_release = bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03");
-  const bool memory_trace = bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03");
+  const bool early_release = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03", true);
+  const bool memory_trace = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03", false);
   MultiresBakeResult result;
-  result.staged = bake_vse_flag("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01");
+  result.staged = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01", false);
   if (result.staged) {
     result.staged_budget = stage_output_budget(std::getenv("BLENDER_MULTIRES_BAKE_STAGE_MIB"));
     if (!result.staged_budget) {
@@ -5569,7 +5577,7 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
      * batch, and only on a private reference (not a borrowed L0 cage). */
     const bool tangent_data = need_tangent(bake);
     const bool reuse_arrays =
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_MESH_ARRAYS_V01") &&
+        bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REUSE_MESH_ARRAYS_V01", false) &&
         (geometry.level != 0 || reference.highres_bake_mesh != nullptr);
     std::unique_ptr<MeshArrays> mesh_arrays;
     if (reuse_arrays && reference.mesh_arrays && reference.arrays_mesh == &raster_mesh &&
@@ -5592,7 +5600,7 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
       return false;
     }
     Span<float4> uv_tangents;
-    if (need_tangent(bake) && bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_TANGENTS_V01")) {
+    if (need_tangent(bake) && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REUSE_TANGENTS_V01", false)) {
       if (reference.uv_tangents.is_empty()) {
         BakeStageTimer timer("uv_tangents");
         reference.uv_tangents = calc_uv_tangents(*mesh_arrays);
@@ -5693,7 +5701,7 @@ static bool bake_prepared_pass(MultiresBakeRender &bake,
   }
   BakeOwnedSamples owned_samples;
   const bool release_sampled_ccg = last_pass &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_SAMPLED_CCG_V01");
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_RELEASE_SAMPLED_CCG_V01", false);
   if (release_sampled_ccg) {
     BakeStageTimer timer("ccg_retire_sampled");
     owned_samples.take(*subdiv_ccg);
@@ -5750,9 +5758,9 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
   };
   const int side = multires_bake_quality_sample_side();
   if ((!G.background && !(BLI_thread_is_main() &&
-      (bake_vse_flag("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01") ||
+      (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01", false) ||
        (a.synchronous_editor_fusion && b.synchronous_editor_fusion)))) || a.stop || b.stop ||
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01") ||
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01", false) ||
       side <= 1 || side > 4 || !multires_bake_quality_uv_coverage_enabled() ||
       !ELEM(a.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) ||
       !ELEM(b.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) ||
@@ -5824,7 +5832,7 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
     return refuse("buffer_layout");
   }
   const int64_t pixels = int64_t(oa.ibuf->x) * oa.ibuf->y;
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03") &&
+  if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03", false) &&
       !adaptive_fusion_scratch_admitted(pixels, 2 * sizeof(char) + sizeof(uint64_t)))
   {
     return refuse("adaptive_scratch_budget");
@@ -5884,10 +5892,10 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
     }
     const int64_t quads = reference.highres_bake_mesh ? raster_mesh.faces_num :
                           (geometry.level == 0 ? level_mesh.corners_num : level_mesh.faces_num);
-    const bool compact = (bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") ||
-                          bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03")) &&
+    const bool compact = (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01", true) ||
+                          bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03", false)) &&
                          QualityPixelOwners::compact_admitted(quads);
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03")) {
+    if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03", false)) {
       std::fprintf(stderr, "[FUSION06_OWNER] compact=%d pixels=%lld bytes=%llu\n",
                    int(compact), static_cast<long long>(pixels),
                    static_cast<unsigned long long>(uint64_t(pixels) *
@@ -5911,7 +5919,7 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
     primary.extra_buffers = &oa.extra_buffers;
     primary.uv_offset = oa.uv_offset;
     primary.coverage_locks = &locks;
-    primary.cull_disjoint_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
+    primary.cull_disjoint_uv = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UV_CULL_V01", false);
     secondary.ibuf = ob.ibuf;
     secondary.extra_buffers = &ob.extra_buffers;
     secondary.uv_offset = ob.uv_offset;
@@ -5985,9 +5993,9 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   const int side = multires_bake_quality_sample_side();
   if (side != 4) { return refuse("hq4_required"); }
   if ((!G.background && !(BLI_thread_is_main() &&
-      (bake_vse_flag("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01") ||
+      (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01", false) ||
        a.synchronous_editor_fusion))) ||
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01") ||
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01", false) ||
       side <= 1 || side > 4 || !multires_bake_quality_uv_coverage_enabled()) {
     return refuse("mode");
   }
@@ -6005,7 +6013,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       return refuse("mode_or_slots");
     }
     if (pass.type == R_BAKE_DISPLACEMENT) {
-      if (bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_NO_SCALAR_V02")) {
+      if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FUSION_NO_SCALAR_V02", false)) {
         return refuse("diagnostic_scalar_isolation");
       }
       if (i == 0 || scalar_index != -1) { return refuse("scalar_order_or_count"); }
@@ -6033,7 +6041,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     (void)tile;
     ++tile_count;
   }
-  if (selected_tile < 0 && tile_count > 1 && bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_STREAM_V03")) {
+  if (selected_tile < 0 && tile_count > 1 && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UDIM_STREAM_V03", false)) {
     for (int i = 0; i < count; ++i) {
       int other_count = 0;
       for (const ImageTile &tile : images[i]->tiles) { (void)tile; ++other_count; }
@@ -6104,8 +6112,8 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                  static_cast<unsigned long long>(udim_budget));
     std::fprintf(stderr, "[FUSION06_UDIM] compatible_layout=1 tiles=%d consumers=%d\n",
                  tile_count, count);
-    if (!bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_FUSION_V03") ||
-        (scalar_index >= 0 && !bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_SCALAR_V03"))) {
+    if (!bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UDIM_FUSION_V03", false) ||
+        (scalar_index >= 0 && !bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UDIM_SCALAR_V03", false))) {
       return refuse("udim_fusion_not_enabled_or_scalar");
     }
     /* Each tile has its own output lifetime. After any completed tile,
@@ -6193,7 +6201,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   /* Experimental crossover: prefer the established pair path at 4K and above
    * when its first two consumers satisfy the cheap semantic admission checks.
    * Refusal happens before reference preparation or any output write. */
-  if (selected_tile < 0 && bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03") &&
+  if (selected_tile < 0 && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03", false) &&
       pixels >= int64_t(4096) * 4096 &&
       ELEM(group[0].type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) &&
       ELEM(group[1].type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) &&
@@ -6203,7 +6211,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   }
   /* FIX04: do not expand the established pair into expensive regional scalar
    * groups at high resolution. Keep the existing native/pair fallback intact. */
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_CROSSOVER_FIX04") &&
+  if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_CROSSOVER_FIX04", false) &&
       pixels >= int64_t(4096) * 4096 && scalar_index >= 0)
   {
     return refuse("fix04_scalar_crossover");
@@ -6213,8 +6221,8 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   const uint64_t base_stride = uint64_t(count - 1) +
       (scalar_index >= 0 ? sizeof(float) : 0);
   const bool request_regional_scalar =
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03") &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_SCALAR_V03");
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03", true) &&
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REGIONAL_SCALAR_V03", true);
   const uint64_t preliminary_stride = base_stride +
       (request_regional_scalar ? 0 : scalar_stride);
   const uint64_t budget = stage_output_budget(std::getenv("BLENDER_MULTIRES_BAKE_FUSION_MIB"));
@@ -6222,9 +6230,9 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     return refuse("mask_budget");
   }
 
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03") &&
+  if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03", false) &&
       !adaptive_fusion_scratch_admitted(pixels, preliminary_stride + sizeof(char) +
-          (bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03") ? 0 : sizeof(uint64_t))))
+          (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03", true) ? 0 : sizeof(uint64_t))))
   {
     return refuse("adaptive_scratch_budget");
   }
@@ -6261,10 +6269,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   }
 #endif
   const bool retain_reference = selected_tile >= 0 &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04") &&
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04", false) &&
       reference_estimate <= reference_budget;
   ReferenceExitCleanup reference_exit_cleanup{reference, retain_reference};
-  if (selected_tile >= 0 && bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04")) {
+  if (selected_tile >= 0 && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04", false)) {
     std::fprintf(stderr, "[TITAN_UDIM_REFERENCE] retain=%d estimate=%llu budget=%llu\n",
                  int(retain_reference), static_cast<unsigned long long>(reference_estimate),
                  static_cast<unsigned long long>(reference_budget));
@@ -6289,8 +6297,8 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     /* Own exactly one mesh view and tangent array through the raster join. */
     BakeStageTimer timer("fusion_pair_raster");
     const bool reuse_requested = selected_tile >= 0 &&
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04") &&
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_ARRAY_REUSE_V04");
+        bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04", false) &&
+        bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UDIM_ARRAY_REUSE_V04", false);
     /* Conservative estimate of retained mesh views and tangent payload,
      * not a measurement of total process or mesh memory. */
     const uint64_t cache_estimate = uint64_t(raster_mesh.corners_num) * 96 +
@@ -6361,17 +6369,17 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
     const int64_t quads = reference.highres_bake_mesh ? raster_mesh.faces_num :
                           (geometry.level == 0 ? level_mesh.corners_num : level_mesh.faces_num);
-    const bool compact = (bake_vse_flag("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01") ||
-                          bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03")) &&
+    const bool compact = (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_COMPACT_OWNER_V01", true) ||
+                          bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03", false)) &&
                          QualityPixelOwners::compact_admitted(quads);
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03")) {
+    if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03", false)) {
       std::fprintf(stderr, "[FUSION06_OWNER] compact=%d pixels=%lld bytes=%llu\n",
                    int(compact), static_cast<long long>(pixels),
                    static_cast<unsigned long long>(uint64_t(pixels) *
                                                    (compact ? sizeof(uint32_t) : sizeof(uint64_t))));
     }
-    int owner_band_height = bake_vse_flag("BLENDER_MULTIRES_BAKE_WIDE_BANDS_FIX04") ? 128 : 32;
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_BANDS_FIX04")) {
+    int owner_band_height = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_WIDE_BANDS_FIX04", false) ? 128 : 32;
+    if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ADAPTIVE_BANDS_FIX04", true)) {
       /* Bound per-worker scratch and retain enough bands for load balancing.
        * The existing admission gate still checks the actual allocation size. */
       const int width = outputs[0]->ibuf->x;
@@ -6390,8 +6398,8 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
     Vector<Vector<int>> owner_bands;
     Vector<int> owner_face_indices;
-    const bool prefilter_owner_faces = bake_vse_flag("BLENDER_MULTIRES_BAKE_PREFILTER_FIX04") &&
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03");
+    const bool prefilter_owner_faces = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PREFILTER_FIX04", true) &&
+        bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03", true);
     const auto index_start = std::chrono::steady_clock::now();
     if (prefilter_owner_faces) {
       for (const int face : arrays.faces.index_range()) {
@@ -6400,11 +6408,11 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         }
       }
     }
-    const bool regional_owner = bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03") &&
+    const bool regional_owner = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03", true) &&
         build_regional_face_index(arrays, prefilter_owner_faces ? &owner_face_indices : nullptr, outputs[0]->uv_offset,
                                   outputs[0]->ibuf->y, owner_band_height,
                                   4 * 1024 * 1024, owner_bands);
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PROFILE_FIX04")) {
+    if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PROFILE_FIX04", false)) {
       int64_t entries = 0;
       for (const auto &band : owner_bands) { entries += band.size(); }
       const double ms = std::chrono::duration<double, std::milli>(
@@ -6416,10 +6424,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     QualityPixelOwners band_owners[max_owner_workers];
     ExtraBuffers scalar_bands[max_owner_workers];
     int owner_workers = regional_owner ? int(std::min<int64_t>(owner_bands.size(),
-        (bake_vse_flag("BLENDER_MULTIRES_BAKE_PARALLEL_OWNER_V03") &&
-         !bake_vse_flag("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02")) ? max_owner_workers : 1)) : 0;
+        (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PARALLEL_OWNER_V03", true) &&
+         !bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SERIAL_RASTER_FIX02", false)) ? max_owner_workers : 1)) : 0;
     const bool regional_scalar = regional_owner && scalar_index >= 0 &&
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_REGIONAL_SCALAR_V03");
+        bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REGIONAL_SCALAR_V03", true);
     const uint64_t band_pixels = uint64_t(outputs[0]->ibuf->x) *
         std::min(owner_band_height, outputs[0]->ibuf->y);
     const uint64_t owner_stride = compact ? sizeof(uint32_t) : sizeof(uint64_t);
@@ -6455,7 +6463,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     uint64_t incremental_bytes = 0, scratch_bytes = 0;
     estimate(owner_workers, incremental_bytes, scratch_bytes);
     const int requested_workers = owner_workers;
-    if (regional_owner && bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_WORKERS_V03")) {
+    if (regional_owner && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ADAPTIVE_WORKERS_V03", false)) {
       while (owner_workers > 1 &&
              (incremental_bytes > budget || scratch_bytes > total_budget)) {
         --owner_workers;
@@ -6530,7 +6538,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       }
     }
     primary.coverage_locks = &locks;
-    primary.cull_disjoint_uv = bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CULL_V01");
+    primary.cull_disjoint_uv = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UV_CULL_V01", false);
     /* Invocation-local immutable triangle packets. Capture is only enabled
      * for the primary path when scalar shares its geometry or is absent. */
     Vector<Vector<RasterizeTriangle>> prepared_faces;
@@ -6540,9 +6548,9 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     const uint64_t packet_estimate = uint64_t(raster_mesh.corners_num) *
         (4 * sizeof(RasterizeTriangle) + 2 * sizeof(Vector<RasterizeTriangle>));
     bool prepare_packets = regional_owner &&
-        bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_TRIANGLES_FIX04") &&
+        bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PREPARED_TRIANGLES_FIX04", true) &&
         (scalar_index < 0 ||
-         (bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_QUAD_FIX04") &&
+         (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SHARED_QUAD_FIX04", true) &&
           tiles[0].cull_disjoint_uv == tiles[scalar_index].cull_disjoint_uv)) &&
         packet_estimate <= packet_budget;
     uint64_t packet_count = 0;
@@ -6564,7 +6572,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         packet_count += prepared_faces.last().size();
       }
     }
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PREPARED_TRIANGLES_FIX04")) {
+    if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PREPARED_TRIANGLES_FIX04", true)) {
       const double packet_ms = std::chrono::duration<double, std::milli>(
           std::chrono::steady_clock::now() - packet_start).count();
       std::fprintf(stderr,
@@ -6603,7 +6611,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
             clipped[i].region_y_end = y1;
           }
           if (regional_owner) {
-            if (bake_vse_flag("BLENDER_MULTIRES_BAKE_EXCLUSIVE_LOCK_FIX04")) {
+            if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_EXCLUSIVE_LOCK_FIX04", true)) {
               for (int i = 0; i < count; ++i) { clipped[i].exclusive_region = true; }
             }
             clipped[0].regional_owner = owner;
@@ -6619,7 +6627,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
               clipped[0].fusion_follower_tiles[follower++] = &clipped[i];
             }
           }
-          if (scalar_index >= 0 && bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_QUAD_FIX04") &&
+          if (scalar_index >= 0 && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SHARED_QUAD_FIX04", true) &&
               clipped[0].cull_disjoint_uv == clipped[scalar_index].cull_disjoint_uv) {
             clipped[0].shared_scalar_baker = bakers[scalar_index].get();
             clipped[0].shared_scalar_tile = &clipped[scalar_index];
@@ -6654,7 +6662,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     const auto fix04_raster_start = std::chrono::steady_clock::now();
     if (regional_owner) {
       RasterizeResult worker_results[max_owner_workers];
-      const bool dynamic_bands = bake_vse_flag("BLENDER_MULTIRES_BAKE_DYNAMIC_BANDS_FIX04");
+      const bool dynamic_bands = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_DYNAMIC_BANDS_FIX04", true);
       std::atomic<int64_t> next_band{0};
       threading::parallel_for(IndexRange(owner_workers), 1, [&](const IndexRange range) {
         for (const int64_t w : range) {
@@ -6693,7 +6701,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
             }
           }
         }
-        if (bake_vse_flag("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04")) {
+        if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04", false)) {
           fusion_verify_worker_batch_fix04().flush();
         }
       });
@@ -6718,7 +6726,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
             raster_face(face, local, y0, y1, nullptr, nullptr);
           }, &primary);
     }
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PROFILE_FIX04")) {
+    if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PROFILE_FIX04", false)) {
       const double ms = std::chrono::duration<double, std::milli>(
           std::chrono::steady_clock::now() - fix04_raster_start).count();
       std::fprintf(stderr, "[FUSION06_FIX04_PHASE] raster_ms=%.3f consumers=%d regional=%d scalar=%d\\n",
@@ -6902,12 +6910,12 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
    * calculation. Only retire normals after construction, and only if
    * no pass in the batch needs them. */
   const bool release_normals = displacement_only &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03");
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03", false);
   const uint64_t built_normal_bytes = uint64_t(subdiv_ccg->normals.size()) * sizeof(float3);
   if (release_normals) {
     subdiv_ccg->normals = {};
   }
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03")) {
+  if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_MEMORY_TRACE_VSE03", false)) {
     std::fprintf(stderr,
                  "[VSE03_BAKE_CCG] positions=%lld normals=%lld positions_bytes=%llu "
                  "normals_bytes=%llu built_normal_bytes=%llu release_normals=%d authority=0\n",
@@ -6945,7 +6953,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   /* Geometry is fully sampled; subsequent reference traversal uses only
    * the retained topology refiner. Retire the borrowed layer/texture binding
    * early in the opt-in candidate, never before low-level evaluation. */
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_DETACH_EVALUATOR_V01")) {
+  if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_DETACH_EVALUATOR_V01", false)) {
     if (!subdiv_ccg->subdiv) {
       return false;
     }
@@ -6982,24 +6990,24 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
    * Pointer/count identity alone cannot detect edits to caller-owned geometry.
    * This is an opt-in safety gate; the existing path remains available for A/B. */
   const bool strict_reference_ownership =
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_STRICT_REFERENCE_OWNER_FIX16");
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_STRICT_REFERENCE_OWNER_FIX16", false);
   const bool private_reference_geometry = bool(owned_cage) && bool(owned_level_mesh);
   const bool reuse_reference = passes.size() > 1 &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01") &&
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01", false) &&
       (!strict_reference_ownership || private_reference_geometry);
   /* Retire the stitched high normals as soon as the last consumer has
    * returned, not before CCG construction or while any raster worker reads
    * them. Displacement-only batches already release them above. */
   int64_t last_normal_pass = -1;
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03")) {
+  if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_RELEASE_HIGH_NORMALS_VSE03", false)) {
     for (const int64_t i : passes.index_range()) {
       if (passes[i].type == R_BAKE_NORMALS) {
         last_normal_pass = i;
       }
     }
   }
-  const bool adaptive_fusion = bake_vse_flag("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03");
-  const bool fusion = adaptive_fusion || bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V01");
+  const bool adaptive_fusion = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03", false);
+  const bool fusion = adaptive_fusion || bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FUSION_V01", false);
   /* Fusion consumers share the same reference within a synchronous raster join.
    * In strict mode, do not enter those paths with caller-owned geometry:
    * fall back to ordinary sequential passes instead. */
@@ -7010,7 +7018,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
     editor_requested = editor_requested && pass.synchronous_editor_fusion;
   }
   bool gui_sync = !G.background && BLI_thread_is_main() && !prepare_only &&
-      (editor_requested || bake_vse_flag("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01"));
+      (editor_requested || bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01", false));
   for (const MultiresBakeRender &pass : passes) {
     gui_sync = gui_sync && !pass.stop && !pass.progress && !pass.do_update;
   }
@@ -7030,7 +7038,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   }
   for (int64_t i = 0; i < passes.size(); ++i) {
     if (fusion_reference_admitted &&
-        (adaptive_fusion || bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V02")) && subdiv_ccg) {
+        (adaptive_fusion || bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FUSION_V02", true)) && subdiv_ccg) {
       const int64_t limit = std::min<int64_t>(RasterizeTile::fusion_max_consumers, passes.size() - i);
       bool done = false;
       for (int64_t count = limit; count >= 2; --count) {
@@ -7089,8 +7097,8 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
 bool RE_multires_bake_passes(MutableSpan<MultiresBakeRender> passes)
 {
   using namespace blender::render;
-  const bool diagnostic = bake_vse_flag("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04") &&
-                          bake_vse_flag("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04");
+  const bool diagnostic = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04", false) &&
+                          bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SIMD_VERIFY_FIX04", false);
   if (diagnostic) {
     std::fprintf(stderr, "BSE FIX04 verify_session_begin\n");
   }
