@@ -2553,6 +2553,17 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
                           int(std::clamp(std::ceil(y_min - sample_max), 0.0, double(h))));
   const int y1 = std::min(tile.region_y_end,
                           int(std::clamp(std::floor(y_max - sample_min) + 1.0, 0.0, double(h))));
+  /* FIX17-A01: cache invariant edge differences without changing division
+   * order or sample bounds. Keep the original path available for A/B. */
+  const bool reuse_edges = bake_vse_flag("BLENDER_MULTIRES_BAKE_ROW_EDGE_REUSE_FIX17");
+  double edge_dx[3] = {}, edge_dy[3] = {};
+  if (reuse_edges) {
+    for (int i = 0; i < 3; i++) {
+      const int j = (i + 1) % 3;
+      edge_dx[i] = px[j] - px[i];
+      edge_dy[i] = py[j] - py[i];
+    }
+  }
   for (int y = y0; y < y1; y++) {
     const double row_min = y + sample_min;
     const double row_max = y + sample_max;
@@ -2571,9 +2582,9 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
         continue;
       }
       for (const double row_edge : {row_min, row_max}) {
-        const double t = (row_edge - py[i]) / (py[j] - py[i]);
+        const double t = (row_edge - py[i]) / (reuse_edges ? edge_dy[i] : (py[j] - py[i]));
         if (t >= 0.0 && t <= 1.0) {
-          include_x(px[i] + t * (px[j] - px[i]));
+          include_x(px[i] + t * (reuse_edges ? edge_dx[i] : (px[j] - px[i])));
         }
       }
     }
