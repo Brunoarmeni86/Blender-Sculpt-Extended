@@ -1043,6 +1043,70 @@ static int multipass_map_resolution(wmOperator *op, const MultipassMapInput &inp
   return resolution == 0 ? RNA_int_get(op->ptr, "geometry_resolution") : resolution;
 }
 
+/* Conservative tile discovery: clip each UV triangle against tile bounds.
+ * Boundary-only contact does not allocate a tile. */
+static bool multipass_udim_tiles(const Mesh &mesh, Set<int> &tiles)
+{
+  const auto uv = mesh.attributes().lookup<float2>(mesh.active_uv_map_name(),
+                                                  bke::AttrDomain::Corner);
+  if (!uv || (*uv).size() != mesh.corners_num) {
+    return false;
+  }
+  for (int i = 0; i < mesh.corners_num; ++i) {
+    const float2 p = (*uv)[i];
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) ||
+        p.x < 0 || p.x > 10 || p.y < 0 || p.y > 100) {
+      return false;
+    }
+  }
+  for (const int3 &tri : mesh.corner_tris()) {
+    const float2 a = (*uv)[tri[0]], b = (*uv)[tri[1]], c = (*uv)[tri[2]];
+    const int xmin = std::max(0, int(std::floor(std::min({a.x,b.x,c.x}))));
+    const int xmax = std::min(9, int(std::ceil(std::max({a.x,b.x,c.x}))) - 1);
+    const int ymin = std::max(0, int(std::floor(std::min({a.y,b.y,c.y}))));
+    const int ymax = std::min(99, int(std::ceil(std::max({a.y,b.y,c.y}))) - 1);
+    for (int y = ymin; y <= ymax; ++y) {
+      for (int x = xmin; x <= xmax; ++x) {
+        struct Point { double x, y; };
+        Point p[12] = {{a.x,a.y},{b.x,b.y},{c.x,c.y}};
+        int n = 3;
+        for (int edge = 0; edge < 4 && n; ++edge) {
+          Point q[12];
+          int m = 0;
+          const auto distance = [&](Point v) {
+            switch (edge) {
+              case 0: return v.x-x;
+              case 1: return x+1-v.x;
+              case 2: return v.y-y;
+              default: return y+1-v.y;
+            }
+          };
+          for (int i = 0; i < n; ++i) {
+            const Point u = p[i], v = p[(i+1)%n];
+            const double du = distance(u), dv = distance(v);
+            if (du >= 0) q[m++] = u;
+            if ((du >= 0) != (dv >= 0)) {
+              const double t = du/(du-dv);
+              q[m++] = {u.x+t*(v.x-u.x),u.y+t*(v.y-u.y)};
+            }
+          }
+          n = m;
+          std::copy(q,q+n,p);
+        }
+        double area = 0;
+        for (int i = 1; i+1 < n; ++i) {
+          area += (p[i].x-p[0].x)*(p[i+1].y-p[0].y) -
+                  (p[i].y-p[0].y)*(p[i+1].x-p[0].x);
+        }
+        if (area != 0) {
+          tiles.add(1001+x+10*y);
+        }
+      }
+    }
+  }
+  return !tiles.is_empty();
+}
+
 /* Generated images have no external owner until successful geometric publication.
  * Failed setup or geometry baking removes only the newly allocated datablocks. */
 struct MultipassNewImages {
@@ -1217,6 +1281,13 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       }
     }
   }
+  Set<int> occupied_tiles;
+  const bool auto_udim = new_targets && RNA_boolean_get(op->ptr, "auto_udim");
+  if (geometry_requested && auto_udim &&
+      !multipass_udim_tiles(*id_cast<Mesh *>(object->data), occupied_tiles)) {
+    BKE_report(op->reports, RPT_ERROR, "Invalid or empty UDIM UV coverage");
+    return OPERATOR_CANCELLED;
+  }
   if (color_requested || (geometry_requested && new_targets)) {
     uint64_t estimate = 64ull << 20;
     if (color_requested) {
@@ -1243,7 +1314,8 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         }
         /* Float RGBA targets plus preliminary allowance for raster scratch.
          * This is not a bound for evaluated geometry or subdivision memory. */
-        estimate += uint64_t(resolution) * uint64_t(resolution) * 64;
+        estimate += uint64_t(resolution) * uint64_t(resolution) * 64 *
+                    (auto_udim ? occupied_tiles.size() : 1);
       }
     }
     uint64_t budget = 2ull << 30;
@@ -1276,7 +1348,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   }
   const bke::AttributeAccessor attributes = mesh->attributes();
   const int slot_count = new_targets ? std::max(1, int(object->totcol)) : object->totcol;
-  if (new_targets) {
+  if (new_targets && !auto_udim) {
     /* Automatic targets currently cover tile 1001 only. Reject UDIM UVs
      * rather than silently dropping faces outside the generated atlas. */
     const auto uv = attributes.lookup<float2>(mesh->active_uv_map_name(), bke::AttrDomain::Corner);
@@ -1328,9 +1400,32 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       const float color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
       new_image = BKE_image_add_generated(generated.bmain, resolution, resolution,
                                           image_name.c_str(), 32, true, IMA_GENTYPE_BLANK,
-                                          color, false, true, false);
+                                          color, false, true, auto_udim);
       if (new_image) {
         generated.images.append(new_image);
+        if (auto_udim) {
+          ImageTile *first = static_cast<ImageTile *>(new_image->tiles.first);
+          if (!occupied_tiles.contains(1001)) {
+            int lowest = 2000;
+            for (int number : occupied_tiles) lowest = std::min(lowest, number);
+            BKE_image_reassign_tile(new_image, first, lowest);
+          }
+          for (int number : occupied_tiles) {
+            if (number == first->tile_number) continue;
+            ImageTile *tile = BKE_image_add_tile(new_image, number, nullptr);
+            if (!tile) return OPERATOR_CANCELLED;
+            tile->gen_x = first->gen_x;
+            tile->gen_y = first->gen_y;
+            tile->gen_type = first->gen_type;
+            tile->gen_flag = first->gen_flag;
+            tile->gen_depth = first->gen_depth;
+            std::copy_n(first->gen_color, 4, tile->gen_color);
+            if (!BKE_image_fill_tile(new_image, tile)) {
+              BKE_report(op->reports, RPT_ERROR, "Cannot allocate UDIM tile");
+              return OPERATOR_CANCELLED;
+            }
+          }
+        }
       }
       if (!new_image || !multiresbake_batch_image_valid(*new_image)) {
         BKE_reportf(op->reports, RPT_ERROR, "Cannot allocate image for %s", input.image_suffix);
@@ -1453,7 +1548,8 @@ static void multiresbake_multipass_ui(bContext * /*C*/, wmOperator *op)
                   UI_ITEM_NONE, std::nullopt, ICON_NONE);
   }
   if (create) {
-    geometry.label("0 inherits default resolution; new images use tile 1001", ICON_INFO);
+    geometry.prop(op->ptr, "auto_udim", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    geometry.label("0 inherits default resolution; resolution is per tile", ICON_INFO);
   }
   ui::Layout &color = layout.box();
   color.prop(op->ptr, "polypaint", UI_ITEM_NONE, std::nullopt, ICON_NONE);
@@ -1533,6 +1629,8 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
                   "Select maps independently; disabled preserves legacy named-node calls");
   RNA_def_boolean(ot->srna, "create_new_images", false, "Create New Images",
                   "Create separate float data images without editing existing materials or nodes");
+  RNA_def_boolean(ot->srna, "auto_udim", false, "Automatic UDIM",
+                  "Create tiles from occupied active UV triangles");
   RNA_def_int(ot->srna, "geometry_resolution", 2048, 64, 16384, "Default Resolution",
               "Default square size for new geometry maps", 64, 16384);
   for (const MultipassMapInput &input : multipass_map_inputs) {
