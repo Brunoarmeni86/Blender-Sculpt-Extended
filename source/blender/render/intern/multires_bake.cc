@@ -216,6 +216,7 @@ float2 resolve_tri_uv(const float2 &st, const float2 &st0, const float2 &st1, co
  * \{ */
 
 static bool bake_vse_flag(const char *name);
+static inline bool bake_vse_flag_literal(const char *name, bool native_default);
 
 /* FIX17-A02: only cache explicitly selected hot switches. The opt-in is
  * process-scoped, like the existing FIX04 collector cache. With it disabled,
