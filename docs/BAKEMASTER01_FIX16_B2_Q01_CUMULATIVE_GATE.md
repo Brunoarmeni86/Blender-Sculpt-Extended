@@ -138,3 +138,7 @@ Source `f76772b8ca41e0d70a5d0616423efeff18861430` introduces value-only BakeGrid
 ## FIX16-C2-C2 packet-local grid cell reuse
 
 Source `e4ecc874c1422e0079f071ec1c0261ab711cf155`: opt-in `BLENDER_MULTIRES_BAKE_SHARED_GRID_CELL_FIX16` enables lazy packet-local descriptors for up to 16 accepted samples and multiple consumers. Vector displacement and normals advertise grid side and consume prepared cells; incompatible sizes and unsupported bakers retain original sample path. No geometry pointers in descriptors; no heap allocation; approximately 640 bytes stack on x64. Center-only vector path remains unchanged. Weights still calculated by original bilinear helper. Potential extra virtual dispatch and eager preparation of packet cells on first miss; benefit not established. Verify compile, exact parity, mixed consumers, fallback, boundaries, actual admission and performance. Q01 pin unchanged; no Actions launched.
+
+## FIX16-C2-C3 shared bilinear weights
+
+Source `c62f4ea849a51f6dee7f550bcfc5122e5d1aff9a` stores four float bilinear weights rather than local u/v in BakeGridCellFix16. Same source-level formulas and left-associated weighted sum; compiler contraction/rounding parity remains unverified. Applies to both existing opt-in GRID_CELL and SHARED_GRID_CELL paths. Descriptor grows from 40 to 48 bytes on typical x64, packet array from 640 to 768 bytes. No heap. Two compatible consumers can halve cell/weight preparations, not total bake time. No compile, benchmark or Action; Q01 pin unchanged.
