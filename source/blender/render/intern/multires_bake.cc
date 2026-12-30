@@ -6255,22 +6255,35 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   {
     /* Own exactly one mesh view and tangent array through the raster join. */
     BakeStageTimer timer("fusion_pair_raster");
-    reference.mesh_arrays.reset();
-    reference.arrays_mesh = nullptr;
-    reference.uv_tangents = {};
-    MeshArrays arrays(raster_mesh, group_needs_tangent);
+    const bool reuse_arrays = selected_tile >= 0 &&
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04") &&
+        bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_ARRAY_REUSE_V04");
+    const bool hit = reuse_arrays && reference.mesh_arrays &&
+        reference.arrays_mesh == &raster_mesh &&
+        reference.arrays_need_tangents == group_needs_tangent &&
+        (!group_needs_tangent || reference.uv_tangents.size() == raster_mesh.corners_num);
+    if (!hit) {
+      reference.mesh_arrays.reset();
+      reference.arrays_mesh = nullptr;
+      reference.uv_tangents = {};
+      reference.mesh_arrays = std::make_unique<MeshArrays>(raster_mesh, group_needs_tangent);
+      reference.arrays_mesh = &raster_mesh;
+      reference.arrays_need_tangents = group_needs_tangent;
+      if (group_needs_tangent) {
+        reference.uv_tangents = calc_uv_tangents(*reference.mesh_arrays);
+      }
+    }
+    const MeshArrays &arrays = *reference.mesh_arrays;
+    const Array<float4> &tangents = reference.uv_tangents;
     if (arrays.uv_map.size() != raster_mesh.corners_num ||
         arrays.material_indices.size() != raster_mesh.faces_num ||
-        arrays.sharp_faces.size() != raster_mesh.faces_num)
+        arrays.sharp_faces.size() != raster_mesh.faces_num ||
+        (group_needs_tangent && tangents.size() != raster_mesh.corners_num))
     {
       return FusionPairStatus::Failed;
     }
-    Array<float4> tangents;
-    if (group_needs_tangent) {
-      tangents = calc_uv_tangents(arrays);
-      if (tangents.size() != raster_mesh.corners_num) {
-        return FusionPairStatus::Failed;
-      }
+    if (reuse_arrays) {
+      std::fprintf(stderr, "[TITAN_UDIM_ARRAYS] tile=%d hit=%d\n", selected_tile, int(hit));
     }
     const int64_t quads = reference.highres_bake_mesh ? raster_mesh.faces_num :
                           (geometry.level == 0 ? level_mesh.corners_num : level_mesh.faces_num);
