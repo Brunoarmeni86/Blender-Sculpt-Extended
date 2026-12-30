@@ -863,6 +863,7 @@ class MultiresBaker {
 
   /* Identical non-null keys promise identical HQ object-space samples. */
   virtual const void *quality_sample_key() const { return nullptr; }
+  virtual const void *quality_normal_sample_key() const { return nullptr; }
   virtual bool quality_full_center_only() const { return false; }
   virtual float3 quality_finalize_center(const RasterizeTriangle &,
                                          const float2 &, const float3 &value) const
@@ -1703,6 +1704,7 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
   float2 center_grid(0.0f, 0.0f);
   bool center_grid_ready = false;
   const void *keys[4] = {};
+  bool normal_keys[4] = {};
   float3 sums[4];
   int cached = 0;
   const void *center_keys[4] = {};
@@ -1711,9 +1713,16 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
   for (const FusionPixelConsumer &consumer : consumers) {
     float3 sum(0.0f, 0.0f, 0.0f);
     const void *key = reuse ? consumer.baker->quality_sample_key() : nullptr;
+    bool normal_key = false;
+    if (!key && bake_vse_flag("BLENDER_MULTIRES_BAKE_NORMAL_SAMPLE_REUSE_FIX16")) {
+      key = consumer.baker->quality_normal_sample_key();
+      normal_key = key != nullptr;
+    }
     int hit = -1;
     if (key) {
-      for (int i = 0; i < cached; ++i) { if (keys[i] == key) { hit = i; break; } }
+      for (int i = 0; i < cached; ++i) {
+        if (keys[i] == key && normal_keys[i] == normal_key) { hit = i; break; }
+      }
     }
     const bool center_only = full_center && consumer.baker->quality_full_center_only();
     if (center_only) {
@@ -1734,6 +1743,7 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
     }
     if (!center_only && key && hit < 0 && cached < 4) {
       keys[cached] = key;
+      normal_keys[cached] = normal_key;
       sums[cached++] = sum;
     }
     float3 value;
@@ -2789,6 +2799,8 @@ class MultiresNormalsBaker : public MultiresBaker {
 
  public:
   explicit MultiresNormalsBaker(const BakeSampledSurface &subdiv_ccg) : subdiv_ccg_(subdiv_ccg) {}
+
+  const void *quality_normal_sample_key() const override { return &subdiv_ccg_; }
 
   /* Legacy 1x1 reference path. Keep it unchanged for diagnostics. */
   float3 bake_pixel(const RasterizeTriangle &triangle,
