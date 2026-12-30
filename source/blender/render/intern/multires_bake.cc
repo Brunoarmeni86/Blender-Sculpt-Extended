@@ -6105,6 +6105,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
     /* Each tile has its own output lifetime. After any completed tile,
      * refusal must become failure rather than re-running a partially written group. */
+    struct TiledReferenceCleanup {
+      render::BakeReferenceCache &cache;
+      ~TiledReferenceCleanup() { cache.clear(); }
+    } tiled_reference_cleanup{reference};
     MultiresBakeResult scalar_result;
     bool wrote_tile = false;
     for (ImageTile &tile : images[0]->tiles) {
@@ -6228,8 +6232,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
    * In particular, never free highres_bake_mesh from inside their scope. */
   struct ReferenceExitCleanup {
     render::BakeReferenceCache &cache;
-    ~ReferenceExitCleanup() { cache.clear(); }
-  } reference_exit_cleanup{reference};
+    bool retain;
+    ~ReferenceExitCleanup() { if (!retain) cache.clear(); }
+  } reference_exit_cleanup{reference, selected_tile >= 0 &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04")};
   const BakeSampledSurface samples = sampled_surface_view(ccg);
   for (auto &pass : group) {
     if (!sampled_surface_valid(samples, pass.type)) {
