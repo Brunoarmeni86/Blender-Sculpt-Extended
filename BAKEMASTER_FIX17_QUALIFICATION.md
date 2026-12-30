@@ -1,6 +1,6 @@
 # BAKEMASTER FIX17 — cumulative implementation and qualification checkpoint
 
-Date: 2026-12-30. Status: **implemented on experimental branch, not compiled or qualified**.
+Date: 2026-12-30. Status: **compiled and retained as experimental performance reference; Q01 512px passed, broader qualification pending**.
 No promotion or merge. No benchmark dispatch. Preserve BUILD10 and the previous candidate.
 
 ## Immutable references
@@ -33,7 +33,7 @@ A02 requires fixed environment before launching Blender; restart the process for
 
 Previous interrupted campaign: BSE-Build-Infrastructure run 52772846997. Read-only recovery: run 52802462842, job 163443180672. Recovered 424 files, 24/36 full individual reports; sessions.json contained 32 rows, including eight 600-second timeouts at 2048 overlap/mixed (including baseline). Of 240 numerical comparisons, 216 completed and passed, with zero max error/coverage mismatch in valid comparisons. Breakdown: 512 144/144; 2048 seam 48/48, overlap 8/24, mixed 16/24. Missing/timeout comparisons are not passes. Preserve recovered reports; do not rerun this entire campaign just to fill the missing rows.
 
-## D/E — single cumulative qualification plan (not dispatched)
+## D/E — qualification plan (Q01 initial screening completed; remaining gates pending)
 
 1. Compile the exact source commit above on the runner BRUNO-BSE-01 in isolated BSE-Release work/build/output paths; preserve and verify hashes of BUILD10 and previous candidate; require no residual processes.
 2. Run reference/candidate comparison with identical existing FIX16/FUSION configuration in fresh processes. First compare prior candidate versus FIX17 with all four new switches disabled. Then compare FIX17 disabled versus enabled cumulatively. Isolate each new switch in a small case if cumulative correctness fails or performance regresses.
@@ -43,3 +43,26 @@ Previous interrupted campaign: BSE-Build-Infrastructure run 52772846997. Read-on
 6. If cumulative pass, choose only contributing switches; leave all experimental switches default-off until explicit promotion approval. Roll back by selecting the immutable candidate commit, not by modifying protected branches.
 
 No tests/Actions manually started as part of this source checkpoint. This is a qualification specification, not a new executable CI workflow or a claim that qualification passed.
+
+
+## Q01 qualification and retention decision — 2026-12-30
+
+- Compile/startup: infrastructure run [52808115153](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/52808115153), PASS; embedded build hash 77bbeaed2aca; original source HEAD restored; BUILD10 unchanged.
+- 512px screening: [52809957112](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/52809957112), PASS, nine sessions, 72/72 comparisons, no diagnostics. FIX16 reference and FIX17 OFF/ON used identical FIX16 switches. One repetition per geometry.
+- Read-only evidence audit: [52812004224](https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/52812004224), PASS; report hashes verified; geometry counts, coverage, reported map hashes and six fused route activations per session match across variants.
+
+| Geometry | FIX16 seconds | FIX17 OFF seconds | FIX17 ON seconds | Speedup vs FIX16 |
+|---|---:|---:|---:|---:|
+| Seam | 39.3286 | 41.6191 | 4.1379 | 9.50x |
+| Overlap | 71.6398 | 73.2196 | 4.2090 | 17.02x |
+| Mixed | 52.2781 | 52.5537 | 7.1731 | 7.29x |
+| Total | 163.2465 | 167.3924 | 15.5200 | 10.52x |
+
+Times are sums of the three level baking measurements, not end-to-end wall time. Aggregate reduction approximately 90.49%. All four maps at each level have identical reported hashes across variants. Individual switch contributions, repeatability, peak RAM/VRAM, broader edge cases and higher-resolution scaling remain unqualified. A02 is a hypothesis, not an isolated causal finding.
+
+User decision: retain all four FIX17 switches and source commit 77bbeaed2acab75050e63d69031f789b16979638 as the new experimental performance reference. Keep default-off behavior and activate explicitly for candidate testing. Preserve BUILD10 and FIX16. No merge, promotion, new compilation or benchmark authorized by this documentation update. Do not repeat the long D2 campaign; defer broader testing to cumulative qualification.
+
+Evidence directory: `C:\\BSE-Release\\reports\\FIX17_Q01_52809957112_1`.
+- sessions.json SHA256: 6A797BB7171BDB3602ADA05AA34558F6185A901BD0874B8E3CD1E903BDE1EC47
+- numeric.json SHA256: 7D954225BB7270141DCF1883ECAF6459B3AC6F1289A801FECE948A0EB6453EED
+- summary.json SHA256: 5FA7644D40C015093401A7D00C69407C0D1530CC39BC5BE5928B865454F5DBC8
