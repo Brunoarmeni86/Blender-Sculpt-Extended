@@ -889,6 +889,16 @@ class MultiresBaker {
     return bake_pixel(triangle, bary_uv, grid_uv, result);
   }
 
+  virtual int quality_grid_side() const { return 0; }
+  virtual float3 bake_quality_prepared_cell(const RasterizeTriangle &triangle,
+                                            const float2 &bary_uv,
+                                            const float2 &grid_uv,
+                                            const BakeGridCellFix16 &,
+                                            RasterizeResult &result) const
+  {
+    return bake_quality_sample(triangle, bary_uv, grid_uv, result);
+  }
+
   /* Identical non-null keys promise identical HQ object-space samples. */
   virtual const void *quality_sample_key() const { return nullptr; }
   virtual const void *quality_normal_sample_key() const { return nullptr; }
@@ -1738,7 +1748,26 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
   const void *center_keys[4] = {};
   float3 center_values[4];
   int center_cached = 0;
+  const bool share_cells = consumers.size() > 1 && packet.count > 0 && packet.count <= 16 &&
+                           bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_GRID_CELL_FIX16");
+  BakeGridCellFix16 cells[16];
+  int prepared_side = 0;
   for (const FusionPixelConsumer &consumer : consumers) {
+    const auto sample = [&](const int i) -> float3 {
+      const int grid_side = share_cells ? consumer.baker->quality_grid_side() : 0;
+      if (grid_side >= 2 && (prepared_side == 0 || prepared_side == grid_side)) {
+        if (prepared_side == 0) {
+          for (int j = 0; j < packet.count; ++j) {
+            cells[j] = BakeGridCellFix16::prepare(packet.grid[j], grid_side);
+          }
+          prepared_side = grid_side;
+        }
+        return consumer.baker->bake_quality_prepared_cell(
+            triangle, packet.bary[i], packet.grid[i], cells[i], *consumer.result);
+      }
+      return consumer.baker->bake_quality_sample(
+          triangle, packet.bary[i], packet.grid[i], *consumer.result);
+    };
     float3 sum(0.0f, 0.0f, 0.0f);
     const void *key = reuse ? consumer.baker->quality_sample_key() : nullptr;
     bool normal_key = false;
@@ -1760,13 +1789,11 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
       sum = sums[hit];
     }
     else if (packet.center_fallback) {
-      sum = consumer.baker->bake_quality_sample(
-          triangle, packet.bary[0], packet.grid[0], *consumer.result);
+      sum = sample(0);
     }
     else {
       for (int i = 0; i < packet.count; ++i) {
-        sum += consumer.baker->bake_quality_sample(
-            triangle, packet.bary[i], packet.grid[i], *consumer.result);
+        sum += sample(i);
       }
     }
     if (!center_only && key && hit < 0 && cached < 4) {
@@ -2757,6 +2784,19 @@ class MultiresVectorDisplacementBaker : public MultiresBaker {
     return float3(tbn.x, tbn.z, tbn.y);
   }
 
+  int quality_grid_side() const override { return high_subdiv_ccg_.grid_size; }
+  float3 bake_quality_prepared_cell(const RasterizeTriangle &triangle,
+                                    const float2 &bary_uv,
+                                    const float2 &,
+                                    const BakeGridCellFix16 &cell,
+                                    RasterizeResult &) const override
+  {
+    const int64_t offset = int64_t(triangle.grid_index) * high_subdiv_ccg_.grid_area;
+    const Span<float3> grid(high_subdiv_ccg_.positions.data() + offset,
+                            high_subdiv_ccg_.grid_area);
+    return cell.sample(grid) - triangle.get_position(bary_uv);
+  }
+
   const void *quality_sample_key() const override { return &high_subdiv_ccg_; }
   bool quality_full_center_only() const override { return true; }
   float3 quality_finalize_center(const RasterizeTriangle &triangle,
@@ -2827,6 +2867,22 @@ class MultiresNormalsBaker : public MultiresBaker {
 
  public:
   explicit MultiresNormalsBaker(const BakeSampledSurface &subdiv_ccg) : subdiv_ccg_(subdiv_ccg) {}
+
+  int quality_grid_side() const override { return subdiv_ccg_.grid_size; }
+  float3 bake_quality_prepared_cell(const RasterizeTriangle &triangle,
+                                    const float2 &,
+                                    const float2 &,
+                                    const BakeGridCellFix16 &cell,
+                                    RasterizeResult &) const override
+  {
+    const int64_t offset = int64_t(triangle.grid_index) * subdiv_ccg_.grid_area;
+    const Span<float3> grid(subdiv_ccg_.normals.data() + offset, subdiv_ccg_.grid_area);
+    const float3 normal = cell.sample(grid);
+    if (math::dot(normal, normal) > 1.0e-20f) {
+      return math::normalize(normal);
+    }
+    return float3(0.0f, 0.0f, 1.0f);
+  }
 
   const void *quality_normal_sample_key() const override { return &subdiv_ccg_; }
 
