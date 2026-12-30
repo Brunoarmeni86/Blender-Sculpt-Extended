@@ -215,6 +215,47 @@ float2 resolve_tri_uv(const float2 &st, const float2 &st0, const float2 &st1, co
 
 static bool bake_vse_flag(const char *name);
 
+/* FIX17-A02: only cache explicitly selected hot switches. The opt-in is
+ * process-scoped, like the existing FIX04 collector cache. With it disabled,
+ * the original dynamic environment reads remain available. */
+struct BakeHotFlagsFix17 {
+  bool grid_cell;
+  bool sample_reuse;
+  bool normal_sample_reuse;
+  bool pixel_trace;
+  bool vector_center;
+  bool shared_center;
+  bool shared_grid_cell;
+  bool scalar_center_only;
+  bool scalar_uv_axes;
+  bool owner_reject;
+  bool center_reuse;
+  bool uv_center_reuse;
+};
+
+static inline bool bake_hot_flag_fix17(bool BakeHotFlagsFix17::*member, const char *name)
+{
+  static const bool enabled = bake_vse_flag("BLENDER_MULTIRES_BAKE_CACHE_FLAGS_FIX17");
+  if (!enabled) {
+    return bake_vse_flag(name);
+  }
+  static const BakeHotFlagsFix17 flags = {
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_GRID_CELL_FIX16"),
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_SAMPLE_REUSE_FIX04"),
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_NORMAL_SAMPLE_REUSE_FIX16"),
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09"),
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_VECTOR_CENTER_FIX04"),
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_CENTER_FIX04"),
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_GRID_CELL_FIX16"),
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_SCALAR_CENTER_ONLY_FIX16"),
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_SCALAR_UV_AXES_FIX16"),
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_OWNER_REJECT_FIX16"),
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_CENTER_REUSE_FIX04"),
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CENTER_REUSE_FIX16"),
+  };
+  return flags.*member;
+}
+
 /* Value-only interpolation descriptor: no borrowed grid storage. */
 struct BakeGridCellFix16 {
   int64_t i0, i1, i2, i3;
@@ -263,7 +304,7 @@ template<class T> class Grid {
 
   T sample(const float2 uv) const
   {
-    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_GRID_CELL_FIX16")) {
+    if (bake_hot_flag_fix17(&BakeHotFlagsFix17::grid_cell, "BLENDER_MULTIRES_BAKE_GRID_CELL_FIX16")) {
       return BakeGridCellFix16::prepare(uv, side_size_).sample(data_);
     }
     const float2 xy = uv * (side_size_ - 1);
@@ -1336,6 +1377,36 @@ struct FusionPreparedUVFix04 {
   }
 };
 
+/* FIX17-B01: scalar coverage has no SIMD conditioning requirement. Match
+ * resolve_tri_uv_v2's double epsilon guard, including the native fallback
+ * for degenerate and non-finite triangles. The wider FIX04 SIMD guard is
+ * intentionally untouched. */
+struct CoveragePreparedUVFix17 {
+  const FusionPreparedUVFix04 uv;
+  const bool eligible;
+
+  explicit CoveragePreparedUVFix17(const RasterizeTriangle &triangle)
+      : uv(triangle),
+        eligible(std::isfinite(uv.origin.x) && std::isfinite(uv.origin.y) &&
+                 std::isfinite(uv.a) && std::isfinite(uv.b) &&
+                 std::isfinite(uv.c) && std::isfinite(uv.d) &&
+                 std::isfinite(uv.det) &&
+                 std::abs(uv.det) >= std::numeric_limits<double>::epsilon())
+  {
+  }
+
+  float2 resolve(const float2 &st, const RasterizeTriangle &triangle) const
+  {
+    if (!eligible) {
+      return resolve_tri_uv(st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
+    }
+    const double x = st.x - uv.origin.x;
+    const double y = st.y - uv.origin.y;
+    return float2(float((uv.d * x - uv.b * y) / uv.det),
+                  float(((-uv.c) * x + uv.a * y) / uv.det));
+  }
+};
+
 /* Worker-local diagnostic batches. Emit additive counters and squared errors
  * so the qualification harness can merge reports without averaging RMS values. */
 struct FusionVerifyBatchFix04 {
@@ -1740,14 +1811,14 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
                                   const int2 &coord,
                                   Span<FusionPixelConsumer> consumers)
 {
-  const bool reuse = bake_vse_flag("BLENDER_MULTIRES_BAKE_SAMPLE_REUSE_FIX04");
-  const bool reuse_normals = bake_vse_flag("BLENDER_MULTIRES_BAKE_NORMAL_SAMPLE_REUSE_FIX16");
-  const bool trace_pixel = bake_vse_flag("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09");
+  const bool reuse = bake_hot_flag_fix17(&BakeHotFlagsFix17::sample_reuse, "BLENDER_MULTIRES_BAKE_SAMPLE_REUSE_FIX04");
+  const bool reuse_normals = bake_hot_flag_fix17(&BakeHotFlagsFix17::normal_sample_reuse, "BLENDER_MULTIRES_BAKE_NORMAL_SAMPLE_REUSE_FIX16");
+  const bool trace_pixel = bake_hot_flag_fix17(&BakeHotFlagsFix17::pixel_trace, "BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09");
   const int side = multires_bake_quality_sample_side();
-  const bool full_center = bake_vse_flag("BLENDER_MULTIRES_BAKE_VECTOR_CENTER_FIX04") &&
+  const bool full_center = bake_hot_flag_fix17(&BakeHotFlagsFix17::vector_center, "BLENDER_MULTIRES_BAKE_VECTOR_CENTER_FIX04") &&
                            side > 1 && packet.count == side * side;
   const bool shared_center = full_center &&
-                             bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_CENTER_FIX04");
+                             bake_hot_flag_fix17(&BakeHotFlagsFix17::shared_center, "BLENDER_MULTIRES_BAKE_SHARED_CENTER_FIX04");
   float2 center_grid(0.0f, 0.0f);
   bool center_grid_ready = false;
   const void *keys[4] = {};
@@ -1758,7 +1829,7 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
   float3 center_values[4];
   int center_cached = 0;
   const bool share_cells = consumers.size() > 1 && packet.count > 0 && packet.count <= 16 &&
-                           bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_GRID_CELL_FIX16");
+                           bake_hot_flag_fix17(&BakeHotFlagsFix17::shared_grid_cell, "BLENDER_MULTIRES_BAKE_SHARED_GRID_CELL_FIX16");
   BakeGridCellFix16 cells[16];
   int prepared_side = 0;
   int eligible_side = 0;
@@ -1983,7 +2054,7 @@ static bool flush_pixel(const MultiresBaker &baker,
    * Defer geometric sampling until coverage is known, retaining sample order
    * for partial coverage. Other bakers keep their original evaluation path. */
   const bool defer_geometry = quality_side <= 4 && baker.quality_full_center_only() &&
-                              bake_vse_flag("BLENDER_MULTIRES_BAKE_SCALAR_CENTER_ONLY_FIX16");
+                              bake_hot_flag_fix17(&BakeHotFlagsFix17::scalar_center_only, "BLENDER_MULTIRES_BAKE_SCALAR_CENTER_ONLY_FIX16");
   float2 deferred_bary[16];
   const float inv_side = 1.0f / float(quality_side);
   const float2 center_st{(x + 0.5f) / tile.ibuf->x, (y + 0.5f) / tile.ibuf->y};
@@ -1992,7 +2063,7 @@ static bool flush_pixel(const MultiresBaker &baker,
   const bool center_inside = barycentric_inside_triangle(center_bary_uv);
 
   const bool reuse_axes = quality_side <= 4 &&
-                          bake_vse_flag("BLENDER_MULTIRES_BAKE_SCALAR_UV_AXES_FIX16");
+                          bake_hot_flag_fix17(&BakeHotFlagsFix17::scalar_uv_axes, "BLENDER_MULTIRES_BAKE_SCALAR_UV_AXES_FIX16");
   float axis_x[4], axis_y[4];
   if (reuse_axes) {
     for (int i = 0; i < quality_side; ++i) {
@@ -2053,7 +2124,7 @@ static bool flush_pixel(const MultiresBaker &baker,
           bary_sum / float(valid_samples);
   const float3 final_value = baker.finalize_quality_samples_at_pixel(
       triangle, reference_bary_uv, sum, valid_samples);
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09") &&
+  if (bake_hot_flag_fix17(&BakeHotFlagsFix17::pixel_trace, "BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09") &&
       tile.ibuf->x == 512 && tile.ibuf->y == 512 &&
       ((y == 476 && x == 170) || (y == 471 && (x == 435 || x == 462)) ||
        (y == 472 && x == 355))) {
@@ -2085,7 +2156,8 @@ static void coverage_store_sample(const MultiresBaker &baker,
                                   const int y,
                                   const float2 sample_offset,
                                   const int sample_index,
-                                  RasterizeResult &result)
+                                  RasterizeResult &result,
+                                  const CoveragePreparedUVFix17 *coverage_uv)
 {
   const int w = tile.ibuf->x;
   const int h = tile.ibuf->y;
@@ -2094,7 +2166,7 @@ static void coverage_store_sample(const MultiresBaker &baker,
   }
 
   const float2 st{(x + sample_offset.x) / w, (y + sample_offset.y) / h};
-  const float2 bary_uv = resolve_tri_uv(
+  const float2 bary_uv = coverage_uv ? coverage_uv->resolve(st, triangle) : resolve_tri_uv(
       st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
   if (!barycentric_inside_triangle(bary_uv)) {
     return;
@@ -2108,7 +2180,7 @@ static void coverage_store_sample(const MultiresBaker &baker,
   SpinLock *lock = tile.exclusive_region ? nullptr : &tile.coverage_locks->for_pixel(pixel);
   if (lock) { BLI_spin_lock(lock); }
   uint16_t &coverage = tile.scalar_scratch().displacement_coverage_mask[tile.scalar_index(pixel)];
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09") &&
+  if (bake_hot_flag_fix17(&BakeHotFlagsFix17::pixel_trace, "BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09") &&
       w == 512 && h == 512 && x == 355 && y == 472) {
     std::fprintf(stderr, "[FIX09_SCALAR] x=%d y=%d triangle=%u grid=%d sample=%d accepted=%d mask=%u bary=(%.9g,%.9g) uv=(%.9g,%.9g) value=%.9g sum_before=%.9g\n",
                  x, y, triangle.raster_index, triangle.grid_index, sample_index,
@@ -2128,7 +2200,8 @@ static void coverage_store_center_sample(const MultiresBaker &baker,
                                          const RasterizeTriangle &triangle,
                                          const int x,
                                          const int y,
-                                         RasterizeResult &result)
+                                         RasterizeResult &result,
+                                         const CoveragePreparedUVFix17 *coverage_uv)
 {
   const int w = tile.ibuf->x;
   const int h = tile.ibuf->y;
@@ -2137,7 +2210,7 @@ static void coverage_store_center_sample(const MultiresBaker &baker,
   }
 
   const float2 st{(x + 0.5f) / w, (y + 0.5f) / h};
-  const float2 bary_uv = resolve_tri_uv(
+  const float2 bary_uv = coverage_uv ? coverage_uv->resolve(st, triangle) : resolve_tri_uv(
       st, triangle.tex_uvs[0], triangle.tex_uvs[1], triangle.tex_uvs[2]);
   if (!barycentric_inside_triangle(bary_uv)) {
     return;
@@ -2149,7 +2222,7 @@ static void coverage_store_center_sample(const MultiresBaker &baker,
 
   SpinLock *lock = tile.exclusive_region ? nullptr : &tile.coverage_locks->for_pixel(pixel);
   if (lock) { BLI_spin_lock(lock); }
-  if (bake_vse_flag("BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09") &&
+  if (bake_hot_flag_fix17(&BakeHotFlagsFix17::pixel_trace, "BLENDER_MULTIRES_BAKE_PIXEL_TRACE_FIX09") &&
       w == 512 && h == 512 && x == 355 && y == 472) {
     std::fprintf(stderr, "[FIX09_CENTER] x=%d y=%d triangle=%u grid=%d accepted=%d bary=(%.9g,%.9g) uv=(%.9g,%.9g) value=%.9g\n",
                  x, y, triangle.raster_index, triangle.grid_index,
@@ -2191,7 +2264,8 @@ static void rasterize_half_center_reference(const MultiresBaker &baker,
                                             const int y0_in,
                                             const int y1_in,
                                             const bool is_mid_right,
-                                            RasterizeResult &result)
+                                            RasterizeResult &result,
+                                            const CoveragePreparedUVFix17 *coverage_uv)
 {
   const bool s_stable = fabsf(s1.y - s0.y) > FLT_EPSILON;
   const bool l_stable = fabsf(l1.y - l0.y) > FLT_EPSILON;
@@ -2223,7 +2297,7 @@ static void rasterize_half_center_reference(const MultiresBaker &baker,
 
 
     for (int x = xb; x < xe; x++) {
-      coverage_store_center_sample(baker, tile, triangle, x, y, result);
+      coverage_store_center_sample(baker, tile, triangle, x, y, result, coverage_uv);
     }
   }
 }
@@ -2231,7 +2305,8 @@ static void rasterize_half_center_reference(const MultiresBaker &baker,
 static void rasterize_triangle_center_reference(const MultiresBaker &baker,
                                                 const RasterizeTile &tile,
                                                 const RasterizeTriangle &triangle,
-                                                RasterizeResult &result)
+                                                RasterizeResult &result,
+                                                const CoveragePreparedUVFix17 *coverage_uv)
 {
   const float2 size(tile.ibuf->x, tile.ibuf->y);
   const float2 center_offset(0.5f, 0.5f);
@@ -2270,9 +2345,9 @@ static void rasterize_triangle_center_reference(const MultiresBaker &baker,
   const int y1 = raster_clamped_ceil(high.y, tile.ibuf->y);
 
   rasterize_half_center_reference(
-      baker, tile, triangle, low, mid, low, high, y0, ym, mid_right, result);
+      baker, tile, triangle, low, mid, low, high, y0, ym, mid_right, result, coverage_uv);
   rasterize_half_center_reference(
-      baker, tile, triangle, mid, high, low, high, ym, y1, mid_right, result);
+      baker, tile, triangle, mid, high, low, high, ym, y1, mid_right, result, coverage_uv);
 }
 
 static void rasterize_half_coverage(const MultiresBaker &baker,
@@ -2287,7 +2362,8 @@ static void rasterize_half_coverage(const MultiresBaker &baker,
                                     const bool is_mid_right,
                                     const float2 sample_offset,
                                     const int sample_index,
-                                    RasterizeResult &result)
+                                    RasterizeResult &result,
+                                    const CoveragePreparedUVFix17 *coverage_uv)
 {
   const bool s_stable = fabsf(s1.y - s0.y) > FLT_EPSILON;
   const bool l_stable = fabsf(l1.y - l0.y) > FLT_EPSILON;
@@ -2317,7 +2393,7 @@ static void rasterize_half_coverage(const MultiresBaker &baker,
 
     for (int x = xb; x < xe; x++) {
       coverage_store_sample(
-          baker, tile, triangle, x, y, sample_offset, sample_index, result);
+          baker, tile, triangle, x, y, sample_offset, sample_index, result, coverage_uv);
     }
   }
 }
@@ -2327,7 +2403,8 @@ static void rasterize_triangle_coverage(const MultiresBaker &baker,
                                         const RasterizeTriangle &triangle,
                                         const float2 sample_offset,
                                         const int sample_index,
-                                        RasterizeResult &result)
+                                        RasterizeResult &result,
+                                        const CoveragePreparedUVFix17 *coverage_uv)
 {
   const float2 size(tile.ibuf->x, tile.ibuf->y);
   float2 low = triangle.tex_uvs[0] * size - sample_offset;
@@ -2364,9 +2441,9 @@ static void rasterize_triangle_coverage(const MultiresBaker &baker,
   const int y1 = raster_clamped_ceil(high.y, tile.ibuf->y);
 
   rasterize_half_coverage(
-      baker, tile, triangle, low, mid, low, high, y0, ym, mid_right, sample_offset, sample_index, result);
+      baker, tile, triangle, low, mid, low, high, y0, ym, mid_right, sample_offset, sample_index, result, coverage_uv);
   rasterize_half_coverage(
-      baker, tile, triangle, mid, high, low, high, ym, y1, mid_right, sample_offset, sample_index, result);
+      baker, tile, triangle, mid, high, low, high, ym, y1, mid_right, sample_offset, sample_index, result, coverage_uv);
 }
 
 static void finalize_displacement_coverage(const MultiresBaker &baker,
@@ -2429,7 +2506,7 @@ static void set_rast_triangle(const MultiresBaker &baker,
        * barycentrics. Its best possible key assumes center containment.
        * Shared bands retain the original locked path to avoid a data race. */
       if (tile.exclusive_region &&
-          bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_OWNER_REJECT_FIX16") &&
+          bake_hot_flag_fix17(&BakeHotFlagsFix17::owner_reject, "BLENDER_MULTIRES_BAKE_UV_OWNER_REJECT_FIX16") &&
           !tile.pixel_owners().better(tile.owner_index(pixel), uint64_t(triangle.raster_index)))
       {
         return;
@@ -2445,8 +2522,8 @@ static void set_rast_triangle(const MultiresBaker &baker,
       if (lock) { BLI_spin_lock(lock); }
       QualityPixelOwners &owners = tile.pixel_owners();
       if (owners.better(tile.owner_index(pixel), owner) && flush_pixel(baker, tile, triangle, x, y, result,
-          (bake_vse_flag("BLENDER_MULTIRES_BAKE_CENTER_REUSE_FIX04") ||
-           bake_vse_flag("BLENDER_MULTIRES_BAKE_UV_CENTER_REUSE_FIX16")) ?
+          (bake_hot_flag_fix17(&BakeHotFlagsFix17::center_reuse, "BLENDER_MULTIRES_BAKE_CENTER_REUSE_FIX04") ||
+           bake_hot_flag_fix17(&BakeHotFlagsFix17::uv_center_reuse, "BLENDER_MULTIRES_BAKE_UV_CENTER_REUSE_FIX16")) ?
               &bary_uv : nullptr, shared_uv)) {
         owners.publish(tile.owner_index(pixel), owner);
         tile.extra_buffers->mask_buffer[pixel] = FILTER_MASK_USED;
@@ -2611,7 +2688,14 @@ static void rasterize_triangle(const MultiresBaker &baker,
       tile.coverage_locks != nullptr)
   {
     /* Center sample is kept only as the exact interior reference. */
-    rasterize_triangle_center_reference(baker, tile, triangle, result);
+    /* FIX17-B01: prepare the native scalar UV solver once per coverage
+     * triangle, not once per sample; preserve sample order and extrema. */
+    std::optional<CoveragePreparedUVFix17> coverage_uv;
+    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_COVERAGE_UV_REUSE_FIX17")) {
+      coverage_uv.emplace(triangle);
+    }
+    const CoveragePreparedUVFix17 *coverage_solver = coverage_uv ? &*coverage_uv : nullptr;
+    rasterize_triangle_center_reference(baker, tile, triangle, result, coverage_solver);
 
     const float inv = 1.0f / float(side);
     int sample_index = 0;
@@ -2620,7 +2704,7 @@ static void rasterize_triangle(const MultiresBaker &baker,
         const float2 sample_offset((float(sx) + 0.5f) * inv,
                                    (float(sy) + 0.5f) * inv);
         rasterize_triangle_coverage(
-            baker, tile, triangle, sample_offset, sample_index, result);
+            baker, tile, triangle, sample_offset, sample_index, result, coverage_solver);
       }
     }
     return;
@@ -3711,14 +3795,25 @@ static void rasterize_subdivided_face_with_reader(const MultiresBaker &baker,
   quad.raster_index = uint32_t(face_index);
   quad.is_flat = mesh_arrays.sharp_faces[face_index];
   quad.has_uv_tangents = !uv_tangents.is_empty();
-  quad.grid_index = read_coord(face_index, face.start()).grid_index;
+  /* FIX17-C01: the compact and legacy views both return immutable values.
+   * Reuse the first corner and each decoded coordinate without changing UVs. */
+  const bool reuse_coords = bake_vse_flag("BLENDER_MULTIRES_BAKE_GRID_COORD_REUSE_FIX17");
+  const GridCoord first_coord = read_coord(face_index, face.start());
+  quad.grid_index = first_coord.grid_index;
 
   for (int i = 0; i < 4; ++i) {
     const int corner = face[i];
     const int vert = mesh_arrays.corner_verts[corner];
 
-    BLI_assert(read_coord(face_index, corner).grid_index == quad.grid_index);
-    quad.grid_uvs[i] = read_coord(face_index, corner).uv;
+    if (reuse_coords) {
+      const GridCoord coord = i == 0 ? first_coord : read_coord(face_index, corner);
+      BLI_assert(coord.grid_index == quad.grid_index);
+      quad.grid_uvs[i] = coord.uv;
+    }
+    else {
+      BLI_assert(read_coord(face_index, corner).grid_index == quad.grid_index);
+      quad.grid_uvs[i] = read_coord(face_index, corner).uv;
+    }
 
     if (!tile.cull_disjoint_uv) {
       quad.tex_uvs[i] = mesh_arrays.uv_map[corner] - tile.uv_offset;
