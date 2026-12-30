@@ -62,6 +62,8 @@
 #include "IMB_imbuf.hh"
 #include "IMB_imbuf_types.hh"
 
+#include "UI_interface_icons.hh"
+#include "UI_interface_layout.hh"
 #include "RNA_access.hh"
 #include "RNA_define.hh"
 
@@ -1302,6 +1304,55 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   return OPERATOR_FINISHED;
 }
 
+static void multiresbake_multipass_ui(bContext * /*C*/, wmOperator *op)
+{
+  ui::Layout &layout = *op->layout;
+  layout.use_property_split_set(true);
+  ui::Layout &geometry = layout.box();
+  geometry.label("Geometry Maps", ICON_NONE);
+  geometry.prop(op->ptr, "normal_node", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  geometry.prop(op->ptr, "vector_tangent_node", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  geometry.prop(op->ptr, "vector_object_node", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  geometry.prop(op->ptr, "displacement_node", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  ui::Layout &color = layout.box();
+  color.prop(op->ptr, "polypaint", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  if (RNA_boolean_get(op->ptr, "polypaint")) {
+    color.prop(op->ptr, "polypaint_attribute", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    color.prop(op->ptr, "polypaint_uv_map", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    color.prop(op->ptr, "polypaint_resolution", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    color.prop(op->ptr, "polypaint_tile", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    color.prop(op->ptr, "polypaint_samples", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    color.prop(op->ptr, "polypaint_margin", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    color.prop(op->ptr, "show_color_advanced", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    if (RNA_boolean_get(op->ptr, "show_color_advanced")) {
+      color.prop(op->ptr, "polypaint_attribute_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_uv_map_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_resolution_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_tile_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_samples_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_margin_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_attribute_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_uv_map_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_resolution_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_tile_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_samples_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_margin_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_attribute_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_uv_map_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_resolution_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_tile_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_samples_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr, "polypaint_margin_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    }
+  }
+  layout.prop(op->ptr, "show_geometry_advanced", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  if (RNA_boolean_get(op->ptr, "show_geometry_advanced")) {
+    layout.prop(op->ptr, "vector_tangent_lowres", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    layout.prop(op->ptr, "vector_object_lowres", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    layout.prop(op->ptr, "displacement_lowres", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  }
+}
+
 static wmOperatorStatus multiresbake_multipass_invoke(bContext *C, wmOperator *op, const wmEvent *)
 {
   return WM_operator_props_dialog_popup(C, op, 500, "Bake Multires Multipass", "Bake", false,
@@ -1315,6 +1366,9 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
   ot->idname = "OBJECT_OT_bake_multires_multipass";
   ot->exec = multiresbake_multipass_exec;
   ot->invoke = multiresbake_multipass_invoke;
+  ot->ui = multiresbake_multipass_ui;
+  RNA_def_boolean(ot->srna, "show_color_advanced", false, "Additional Color Outputs", "Show additional color output settings");
+  RNA_def_boolean(ot->srna, "show_geometry_advanced", false, "Advanced Geometry Settings", "Show reference options");
   ot->poll = ED_operator_object_active;
   RNA_def_boolean(ot->srna, "polypaint", false, "Polypaint", "Bake independent color outputs");
   RNA_def_string(ot->srna, "polypaint_attribute", "", 256, "Color Attribute", "Empty uses active attribute");
