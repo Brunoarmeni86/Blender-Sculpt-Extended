@@ -1756,14 +1756,26 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
   BakeGridCellFix16 cells[16];
   int prepared_side = 0;
   for (const FusionPixelConsumer &consumer : consumers) {
+    const int grid_side = share_cells ? consumer.baker->quality_grid_side() : 0;
     const auto sample = [&](const int i) -> float3 {
-      const int grid_side = share_cells ? consumer.baker->quality_grid_side() : 0;
-      if (grid_side >= 2 && (prepared_side == 0 || prepared_side == grid_side)) {
+      if (grid_side >= 2 && grid_side <= 4097 &&
+          (prepared_side == 0 || prepared_side == grid_side)) {
         if (prepared_side == 0) {
+          bool valid = true;
           for (int j = 0; j < packet.count; ++j) {
-            cells[j] = BakeGridCellFix16::prepare(packet.grid[j], grid_side);
+            const float2 uv = packet.grid[j];
+            if (!std::isfinite(uv.x) || !std::isfinite(uv.y) ||
+                uv.x < 0.0f || uv.x > 1.0f || uv.y < 0.0f || uv.y > 1.0f) {
+              valid = false;
+              break;
+            }
+            cells[j] = BakeGridCellFix16::prepare(uv, grid_side);
           }
-          prepared_side = grid_side;
+          prepared_side = valid ? grid_side : -1;
+        }
+        if (prepared_side != grid_side) {
+          return consumer.baker->bake_quality_sample(
+              triangle, packet.bary[i], packet.grid[i], *consumer.result);
         }
         return consumer.baker->bake_quality_prepared_cell(
             triangle, packet.bary[i], packet.grid[i], cells[i], *consumer.result);
