@@ -130,3 +130,7 @@ Source `c2a3108e3d54e316575e70a8acc38b45e9961505` adds opt-in `BLENDER_MULTIRES_
 ## FIX16-C2-B typed fusion normal reuse
 
 Source `1c655deeaade9a991e11c0f118ba25ef9fa418eb` adds opt-in `BLENDER_MULTIRES_BAKE_NORMAL_SAMPLE_REUSE_FIX16`. Normal baker advertises sampled-surface identity via separate virtual key; existing per-pixel sum cache compares identity and normal/displacement domain. Normal sample accumulation has no result side effects; per-consumer finalization retained. No heap allocation. Benefit requires multiple compatible normal consumers in the same fusion packet; admission/real workload frequency not yet established. Verify mixed normal/vector keys, repeated normals, distinct surfaces, flag-off parity and timing. Not compiled/tested; Q01 pin unchanged. No Action launched.
+
+## FIX16-C2-C1 prepared CCG cell integration
+
+Source `f76772b8ca41e0d70a5d0616423efeff18861430` introduces value-only BakeGridCellFix16; `73e2d6acbcbe932c40c03203f990a657f842bf5f` moves the existing flag forward declaration before Grid and wires opt-in `BLENDER_MULTIRES_BAKE_GRID_CELL_FIX16` into Grid::sample. Same bilinear helper, index rules and arithmetic; legacy path remains. Descriptor is currently prepared per sample, not shared across consumers. No demonstrated savings; per-sample flag lookup may regress performance. Verify declaration scope, compilation, exact parity including grid boundaries, and timing before promotion. Next: explicit packet-local descriptor reuse with matching grid size and surface lifetime. Q01 pin unchanged; no tests or Actions launched.
