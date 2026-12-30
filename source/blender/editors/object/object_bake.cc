@@ -1069,6 +1069,9 @@ static bool multipass_udim_tiles(const Mesh &mesh, StringRef uv_name, Set<int> &
     const int ymax = std::min(99, int(std::ceil(std::max({a.y,b.y,c.y}))) - 1);
     for (int y = ymin; y <= ymax; ++y) {
       for (int x = xmin; x <= xmax; ++x) {
+        if (tiles.contains(1001 + x + 10 * y)) {
+          continue;
+        }
         struct Point { double x, y; };
         Point p[12] = {{a.x,a.y},{b.x,b.y},{c.x,c.y}};
         int n = 3;
@@ -1357,7 +1360,10 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     budget = available > (2ull << 30) ? (available - (2ull << 30)) / 2 : 0;
 #endif
     if (estimate > budget) {
-      BKE_report(op->reports, RPT_ERROR, "Selected maps exceed preliminary memory budget");
+      BKE_reportf(op->reports, RPT_ERROR,
+                  "Estimated bake memory %llu MiB exceeds available budget %llu MiB",
+                  static_cast<unsigned long long>((estimate + (1ull << 20) - 1) >> 20),
+                  static_cast<unsigned long long>(budget >> 20));
       return OPERATOR_CANCELLED;
     }
   }
