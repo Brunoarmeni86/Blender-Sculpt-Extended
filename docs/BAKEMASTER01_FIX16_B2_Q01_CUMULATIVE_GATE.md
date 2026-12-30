@@ -142,3 +142,7 @@ Source `e4ecc874c1422e0079f071ec1c0261ab711cf155`: opt-in `BLENDER_MULTIRES_BAKE
 ## FIX16-C2-C3 shared bilinear weights
 
 Source `c62f4ea849a51f6dee7f550bcfc5122e5d1aff9a` stores four float bilinear weights rather than local u/v in BakeGridCellFix16. Same source-level formulas and left-associated weighted sum; compiler contraction/rounding parity remains unverified. Applies to both existing opt-in GRID_CELL and SHARED_GRID_CELL paths. Descriptor grows from 40 to 48 bytes on typical x64, packet array from 640 to 768 bytes. No heap. Two compatible consumers can halve cell/weight preparations, not total bake time. No compile, benchmark or Action; Q01 pin unchanged.
+
+## FIX16-C2-C4 packet validation and dispatch reduction
+
+Source `0625115cb4989f8ab179e18bd22554b41115a79a` hoists quality_grid_side query per consumer and validates finite normalized UVs and supported grid side 2..4097 before sharing prepared cells. Invalid packet marks prepared_side=-1 and falls back to original sampler; this does not repair malformed input in legacy sampler. Standalone GRID_CELL flag path unchanged. No heap, no persistent geometry pointers. Validate boundary parity, malformed input handling separately, flag combinations, compilation and real performance. Q01 pin unchanged; no tests or Actions launched.
