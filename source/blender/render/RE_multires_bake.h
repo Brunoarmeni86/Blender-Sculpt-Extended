@@ -64,6 +64,9 @@ struct MultiresBakeRender {
   int num_total_objects = 0;
   int num_baked_objects = 0;
 
+  /* Explicit synchronous editor contract: no concurrent geometry edits. */
+  bool synchronous_editor_fusion = false;
+
   bool *stop = nullptr;
   bool *do_update = nullptr;
   float *progress = nullptr;
