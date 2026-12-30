@@ -1557,7 +1557,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   for (MultiresBakeRender &pass : passes) {
     /* Only independent generated targets in this blocking editor operator.
      * The renderer additionally checks main thread, job pointers and shrinkwrap. */
-    pass.synchronous_editor_fusion = new_targets;
+    pass.synchronous_editor_fusion = new_targets && RNA_boolean_get(op->ptr, "experimental_gui_fusion");
     pass.base_mesh = source.base_mesh;
     pass.multires_modifier = source.multires_modifier;
     pass.texture_mapping_matrix = source.texture_mapping_matrix;
@@ -1681,6 +1681,7 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
       geometry.prop(op->ptr, "geometry_resolution", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       geometry.prop(op->ptr, "insert_image_nodes", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       geometry.prop(op->ptr, "group_compatible_maps", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      geometry.prop(op->ptr, "experimental_gui_fusion", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     }
     else {
       geometry.label("Existing images keep their dimensions", ICON_INFO);
@@ -1795,6 +1796,8 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
               "Last allowed UDIM tile", 1001, 2000);
   RNA_def_string(ot->srna, "geometry_uv_map", nullptr, 256, "Geometry UV",
                  "Empty uses active UV; selection applies only to private bake cage");
+  RNA_def_boolean(ot->srna, "experimental_gui_fusion", false, "Experimental Multipass Fusion",
+                  "Allow guarded synchronous fusion for independent generated images");
   RNA_def_boolean(ot->srna, "group_compatible_maps", false, "Group Compatible Maps",
                   "Experimentally group independent generated maps by resolution");
   RNA_def_boolean(ot->srna, "insert_image_nodes", false, "Add Image Texture Nodes",
