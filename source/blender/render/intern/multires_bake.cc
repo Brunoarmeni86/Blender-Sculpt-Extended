@@ -213,6 +213,8 @@ float2 resolve_tri_uv(const float2 &st, const float2 &st0, const float2 &st1, co
 /** \name Implementation of data accessor from the subdiv
  * \{ */
 
+static bool bake_vse_flag(const char *name);
+
 /* Value-only interpolation descriptor: no borrowed grid storage. */
 struct BakeGridCellFix16 {
   int64_t i0, i1, i2, i3;
@@ -254,6 +256,9 @@ template<class T> class Grid {
 
   T sample(const float2 uv) const
   {
+    if (bake_vse_flag("BLENDER_MULTIRES_BAKE_GRID_CELL_FIX16")) {
+      return BakeGridCellFix16::prepare(uv, side_size_).sample(data_);
+    }
     const float2 xy = uv * (side_size_ - 1);
 
     const int x0 = int(xy.x);
@@ -447,7 +452,7 @@ static float3 face_center_smooth_normal_calc(const MeshArrays &mesh_arrays, cons
 }
 
 /* Calculate tangent space for the given mesh state. */
-static bool bake_vse_flag(const char *name);
+
 
 template<typename T>
 static void fix03_geometry_hash(const char *phase, const Span<T> values)
