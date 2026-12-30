@@ -1341,12 +1341,12 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
   RNA_def_int(ot->srna, "polypaint_tile_3", -1, -1, 2000, "Color Tile 3", "-1 inherits group tile", -1, 2000);
   RNA_def_string(ot->srna, "polypaint_uv_map_4", "", 256, "Color UV 4", "Empty inherits group UV");
   RNA_def_int(ot->srna, "polypaint_tile_4", -1, -1, 2000, "Color Tile 4", "-1 inherits group tile", -1, 2000);
-  RNA_def_string(ot->srna, "normal_node", "", 64, "Normal Node", "Image Texture node name in each used material (blank skips map)");
-  RNA_def_string(ot->srna, "vector_tangent_node", "", 64, "Tangent Vector Node", "Image Texture node name in each used material (blank skips map)");
+  RNA_def_string(ot->srna, "normal_node", nullptr, 64, "Normal Node", "Image Texture node name in each used material (blank skips map)");
+  RNA_def_string(ot->srna, "vector_tangent_node", nullptr, 64, "Tangent Vector Node", "Image Texture node name in each used material (blank skips map)");
   RNA_def_boolean(ot->srna, "vector_tangent_lowres", false, "Tangent Vector Low Resolution", "Use low-resolution reference for tangent vector displacement");
-  RNA_def_string(ot->srna, "vector_object_node", "", 64, "Object Vector Node", "Image Texture node name in each used material (blank skips map)");
+  RNA_def_string(ot->srna, "vector_object_node", nullptr, 64, "Object Vector Node", "Image Texture node name in each used material (blank skips map)");
   RNA_def_boolean(ot->srna, "vector_object_lowres", true, "Object Vector Low Resolution", "Use low-resolution reference for object vector displacement");
-  RNA_def_string(ot->srna, "displacement_node", "", 64, "Displacement Node", "Image Texture node name in each used material (blank skips map)");
+  RNA_def_string(ot->srna, "displacement_node", nullptr, 64, "Displacement Node", "Image Texture node name in each used material (blank skips map)");
   RNA_def_boolean(ot->srna, "displacement_lowres", false, "Displacement Low Resolution", "Use low-resolution reference for scalar displacement");
 }
 
