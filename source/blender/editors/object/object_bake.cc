@@ -1009,6 +1009,66 @@ static bool multiresbake_batch_image_valid(Image &image)
   return true;
 }
 
+struct MultipassMapInput {
+  const char *enabled_property;
+  const char *resolution_property;
+  const char *node_property;
+  const char *lowres_property;
+  const char *image_suffix;
+  eBakeType type;
+  eBakeSpace space;
+};
+
+static const MultipassMapInput multipass_map_inputs[] = {
+    {"bake_normal", "normal_resolution", "normal_node", nullptr, "Normal",
+     R_BAKE_NORMALS, R_BAKE_SPACE_OBJECT},
+    {"bake_vector_tangent", "vector_tangent_resolution", "vector_tangent_node",
+     "vector_tangent_lowres", "Vector Tangent", R_BAKE_VECTOR_DISPLACEMENT, R_BAKE_SPACE_TANGENT},
+    {"bake_vector_object", "vector_object_resolution", "vector_object_node",
+     "vector_object_lowres", "Vector Object", R_BAKE_VECTOR_DISPLACEMENT, R_BAKE_SPACE_OBJECT},
+    {"bake_displacement", "displacement_resolution", "displacement_node",
+     "displacement_lowres", "Displacement", R_BAKE_DISPLACEMENT, R_BAKE_SPACE_OBJECT},
+};
+
+static bool multipass_map_enabled(wmOperator *op, const MultipassMapInput &input)
+{
+  return RNA_boolean_get(op->ptr, "use_map_selection") ?
+             RNA_boolean_get(op->ptr, input.enabled_property) :
+             !RNA_string_get(op->ptr, input.node_property).empty();
+}
+
+static int multipass_map_resolution(wmOperator *op, const MultipassMapInput &input)
+{
+  const int resolution = RNA_int_get(op->ptr, input.resolution_property);
+  return resolution == 0 ? RNA_int_get(op->ptr, "geometry_resolution") : resolution;
+}
+
+/* Generated images have no external owner until successful geometric publication.
+ * Failed setup or geometry baking removes only the newly allocated datablocks. */
+struct MultipassNewImages {
+  Main *bmain;
+  Vector<Image *> images;
+  bool published = false;
+
+  ~MultipassNewImages()
+  {
+    if (!published) {
+      for (Image *image : images) {
+        BKE_id_free(bmain, image);
+      }
+    }
+  }
+
+  void publish()
+  {
+    for (Image *image : images) {
+      id_us_min(&image->id); /* Drop the initial allocation user. */
+      id_fake_user_set(&image->id);
+    }
+    published = true;
+  }
+};
+
 /* Initial native batch UI is deliberately synchronous and single-object:
  * the same evaluated source snapshot is used for every pass. In particular
  * this does not widen the detached async job's ownership contract. */
@@ -1088,10 +1148,16 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     BKE_report(op->reports, RPT_ERROR, "Select one active Multires mesh in Object Mode");
     return OPERATOR_CANCELLED;
   }
-  const bool geometry_requested = !RNA_string_get(op->ptr, "normal_node").empty() ||
-      !RNA_string_get(op->ptr, "vector_tangent_node").empty() ||
-      !RNA_string_get(op->ptr, "vector_object_node").empty() ||
-      !RNA_string_get(op->ptr, "displacement_node").empty();
+  const bool new_targets = RNA_boolean_get(op->ptr, "use_map_selection") &&
+                           RNA_boolean_get(op->ptr, "create_new_images");
+  bool geometry_requested = false;
+  for (const MultipassMapInput &input : multipass_map_inputs) {
+    geometry_requested |= multipass_map_enabled(op, input);
+  }
+  if (!geometry_requested && !color_requested) {
+    BKE_report(op->reports, RPT_ERROR, "Select at least one map");
+    return OPERATOR_CANCELLED;
+  }
   if (color_requested) {
     if (!WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true)) {
       BKE_report(op->reports, RPT_ERROR, "Polypaint bake operator unavailable");
@@ -1151,16 +1217,34 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       }
     }
   }
-  if (color_requested) {
-    const uint64_t base_size = uint64_t(RNA_int_get(op->ptr,"polypaint_resolution"));
-    uint64_t estimate = base_size * base_size * 64 + (64ull << 20);
-    for (int i=2;i<=4;++i) {
-      const std::string suffix="_"+std::to_string(i);
-      if (RNA_string_get(op->ptr,("polypaint_attribute"+suffix).c_str()).empty()) continue;
-      const int override_size=RNA_int_get(op->ptr,("polypaint_resolution"+suffix).c_str());
-      const uint64_t size=override_size<0 ? base_size : uint64_t(std::max(64,override_size));
-      /* Conservative sum includes retained outputs and scratch for every request. */
-      estimate += size*size*64;
+  if (color_requested || (geometry_requested && new_targets)) {
+    uint64_t estimate = 64ull << 20;
+    if (color_requested) {
+      const uint64_t base_size = uint64_t(RNA_int_get(op->ptr,"polypaint_resolution"));
+      estimate += base_size * base_size * 64;
+      for (int i=2;i<=4;++i) {
+        const std::string suffix="_"+std::to_string(i);
+        if (RNA_string_get(op->ptr,("polypaint_attribute"+suffix).c_str()).empty()) continue;
+        const int override_size=RNA_int_get(op->ptr,("polypaint_resolution"+suffix).c_str());
+        const uint64_t size=override_size<0 ? base_size : uint64_t(std::max(64,override_size));
+        /* Conservative sum includes retained outputs and scratch for every request. */
+        estimate += size*size*64;
+      }
+    }
+    if (new_targets) {
+      for (const MultipassMapInput &input : multipass_map_inputs) {
+        if (!multipass_map_enabled(op, input)) {
+          continue;
+        }
+        const int resolution = multipass_map_resolution(op, input);
+        if (resolution < 64 || resolution > 16384) {
+          BKE_report(op->reports, RPT_ERROR, "Map resolution must be 64-16384 pixels or inherit (0)");
+          return OPERATOR_CANCELLED;
+        }
+        /* Float RGBA targets plus preliminary allowance for raster scratch.
+         * This is not a bound for evaluated geometry or subdivision memory. */
+        estimate += uint64_t(resolution) * uint64_t(resolution) * 64;
+      }
     }
     uint64_t budget = 2ull << 30;
 #ifdef _WIN32
@@ -1174,7 +1258,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     budget = available > (2ull << 30) ? (available - (2ull << 30)) / 2 : 0;
 #endif
     if (estimate > budget) {
-      BKE_report(op->reports, RPT_ERROR, "Polypaint group exceeds preliminary memory budget");
+      BKE_report(op->reports, RPT_ERROR, "Selected maps exceed preliminary memory budget");
       return OPERATOR_CANCELLED;
     }
   }
@@ -1186,43 +1270,72 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   }
 
   Mesh *mesh = id_cast<Mesh *>(object->data);
-  if (!mesh || mesh->faces_num == 0 || object->totcol <= 0) {
+  if (!mesh || mesh->faces_num == 0 || (!new_targets && object->totcol <= 0)) {
     BKE_report(op->reports, RPT_ERROR, "Multipass requires faces with material image destinations");
     return OPERATOR_CANCELLED;
   }
   const bke::AttributeAccessor attributes = mesh->attributes();
+  const int slot_count = new_targets ? std::max(1, int(object->totcol)) : object->totcol;
+  if (new_targets) {
+    /* Automatic targets currently cover tile 1001 only. Reject UDIM UVs
+     * rather than silently dropping faces outside the generated atlas. */
+    const auto uv = attributes.lookup<float2>(mesh->active_uv_map_name(), bke::AttrDomain::Corner);
+    if (!uv || (*uv).size() != mesh->corners_num) {
+      BKE_report(op->reports, RPT_ERROR, "Missing active geometry UV map");
+      return OPERATOR_CANCELLED;
+    }
+    for (int corner = 0; corner < mesh->corners_num; ++corner) {
+      const float2 value = (*uv)[corner];
+      if (!std::isfinite(value.x) || !std::isfinite(value.y) || value.x < 0.0f ||
+          value.y < 0.0f || value.x > 1.0f || value.y > 1.0f)
+      {
+        BKE_report(op->reports, RPT_ERROR,
+                   "Automatic images currently require UVs in tile 1001; use existing UDIM images");
+        return OPERATOR_CANCELLED;
+      }
+    }
+  }
   const VArraySpan<int> material_indices = *attributes.lookup_or_default<int>(
       "material_index", bke::AttrDomain::Face, 0);
   Set<int> used_slots;
   for (const int slot : material_indices) {
-    if (slot < 0 || slot >= object->totcol) {
+    if (slot < 0 || slot >= slot_count) {
       BKE_report(op->reports, RPT_ERROR, "Invalid face material slot");
       return OPERATOR_CANCELLED;
     }
     used_slots.add(slot);
   }
 
-  struct PassInput {
-    const char *node_property;
-    const char *lowres_property;
-    eBakeType type;
-    eBakeSpace space;
-  };
-  const PassInput inputs[] = {
-      {"normal_node", nullptr, R_BAKE_NORMALS, R_BAKE_SPACE_OBJECT},
-      {"vector_tangent_node", "vector_tangent_lowres", R_BAKE_VECTOR_DISPLACEMENT, R_BAKE_SPACE_TANGENT},
-      {"vector_object_node", "vector_object_lowres", R_BAKE_VECTOR_DISPLACEMENT, R_BAKE_SPACE_OBJECT},
-      {"displacement_node", "displacement_lowres", R_BAKE_DISPLACEMENT, R_BAKE_SPACE_OBJECT},
-  };
+  MultipassNewImages generated{CTX_data_main(C), {}, false};
   Vector<MultiresBakeRender> passes;
   Set<Image *> all_images;
   /* Admit all destinations, including every UDIM tile, before any raster
    * output or pending sculpt publication. Duplicate images across maps
    * are rejected, but sharing one atlas within the same map is allowed. */
-  for (const PassInput &input : inputs) {
-    const std::string node_name = RNA_string_get(op->ptr, input.node_property);
-    if (node_name.empty()) {
+  for (const MultipassMapInput &input : multipass_map_inputs) {
+    if (!multipass_map_enabled(op, input)) {
       continue;
+    }
+    const std::string node_name = RNA_string_get(op->ptr, input.node_property);
+    if (!new_targets && node_name.empty()) {
+      BKE_reportf(op->reports, RPT_ERROR, "Select an existing image node for %s", input.image_suffix);
+      return OPERATOR_CANCELLED;
+    }
+    Image *new_image = nullptr;
+    if (new_targets) {
+      const int resolution = multipass_map_resolution(op, input);
+      const std::string image_name = std::string(object->id.name + 2) + " - " + input.image_suffix;
+      const float color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+      new_image = BKE_image_add_generated(generated.bmain, resolution, resolution,
+                                          image_name.c_str(), 32, true, IMA_GENTYPE_BLANK,
+                                          color, false, true, false);
+      if (new_image) {
+        generated.images.append(new_image);
+      }
+      if (!new_image || !multiresbake_batch_image_valid(*new_image)) {
+        BKE_reportf(op->reports, RPT_ERROR, "Cannot allocate image for %s", input.image_suffix);
+        return OPERATOR_CANCELLED;
+      }
     }
     MultiresBakeRender pass;
     pass.type = input.type;
@@ -1233,10 +1346,10 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     pass.bake_margin_type = input.type == R_BAKE_NORMALS ?
                                 R_BAKE_EXTEND : eBakeMarginType(scene->r.bake.margin_type);
     Set<Image *> pass_images;
-    for (int slot = 0; slot < object->totcol; slot++) {
+    for (int slot = 0; slot < slot_count; slot++) {
       Image *image = nullptr;
       if (used_slots.contains(slot)) {
-        image = multiresbake_named_image(*object, slot, node_name.c_str());
+        image = new_targets ? new_image : multiresbake_named_image(*object, slot, node_name.c_str());
         if (!image || all_images.contains(image) ||
             (!pass_images.contains(image) && !multiresbake_batch_image_valid(*image)))
         {
@@ -1293,10 +1406,18 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   const bool ok = RE_multires_bake_passes(passes.as_mutable_span());
   WM_event_add_notifier(C, NC_SCENE | ND_RENDER_RESULT, scene);
   if (!ok) {
-    BKE_report(op->reports, RPT_ERROR, "Multipass failed; earlier maps may have been updated");
+    BKE_report(op->reports, RPT_ERROR, new_targets ?
+        "Multipass failed; new geometry images discarded" :
+        "Multipass failed; earlier maps may have been updated");
     return OPERATOR_CANCELLED;
   }
   } /* Release evaluated cage and layer snapshot before color allocation. */
+  if (new_targets) {
+    generated.publish();
+    WM_event_add_notifier(C, NC_ID | NA_ADDED, nullptr);
+    BKE_report(op->reports, RPT_INFO,
+               "Geometry images created; select them in the Image Editor and save or pack them");
+  }
   if (color_requested && !bake_color()) {
     BKE_report(op->reports, RPT_ERROR, "Polypaint failed; geometric outputs already updated");
     return OPERATOR_CANCELLED;
@@ -1310,10 +1431,30 @@ static void multiresbake_multipass_ui(bContext * /*C*/, wmOperator *op)
   layout.use_property_split_set(true);
   ui::Layout &geometry = layout.box();
   geometry.label("Geometry Maps", ICON_NONE);
-  geometry.prop(op->ptr, "normal_node", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-  geometry.prop(op->ptr, "vector_tangent_node", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-  geometry.prop(op->ptr, "vector_object_node", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-  geometry.prop(op->ptr, "displacement_node", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  const bool selection = RNA_boolean_get(op->ptr, "use_map_selection");
+  const bool create = selection && RNA_boolean_get(op->ptr, "create_new_images");
+  if (selection) {
+    geometry.prop(op->ptr, "create_new_images", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    if (create) {
+      geometry.prop(op->ptr, "geometry_resolution", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    }
+    else {
+      geometry.label("Existing images keep their dimensions", ICON_INFO);
+    }
+  }
+  for (const MultipassMapInput &input : multipass_map_inputs) {
+    if (selection) {
+      geometry.prop(op->ptr, input.enabled_property, UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      if (!multipass_map_enabled(op, input)) {
+        continue;
+      }
+    }
+    geometry.prop(op->ptr, create ? input.resolution_property : input.node_property,
+                  UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  }
+  if (create) {
+    geometry.label("0 inherits default resolution; new images use tile 1001", ICON_INFO);
+  }
   ui::Layout &color = layout.box();
   color.prop(op->ptr, "polypaint", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   if (RNA_boolean_get(op->ptr, "polypaint")) {
@@ -1355,18 +1496,50 @@ static void multiresbake_multipass_ui(bContext * /*C*/, wmOperator *op)
 
 static wmOperatorStatus multiresbake_multipass_invoke(bContext *C, wmOperator *op, const wmEvent *)
 {
+  if (!RNA_struct_property_is_set(op->ptr, "use_map_selection")) {
+    bool named = false;
+    bool explicit_maps = false;
+    for (const MultipassMapInput &input : multipass_map_inputs) {
+      const bool enabled = !RNA_string_get(op->ptr, input.node_property).empty();
+      named |= enabled;
+      if (RNA_struct_property_is_set(op->ptr, input.enabled_property)) {
+        explicit_maps = true;
+      }
+      else {
+        RNA_boolean_set(op->ptr, input.enabled_property, enabled);
+      }
+    }
+    if (!named && !explicit_maps && !RNA_boolean_get(op->ptr, "polypaint")) {
+      RNA_boolean_set(op->ptr, "bake_normal", true);
+    }
+    RNA_boolean_set(op->ptr, "use_map_selection", true);
+    if (!RNA_struct_property_is_set(op->ptr, "create_new_images")) {
+      RNA_boolean_set(op->ptr, "create_new_images", !named);
+    }
+  }
   return WM_operator_props_dialog_popup(C, op, 500, "Bake Multires Multipass", "Bake", false,
-                                        "Enter Image Texture node names in each used material. Blank skips a map.");
+                                        "Choose maps and destinations. Save or pack newly baked images.");
 }
 
 void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
 {
   ot->name = "Bake Multires Multipass";
-  ot->description = "Bake multiple Multires maps from the same evaluated geometry to named image nodes";
+  ot->description = "Bake multiple Multires maps from the same evaluated geometry to new or existing images";
   ot->idname = "OBJECT_OT_bake_multires_multipass";
   ot->exec = multiresbake_multipass_exec;
   ot->invoke = multiresbake_multipass_invoke;
   ot->ui = multiresbake_multipass_ui;
+  RNA_def_boolean(ot->srna, "use_map_selection", false, "Explicit Map Selection",
+                  "Select maps independently; disabled preserves legacy named-node calls");
+  RNA_def_boolean(ot->srna, "create_new_images", false, "Create New Images",
+                  "Create separate float data images without editing existing materials or nodes");
+  RNA_def_int(ot->srna, "geometry_resolution", 2048, 64, 16384, "Default Resolution",
+              "Default square size for new geometry maps", 64, 16384);
+  for (const MultipassMapInput &input : multipass_map_inputs) {
+    RNA_def_boolean(ot->srna, input.enabled_property, false, input.image_suffix, "Bake this map");
+    RNA_def_int(ot->srna, input.resolution_property, 0, 0, 16384, "Resolution",
+                "Square image size in pixels; 0 inherits the default", 0, 16384);
+  }
   RNA_def_boolean(ot->srna, "show_color_advanced", false, "Additional Color Outputs", "Show additional color output settings");
   RNA_def_boolean(ot->srna, "show_geometry_advanced", false, "Advanced Geometry Settings", "Show reference options");
   ot->poll = ED_operator_object_active;
