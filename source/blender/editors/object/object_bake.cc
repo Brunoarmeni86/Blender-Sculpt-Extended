@@ -49,6 +49,7 @@
 #include "BKE_mesh.hh"
 #include "BKE_node_legacy_types.hh"
 #include "BKE_node.hh"
+#include "BKE_library.hh"
 #include "DEG_depsgraph.hh"
 #include "BKE_mesh_runtime.hh"
 #include "BKE_multires.hh"
@@ -65,6 +66,7 @@
 #include "IMB_imbuf_types.hh"
 
 #include "UI_interface_icons.hh"
+#include "UI_resources.hh"
 #include "UI_interface_layout.hh"
 #include "RNA_access.hh"
 #include "RNA_define.hh"
