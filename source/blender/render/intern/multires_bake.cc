@@ -6309,7 +6309,11 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       cache_budget = 0;
     }
 #endif
-    const bool reuse_arrays = reuse_requested && retain_reference && cache_estimate <= cache_budget;
+    /* Both retained payloads share the reference allowance; do not
+     * independently spend the same available RAM twice. */
+    const bool reuse_arrays = reuse_requested && retain_reference &&
+        cache_estimate <= cache_budget &&
+        cache_estimate <= reference_budget - reference_estimate;
     if (reuse_requested && !reuse_arrays) {
       std::fprintf(stderr, "[TITAN_UDIM_ARRAYS] budget_refused=1 estimate=%llu budget=%llu\n",
                    static_cast<unsigned long long>(cache_estimate),
