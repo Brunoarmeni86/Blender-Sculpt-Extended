@@ -1759,10 +1759,36 @@ static void fusion_evaluate_pixel(const FusionPixelSamples &packet,
                            bake_vse_flag("BLENDER_MULTIRES_BAKE_SHARED_GRID_CELL_FIX16");
   BakeGridCellFix16 cells[16];
   int prepared_side = 0;
+  int eligible_side = 0;
+  if (share_cells) {
+    int sides[4] = {};
+    int count = 0;
+    for (const FusionPixelConsumer &consumer : consumers) {
+      if (full_center && consumer.baker->quality_full_center_only()) {
+        continue;
+      }
+      const int candidate = consumer.baker->quality_grid_side();
+      if (candidate < 2 || candidate > 4097) {
+        continue;
+      }
+      for (int j = 0; j < count; ++j) {
+        if (sides[j] == candidate) {
+          eligible_side = candidate;
+          break;
+        }
+      }
+      if (eligible_side != 0) {
+        break;
+      }
+      if (count < 4) {
+        sides[count++] = candidate;
+      }
+    }
+  }
   for (const FusionPixelConsumer &consumer : consumers) {
-    const int grid_side = share_cells ? consumer.baker->quality_grid_side() : 0;
+    const int grid_side = eligible_side != 0 ? consumer.baker->quality_grid_side() : 0;
     const auto sample = [&](const int i) -> float3 {
-      if (grid_side >= 2 && grid_side <= 4097 &&
+      if (grid_side >= 2 && grid_side == eligible_side &&
           (prepared_side == 0 || prepared_side == grid_side)) {
         if (prepared_side == 0) {
           bool valid = true;
