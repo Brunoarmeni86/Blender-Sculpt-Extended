@@ -22,3 +22,12 @@ Source: b3ca47d1bacee9771d34e4f712698fe6923bb163, branch release/bse-final-porta
 - Automatic targets currently support only tile 1001; UVs outside the unit square are rejected. Existing tiled images follow the prior tile-aware path. No new automatic/manual UDIM allocation, UV selectors, streaming or GUI fusion default qualification in this checkpoint.
 
 Status: source published, not compiled or runtime-qualified. Next D/E: UV and color attribute selectors, correct occupied UDIM tile discovery, tiled image creation and validation; C remaining: explicit optional node insertion. H: qualify actual executable and mixed resolution maps, new/existing modes, rollback, legacy Python calls, no-material case and UDIM. Existing UDIM experimental flags remain unqualified for default activation. BUILD10 protected; no merge to main.
+
+
+## Cumulative checkpoint — ff945273 (uncompiled)
+
+Published source changes: automatic UDIM discovery (550cd7b), occupied range selection (fce561a), Polypaint UV and attribute selectors (2f3eb59, 3d2fcdf), private-cage geometry UV selection (65d26a6), optional unconnected geometry image nodes (3539f92), conservative native tiled streaming (55eb257), experimental reference and array retention (03c9e22, 4da49d5), estimated retention budgets (cc18f6d, f90139a), opt-in resolution grouping (f1d9f5e), discovery and memory diagnostics (ff94527).
+
+Admission remains pending: compile all changes; verify native RNA and node APIs, private cage UV propagation through subdivision and margins, material selection preservation, UDIM range coverage and scalar normalization, mixed-resolution output equivalence, cache lifetime and cancellation. Experimental fusion/reference/array flags remain off by default. Existing native profile switches SERIAL_UV_UPLOAD_FIX12 and UV_OWNER_FIX14 still require source audit. Memory estimates are not peak process bounds. GUI fusion eligibility must be verified (existing fusion group has a background-only gate).
+
+Qualification: compare explicit legacy profile with native defaults in a clean environment; use 512 px first, sparse and cross-boundary tiles, all four geometry maps and Polypaint, mixed resolutions, invalid inputs, rollback and direct executable startup. Record per-map hashes, elapsed time, peak RAM and cache hits. Only after passing advance to bounded higher resolutions and portable publication. Preserve BUILD10; no automatic Actions or merge to main.
