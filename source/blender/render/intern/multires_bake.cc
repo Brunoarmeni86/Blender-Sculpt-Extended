@@ -461,7 +461,7 @@ struct MeshArrays {
     };
 #ifdef WITH_TBB
     const char *serial = std::getenv("BLENDER_MULTIRES_BAKE_SERIAL_PREP_FIX06");
-    if (serial && serial[0] == '1' && serial[1] == '\0') {
+    if (!serial || (serial[0] == '1' && serial[1] == '\0')) {
       tbb::task_arena arena(1);
       arena.execute(prepare);
     }
@@ -804,6 +804,7 @@ static bool bake_vse_flag(const char *name)
   /* TITAN: qualified FIX14/16/17 performance switches only. */
   static const char *const defaults[] = {
       "BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03",
+      "BLENDER_MULTIRES_BAKE_SERIAL_TANGENT_FIX04",
       "BLENDER_MULTIRES_BAKE_FUSION_V02",
       "BLENDER_MULTIRES_BAKE_REGIONAL_FIX02",
       "BLENDER_MULTIRES_BAKE_STABLE_ORDER_FIX05",
