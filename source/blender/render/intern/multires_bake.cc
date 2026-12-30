@@ -2852,7 +2852,11 @@ class MultiresVectorDisplacementBaker : public MultiresBaker {
     return float3(tbn.x, tbn.z, tbn.y);
   }
 
-  int quality_grid_side() const override { return high_subdiv_ccg_.grid_size; }
+  int quality_grid_side() const override
+  {
+    return sampled_surface_valid(high_subdiv_ccg_, R_BAKE_VECTOR_DISPLACEMENT) ?
+               high_subdiv_ccg_.grid_size : 0;
+  }
   float3 bake_quality_prepared_cell(const RasterizeTriangle &triangle,
                                     const float2 &bary_uv,
                                     const float2 &,
@@ -2936,7 +2940,10 @@ class MultiresNormalsBaker : public MultiresBaker {
  public:
   explicit MultiresNormalsBaker(const BakeSampledSurface &subdiv_ccg) : subdiv_ccg_(subdiv_ccg) {}
 
-  int quality_grid_side() const override { return subdiv_ccg_.grid_size; }
+  int quality_grid_side() const override
+  {
+    return sampled_surface_valid(subdiv_ccg_, R_BAKE_NORMALS) ? subdiv_ccg_.grid_size : 0;
+  }
   float3 bake_quality_prepared_cell(const RasterizeTriangle &triangle,
                                     const float2 &,
                                     const float2 &,
