@@ -237,7 +237,11 @@ struct BakeGridCellFix16 {
 
   template<class T> T sample(const Span<T> data) const
   {
-    return data[i0] * w0 + data[i1] * w1 + data[i2] * w2 + data[i3] * w3;
+    const T p0 = data[i0];
+    const T p1 = i1 == i0 ? p0 : data[i1];
+    const T p3 = i3 == i0 ? p0 : data[i3];
+    const T p2 = i2 == i1 ? p1 : (i2 == i3 ? p3 : data[i2]);
+    return p0 * w0 + p1 * w1 + p2 * w2 + p3 * w3;
   }
 };
 
