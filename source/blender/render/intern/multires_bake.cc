@@ -213,6 +213,29 @@ float2 resolve_tri_uv(const float2 &st, const float2 &st0, const float2 &st1, co
 /** \name Implementation of data accessor from the subdiv
  * \{ */
 
+/* Value-only interpolation descriptor: no borrowed grid storage. */
+struct BakeGridCellFix16 {
+  int64_t i0, i1, i2, i3;
+  float u, v;
+
+  static BakeGridCellFix16 prepare(const float2 uv, const int side_size)
+  {
+    const float2 xy = uv * (side_size - 1);
+    const int x0 = int(xy.x);
+    const int x1 = x0 >= side_size - 1 ? side_size - 1 : x0 + 1;
+    const int y0 = int(xy.y);
+    const int y1 = y0 >= side_size - 1 ? side_size - 1 : y0 + 1;
+    const int64_t row0 = int64_t(y0) * side_size;
+    const int64_t row1 = int64_t(y1) * side_size;
+    return {row0 + x0, row0 + x1, row1 + x1, row1 + x0, xy.x - x0, xy.y - y0};
+  }
+
+  template<class T> T sample(const Span<T> data) const
+  {
+    return interp_bilinear_quad(u, v, data[i0], data[i1], data[i2], data[i3]);
+  }
+};
+
 template<class T> class Grid {
   Span<T> data_;
   int side_size_;
