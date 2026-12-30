@@ -6234,8 +6234,36 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     render::BakeReferenceCache &cache;
     bool retain;
     ~ReferenceExitCleanup() { if (!retain) cache.clear(); }
-  } reference_exit_cleanup{reference, selected_tile >= 0 &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04")};
+  };
+  const Mesh &retained_mesh = reference.highres_bake_mesh ? *reference.highres_bake_mesh : level_mesh;
+  const uint64_t reference_estimate =
+      uint64_t(retained_mesh.verts_num) * 96 +
+      uint64_t(retained_mesh.edges_num) * 48 +
+      uint64_t(retained_mesh.faces_num) * 96 +
+      uint64_t(retained_mesh.corners_num) * 128;
+  uint64_t reference_budget = 512ULL * 1024 * 1024;
+#ifdef _WIN32
+  MEMORYSTATUSEX reference_memory{};
+  reference_memory.dwLength = sizeof(reference_memory);
+  if (GlobalMemoryStatusEx(&reference_memory)) {
+    const uint64_t available = uint64_t(reference_memory.ullAvailPhys);
+    const uint64_t reserve = 2ULL * 1024 * 1024 * 1024;
+    reference_budget = std::min(reference_budget,
+        available > reserve ? (available - reserve) / 8 : uint64_t(0));
+  }
+  else {
+    reference_budget = 0;
+  }
+#endif
+  const bool retain_reference = selected_tile >= 0 &&
+      bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04") &&
+      reference_estimate <= reference_budget;
+  ReferenceExitCleanup reference_exit_cleanup{reference, retain_reference};
+  if (selected_tile >= 0 && bake_vse_flag("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04")) {
+    std::fprintf(stderr, "[TITAN_UDIM_REFERENCE] retain=%d estimate=%llu budget=%llu\n",
+                 int(retain_reference), static_cast<unsigned long long>(reference_estimate),
+                 static_cast<unsigned long long>(reference_budget));
+  }
   const BakeSampledSurface samples = sampled_surface_view(ccg);
   for (auto &pass : group) {
     if (!sampled_surface_valid(samples, pass.type)) {
@@ -6276,7 +6304,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       cache_budget = 0;
     }
 #endif
-    const bool reuse_arrays = reuse_requested && cache_estimate <= cache_budget;
+    const bool reuse_arrays = reuse_requested && retain_reference && cache_estimate <= cache_budget;
     if (reuse_requested && !reuse_arrays) {
       std::fprintf(stderr, "[TITAN_UDIM_ARRAYS] budget_refused=1 estimate=%llu budget=%llu\n",
                    static_cast<unsigned long long>(cache_estimate),
