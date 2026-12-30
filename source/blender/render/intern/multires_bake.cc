@@ -5750,7 +5750,8 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
   };
   const int side = multires_bake_quality_sample_side();
   if ((!G.background && !(BLI_thread_is_main() &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01"))) || a.stop || b.stop ||
+      (bake_vse_flag("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01") ||
+       (a.synchronous_editor_fusion && b.synchronous_editor_fusion)))) || a.stop || b.stop ||
       bake_vse_flag("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01") ||
       side <= 1 || side > 4 || !multires_bake_quality_uv_coverage_enabled() ||
       !ELEM(a.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) ||
@@ -5984,7 +5985,8 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   const int side = multires_bake_quality_sample_side();
   if (side != 4) { return refuse("hq4_required"); }
   if ((!G.background && !(BLI_thread_is_main() &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01"))) ||
+      (bake_vse_flag("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01") ||
+       a.synchronous_editor_fusion))) ||
       bake_vse_flag("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01") ||
       side <= 1 || side > 4 || !multires_bake_quality_uv_coverage_enabled()) {
     return refuse("mode");
@@ -6999,8 +7001,12 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
    * fall back to ordinary sequential passes instead. */
   /* GUI admission is experimental and requires synchronous main-thread
    * execution with private geometry. Background behavior is unchanged. */
+  bool editor_requested = true;
+  for (const MultiresBakeRender &pass : passes) {
+    editor_requested = editor_requested && pass.synchronous_editor_fusion;
+  }
   bool gui_sync = !G.background && BLI_thread_is_main() && !prepare_only &&
-      bake_vse_flag("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01");
+      (editor_requested || bake_vse_flag("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01"));
   for (const MultiresBakeRender &pass : passes) {
     gui_sync = gui_sync && !pass.stop && !pass.progress && !pass.do_update;
   }
@@ -7013,6 +7019,11 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   const bool fusion_reference_admitted = G.background ?
       (!strict_reference_ownership || private_reference_geometry) :
       (gui_sync && (gui_private || (!strict_reference_ownership && editor_contract)));
+  if (!G.background && editor_requested) {
+    std::fprintf(stderr, "[TITAN_GUI_FUSION] admitted=%d sync=%d private=%d contract=%d strict=%d\n",
+                 int(fusion_reference_admitted), int(gui_sync), int(gui_private),
+                 int(editor_contract), int(strict_reference_ownership));
+  }
   for (int64_t i = 0; i < passes.size(); ++i) {
     if (fusion_reference_admitted &&
         (adaptive_fusion || bake_vse_flag("BLENDER_MULTIRES_BAKE_FUSION_V02")) && subdiv_ccg) {
