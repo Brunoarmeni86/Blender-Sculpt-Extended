@@ -1143,6 +1143,67 @@ struct MultipassNewImages {
 /* Initial native batch UI is deliberately synchronous and single-object:
  * the same evaluated source snapshot is used for every pass. In particular
  * this does not widen the detached async job's ownership contract. */
+/* Invocation-owned capture. Keep all borrowed depsgraph references on the
+ * synchronous path until asynchronous lifetime qualification is complete. */
+struct MultipassBakeCapture {
+  OwnedBakeCage owned_cage;
+  OwnedBakeLayerFrame owned_frame;
+  MultiresBakeRender source;
+  Set<Image *> cleared_images;
+
+  bool prepare(bContext *C, wmOperator *op, Scene *scene, Object *object,
+               const std::string &geometry_uv, bool explicit_geometry_uv,
+               bool experimental_gui_fusion, Vector<MultiresBakeRender> &passes)
+  {
+  Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
+  if (!multiresbake_capture_cage(depsgraph, scene, *object, source.base_mesh,
+                                 owned_cage, op->reports) ||
+      !multiresbake_capture_source(depsgraph, scene, *object, source.multires_modifier,
+                                   source.texture_mapping_matrix, owned_frame, op->reports) ||
+      !multiresbake_capture_shrinkwrap(depsgraph, *object, *source.multires_modifier,
+                                      &source, op->reports))
+  {
+    return false;
+  }
+  if (owned_frame) {
+    source.multires_modifier = &owned_frame->modifier;
+  }
+  /* Select UVs only on an invocation-owned cage, never on the original ID. */
+  if (explicit_geometry_uv && source.base_mesh->active_uv_map_name() != geometry_uv) {
+    if (!owned_cage) {
+      owned_cage.reset(BKE_mesh_copy_for_eval(*source.base_mesh));
+      if (!owned_cage) return false;
+      source.base_mesh = owned_cage.get();
+    }
+    const auto selected_uv = source.base_mesh->attributes().lookup<float2>(
+        geometry_uv, bke::AttrDomain::Corner);
+    if (!selected_uv || (*selected_uv).size() != source.base_mesh->corners_num) {
+      BKE_report(op->reports, RPT_ERROR, "Selected UV missing from evaluated cage");
+      return false;
+    }
+    source.base_mesh->uv_maps_active_set(geometry_uv);
+    if (source.base_mesh->active_uv_map_name() != geometry_uv) {
+      BKE_report(op->reports, RPT_ERROR, "Cannot select UV on private bake cage");
+      return false;
+    }
+  }
+  for (MultiresBakeRender &pass : passes) {
+    /* Only independent generated targets in this blocking editor operator.
+     * The renderer additionally checks main thread, job pointers and shrinkwrap. */
+    pass.synchronous_editor_fusion = experimental_gui_fusion;
+    pass.base_mesh = source.base_mesh;
+    pass.multires_modifier = source.multires_modifier;
+    pass.texture_mapping_matrix = source.texture_mapping_matrix;
+    pass.shrinkwrap_depsgraph = source.shrinkwrap_depsgraph;
+    pass.shrinkwrap_object = source.shrinkwrap_object;
+    pass.shrinkwrap_modifier = source.shrinkwrap_modifier;
+    pass.cleared_images = (scene->r.bake.flag & R_BAKE_CLEAR) ? &cleared_images : nullptr;
+  }
+
+  return true;
+  }
+};
+
 static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
 {
   const bool color_requested = RNA_boolean_get(op->ptr, "polypaint");
@@ -1521,53 +1582,10 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   }
 
   {
-  OwnedBakeCage owned_cage;
-  OwnedBakeLayerFrame owned_frame;
-  MultiresBakeRender source;
-  Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
-  if (!multiresbake_capture_cage(depsgraph, scene, *object, source.base_mesh,
-                                 owned_cage, op->reports) ||
-      !multiresbake_capture_source(depsgraph, scene, *object, source.multires_modifier,
-                                   source.texture_mapping_matrix, owned_frame, op->reports) ||
-      !multiresbake_capture_shrinkwrap(depsgraph, *object, *source.multires_modifier,
-                                      &source, op->reports))
-  {
+  MultipassBakeCapture capture;
+  if (!capture.prepare(C, op, scene, object, geometry_uv, explicit_geometry_uv,
+                       new_targets && RNA_boolean_get(op->ptr, "experimental_gui_fusion"), passes)) {
     return OPERATOR_CANCELLED;
-  }
-  if (owned_frame) {
-    source.multires_modifier = &owned_frame->modifier;
-  }
-  /* Select UVs only on an invocation-owned cage, never on the original ID. */
-  if (explicit_geometry_uv && source.base_mesh->active_uv_map_name() != geometry_uv) {
-    if (!owned_cage) {
-      owned_cage.reset(BKE_mesh_copy_for_eval(*source.base_mesh));
-      if (!owned_cage) return OPERATOR_CANCELLED;
-      source.base_mesh = owned_cage.get();
-    }
-    const auto selected_uv = source.base_mesh->attributes().lookup<float2>(
-        geometry_uv, bke::AttrDomain::Corner);
-    if (!selected_uv || (*selected_uv).size() != source.base_mesh->corners_num) {
-      BKE_report(op->reports, RPT_ERROR, "Selected UV missing from evaluated cage");
-      return OPERATOR_CANCELLED;
-    }
-    source.base_mesh->uv_maps_active_set(geometry_uv);
-    if (source.base_mesh->active_uv_map_name() != geometry_uv) {
-      BKE_report(op->reports, RPT_ERROR, "Cannot select UV on private bake cage");
-      return OPERATOR_CANCELLED;
-    }
-  }
-  Set<Image *> cleared_images;
-  for (MultiresBakeRender &pass : passes) {
-    /* Only independent generated targets in this blocking editor operator.
-     * The renderer additionally checks main thread, job pointers and shrinkwrap. */
-    pass.synchronous_editor_fusion = new_targets && RNA_boolean_get(op->ptr, "experimental_gui_fusion");
-    pass.base_mesh = source.base_mesh;
-    pass.multires_modifier = source.multires_modifier;
-    pass.texture_mapping_matrix = source.texture_mapping_matrix;
-    pass.shrinkwrap_depsgraph = source.shrinkwrap_depsgraph;
-    pass.shrinkwrap_object = source.shrinkwrap_object;
-    pass.shrinkwrap_modifier = source.shrinkwrap_modifier;
-    pass.cleared_images = (scene->r.bake.flag & R_BAKE_CLEAR) ? &cleared_images : nullptr;
   }
 
   /* Generated targets are independent and have a common tile layout.
