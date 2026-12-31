@@ -864,6 +864,49 @@ static inline bool titan_cached_scalar_triangle_uv_fix16()
   return enabled;
 }
 
+/* FIX07: cache remaining selected raster hot-path decisions. */
+static inline bool titan_cached_avx2_coverage_fix04()
+{
+  static const bool enabled = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04", true);
+  return enabled;
+}
+
+static inline bool titan_cached_verify_batch_fix04()
+{
+  static const bool enabled = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04", false);
+  return enabled;
+}
+
+static inline bool titan_cached_prepared_uv_fix04()
+{
+  static const bool enabled = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04", true);
+  return enabled;
+}
+
+static inline bool titan_cached_triangle_uv_fix04()
+{
+  static const bool enabled = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_TRIANGLE_UV_FIX04", true);
+  return enabled;
+}
+
+static inline bool titan_cached_quad_cull_fix04()
+{
+  static const bool enabled = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_QUAD_CULL_FIX04", true);
+  return enabled;
+}
+
+static inline bool titan_cached_exclusive_lock_fix04()
+{
+  static const bool enabled = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_EXCLUSIVE_LOCK_FIX04", true);
+  return enabled;
+}
+
+static inline bool titan_cached_shared_quad_fix04()
+{
+  static const bool enabled = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SHARED_QUAD_FIX04", true);
+  return enabled;
+}
+
 static bool bake_vse_flag(const char *name)
 {
   const char *value = std::getenv(name);
@@ -1429,7 +1472,7 @@ static unsigned int fusion_coverage_mask_fix04(const float2 *bary, const int cou
 #ifdef BSE_BAKE_MSVC_AVX2
   static const bool avx2_available = msvc_avx2_available_fix04();
   if (count == 16 && avx2_available &&
-      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04", true)) {
+      titan_cached_avx2_coverage_fix04()) {
     float x[16], y[16];
     for (int i = 0; i < 16; ++i) {
       x[i] = bary[i].x;
@@ -1441,7 +1484,7 @@ static unsigned int fusion_coverage_mask_fix04(const float2 *bary, const int cou
 #ifdef BSE_BAKE_AVX2_TARGET
   static const bool avx2_available = __builtin_cpu_supports("avx2");
   if (count == 16 && avx2_available &&
-      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_AVX2_COVERAGE_FIX04", true)) {
+      titan_cached_avx2_coverage_fix04()) {
     return fusion_coverage_mask_avx2_fix04(bary);
   }
 #endif
@@ -1801,7 +1844,7 @@ static bool fusion_collect_pixel(const RasterizeTile &tile,
         }
       }
 #endif
-      if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_VERIFY_BATCH_FIX04", false)) {
+      if (titan_cached_verify_batch_fix04()) {
         auto &batch = fusion_verify_worker_batch_fix04();
         ++batch.pixels;
         batch.prepared += unsigned(prepared_uv && uv_solver->vector_eligible);
@@ -2723,8 +2766,8 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
                                               RasterizeResult &result)
 {
   const bool reuse_uv = (side == 4 && tile.fusion_follower_count > 0 &&
-                         bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04", true) &&
-                         bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_TRIANGLE_UV_FIX04", true)) ||
+                         titan_cached_prepared_uv_fix04() &&
+                         titan_cached_triangle_uv_fix04()) ||
                         (side > 1 && tile.fusion_follower_count == 0 &&
                          titan_cached_scalar_triangle_uv_fix16());
   std::optional<FusionPreparedUVFix04> shared_uv;
@@ -2934,7 +2977,7 @@ static void rasterize_quad(const MultiresBaker &baker,
 {
   /* Conservative rejection before constructing triangles. Nonfinite coordinates
    * retain the original raster path; two pixels cover all HQ sample offsets. */
-  if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_QUAD_CULL_FIX04", true) &&
+  if (titan_cached_quad_cull_fix04() &&
       (tile.region_y_begin > 0 || tile.region_y_end < tile.ibuf->y))
   {
     double lo = double(tile.ibuf->y), hi = 0.0;
@@ -6672,7 +6715,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
             clipped[i].region_y_end = y1;
           }
           if (regional_owner) {
-            if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_EXCLUSIVE_LOCK_FIX04", true)) {
+            if (titan_cached_exclusive_lock_fix04()) {
               for (int i = 0; i < count; ++i) { clipped[i].exclusive_region = true; }
             }
             clipped[0].regional_owner = owner;
@@ -6688,7 +6731,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
               clipped[0].fusion_follower_tiles[follower++] = &clipped[i];
             }
           }
-          if (scalar_index >= 0 && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SHARED_QUAD_FIX04", true) &&
+          if (scalar_index >= 0 && titan_cached_shared_quad_fix04() &&
               clipped[0].cull_disjoint_uv == clipped[scalar_index].cull_disjoint_uv) {
             clipped[0].shared_scalar_baker = bakers[scalar_index].get();
             clipped[0].shared_scalar_tile = &clipped[scalar_index];
