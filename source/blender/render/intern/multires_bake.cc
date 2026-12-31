@@ -798,10 +798,45 @@ struct RasterizeQuad {
  * with quality/supersampling or margin changes. */
 /* Literal call sites carry the same qualified default without scanning the list.
  * Keep environment overrides live, including explicit disable values. */
+/* FIX05: opt-in process-level diagnostic; no algorithm or default changes.
+ * Counters are intentionally disabled for performance measurements. */
+struct TitanFlagAudit {
+  static constexpr const char *names[] = {
+      "BLENDER_MULTIRES_BAKE_ROW_EDGE_REUSE_FIX17",
+      "BLENDER_MULTIRES_BAKE_COVERAGE_UV_REUSE_FIX17",
+      "BLENDER_MULTIRES_BAKE_GRID_COORD_REUSE_FIX17",
+      "BLENDER_MULTIRES_BAKE_SCALAR_TRIANGLE_UV_FIX16",
+  };
+  std::atomic<unsigned long long> counts[4][4]{};
+  ~TitanFlagAudit()
+  {
+    for (int i = 0; i < 4; i++) {
+      std::fprintf(stderr, "[TITAN_FIX05] %s absent_on=%llu absent_off=%llu explicit_on=%llu explicit_off=%llu\n",
+                   names[i], counts[i][0].load(), counts[i][1].load(),
+                   counts[i][2].load(), counts[i][3].load());
+    }
+  }
+};
+
 static inline bool bake_vse_flag_literal(const char *name, const bool native_default)
 {
   const char *value = std::getenv(name);
-  return value ? (value[0] == '1' && value[1] == '\0') : native_default;
+  const bool enabled = value ? (value[0] == '1' && value[1] == '\0') : native_default;
+  static const bool audit = [] {
+    const char *v = std::getenv("BSE_TITAN_FLAG_AUDIT");
+    return v && v[0] == '1' && v[1] == '\0';
+  }();
+  if (audit) {
+    static TitanFlagAudit counters;
+    for (int i = 0; i < 4; i++) {
+      if (std::strcmp(name, TitanFlagAudit::names[i]) == 0) {
+        counters.counts[i][(value ? 2 : 0) + (enabled ? 0 : 1)].fetch_add(
+            1, std::memory_order_relaxed);
+        break;
+      }
+    }
+  }
+  return enabled;
 }
 
 static bool bake_vse_flag(const char *name)
