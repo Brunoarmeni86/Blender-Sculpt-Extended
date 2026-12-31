@@ -13,3 +13,10 @@ multires_bake.cc: multiresbake_test_break checks stop and G.is_break; fusion adm
 FIX09-A: capture extraction 89c8dbf31ee843b92f39fde09c577474577e89e6; compilation 53004103221 and regression 53006448663 passed.
 FIX09-B: c34ee5b81dc71738040145747245bd54d3de034a adds opt-in Experimental Cancellable Job. One generated geometry map only, no existing targets, nodes or Polypaint; foreground window required. Source preparation remains synchronous and may refuse unsupported detached sources (including ordinary borrowed L0 cages). The native WM job receives a fresh render descriptor and detached geometry, progress/stop pointers, and exclusively owned new image targets. Only the WM completed callback publishes; failure or cancellation discards unpublished targets. Popup operator finishes at enqueue; this is not bake completion. Use native job progress cancellation. The default synchronous path and fusion remain unchanged. No async fusion.
 Qualification pending: compile, native GUI success/cancel including late cancel and close, no residue, retry, numerical readback and timing. ESC behavior and interface exclusion are not certified. No merge to main.
+
+## FIX09-E/F qualification checkpoint (2026-12-31)
+
+Executable source: `57164299d0893e30e6023f3180c2da5081a09178`.
+Compile run 53018241100: PASS. Cumulative run 53019451468: PASS. Shutdown run 53020876746: PASS, exit code 0, active job observed before normal quit. Six synchronous cases passed; eight UDIM hashes match FIX08; single normal-map async output matches synchronous reference; ESC cancellation leaves no new images; retry matches reference. Simulated ESC now follows native GHOST break signaling. BUILD10 binary remains protected.
+
+Release candidate only: asynchronous mode remains restricted to one geometry map, new images, no node insertion or color pass. Multi-map async, actual AMD rendering, portable package verification and exhaustive leak testing are not certified. Preserve native baking optimizations and synchronous fallback. Do not publish until package checks pass. Keep JSON/text evidence and protected BUILD10; defer cleanup until release verification.
