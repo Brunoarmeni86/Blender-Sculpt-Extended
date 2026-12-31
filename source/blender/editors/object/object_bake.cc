@@ -1544,13 +1544,13 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       if (!owned_cage) return OPERATOR_CANCELLED;
       source.base_mesh = owned_cage.get();
     }
-    const int index = CustomData_get_named_layer_index(
-        &source.base_mesh->corner_data, CD_PROP_FLOAT2, geometry_uv);
-    if (index < 0) {
+    const auto selected_uv = source.base_mesh->attributes().lookup<float2>(
+        geometry_uv, bke::AttrDomain::Corner);
+    if (!selected_uv || (*selected_uv).size() != source.base_mesh->corners_num) {
       BKE_report(op->reports, RPT_ERROR, "Selected UV missing from evaluated cage");
       return OPERATOR_CANCELLED;
     }
-    CustomData_set_layer_active_index(&source.base_mesh->corner_data, CD_PROP_FLOAT2, index);
+    source.base_mesh->uv_maps_active_set(geometry_uv);
     if (source.base_mesh->active_uv_map_name() != geometry_uv) {
       BKE_report(op->reports, RPT_ERROR, "Cannot select UV on private bake cage");
       return OPERATOR_CANCELLED;
