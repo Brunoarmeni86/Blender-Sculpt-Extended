@@ -206,6 +206,11 @@ wmEvent *WM_event_add_simulate(wmWindow *win, const wmEvent *event_to_add)
   }
   wmEvent *event = WM_event_add(win, event_to_add);
 
+  /* Match the GHOST keyboard cancellation path for simulated Escape presses. */
+  if (event->type == EVT_ESCKEY && event->val == KM_PRESS && event->modifier == 0) {
+    G.is_break = true;
+  }
+
   /* Logic for setting previous value is documented on the #wmEvent struct,
    * see #wm_event_add_ghostevent for the implementation of logic this follows. */
   copy_v2_v2_int(win->runtime->eventstate->xy, event->xy);
