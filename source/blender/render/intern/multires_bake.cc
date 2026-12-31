@@ -115,6 +115,7 @@
 #include "BLI_threads.h"
 
 #include "BKE_attribute.hh"
+#include "BKE_attribute_storage.hh"
 #include "BKE_customdata.hh"
 #include "BKE_global.hh"
 #include "BKE_image.hh"
@@ -6982,11 +6983,6 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
     }
   }
 
-  /* Do not copy a dense original MDisps cage just to keep L0 alive.
-   * For this initial handoff require an existing private reference. */
-  if (prepare_only && geometry.level == 0 && !owned_cage && !live_shrinkwrap) {
-    return false;
-  }
   std::unique_ptr<SubdivCCG> subdiv_ccg;
   {
     BakeStageTimer timer("ccg_create");
@@ -7050,6 +7046,23 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
       return false;
     }
     bake_level_mesh = projected.release();
+  }
+  /* FIX09-C: after CCG evaluation, retain only the raster-level mesh.
+   * AttributeStorage uses owned, reference-counted COW buffers; no legacy
+   * MDisps or grid mask CustomData, evaluator, material IDs or runtime
+   * caches are copied from the original cage. */
+  if (prepare_only && geometry.level == 0 && !owned_cage && !live_shrinkwrap) {
+    Mesh *snapshot = BKE_mesh_new_nomain(source_cage->verts_num,
+                                        source_cage->edges_num,
+                                        source_cage->faces_num,
+                                        source_cage->corners_num);
+    if (!snapshot) {
+      return false;
+    }
+    snapshot->attribute_storage.wrap() = source_cage->attribute_storage.wrap();
+    snapshot->face_offsets_for_write().copy_from(source_cage->face_offsets());
+    snapshot->uv_maps_active_set(source_cage->active_uv_map_name());
+    bake_level_mesh = snapshot;
   }
   /* Destroy the shared temporary mesh even when a later pass refuses. */
   std::unique_ptr<Mesh, decltype(free_mesh)> owned_level_mesh(
