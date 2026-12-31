@@ -20,3 +20,8 @@ Executable source: `57164299d0893e30e6023f3180c2da5081a09178`.
 Compile run 53018241100: PASS. Cumulative run 53019451468: PASS. Shutdown run 53020876746: PASS, exit code 0, active job observed before normal quit. Six synchronous cases passed; eight UDIM hashes match FIX08; single normal-map async output matches synchronous reference; ESC cancellation leaves no new images; retry matches reference. Simulated ESC now follows native GHOST break signaling. BUILD10 binary remains protected.
 
 Release candidate only: asynchronous mode remains restricted to one geometry map, new images, no node insertion or color pass. Multi-map async, actual AMD rendering, portable package verification and exhaustive leak testing are not certified. Preserve native baking optimizations and synchronous fallback. Do not publish until package checks pass. Keep JSON/text evidence and protected BUILD10; defer cleanup until release verification.
+
+
+## FIX09-E/F qualification checkpoint (2026-12-31)
+
+Candidate source `57164299d0893e30e6023f3180c2da5081a09178`, compile run 53018241100. FIX09-E run 53019451468 and FIX09-F run 53020876746 passed: six synchronous cases, eight unchanged UDIM hashes, single normal-map asynchronous numerical equivalence, simulated Escape cancellation with zero residual images, successful retry, graceful quit requested during an observed 2048px job and process exit code zero. BUILD10 and candidate executable hashes unchanged. This is a bounded screening result, not general multipass/UDIM asynchronous certification or a leak audit. Keep experimental asynchronous restrictions and default synchronous path. Preserve BUILD10; no release publication until portable package verification. AMD hardware rendering remains unverified.
