@@ -839,6 +839,31 @@ static inline bool bake_vse_flag_literal(const char *name, const bool native_def
   return enabled;
 }
 
+/* FIX06: process-stable performance switches; overrides must be set before first bake. */
+static inline bool titan_cached_row_edge_reuse_fix17()
+{
+  static const bool enabled = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ROW_EDGE_REUSE_FIX17", true);
+  return enabled;
+}
+
+static inline bool titan_cached_coverage_uv_reuse_fix17()
+{
+  static const bool enabled = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_COVERAGE_UV_REUSE_FIX17", true);
+  return enabled;
+}
+
+static inline bool titan_cached_grid_coord_reuse_fix17()
+{
+  static const bool enabled = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_GRID_COORD_REUSE_FIX17", true);
+  return enabled;
+}
+
+static inline bool titan_cached_scalar_triangle_uv_fix16()
+{
+  static const bool enabled = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SCALAR_TRIANGLE_UV_FIX16", true);
+  return enabled;
+}
+
 static bool bake_vse_flag(const char *name)
 {
   const char *value = std::getenv(name);
@@ -2701,7 +2726,7 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
                          bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_PREPARED_UV_FIX04", true) &&
                          bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_TRIANGLE_UV_FIX04", true)) ||
                         (side > 1 && tile.fusion_follower_count == 0 &&
-                         bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_SCALAR_TRIANGLE_UV_FIX16", true));
+                         titan_cached_scalar_triangle_uv_fix16());
   std::optional<FusionPreparedUVFix04> shared_uv;
   if (reuse_uv) {
     shared_uv.emplace(triangle);
@@ -2732,7 +2757,7 @@ static void rasterize_triangle_quality_pixels(const MultiresBaker &baker,
                           int(std::clamp(std::floor(y_max - sample_min) + 1.0, 0.0, double(h))));
   /* FIX17-A01: cache invariant edge differences without changing division
    * order or sample bounds. Keep the original path available for A/B. */
-  const bool reuse_edges = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ROW_EDGE_REUSE_FIX17", true);
+  const bool reuse_edges = titan_cached_row_edge_reuse_fix17();
   double edge_dx[3] = {}, edge_dy[3] = {};
   if (reuse_edges) {
     for (int i = 0; i < 3; i++) {
@@ -2791,7 +2816,7 @@ static void rasterize_triangle(const MultiresBaker &baker,
     /* FIX17-B01: prepare the native scalar UV solver once per coverage
      * triangle, not once per sample; preserve sample order and extrema. */
     std::optional<CoveragePreparedUVFix17> coverage_uv;
-    if (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_COVERAGE_UV_REUSE_FIX17", true)) {
+    if (titan_cached_coverage_uv_reuse_fix17()) {
       coverage_uv.emplace(triangle);
     }
     const CoveragePreparedUVFix17 *coverage_solver = coverage_uv ? &*coverage_uv : nullptr;
@@ -3897,7 +3922,7 @@ static void rasterize_subdivided_face_with_reader(const MultiresBaker &baker,
   quad.has_uv_tangents = !uv_tangents.is_empty();
   /* FIX17-C01: the compact and legacy views both return immutable values.
    * Reuse the first corner and each decoded coordinate without changing UVs. */
-  const bool reuse_coords = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_GRID_COORD_REUSE_FIX17", true);
+  const bool reuse_coords = titan_cached_grid_coord_reuse_fix17();
   const GridCoord first_coord = read_coord(face_index, face.start());
   quad.grid_index = first_coord.grid_index;
 
