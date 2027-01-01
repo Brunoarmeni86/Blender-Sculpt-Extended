@@ -426,6 +426,93 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   }
   return OPERATOR_FINISHED;
 }
+/* Job-owned native UDIM destinations. The caller supplies sorted, unique
+ * occupied tiles and the resolved attribute count. No user images are reused. */
+[[maybe_unused]] static wmOperatorStatus bake_tiles(bContext *C,
+                                   wmOperator *op,
+                                   const Span<int> tiles,
+                                   const int output_count)
+{
+  if (tiles.is_empty() || output_count < 1 || output_count > 4) {
+    return OPERATOR_CANCELLED;
+  }
+  int previous = 1000;
+  for (const int number : tiles) {
+    if (number <= previous || number > 2000) return OPERATOR_CANCELLED;
+    previous = number;
+  }
+  const int size = RNA_int_get(op->ptr, "resolution");
+  if (size < 64 || size > 16384) return OPERATOR_CANCELLED;
+  const uint64_t permanent = uint64_t(size) * size * 16 * output_count * tiles.size();
+  const uint64_t scratch = uint64_t(size) * size * (64 + uint64_t(output_count-1)*32) +
+                           (64ull << 20);
+  uint64_t budget = 2ull << 30;
+#ifdef _WIN32
+  MEMORYSTATUSEX memory{};
+  memory.dwLength = sizeof(memory);
+  if (!GlobalMemoryStatusEx(&memory)) return OPERATOR_CANCELLED;
+  const uint64_t reserve = 2ull << 30;
+  budget = memory.ullAvailPhys > reserve ? (memory.ullAvailPhys-reserve)/2 : 0;
+#endif
+  if (permanent > budget || scratch > budget-permanent) {
+    BKE_report(op->reports, RPT_ERROR, "UDIM Polypaint images and scratch exceed memory budget");
+    return OPERATOR_CANCELLED;
+  }
+  struct JobImages {
+    Main *bmain;
+    Image *images[4] = {};
+    bool published = false;
+    ~JobImages()
+    {
+      if (!published) {
+        for (Image *image : images) if (image) BKE_id_free(bmain, image);
+      }
+    }
+  } job{CTX_data_main(C)};
+  const char *properties[] = {"attribute", "attribute_2", "attribute_3", "attribute_4"};
+  int output = 0;
+  for (int p = 0; p < 4; ++p) {
+    char attribute[256] = {};
+    RNA_string_get(op->ptr, properties[p], attribute);
+    if (p && !attribute[0]) continue;
+    if (output >= output_count) return OPERATOR_CANCELLED;
+    char name[128];
+    std::snprintf(name, sizeof(name), "PolypaintBake.UDIM.%s", attribute[0] ? attribute : "Active");
+    const float clear[4] = {0,0,0,0};
+    Image *image = BKE_image_add_generated(job.bmain,size,size,name,32,true,
+                                          IMA_GENTYPE_BLANK,clear,false,false,true);
+    if (!image) return OPERATOR_CANCELLED;
+    job.images[output++] = image;
+    ImageTile *first = static_cast<ImageTile *>(image->tiles.first);
+    if (!first) return OPERATOR_CANCELLED;
+    if (first->tile_number != tiles[0]) BKE_image_reassign_tile(image, first, tiles[0]);
+    for (const int number : tiles.drop_front(1)) {
+      ImageTile *tile = BKE_image_add_tile(image, number, nullptr);
+      if (!tile) return OPERATOR_CANCELLED;
+      tile->gen_x = first->gen_x;
+      tile->gen_y = first->gen_y;
+      tile->gen_type = first->gen_type;
+      tile->gen_flag = first->gen_flag;
+      tile->gen_depth = first->gen_depth;
+      std::copy_n(first->gen_color, 4, tile->gen_color);
+      if (!BKE_image_fill_tile(image, tile)) return OPERATOR_CANCELLED;
+    }
+  }
+  if (output != output_count) return OPERATOR_CANCELLED;
+  for (const int number : tiles) {
+    if (bake_tile(C, op, number, Span<Image *>(job.images, output_count)) != OPERATOR_FINISHED) {
+      return OPERATOR_CANCELLED;
+    }
+  }
+  for (int i = 0; i < output_count; ++i) {
+    id_us_min(&job.images[i]->id);
+    id_fake_user_set(&job.images[i]->id);
+    WM_event_add_notifier(C, NC_IMAGE|NA_ADDED, job.images[i]);
+  }
+  job.published = true;
+  return OPERATOR_FINISHED;
+}
+
 static wmOperatorStatus exec(bContext *C, wmOperator *op)
 {
   return bake_tile(C, op, RNA_int_get(op->ptr, "tile"));
