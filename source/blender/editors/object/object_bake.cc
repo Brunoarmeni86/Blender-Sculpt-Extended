@@ -1975,6 +1975,7 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
   ui::Layout &geometry = layout.box();
   geometry.label("Geometry Maps", ICON_NONE);
   uv_selector(geometry, "geometry_uv_map");
+  geometry.prop(op->ptr,"use_map_selection",UI_ITEM_NONE,std::nullopt,ICON_NONE);
   const bool selection = RNA_boolean_get(op->ptr, "use_map_selection");
   const bool create = selection && RNA_boolean_get(op->ptr, "create_new_images");
   if (selection) {
@@ -1994,8 +1995,10 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
   table.use_property_split_set(false);
   ui::Layout &header = table.split(0.55f, true);
   header.label("Map", ICON_NONE);
-  header.label(create ? "Resolution" : "Image Node / Color Size", ICON_NONE);
+  header.label(create ? "Resolution per tile" : "Image Node / Color Size", ICON_NONE);
+  int selected_maps=0;
   for (const MultipassMapInput &input : multipass_map_inputs) {
+    selected_maps += multipass_map_enabled(op,input) ? 1 : 0;
     ui::Layout &row = table.split(0.55f, true);
     if (selection) {
       row.prop(op->ptr, input.enabled_property, UI_ITEM_NONE, std::nullopt, ICON_NONE);
@@ -2013,6 +2016,15 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
   ui::Layout &color_size = color_row.row(true);
   color_size.enabled_set(RNA_boolean_get(op->ptr, "polypaint"));
   color_size.prop(op->ptr, "polypaint_resolution", UI_ITEM_NONE, std::optional<StringRef>(""), ICON_NONE);
+  if (RNA_boolean_get(op->ptr,"polypaint")) {
+    ++selected_maps;
+    for (int i=2;i<=4;++i) {
+      const std::string property="polypaint_attribute_"+std::to_string(i);
+      if (!RNA_string_get(op->ptr,property.c_str()).empty()) ++selected_maps;
+    }
+  }
+  const std::string map_summary=std::to_string(selected_maps)+" selected output maps";
+  table.label(map_summary.c_str(),selected_maps ? ICON_INFO : ICON_ERROR);
 
   if (create) {
     geometry.prop(op->ptr, "auto_udim", UI_ITEM_NONE, std::nullopt, ICON_NONE);
