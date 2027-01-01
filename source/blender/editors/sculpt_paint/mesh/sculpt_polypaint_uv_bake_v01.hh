@@ -1118,6 +1118,66 @@ static bool prepare_staged_job(StagedRasterJob &job, RasterGeometry &geometry,
   return true;
 }
 
+/* Main-thread allocation shared by synchronous and staged jobs.
+ * Caller owns every created ID immediately, including on partial failure. */
+static bool allocate_native_udim_images(Main *bmain, wmOperator *op, const Span<int> tiles,
+                                       const int size, const int output_count,
+                                       Image *(&images)[4], BakeControl *control)
+{
+  if (!bmain || tiles.is_empty() || output_count<1 || output_count>4 ||
+      size<64 || size>16384) return false;
+  for (Image *image : images) if (image) return false;
+  int previous=1000;
+  for (const int number : tiles) {
+    if (number<=previous || number>2000) return false;
+    previous=number;
+  }
+  const char *properties[] = {"attribute", "attribute_2", "attribute_3", "attribute_4"};
+  int output = 0;
+  for (int p = 0; p < 4; ++p) {
+    if (control && control->cancelled()) return false;
+    char attribute[256] = {};
+    RNA_string_get(op->ptr, properties[p], attribute);
+    if (p && !attribute[0]) continue;
+    if (output >= output_count) return false;
+    char name[128];
+    std::snprintf(name, sizeof(name), "PolypaintBake.UDIM.%s", attribute[0] ? attribute : "Active");
+    const float clear[4] = {0,0,0,0};
+    Image *image = BKE_image_add_generated(bmain,size,size,name,32,true,
+                                          IMA_GENTYPE_BLANK,clear,false,false,true);
+    if (!image) return false;
+    images[output++] = image;
+    ImageTile *first = static_cast<ImageTile *>(image->tiles.first);
+    if (!first) return false;
+    if (first->tile_number != tiles[0]) BKE_image_reassign_tile(image, first, tiles[0]);
+    for (const int number : tiles.drop_front(1)) {
+      if (control && control->cancelled()) return false;
+      ImageTile *tile = BKE_image_add_tile(image, number, nullptr);
+      if (!tile) return false;
+      tile->gen_x = first->gen_x;
+      tile->gen_y = first->gen_y;
+      tile->gen_type = first->gen_type;
+      tile->gen_flag = first->gen_flag;
+      tile->gen_depth = first->gen_depth;
+      std::copy_n(first->gen_color, 4, tile->gen_color);
+      if (!BKE_image_fill_tile(image, tile)) return false;
+    }
+  }
+  if (output != output_count) return false;
+  return true;
+}
+
+/* Requires successful prepare_staged_job and no running producer. */
+static bool allocate_staged_udim_images(StagedRasterWMJob &owner, wmOperator *op)
+{
+  auto &job=owner.raster;
+  if (job.slot.load()!=StagedRasterJob::Slot::Idle || job.tiles.empty() ||
+      job.control.phase.load()!=BakeControl::Phase::Allocation) return false;
+  return allocate_native_udim_images(owner.bmain,op,
+      Span<int>(job.tiles.data(),job.tiles.size()),job.settings.resolution,
+      job.color.outputs,owner.images,&job.control);
+}
+
 /* Job-owned native UDIM destinations. The caller supplies sorted, unique
  * occupied tiles and the resolved attribute count. No user images are reused. */
 static wmOperatorStatus bake_tiles(bContext *C,
@@ -1171,38 +1231,9 @@ static wmOperatorStatus bake_tiles(bContext *C,
       }
     }
   } job{CTX_data_main(C)};
-  const char *properties[] = {"attribute", "attribute_2", "attribute_3", "attribute_4"};
-  int output = 0;
-  for (int p = 0; p < 4; ++p) {
-    if (control && control->cancelled()) return OPERATOR_CANCELLED;
-    char attribute[256] = {};
-    RNA_string_get(op->ptr, properties[p], attribute);
-    if (p && !attribute[0]) continue;
-    if (output >= output_count) return OPERATOR_CANCELLED;
-    char name[128];
-    std::snprintf(name, sizeof(name), "PolypaintBake.UDIM.%s", attribute[0] ? attribute : "Active");
-    const float clear[4] = {0,0,0,0};
-    Image *image = BKE_image_add_generated(job.bmain,size,size,name,32,true,
-                                          IMA_GENTYPE_BLANK,clear,false,false,true);
-    if (!image) return OPERATOR_CANCELLED;
-    job.images[output++] = image;
-    ImageTile *first = static_cast<ImageTile *>(image->tiles.first);
-    if (!first) return OPERATOR_CANCELLED;
-    if (first->tile_number != tiles[0]) BKE_image_reassign_tile(image, first, tiles[0]);
-    for (const int number : tiles.drop_front(1)) {
-      if (control && control->cancelled()) return OPERATOR_CANCELLED;
-      ImageTile *tile = BKE_image_add_tile(image, number, nullptr);
-      if (!tile) return OPERATOR_CANCELLED;
-      tile->gen_x = first->gen_x;
-      tile->gen_y = first->gen_y;
-      tile->gen_type = first->gen_type;
-      tile->gen_flag = first->gen_flag;
-      tile->gen_depth = first->gen_depth;
-      std::copy_n(first->gen_color, 4, tile->gen_color);
-      if (!BKE_image_fill_tile(image, tile)) return OPERATOR_CANCELLED;
-    }
+  if (!allocate_native_udim_images(job.bmain,op,tiles,size,output_count,job.images,control)) {
+    return OPERATOR_CANCELLED;
   }
-  if (output != output_count) return OPERATOR_CANCELLED;
   RasterScratch scratch_buffers;
   if (control) control->phase.store(BakeControl::Phase::Raster);
   for (const int number : tiles) {
