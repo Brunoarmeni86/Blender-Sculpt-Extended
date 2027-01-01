@@ -1591,7 +1591,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       const auto setting = [&](const char *name) {
         const std::string base = std::string("polypaint_")+name;
         const int override_value = i ? RNA_int_get(op->ptr,(base+suffix).c_str()) : -1;
-        return override_value < 0 ? RNA_int_get(op->ptr,base.c_str()) : std::max(override_value, std::strcmp(name,"resolution")==0 ? 64 : std::strcmp(name,"samples")==0 ? 1 : 0);
+        return override_value < 0 ? RNA_int_get(op->ptr,base.c_str()) : override_value;
       };
       std::string uv = i ? RNA_string_get(op->ptr,("polypaint_uv_map"+suffix).c_str()) : "";
       if (uv.empty()) uv=RNA_string_get(op->ptr,"polypaint_uv_map");
@@ -1647,22 +1647,16 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   if (color_requested || (geometry_requested && new_targets)) {
     uint64_t estimate = 64ull << 20;
     if (color_requested) {
-      const int base_size=RNA_int_get(op->ptr,"polypaint_resolution");
-      for (int i=1;i<=4;++i) {
-        if (!multipass_color_enabled(op,i)) continue;
-        const std::string suffix=i==1 ? "" : "_"+std::to_string(i);
-        const int override_size=i==1 ? -1 : RNA_int_get(op->ptr,("polypaint_resolution"+suffix).c_str());
-        const int size=override_size<0 ? base_size : override_size;
+      /* Admission and execution consume the same frozen requests. */
+      for (int i=0;i<count;++i) {
+        const int size=requests[i].resolution;
         if (size<64 || size>16384) {
           BKE_report(op->reports,RPT_ERROR,"Color resolution must be 64-16384 pixels or inherit (-1)");
           return OPERATOR_CANCELLED;
         }
         uint64_t tile_count=1;
         if (color_udim) {
-          std::string uv_name=RNA_string_get(op->ptr,("polypaint_uv_map"+suffix).c_str());
-          if (uv_name.empty()) uv_name=RNA_string_get(op->ptr,"polypaint_uv_map");
-          if (uv_name.empty()) uv_name=RNA_string_get(op->ptr,"geometry_uv_map");
-          uv_name=multipass_resolve_uv(geometry_mesh,std::move(uv_name));
+          const std::string &uv_name=requests[i].uv;
           const auto uv=geometry_mesh.attributes().lookup<float2>(uv_name,bke::AttrDomain::Corner);
           if (!uv || (*uv).size()!=geometry_mesh.corners_num) return OPERATOR_CANCELLED;
           /* Bound patch coverage by each face's UV bounding box. Unlike triangle
