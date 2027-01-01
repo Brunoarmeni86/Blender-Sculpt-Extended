@@ -131,6 +131,19 @@
 
 namespace blender::ed::sculpt_paint {
 
+bool polypaint_bake_unpublished(bContext *C, wmOperator *op, PolypaintBakeOutputs &outputs)
+{
+  if (!C || !op || !op->ptr || outputs.count != 0) return false;
+  polypaint_uv_v01::BakeControl control;
+  try {
+    return polypaint_uv_v01::execute_job(C,op,control,false,&outputs)==OPERATOR_FINISHED;
+  }
+  catch (const std::exception &) {
+    BKE_report(op->reports,RPT_ERROR,"Polypaint unpublished bake failed");
+    return false;
+  }
+}
+
 #include "sculpt_facesets_rebuild_l0_v01.hh"
 #include "sculpt_facesets_sculpt_l0_v02.hh"
 #include "sculpt_facesets_mixed_fixture_v03.hh"
