@@ -135,6 +135,7 @@ template<typename UV, typename Cancel, typename RasterBand>
 static void raster_dispatch_bands(const OffsetIndices<int> faces,
                                   const UV &uv,
                                   const int size,
+                                  const int tx,
                                   const int ty,
                                   const bool regional,
                                   std::vector<std::vector<int>> &index,
@@ -152,12 +153,21 @@ static void raster_dispatch_bands(const OffsetIndices<int> faces,
     bool indexed = true;
     for (const int fi : faces.index_range()) {
       if (cancelled()) return;
-      float lo = 1.0f, hi = 0.0f;
-      for (const int ci : faces[fi]) {
-        lo = std::min(lo, uv[ci].y - ty);
-        hi = std::max(hi, uv[ci].y - ty);
+      const IndexRange face=faces[fi];
+      if (face.size()<3) continue;
+      const float2 first_point=uv[face.start()];
+      float lo=first_point.y-ty, hi=lo, left=first_point.x-tx, right=left;
+      for (const int ci : face) {
+        const float2 point=uv[ci];
+        lo=std::min(lo,point.y-ty);
+        hi=std::max(hi,point.y-ty);
+        left=std::min(left,point.x-tx);
+        right=std::max(right,point.x-tx);
       }
-      if (hi < 0.0f || lo > 1.0f) continue;
+      /* Conservative padding preserves boundary candidates despite rounding
+       * in face-center and edge-midpoint arithmetic. */
+      constexpr float pad=0.0001f;
+      if (hi < -pad || lo > 1.0f+pad || right < -pad || left > 1.0f+pad) continue;
       const int first = std::max(0, int(std::floor(std::clamp(lo, 0.0f, 1.0f)*size))-2)/32;
       const int last = std::min(size-1, int(std::ceil(std::clamp(hi, 0.0f, 1.0f)*size))+2)/32;
       if (entries + last - first + 1 > 4000000) { indexed = false; break; }
@@ -434,7 +444,7 @@ static void raster_owned_tile(const OffsetIndices<int> faces, const UV &uv,
     raster_geometry_band(faces,uv,size,tx,ty,samples,full_mask,scratch.covered,
                          failed,cancelled,prepare,begin,end,indexed_faces,indexed);
   };
-  raster_dispatch_bands(faces,uv,size,ty,settings.regional,scratch.regional_index,cancelled,band);
+  raster_dispatch_bands(faces,uv,size,tx,ty,settings.regional,scratch.regional_index,cancelled,band);
 }
 
 /* Finalization is independent of publication and works on job-owned staging. */
@@ -1125,7 +1135,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     raster_owned_tile(faces,uv,*color,settings,tile,consumer,extra_data,scratch,failed,cancelled);
   }
   else {
-    raster_dispatch_bands(faces, uv, size, ty, prepared && settings.regional, scratch.regional_index, cancelled, raster_band);
+    raster_dispatch_bands(faces, uv, size, tx, ty, prepared && settings.regional, scratch.regional_index, cancelled, raster_band);
   }
   const auto abort_cancelled = [&]() {
     if (!cancelled()) return false;
