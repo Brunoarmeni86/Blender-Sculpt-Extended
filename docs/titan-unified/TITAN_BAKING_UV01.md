@@ -29,3 +29,8 @@ Commit `d99384cb264336fa5d27109f336e65ac7c9ac2c4` adds an internal bake_tiles he
 ## UV02-B6 cumulative synchronous rollback
 
 `5a8fef9695723b12ad745d0f7c966790456b8977` defers geometry publication and node insertion until color succeeds. `7faec3a4fae02ee8d1c324a1f688bd69f38f7ec8` tracks image identities newly appearing during synchronous child operator calls and rolls back earlier color groups on failure. This assumes exclusive synchronous execution and that child operators create only output images; explicit ownership transfer is preferable for future asynchronous jobs. Existing geometry destinations are not transactional. No compilation or qualification performed. UV03 cancellation and progress remain pending.
+
+
+## UV03-A/B synchronous job control
+
+`01fb9b733dd88270b4665d1ee8ed26a9d369b6b7` adds optional atomic cooperative cancellation and tile completion accounting. `173d62d72245333dfc740633bad19ad23dc50615` connects a per-invocation BakeControl to the synchronous operator, records discovery/allocation/raster/publication/terminal phases and total/current/completed tiles, and checks cancellation during discovery and allocation. No external stop producer or progress UI is connected. Context, mesh, RNA and Main remain synchronous; do not move this adapter to a worker thread. Explicit ownership transfer and immutable prepared payload are required for WM Jobs. No compilation or tests performed.
