@@ -7303,6 +7303,14 @@ MultiresBakePrepared *RE_multires_bake_prepare(MultiresBakeRender &bake)
   return prepared.release();
 }
 
+MultiresBakePrepared *RE_multires_bake_prepare_group(MutableSpan<MultiresBakeRender> passes)
+{
+  if (passes.size() < 2 || passes.size() > 8) return nullptr;
+  auto prepared = std::make_unique<MultiresBakePrepared>();
+  if (!bake_passes_impl(passes, prepared.get())) return nullptr;
+  return prepared.release();
+}
+
 bool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &prepared)
 {
   if (prepared.pass_count != 1 || prepared.consumed || !prepared.level_mesh || bake.base_mesh || bake.multires_modifier ||
