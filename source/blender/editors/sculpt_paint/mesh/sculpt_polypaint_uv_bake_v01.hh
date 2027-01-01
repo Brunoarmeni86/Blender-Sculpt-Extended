@@ -638,6 +638,7 @@ struct StagedRasterWMJob {
   Image *images[4] = {};
   wmWindowManager *locked_wm = nullptr;
   bool published = false;
+  bool previous_break = false;
 
   /* Main-thread only, after producer return, or before enqueue.
    * Clear each ownership entry before freeing; repeated rollback is harmless. */
@@ -661,6 +662,7 @@ static void staged_raster_wm_free(void *data)
 {
   auto *owner=static_cast<StagedRasterWMJob *>(data);
   wmWindowManager *wm=owner->locked_wm;
+  const bool previous_break=owner->previous_break;
   if (!owner->published) {
     owner->raster.finish_after_join(false);
     owner->rollback_images();
@@ -668,6 +670,7 @@ static void staged_raster_wm_free(void *data)
   delete owner;
   if (wm) {
     G.is_rendering=false;
+    G.is_break=previous_break;
     WM_locked_interface_set(wm,false);
   }
   WM_main_add_notifier(NC_IMAGE,nullptr);
@@ -844,6 +847,7 @@ static bool enqueue_staged_udim_job(bContext *C, StagedRasterWMJob *owner)
   WM_jobs_timer(wm_job,0.2,NC_IMAGE,NC_IMAGE,staged_raster_wm_timer_step);
   WM_jobs_callbacks_ex(wm_job,staged_raster_wm_start,nullptr,nullptr,nullptr,
                        staged_raster_wm_completed,staged_raster_wm_canceled);
+  owner->previous_break=G.is_break;
   G.is_break=false;
   owner->locked_wm=wm;
   G.is_rendering=true;
@@ -1428,6 +1432,15 @@ static wmOperatorStatus bake_tiles(bContext *C,
 static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &control,
                                     const bool staged = false)
 {
+  /* Reject overlapping native bake jobs before snapshots or image allocation.
+   * This also protects synchronous calls while a staged job owns the UI. */
+  auto *wm=CTX_wm_manager(C);
+  auto *scene=CTX_data_scene(C);
+  if (G.is_rendering || (wm && scene &&
+      WM_jobs_test(wm,scene,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE))) {
+    BKE_report(op->reports,RPT_ERROR,"Another render or bake job is active");
+    return OPERATOR_CANCELLED;
+  }
   if (!RNA_boolean_get(op->ptr, "auto_udim")) {
     control.total_tiles.store(1);
     control.active_tile.store(RNA_int_get(op->ptr, "tile"));
