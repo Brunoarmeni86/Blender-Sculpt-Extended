@@ -1706,8 +1706,16 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       if (uv.empty()) uv=RNA_string_get(op->ptr,"geometry_uv_map");
       uv = multipass_resolve_uv(*id_cast<Mesh *>(active->data), std::move(uv));
       if (uv.empty()) return OPERATOR_CANCELLED;
-      requests[count++] = {attribute,setting("resolution"),setting("samples"),setting("margin"),
-                           std::max(1001,setting("tile")),uv,false};
+      const int resolution = setting("resolution");
+      const int samples = setting("samples");
+      const int margin = setting("margin");
+      const int tile = setting("tile");
+      if (resolution < 64 || resolution > 16384 || samples < 1 || samples > 4 ||
+          margin < 0 || margin > 64 || tile < 1001 || tile > 2000) {
+        BKE_report(op->reports, RPT_ERROR, "Invalid Polypaint output settings");
+        return OPERATOR_CANCELLED;
+      }
+      requests[count++] = {attribute,resolution,samples,margin,tile,uv,false};
     }
   }
   const Mesh &geometry_mesh = *id_cast<Mesh *>(object->data);
@@ -2325,6 +2333,9 @@ static wmOperatorStatus multiresbake_multipass_invoke(bContext *C, wmOperator *o
    * explicit caller override and the legacy EXEC_DEFAULT API default. */
   if (!RNA_struct_property_is_set(op->ptr, "auto_udim")) {
     RNA_boolean_set(op->ptr, "auto_udim", true);
+  }
+  if (!RNA_struct_property_is_set(op->ptr, "polypaint_auto_udim")) {
+    RNA_boolean_set(op->ptr, "polypaint_auto_udim", true);
   }
   for (int i=2;i<=4;++i) {
     const std::string property="polypaint_enabled_"+std::to_string(i);
