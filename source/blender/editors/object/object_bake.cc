@@ -1544,12 +1544,19 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       RNA_int_set(&props,"samples",requests[i].samples);
       RNA_int_set(&props,"margin",requests[i].margin);
       uint64_t group_tiles = 0;
+      int group_images = 0;
+      if (!transaction.bmain) {
+        WM_operator_properties_free(&props);
+        return false;
+      }
       Set<Image *> before;
       for (Image &image : transaction.bmain->images) before.add(&image);
+      transaction.created.reserve(transaction.created.size()+group_count);
       const wmOperatorStatus status = WM_operator_name_call_ptr(C, type, wm::OpCallContext::ExecDefault, &props, nullptr);
       for (Image &image : transaction.bmain->images) {
         if (!before.contains(&image)) {
           transaction.created.append({&image, image.id.session_uid});
+          ++group_images;
           if (image.source == IMA_SRC_TILED) {
             for (const ImageTile &tile : image.tiles) {
               (void)tile;
@@ -1562,7 +1569,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         }
       }
       WM_operator_properties_free(&props);
-      if (G.is_break || !(status & OPERATOR_FINISHED)) {
+      if (G.is_break || !(status & OPERATOR_FINISHED) || group_images != group_count) {
         BKE_reportf(op->reports, RPT_ERROR, "Multipass phase %d failed after %d of %d color maps (%llu output tiles)", int(phase), completed_color_maps, count, static_cast<unsigned long long>(completed_color_tiles));
         return false;
       }
