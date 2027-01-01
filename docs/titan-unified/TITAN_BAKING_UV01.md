@@ -24,3 +24,8 @@ Commit `d99384cb264336fa5d27109f336e65ac7c9ac2c4` adds an internal bake_tiles he
 ## UV02-B3/B7 — operator and Multipass routing
 
 `704284010da36d12ebb47a21d0c8c099ccf8b807`: opt-in auto_udim on the Polypaint operator, occupied corner-patch clipping and sorted tile dispatch. `c2590efa3b4e7f40f260414136371770c5e15355`: Multipass polypaint_auto_udim checkbox, property forwarding, compatible grouping independent of manual tile in automatic mode, UV range preflight. Default remains legacy single tile. Patch occupancy and subpixel coverage can differ for tiny or folded patches; qualification required. Rollback currently scoped to each color group, not entire Multipass. Scratch reuse, per-attribute preview, full cancellation and cumulative tests remain pending. No compilation or tests performed.
+
+
+## UV02-B6 cumulative synchronous rollback
+
+`5a8fef9695723b12ad745d0f7c966790456b8977` defers geometry publication and node insertion until color succeeds. `7faec3a4fae02ee8d1c324a1f688bd69f38f7ec8` tracks image identities newly appearing during synchronous child operator calls and rolls back earlier color groups on failure. This assumes exclusive synchronous execution and that child operators create only output images; explicit ownership transfer is preferable for future asynchronous jobs. Existing geometry destinations are not transactional. No compilation or qualification performed. UV03 cancellation and progress remain pending.
