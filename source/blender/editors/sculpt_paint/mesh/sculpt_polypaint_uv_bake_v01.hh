@@ -316,7 +316,7 @@ static RasterFinalizeResult raster_finalize_pixels(
     }
   }
   /* Empty sampled coverage is distinct from missing color or invalid geometry.
-   * Keep fail-closed behavior until an explicit empty-tile policy is qualified. */
+   * Callers decide whether to retain a transparent UDIM tile or reject it. */
   if (!painted) return {RasterFinalizeStatus::Empty,0};
   for (int i=0;i<pixels_num;++i) {
     if ((i & 65535) == 0 && cancelled()) return {RasterFinalizeStatus::Cancelled,0};
@@ -650,7 +650,14 @@ struct StagedRasterJob {
       raster_owned_tile(faces,uv,color,settings,tiles[next_tile],consumer,extra,scratch,failed,cancelled);
       result=raster_finish_tile(failed.load(),scratch,settings,consumer,scratch.staging.data(),
                                 extra,outputs,cancelled);
-      if (result.status!=RasterFinalizeStatus::Success || cancelled() ||
+      if (result.status==RasterFinalizeStatus::Empty) {
+        std::fill_n(scratch.staging.data(),int64_t(pixels)*4,0.0f);
+        for (int i=0;i<outputs-1;++i) {
+          std::fill_n(extra[i],int64_t(pixels)*4,0.0f);
+        }
+      }
+      if ((result.status!=RasterFinalizeStatus::Success &&
+           result.status!=RasterFinalizeStatus::Empty) || cancelled() ||
           scratch.retained_bytes()>scratch_budget) return fail();
     }
     catch (const std::exception &) { record_failure(Failure::Exception); return fail(); }
@@ -1228,7 +1235,17 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   const RasterFinalizeResult finalized = raster_finish_tile(
       failed.load(std::memory_order_relaxed),scratch,settings,consumer,pixels,
       extra_data,output_count,cancelled);
-  if (finalized.status != RasterFinalizeStatus::Success) {
+  const bool empty_udim = finalized.status == RasterFinalizeStatus::Empty &&
+                          !destinations.is_empty();
+  if (empty_udim) {
+    std::fill_n(pixels,int64_t(pixels_num)*4,0.0f);
+    for (int i=0;i<output_count-1;++i) {
+      std::fill_n(extra_data[i],int64_t(pixels_num)*4,0.0f);
+    }
+    BKE_reportf(op->reports,RPT_WARNING,
+                "UDIM %d has no covered subpixel samples; retained transparent tile",tile);
+  }
+  if (finalized.status != RasterFinalizeStatus::Success && !empty_udim) {
     if (abort_cancelled()) return OPERATOR_CANCELLED;
     discard_extras();
     discard_output();
