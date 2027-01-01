@@ -512,6 +512,186 @@
       "source": "a5a4d67303441a0a7529e50c159bc07a14858308",
       "status": "IMPLEMENTED_QUALIFICATION_PENDING",
       "limitation": "No adoption or mutation; H05-H11 evidence pending"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": [
+        "BSE_RC2_HIGH_LAYER_OWNER=1",
+        "BSE_RC2_HIGH_INTERN=1"
+      ],
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-027",
+      "component": "H05 detached layer ownership",
+      "source": "26385818c2771d4fd143903c76cbe7ddae3f9c69",
+      "run": 51188916315,
+      "replay": 51213989996,
+      "status": "PASS_NATIVE_PRIVATE_ORACLE_REPLAY",
+      "metrics": {
+        "native_tests": 67,
+        "private_exact_cases": 4,
+        "avoided_copy_request_bytes": 99144
+      },
+      "limitation": "Initial oracle failed unequal receipt populations; replay corrected, no new native execution"
+    },
+    {
+      "files": null,
+      "functions": [
+        "ScopedNativeHighOwner"
+      ],
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-028",
+      "component": "H06 scoped native owner",
+      "source": "bd6dadf0d427ee91466fb716ec00c0c81908c072",
+      "status": "HISTORICAL_NATIVE_PASS_REPORTED",
+      "metrics": {
+        "tests": 72
+      },
+      "limitation": "Run ID not recovered; no synchronization or production writer admission"
+    },
+    {
+      "files": null,
+      "functions": [
+        "ScopedLayerHighOwner::materialize_for_structural_write",
+        "ScopedLayerHighOwner::retire_before_descriptor_release"
+      ],
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-029",
+      "component": "H07 structural handoff",
+      "source": "c4342144014a638b0f7a243e018b42b24f7798c9",
+      "test_commit": "b4ab7ba5aef1aa21c60db1b6acdd0128cc9f4d6d",
+      "status": "IMPLEMENTED_QUALIFICATION_PENDING"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-030",
+      "component": "B01 layer runtime attachment",
+      "source": "d61cfe3e43fbaf15648d08b9ba931c1d5657732d",
+      "run": 51320770841,
+      "status": "HISTORICAL_SUCCESS_REPORTED",
+      "limitation": "File and MemFile interoperability not established"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-031",
+      "component": "C01 PERF02 regional staging",
+      "source": "b303ea7f2d6dc8f7b9363b8fd67c1b8aa45c7542",
+      "run": 51321231962,
+      "status": "HISTORICAL_SUCCESS_REPORTED",
+      "limitation": "No live master admission; exact test count pending"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": [
+        "BLENDER_MULTIRES_HIGH_ADOPT_NEW_FINAL_A=1",
+        "BLENDER_MULTIRES_HIGH_SHARE_FINAL_A=1"
+      ],
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-032",
+      "component": "FINAL-A writable master admission",
+      "source": "10e8bd60270dc2e63d23e33cf06001c007b64d21",
+      "commits": [
+        "26d202217de3be85fac4f6561f4121c14fde466e"
+      ],
+      "status": "EXPERIMENTAL_DEFAULT_OFF"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-033",
+      "component": "FINAL-AB native primitives",
+      "source": "5964eb164d99180207338a4379a7db6cee876232",
+      "run": 51334193443,
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "tests": 93
+      }
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-034",
+      "component": "FINAL-C02 payload exchange",
+      "source": "3d1b0766ec11a3ba5dbdec864ed4950e3eb497a9",
+      "run": 51340661941,
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "tests": 94
+      }
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-035",
+      "component": "FINAL-C02.5 cumulative adoption",
+      "source": "23269a72420382e030b8fcb90b6124a44b7229f6",
+      "run": 51354460332,
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "tests": 106,
+        "stack_tests": 12
+      },
+      "limitation": "Preparation refusal is not allocator failure; exclusive allocation provenance and reader retirement caller obligations"
     }
   ]
 }
