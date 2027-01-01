@@ -272,12 +272,14 @@ template<typename Cancel>
 static bool raster_expand_margin(Array<uint16_t> &covered, float *pixels,
                                  float *const (&extra_data)[3], const int output_count,
                                  const int size, const int pixels_num, const int margin,
+                                 std::vector<int> &frontier, std::vector<int> &next,
                                  const Cancel &cancelled)
 {
   if (cancelled()) return false;
+  frontier.clear();
+  next.clear();
   if (margin <= 0) return true;
   try {
-    std::vector<int> frontier, next;
     for (int i=0;i<pixels_num;++i) {
       if ((i & 65535) == 0 && cancelled()) return false;
       if (!covered[i]) continue;
@@ -332,6 +334,8 @@ static void raster_publish_images(bContext *C, const Span<Image *> images, const
 /* Job-local scratch. Every tile resets contents before any raster worker starts.
  * Direct image mode keeps only coverage arrays, not redundant staging pixels. */
 struct RasterScratch {
+  std::vector<int> margin_frontier;
+  std::vector<int> margin_next;
   Array<float> staging;
   Array<uint16_t> covered;
   Array<float> extra_pixels[3];
@@ -609,7 +613,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   }
   const int painted = finalized.painted;
   if (!raster_expand_margin(covered,pixels,extra_data,output_count,size,pixels_num,
-                            settings.margin,cancelled)) {
+                            settings.margin,scratch.margin_frontier,scratch.margin_next,cancelled)) {
     if (abort_cancelled()) return OPERATOR_CANCELLED;
     discard_extras();
     discard_output();
