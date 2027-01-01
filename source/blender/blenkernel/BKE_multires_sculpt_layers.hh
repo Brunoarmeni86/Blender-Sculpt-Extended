@@ -402,6 +402,22 @@ PolypaintBakePatch polypaint_bake_patch_prepare(const MultiresModifierData &mmd,
                                                const Mesh &mesh,
                                                const char *attribute,
                                                int corner);
+/** Detached color patch. No pointer to a live modifier or mesh.
+ * Capture is main-thread only; sampling is read-only. */
+struct PolypaintOwnedBakePatch {
+  std::vector<float> colors;
+  float base[4][4] = {};
+  int level = 0;
+  bool valid = false;
+};
+bool polypaint_owned_bake_patch_capture(const MultiresModifierData &mmd,
+                                       const Mesh &mesh,
+                                       const char *attribute,
+                                       int corner,
+                                       uint64_t &remaining_bytes,
+                                       PolypaintOwnedBakePatch &result);
+bool polypaint_owned_bake_patch_sample(const PolypaintOwnedBakePatch &patch,
+                                      float u, float v, float rgba[4]);
 bool polypaint_bake_patch_sample(const PolypaintBakePatch &patch,
                                  float u, float v, float rgba[4]);
 bool polypaint_sample_with_base(const MultiresModifierData &mmd,
