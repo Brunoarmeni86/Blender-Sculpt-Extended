@@ -692,6 +692,216 @@
         "stack_tests": 12
       },
       "limitation": "Preparation refusal is not allocator failure; exclusive allocation provenance and reader retirement caller obligations"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-036",
+      "component": "C02.6 terminal Separate L3",
+      "source": "cc73c8eda4ec",
+      "run": 51372944574,
+      "status": "PASS_SCOPED",
+      "metrics": {
+        "undo_redo_cycles": 3,
+        "restored_snapshots": 6
+      },
+      "limitation": "106 prior tests reused; diagnostic L3 only"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-037",
+      "component": "PERF02 F2 direct diagnostic",
+      "source": "f337cb54bedd96bbd7ced4ffcf58c627caa6bc38",
+      "run": 51619809463,
+      "status": "PASS_SCOPED",
+      "metrics": {
+        "native_tests": 99,
+        "L5_cases": 11
+      }
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-038",
+      "component": "F3 exclusive rollback REC and channel witnesses",
+      "source": "f329bc8f62a820e157f06ddc9928d4e8b3fa8719",
+      "run": 51644921782,
+      "status": "PASS_DIAGNOSTIC",
+      "metrics": {
+        "native_tests": 106,
+        "fault_cases": 44,
+        "L5_F2_operator_s": 1.073041,
+        "L5_F3_operator_s": 0.993352
+      },
+      "limitation": "Distinct fault scenarios, not repeated benchmark; no production Separate"
+    },
+    {
+      "files": [
+        "multires_native_high_owner_v02.hh"
+      ],
+      "functions": null,
+      "flags": [
+        "BLENDER_MULTIRES_HIGH_SEPARATE_TRANSACTION_V01=1"
+      ],
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-039",
+      "component": "F4 reversible HIGH authority journal",
+      "commits": [
+        "5ceb990d10104d1d926672be5c0c4782dd11742c",
+        "d897263f21ecd475ec2039f26d697774bc3ed737"
+      ],
+      "run": 51652771904,
+      "status": "PASS_SCOPED",
+      "metrics": {
+        "native_tests": 110,
+        "diagnostic_cases": 44,
+        "L3_reused_bytes": 9600
+      },
+      "limitation": "Late MemFile rollback and terminal L3 pass; preparation copies retained"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": [
+        "BLENDER_MULTIRES_SEPARATE_F5_SINGLE_PASS=1"
+      ],
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-040",
+      "component": "F5 private single pass rebase",
+      "status": "IMPLEMENTED_QUALIFICATION_PENDING",
+      "limitation": "Discardable private children only; ordinary live rebase retains both passes"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-041",
+      "component": "F5 compact child ordered directories",
+      "status": "IMPLEMENTED_QUALIFICATION_PENDING",
+      "limitation": "Exact corner identity mapping; High payload still copied"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-042",
+      "component": "F5 numeric hot loop reduction",
+      "status": "IMPLEMENTED_QUALIFICATION_PENDING",
+      "limitation": "Scratch page pointers; arithmetic bypass only for exact identity mapping and normal floats"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": [
+        "BLENDER_MULTIRES_SEPARATE_FULL_DETACH_AUDIT=1"
+      ],
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-043",
+      "component": "F5 incremental detached provenance",
+      "status": "IMPLEMENTED_QUALIFICATION_PENDING",
+      "limitation": "Expected O(N+K) vs O(N*K), not measured"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": [
+        "BLENDER_MULTIRES_SEPARATE_F5_SINGLE_PASS=1",
+        "BLENDER_MULTIRES_SEPARATE_F5_BILATERAL=1"
+      ],
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-044",
+      "component": "F5 bilateral detached preparation",
+      "source": "81523dcb6189813eba57f05fc02a28eb9b88a7cf",
+      "status": "IMPLEMENTED_QUALIFICATION_PENDING"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": [
+        "BLENDER_MULTIRES_SEPARATE_F5_RETAIN_PROBE=1",
+        "BLENDER_MULTIRES_SEPARATE_F5_RETAIN_REBASE=1"
+      ],
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-045",
+      "component": "F5 retained regional rebase probe",
+      "source": "e613f71d2a04ca4b6e016c918234f62ccee1c07b",
+      "status": "IMPLEMENTED_QUALIFICATION_PENDING",
+      "limitation": "Detached only; no publication"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)",
+      "id": "OPT-046",
+      "component": "F5 mixed directory staging",
+      "source": "dd3a1bcf2616edcaabaf55224042e3a8502ffb81",
+      "status": "IMPLEMENTED_QUALIFICATION_PENDING",
+      "limitation": "Staging does not consume ledger; later integration qualification separate"
     }
   ]
 }
