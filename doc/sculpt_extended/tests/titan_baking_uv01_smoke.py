@@ -68,6 +68,7 @@ before = {im.name for im in bpy.data.images}
 try:
     result = bpy.ops.object.bake_multires_multipass(
         use_map_selection=True, create_new_images=False,
+        protect_existing_images=False,
         geometry_uv_map=alternate.name, bake_normal=True, normal_node=node.name,
         bake_vector_tangent=False, bake_vector_object=False,
         bake_displacement=False, polypaint=False)
