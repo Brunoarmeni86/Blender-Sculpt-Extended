@@ -5,6 +5,7 @@
 #include <exception>
 #include <mutex>
 #include <condition_variable>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #ifdef _WIN32
@@ -504,13 +505,22 @@ struct StagedRasterJob {
   }
 
   /* Called by the producer only. No Blender API is allowed here. */
-  void run_producer()
+  template<typename Stop>
+  void run_producer(const Stop &external_stop)
   {
+    const auto cancelled = [&]() {
+      if (external_stop()) control.stop.store(true);
+      return control.cancelled();
+    };
     for (;;) {
-      if (!compute_next()) return;
+      if (!compute_next(cancelled)) return;
       std::unique_lock<std::mutex> lock(slot_mutex);
-      slot_changed.wait(lock,[&] { return control.cancelled() || slot.load()!=Slot::Ready; });
-      if (control.cancelled()) {
+      /* WM kill joins before its main-thread callbacks. Never depend on
+       * those callbacks to wake a producer awaiting a tile copy. */
+      while (!cancelled() && slot.load()==Slot::Ready) {
+        slot_changed.wait_for(lock,std::chrono::milliseconds(25));
+      }
+      if (cancelled()) {
         slot.store(Slot::Cancelled);
         lock.unlock();
         slot_changed.notify_all();
@@ -521,11 +531,11 @@ struct StagedRasterJob {
   }
   RasterFinalizeResult result{RasterFinalizeStatus::Cancelled,0};
 
-  bool compute_next()
+  template<typename Cancel>
+  bool compute_next(const Cancel &cancelled)
   {
     Slot expected = Slot::Idle;
     if (!slot.compare_exchange_strong(expected,Slot::Computing)) return false;
-    const auto cancelled = [&]() { return control.cancelled(); };
     const auto fail = [&]() {
       control.active_tile.store(0);
       set_slot(cancelled() ? Slot::Cancelled : Slot::Failed);
