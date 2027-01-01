@@ -128,3 +128,15 @@ Open implementation/qualification boundaries: native WM stop synchronization, si
 ### UV04-A — frozen color settings
 
 033fa0279fc40d5dd5c7cfc0fffa1ec2caffc1a9 validates resolved resolution, samples, margin and tile before allocation, rejects invalid secondary overrides instead of clamping, and defaults interactive color UDIM on while preserving explicit overrides and EXEC_DEFAULT behavior. Source only; no build or tests. U10 pin must be refreshed before authorized dispatch.
+
+
+### UV04-D2/D3 — mixed synchronous publication checkpoint (2027-01-01)
+
+Status: SOURCE_IMPLEMENTED / QUALIFICATION_PENDING for the **new-image synchronous** boundary. No build, test, workflow dispatch or release performed.
+
+- f6be4387f51e6d0cb772fe3437880cefdd26a834 exposes the internal synchronous Polypaint producer with a fixed-capacity unpublished image handoff. The standalone operator is unchanged by the parent integration.
+- 1ad20b687450e6a1a840538b3313909b3249bc3b: Multipass now consumes the producer's explicit pointer/session-UID output slots instead of inferring ownership from changes to Main. Each group is checked for live identity, exact count, no repeated addresses, and one real allocation user; the journal is fixed capacity and populated before each call. Rollback checks live identity and frees exclusively owned staged outputs on rejection. Image users are converted to fake-user retention only after the entire request succeeds; both color and generated geometry journals are preflighted before adoption, with image notifications after adoption. Existing geometry writes remain nontransactional; protected mode rejects them. Corrects OffsetIndices iteration in color memory admission. A raw Main entry during staging is not isolation from all possible observers; the code avoids publishing fake users/notifiers until adoption. An externally acquired or changed ID is deliberately not freed. Optional node insertion is a distinct, best-effort stage after image adoption.
+- 809facd6abf1e6034bbd7e9b312dc5dfd28de2fc: extends the UV03 synthetic screen with grouped/ungrouped color-only and mixed geometry/color success, image retention and pixel witnesses, late second-group empty manual tile refusal with full staged-image rollback, pre-existing image preservation, high-row automatic UDIM, and active-UV preservation. Not executed.
+- 8648784a368cdd519800631b7339fb3080cc91ec: explicitly opts into nontransactional legacy geometry destination validation in UV01's missing-tile test rather than unintentionally testing the newer protected-mode refusal. Not executed.
+
+Still pending: native compilation and linkage, actual image user counts/UID lifetime, full image-buffer and source-mesh regression, real sculpt fixtures and GUI, synchronous cancellation latency, staged WM cancellation/lifetime, undo/persistence, measured peak RAM and complete qualified benchmark. The joint adoption is not a transaction over existing destinations or node insertion. No experimental flag becomes default and no protected release is promoted. U10 must pin this final documentation commit on its manual-only workflow before dispatch.
