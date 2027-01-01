@@ -329,12 +329,28 @@ static void raster_publish_images(bContext *C, const Span<Image *> images, const
   }
 }
 
+/* Job-local scratch. Every tile resets contents before any raster worker starts.
+ * Direct image mode keeps only coverage arrays, not redundant staging pixels. */
+struct RasterScratch {
+  Array<float> staging;
+  Array<uint16_t> covered;
+  Array<float> extra_pixels[3];
+  Array<uint16_t> extra_coverage[3];
+  template<typename T>
+  static void reset(Array<T> &buffer, const int64_t count)
+  {
+    if (buffer.size() != count) buffer = Array<T>(count, T(0));
+    else std::fill(buffer.begin(),buffer.end(),T(0));
+  }
+};
+
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
                                   BakeControl *control = nullptr,
                                   const RasterSettings *captured = nullptr,
                                   const RasterGeometry *geometry = nullptr,
-                                  const RasterColor *color = nullptr)
+                                  const RasterColor *color = nullptr,
+                                  RasterScratch *shared_scratch = nullptr)
 {
   const RasterSettings settings = captured ? *captured : capture_raster_settings(op);
   const auto cancelled = [&]() { return control && control->cancelled(); };
@@ -455,14 +471,22 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     }
     return true;
   };
-  Array<float> staging(direct ? 0 : int64_t(pixels_num)*4, 0.0f);
+  RasterScratch local_scratch;
+  RasterScratch &scratch = shared_scratch ? *shared_scratch : local_scratch;
+  auto &staging = scratch.staging;
+  auto &covered = scratch.covered;
+  auto &extra_pixels = scratch.extra_pixels;
+  auto &extra_coverage = scratch.extra_coverage;
+  RasterScratch::reset(staging,direct ? 0 : int64_t(pixels_num)*4);
+  RasterScratch::reset(covered,pixels_num);
+  for (int i=0;i<3;++i) {
+    RasterScratch::reset(extra_coverage[i],i<output_count-1 ? pixels_num : 0);
+    RasterScratch::reset(extra_pixels[i],!direct && i<output_count-1 ? int64_t(pixels_num)*4 : 0);
+  }
   if (direct && !create_output()) return OPERATOR_CANCELLED;
   float *pixels = direct ? image_pixels : staging.data();
   if (direct) std::fill_n(pixels, int64_t(pixels_num)*4, 0.0f);
-  Array<uint16_t> covered(pixels_num, uint16_t(0));
   const ColorPixelConsumer consumer{pixels, covered.data(), sample_count};
-  Array<float> extra_pixels[3];
-  Array<uint16_t> extra_coverage[3];
   Image *extra_images[3] = {};
   ImBuf *extra_ibufs[3] = {};
   void *extra_locks[3] = {};
@@ -492,7 +516,6 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
            (extra->channels == 0 || extra->channels == 4) && extra->float_buffer.data && (extra_data[i]=extra->float_data_for_write());
   };
   for (int i=0;i<output_count-1;++i) {
-    extra_coverage[i] = Array<uint16_t>(pixels_num, uint16_t(0));
     if (direct) {
       if (!create_extra(i)) {
         discard_extras();
@@ -502,7 +525,6 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
       std::fill_n(extra_data[i],int64_t(pixels_num)*4,0.0f);
     }
     else {
-      extra_pixels[i] = Array<float>(int64_t(pixels_num)*4, 0.0f);
       extra_data[i]=extra_pixels[i].data();
     }
   }
@@ -747,11 +769,12 @@ static wmOperatorStatus bake_tiles(bContext *C,
     }
   }
   if (output != output_count) return OPERATOR_CANCELLED;
+  RasterScratch scratch_buffers;
   if (control) control->phase.store(BakeControl::Phase::Raster);
   for (const int number : tiles) {
     if (control) control->active_tile.store(number);
     if (control && control->cancelled()) return OPERATOR_CANCELLED;
-    if (bake_tile(C, op, number, Span<Image *>(job.images, output_count), control, &settings, geometry, use_owned ? &color : nullptr) != OPERATOR_FINISHED) {
+    if (bake_tile(C, op, number, Span<Image *>(job.images, output_count), control, &settings, geometry, use_owned ? &color : nullptr, &scratch_buffers) != OPERATOR_FINISHED) {
       return OPERATOR_CANCELLED;
     }
     if (control) control->completed_tiles.fetch_add(1, std::memory_order_relaxed);
