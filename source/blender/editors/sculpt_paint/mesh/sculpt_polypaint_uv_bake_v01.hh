@@ -874,7 +874,7 @@ static bool enqueue_staged_udim_job(bContext *C, StagedRasterWMJob *owner)
   auto *wm=CTX_wm_manager(C);
   auto *window=CTX_wm_window(C);
   auto *scene=CTX_data_scene(C);
-  if (!wm || !window || !scene || G.is_rendering ||
+  if (!wm || !window || !scene || G.is_rendering || WM_jobs_has_running(wm) ||
       WM_jobs_test(wm,scene,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE)) return false;
   for (int i=0;i<owner->raster.color.outputs;++i) {
     if (!owner->owns_live(i)) return false;
