@@ -315,6 +315,8 @@ static RasterFinalizeResult raster_finalize_pixels(
       if (covered[i] != extra_coverage[j][i]) return {RasterFinalizeStatus::CoverageMismatch,0};
     }
   }
+  /* Empty sampled coverage is distinct from missing color or invalid geometry.
+   * Keep fail-closed behavior until an explicit empty-tile policy is qualified. */
   if (!painted) return {RasterFinalizeStatus::Empty,0};
   for (int i=0;i<pixels_num;++i) {
     if ((i & 65535) == 0 && cancelled()) return {RasterFinalizeStatus::Cancelled,0};
@@ -1232,7 +1234,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     discard_output();
     BKE_report(op->reports,RPT_ERROR,
         finalized.status == RasterFinalizeStatus::Missing ? "Color samples unavailable or non-finite; no image created" :
-        finalized.status == RasterFinalizeStatus::Empty ? "No UV coverage in selected tile" :
+        finalized.status == RasterFinalizeStatus::Empty ? "No covered subpixel samples in selected tile; check UV area or increase resolution or samples" :
         finalized.status == RasterFinalizeStatus::MarginFailed ? "Polypaint margin allocation failed" :
         "Polypaint group coverage mismatch");
     return OPERATOR_CANCELLED;
