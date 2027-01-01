@@ -1293,8 +1293,9 @@ static bool prepare_staged_job(StagedRasterJob &job, RasterGeometry &geometry,
     if (patch.colors.capacity()>remaining/sizeof(float) ||
         !charge(uint64_t(patch.colors.capacity())*sizeof(float))) return false;
   }
-  const uint64_t image_bytes=uint64_t(settings.resolution)*settings.resolution*
-      16*color.outputs*uint64_t(tiles.size());
+  /* Float RGBA plus possible byte display cache; charge per-tile metadata. */
+  const uint64_t image_bytes=(uint64_t(settings.resolution)*settings.resolution*20+
+      (64ull<<10))*color.outputs*uint64_t(tiles.size());
   if (!charge(image_bytes) || !charge(scratch_budget) ||
       !charge(sizeof(StagedRasterJob))) return false;
   std::vector<int> tile_list;
@@ -1348,9 +1349,11 @@ static bool allocate_native_udim_images(Main *bmain, wmOperator *op, const Span<
                                           IMA_GENTYPE_BLANK,clear,false,false,true);
     if (!image) return false;
     images[output++] = image;
+    if (image->source!=IMA_SRC_TILED) return false;
     ImageTile *first = static_cast<ImageTile *>(image->tiles.first);
     if (!first) return false;
     if (first->tile_number != tiles[0]) BKE_image_reassign_tile(image, first, tiles[0]);
+    if (!BKE_image_get_tile(image,tiles[0])) return false;
     for (const int number : tiles.drop_front(1)) {
       if (control && control->cancelled()) return false;
       ImageTile *tile = BKE_image_add_tile(image, number, nullptr);
@@ -1361,7 +1364,7 @@ static bool allocate_native_udim_images(Main *bmain, wmOperator *op, const Span<
       tile->gen_flag = first->gen_flag;
       tile->gen_depth = first->gen_depth;
       std::copy_n(first->gen_color, 4, tile->gen_color);
-      if (!BKE_image_fill_tile(image, tile)) return false;
+      if (!BKE_image_fill_tile(image, tile) || !BKE_image_get_tile(image,number)) return false;
     }
   }
   if (output != output_count) return false;
@@ -1404,7 +1407,7 @@ static wmOperatorStatus bake_tiles(bContext *C,
   const RasterSettings settings = capture_raster_settings(op);
   const int size = settings.resolution;
   if (size < 64 || size > 16384) return OPERATOR_CANCELLED;
-  const uint64_t permanent = uint64_t(size) * size * 16 * output_count * tiles.size();
+  const uint64_t permanent = (uint64_t(size)*size*20+(64ull<<10))*output_count*tiles.size();
   const uint64_t scratch = uint64_t(size) * size * (64 + uint64_t(output_count-1)*32) +
                            (64ull << 20);
   const uint64_t total_budget = geometry ? geometry->admission_budget : raster_memory_budget();
