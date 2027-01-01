@@ -5344,6 +5344,12 @@ struct MultiresBakePrepared {
   bool use_low_resolution_mesh = false;
   bool consumed = false;
   int pass_count = 1;
+  struct PassContract {
+    eBakeType type = R_BAKE_NORMALS;
+    eBakeSpace space = R_BAKE_SPACE_OBJECT;
+    bool low = false;
+  };
+  PassContract contracts[8];
 
   render::BakeReferenceCache *reference_for(const bool high)
   {
@@ -7030,9 +7036,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   BKE_multires_subdiv_settings_init(&geometry.subdivision, first.multires_modifier);
   if (prepare_only) {
     for (const MultiresBakeRender &pass : passes) {
-      if (pass.type != first.type || pass.displacement_space != first.displacement_space ||
-          pass.use_low_resolution_mesh != first.use_low_resolution_mesh ||
-          bake_uses_highres_reference(pass, geometry) != bake_uses_highres_reference(first, geometry)) {
+      if (bake_uses_highres_reference(pass, geometry) != bake_uses_highres_reference(first, geometry)) {
         return false;
       }
     }
@@ -7190,7 +7194,15 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
 #endif
       if (charge > budget) return false;
     }
+    for (const MultiresBakeRender &pass : passes) {
+      if (!sampled_surface_valid(sampled_surface_view(*subdiv_ccg), pass.type) ||
+          multiresbake_test_break(pass)) return false;
+    }
     prepare_only->pass_count = int(passes.size());
+    for (int i = 0; i < passes.size(); ++i) {
+      prepare_only->contracts[i] = {passes[i].type, passes[i].displacement_space,
+                                    passes[i].use_low_resolution_mesh};
+    }
     prepare_only->geometry = geometry;
     prepare_only->type = first.type;
     prepare_only->space = first.displacement_space;
@@ -7385,11 +7397,13 @@ bool RE_multires_bake_prepared_group(MutableSpan<MultiresBakeRender> passes,
     return false;
   }
   Set<Image *> images;
-  for (const MultiresBakeRender &pass : passes) {
+  for (int i = 0; i < passes.size(); ++i) {
+    const MultiresBakeRender &pass = passes[i];
+    const auto &contract = prepared.contracts[i];
     if (pass.base_mesh || pass.multires_modifier || pass.shrinkwrap_depsgraph ||
         pass.shrinkwrap_object || pass.shrinkwrap_modifier ||
-        pass.type != prepared.type || pass.displacement_space != prepared.space ||
-        pass.use_low_resolution_mesh != prepared.use_low_resolution_mesh ||
+        pass.type != contract.type || pass.displacement_space != contract.space ||
+        pass.use_low_resolution_mesh != contract.low ||
         multiresbake_test_break(pass)) {
       return false;
     }
