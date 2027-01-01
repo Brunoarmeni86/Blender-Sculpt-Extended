@@ -1403,6 +1403,18 @@ struct MultipassBakeCapture {
   }
 };
 
+/* Legacy calls infer secondary selection from names unless explicitly overridden. */
+static bool multipass_color_enabled(wmOperator *op,const int index)
+{
+  if (index==1) return RNA_boolean_get(op->ptr,"polypaint");
+  const std::string suffix="_"+std::to_string(index);
+  const std::string enabled="polypaint_enabled"+suffix;
+  if (RNA_struct_property_is_set(op->ptr,enabled.c_str())) {
+    return RNA_boolean_get(op->ptr,enabled.c_str());
+  }
+  return !RNA_string_get(op->ptr,("polypaint_attribute"+suffix).c_str()).empty();
+}
+
 static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
 {
   const bool color_requested = RNA_boolean_get(op->ptr, "polypaint");
@@ -1434,7 +1446,8 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     for (int i=0;i<4;++i) {
       const std::string suffix = i ? "_" + std::to_string(i+1) : "";
       const std::string attribute = RNA_string_get(op->ptr, ("polypaint_attribute"+suffix).c_str());
-      if (i && attribute.empty()) continue;
+      if (!multipass_color_enabled(op,i+1)) continue;
+      if (i && attribute.empty()) return false;
       const auto setting = [&](const char *name) {
         const std::string base = std::string("polypaint_")+name;
         const int override_value = i ? RNA_int_get(op->ptr,(base+suffix).c_str()) : -1;
@@ -1535,7 +1548,11 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     if (default_uv.empty()) default_uv=RNA_string_get(op->ptr,"geometry_uv_map");
     for (int i=1;i<=4;++i) {
       const std::string suffix=i==1 ? "" : "_"+std::to_string(i);
-      if (i>1 && RNA_string_get(op->ptr,("polypaint_attribute"+suffix).c_str()).empty()) continue;
+      if (!multipass_color_enabled(op,i)) continue;
+      if (i>1 && RNA_string_get(op->ptr,("polypaint_attribute"+suffix).c_str()).empty()) {
+        BKE_report(op->reports,RPT_ERROR,"Select an attribute for each enabled color output");
+        return OPERATOR_CANCELLED;
+      }
       std::string uv_name=i==1 ? default_uv : RNA_string_get(op->ptr,("polypaint_uv_map"+suffix).c_str());
       if (uv_name.empty()) uv_name=default_uv;
       uv_name = multipass_resolve_uv(color_mesh, std::move(uv_name));
@@ -1567,10 +1584,11 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       return OPERATOR_CANCELLED;
     }
     Set<std::string> names;
-    for (const char *property : {"polypaint_attribute", "polypaint_attribute_2",
-                                 "polypaint_attribute_3", "polypaint_attribute_4"}) {
-      std::string name = RNA_string_get(op->ptr, property);
-      if (name.empty() && std::strcmp(property,"polypaint_attribute")==0) {
+    for (int i=1;i<=4;++i) {
+      if (!multipass_color_enabled(op,i)) continue;
+      const std::string property=i==1 ? "polypaint_attribute" : "polypaint_attribute_"+std::to_string(i);
+      std::string name = RNA_string_get(op->ptr, property.c_str());
+      if (name.empty() && i==1) {
         name=color_mmd->sculpt_color_attribute;
         if (name.empty()) {
           BKE_report(op->reports,RPT_ERROR,"No active Polypaint attribute");
@@ -1630,7 +1648,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       estimate += base_size * base_size * 64;
       for (int i=2;i<=4;++i) {
         const std::string suffix="_"+std::to_string(i);
-        if (RNA_string_get(op->ptr,("polypaint_attribute"+suffix).c_str()).empty()) continue;
+        if (!multipass_color_enabled(op,i)) continue;
         const int override_size=RNA_int_get(op->ptr,("polypaint_resolution"+suffix).c_str());
         const uint64_t size=override_size<0 ? base_size : uint64_t(std::max(64,override_size));
         /* Conservative sum includes retained outputs and scratch for every request. */
@@ -2019,8 +2037,7 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
   if (RNA_boolean_get(op->ptr,"polypaint")) {
     ++selected_maps;
     for (int i=2;i<=4;++i) {
-      const std::string property="polypaint_attribute_"+std::to_string(i);
-      if (!RNA_string_get(op->ptr,property.c_str()).empty()) ++selected_maps;
+      if (multipass_color_enabled(op,i)) ++selected_maps;
     }
   }
   const std::string map_summary=std::to_string(selected_maps)+" selected output maps";
@@ -2065,30 +2082,39 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
     color.prop(op->ptr, "polypaint_margin", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     color.prop(op->ptr, "show_color_advanced", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     if (RNA_boolean_get(op->ptr, "show_color_advanced")) {
-      color_selector(color, "polypaint_attribute_2");
-      uv_selector(color, "polypaint_uv_map_2");
-      color.prop(op->ptr, "polypaint_resolution_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr,"polypaint_enabled_2",UI_ITEM_NONE,std::nullopt,ICON_NONE);
+      ui::Layout &color_2=color.column(true);
+      color_2.enabled_set(multipass_color_enabled(op,2));
+      color_selector(color_2, "polypaint_attribute_2");
+      uv_selector(color_2, "polypaint_uv_map_2");
+      color_2.prop(op->ptr, "polypaint_resolution_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       if (!RNA_boolean_get(op->ptr, "polypaint_auto_udim")) {
-        color.prop(op->ptr, "polypaint_tile_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+        color_2.prop(op->ptr, "polypaint_tile_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       }
-      color.prop(op->ptr, "polypaint_samples_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr, "polypaint_margin_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color_selector(color, "polypaint_attribute_3");
-      uv_selector(color, "polypaint_uv_map_3");
-      color.prop(op->ptr, "polypaint_resolution_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color_2.prop(op->ptr, "polypaint_samples_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color_2.prop(op->ptr, "polypaint_margin_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr,"polypaint_enabled_3",UI_ITEM_NONE,std::nullopt,ICON_NONE);
+      ui::Layout &color_3=color.column(true);
+      color_3.enabled_set(multipass_color_enabled(op,3));
+      color_selector(color_3, "polypaint_attribute_3");
+      uv_selector(color_3, "polypaint_uv_map_3");
+      color_3.prop(op->ptr, "polypaint_resolution_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       if (!RNA_boolean_get(op->ptr, "polypaint_auto_udim")) {
-        color.prop(op->ptr, "polypaint_tile_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+        color_3.prop(op->ptr, "polypaint_tile_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       }
-      color.prop(op->ptr, "polypaint_samples_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr, "polypaint_margin_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color_selector(color, "polypaint_attribute_4");
-      uv_selector(color, "polypaint_uv_map_4");
-      color.prop(op->ptr, "polypaint_resolution_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color_3.prop(op->ptr, "polypaint_samples_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color_3.prop(op->ptr, "polypaint_margin_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color.prop(op->ptr,"polypaint_enabled_4",UI_ITEM_NONE,std::nullopt,ICON_NONE);
+      ui::Layout &color_4=color.column(true);
+      color_4.enabled_set(multipass_color_enabled(op,4));
+      color_selector(color_4, "polypaint_attribute_4");
+      uv_selector(color_4, "polypaint_uv_map_4");
+      color_4.prop(op->ptr, "polypaint_resolution_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       if (!RNA_boolean_get(op->ptr, "polypaint_auto_udim")) {
-        color.prop(op->ptr, "polypaint_tile_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+        color_4.prop(op->ptr, "polypaint_tile_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       }
-      color.prop(op->ptr, "polypaint_samples_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr, "polypaint_margin_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color_4.prop(op->ptr, "polypaint_samples_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      color_4.prop(op->ptr, "polypaint_margin_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     }
   }
   layout.prop(op->ptr, "show_geometry_advanced", UI_ITEM_NONE, std::nullopt, ICON_NONE);
@@ -2126,6 +2152,12 @@ static wmOperatorStatus multiresbake_multipass_invoke(bContext *C, wmOperator *o
    * explicit caller override and the legacy EXEC_DEFAULT API default. */
   if (!RNA_struct_property_is_set(op->ptr, "auto_udim")) {
     RNA_boolean_set(op->ptr, "auto_udim", true);
+  }
+  for (int i=2;i<=4;++i) {
+    const std::string property="polypaint_enabled_"+std::to_string(i);
+    if (!RNA_struct_property_is_set(op->ptr,property.c_str())) {
+      RNA_boolean_set(op->ptr,property.c_str(),multipass_color_enabled(op,i));
+    }
   }
   return WM_operator_props_dialog_popup(C, op, 560, "Bake Multires Multipass", "Bake", false,
                                         "Choose maps and destinations. Save or pack newly baked images.");
@@ -2173,6 +2205,11 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
   ot->poll = ED_operator_object_active;
   RNA_def_boolean(ot->srna, "polypaint", false, "Polypaint", "Bake independent color outputs");
   RNA_def_string(ot->srna, "polypaint_attribute", nullptr, 256, "Color Attribute", "Empty uses active attribute");
+  for (int i=2;i<=4;++i) {
+    const std::string property="polypaint_enabled_"+std::to_string(i);
+    const std::string label="Bake Color "+std::to_string(i);
+    RNA_def_boolean(ot->srna,property.c_str(),false,label.c_str(),"Enable this secondary color output");
+  }
   RNA_def_string(ot->srna, "polypaint_attribute_2", nullptr, 256, "Color Attribute 2", "Optional");
   RNA_def_string(ot->srna, "polypaint_attribute_3", nullptr, 256, "Color Attribute 3", "Optional");
   RNA_def_string(ot->srna, "polypaint_attribute_4", nullptr, 256, "Color Attribute 4", "Optional");
