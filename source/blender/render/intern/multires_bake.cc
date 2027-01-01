@@ -7322,6 +7322,53 @@ bool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &p
   return ok;
 }
 
+/* Internal homogeneous batch consumer. Validate all destinations before
+ * consuming the shared payload; the caller owns output rollback. */
+bool RE_multires_bake_prepared_group(MutableSpan<MultiresBakeRender> passes,
+                                     MultiresBakePrepared &prepared)
+{
+  using namespace blender::render;
+  if (prepared.consumed || !prepared.level_mesh || passes.is_empty() ||
+      passes.size() != prepared.pass_count) {
+    return false;
+  }
+  Set<Image *> images;
+  for (const MultiresBakeRender &pass : passes) {
+    if (pass.base_mesh || pass.multires_modifier || pass.shrinkwrap_depsgraph ||
+        pass.shrinkwrap_object || pass.shrinkwrap_modifier ||
+        pass.type != prepared.type || pass.displacement_space != prepared.space ||
+        pass.use_low_resolution_mesh != prepared.use_low_resolution_mesh ||
+        multiresbake_test_break(pass)) {
+      return false;
+    }
+    Set<Image *> local;
+    for (Image *image : pass.ob_image) {
+      if (image) local.add(image);
+    }
+    if (local.is_empty()) return false;
+    for (Image *image : local) {
+      if (images.contains(image)) return false;
+      images.add(image);
+    }
+  }
+  prepared.consumed = true;
+  bool ok = true;
+  for (int64_t i = 0; i < passes.size(); ++i) {
+    const bool last = i + 1 == passes.size();
+    if (multiresbake_test_break(passes[i]) ||
+        !raster_prepared_pass(passes[i], prepared.geometry, prepared.samples.view(),
+                              prepared.level_mesh.get(), prepared.reference,
+                              !last, last, true, [&]() { prepared.samples.clear(); })) {
+      ok = false;
+      break;
+    }
+  }
+  prepared.reference.clear();
+  prepared.samples.clear();
+  prepared.level_mesh.reset();
+  return ok;
+}
+
 void RE_multires_bake_prepared_free(MultiresBakePrepared *prepared)
 {
   delete prepared;
