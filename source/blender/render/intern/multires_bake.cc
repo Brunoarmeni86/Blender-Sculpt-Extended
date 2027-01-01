@@ -95,9 +95,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <utility>
 
+#include "DNA_image_types.h"
 #include "DNA_mesh_types.h"
 #include "DNA_modifier_types.h"
 
@@ -6295,11 +6297,13 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
      * refusal must become failure rather than re-running a partially written group. */
     struct TiledReferenceCleanup {
       render::BakeReferenceCache &cache;
-      ~TiledReferenceCleanup() { cache.clear(); }
-    } tiled_reference_cleanup{reference};
+      bool native;
+      ~TiledReferenceCleanup() { if (native) cache.clear(); }
+    } tiled_reference_cleanup{reference, ccg != nullptr};
     MultiresBakeResult scalar_result;
     bool wrote_tile = false;
     for (ImageTile &tile : images[0]->tiles) {
+      if (multiresbake_test_break(a)) return FusionPairStatus::Failed;
       const FusionPairStatus status = try_fusion_group(
           group, geometry, ccg, shared_samples, source_cage, level_mesh, reference, tile.tile_number,
           scalar_index >= 0 ? &scalar_result : nullptr);
@@ -6325,6 +6329,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       }
     }
     for (int i = 0; i < count; ++i) {
+      if (multiresbake_test_break(group[i])) return FusionPairStatus::Failed;
       group[i].cleared_images->add(images[i]);
     }
     return FusionPairStatus::Done;
@@ -6446,10 +6451,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   }
 #endif
   const bool detached_reference = ccg == nullptr;
-  /* A detached reference cannot be rebuilt between tiles. Fail closed if
-   * retention exceeds the existing conservative admission budget. */
+  /* No output is written yet; the valid detached reference can still
+   * service sequential rasterization when fusion exceeds its budget. */
   if (detached_reference && reference_estimate > reference_budget) {
-    return FusionPairStatus::Failed;
+    return refuse("detached_reference_budget");
   }
   const bool retain_reference = detached_reference || (selected_tile >= 0 &&
       bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04", false) &&
@@ -6928,7 +6933,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     }
   }
   outputs[0]->extra_buffers.quality_pixel_owner = {};
-  reference.clear_arrays();
+  if (multiresbake_test_break(a)) return FusionPairStatus::Failed;
+  /* Retained geometry includes grid mappings, not just the reference mesh.
+   * ArrayRetentionGuard already manages the raster-only views. */
+  if (!retain_reference) reference.clear_arrays();
   if (selected_tile < 0) {
     for (int i = 0; i < count; ++i) {
       group[i].cleared_images->add(images[i]);
@@ -6944,7 +6952,9 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         outputs[i]->ibuf = nullptr;
         continue;
       }
-      if (!finish_images(group[i], raster_mesh, results[i])) {
+      if (multiresbake_test_break(group[i]) ||
+          !finish_images(group[i], raster_mesh, results[i]) ||
+          multiresbake_test_break(group[i])) {
         /* Earlier group outputs may have committed; never signal a retry. */
         /* ReferenceExitCleanup clears after local destructors. */
         return FusionPairStatus::Failed;
@@ -7157,29 +7167,22 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   }
 
   if (prepare_only) {
-    if ((!owned_level_mesh && !owned_cage) ||
-        !prepare_bake_reference(first, geometry, *subdiv_ccg, *source_cage,
-                                *bake_level_mesh, prepare_only->reference) ||
-        !sampled_surface_valid(sampled_surface_view(*subdiv_ccg), first.type) ||
-        multiresbake_test_break(first))
-    {
-      return false;
-    }
-    /* Conservative detached geometry admission. Count the owned level mesh,
-     * sampled surface and any distinct high reference before ownership transfer.
-     * This is a retained-memory estimate, not a physical reservation. */
+    if (!owned_level_mesh && !owned_cage) return false;
+    /* Transfer the mesh before the references so a refused preparation also
+     * destroys all borrowed raster views before their backing mesh. */
+    prepare_only->level_mesh.reset(owned_level_mesh ? owned_level_mesh.release() :
+                                                      owned_cage.release());
+    const auto mesh_charge = [](const Mesh &mesh) -> uint64_t {
+      return uint64_t(mesh.verts_num) * 96 + uint64_t(mesh.edges_num) * 48 +
+             uint64_t(mesh.faces_num) * 96 + uint64_t(mesh.corners_num) * 128;
+    };
+    uint64_t budget = 512ULL * 1024 * 1024;
+    uint64_t charge = 0;
     if (passes.size() > 1) {
-      const auto mesh_charge = [](const Mesh &mesh) -> uint64_t {
-        return uint64_t(mesh.verts_num) * 96 + uint64_t(mesh.edges_num) * 48 +
-               uint64_t(mesh.faces_num) * 96 + uint64_t(mesh.corners_num) * 128;
-      };
-      uint64_t charge = mesh_charge(*bake_level_mesh) +
-          uint64_t(subdiv_ccg->positions.size()) * sizeof(float3) +
-          uint64_t(subdiv_ccg->normals.size()) * sizeof(float3);
-      if (prepare_only->reference.highres_bake_mesh) {
-        charge += mesh_charge(*prepare_only->reference.highres_bake_mesh);
-      }
-      uint64_t budget = 512ULL * 1024 * 1024;
+      /* Bound both reference classes before allocating either. This remains
+       * a conservative estimated retained-memory gate, not a reservation. */
+      const char *limit = std::getenv("BLENDER_MULTIRES_BAKE_DETACHED_GEOMETRY_MIB");
+      if (limit) budget = stage_output_budget(limit);
 #ifdef _WIN32
       MEMORYSTATUSEX memory{};
       memory.dwLength = sizeof(memory);
@@ -7188,25 +7191,54 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
       const uint64_t reserve = 2ULL * 1024 * 1024 * 1024;
       budget = std::min(budget, available > reserve ? (available - reserve) / 8 : uint64_t(0));
 #endif
-      if (charge > budget) return false;
+      charge = mesh_charge(*bake_level_mesh);
+      const auto add_estimate = [&](uint64_t units, uint64_t stride) {
+        if (charge > budget || units > (budget - charge) / stride) return false;
+        charge += units * stride;
+        return true;
+      };
+      if (!add_estimate(uint64_t(subdiv_ccg->positions.size()), sizeof(float3)) ||
+          !add_estimate(uint64_t(subdiv_ccg->normals.size()), sizeof(float3))) return false;
+      bool needs_high = false, needs_low = false;
       for (const MultiresBakeRender &pass : passes) {
-        const bool high = bake_uses_highres_reference(pass, geometry);
-        if (high == prepare_only->reference.high_reference) continue;
-        /* Bound the second reference before constructing it. CCG sample count
-         * is a deliberately pessimistic proxy for high-resolution topology. */
-        const uint64_t units = high ? uint64_t(subdiv_ccg->positions.size()) :
-                                      uint64_t(bake_level_mesh->corners_num);
-        if (units > (budget - charge) / 1024) return false;
-        prepare_only->alternate_reference = std::make_unique<BakeReferenceCache>();
-        if (!prepare_bake_reference(pass, geometry, *subdiv_ccg, *source_cage,
-                                    *bake_level_mesh, *prepare_only->alternate_reference)) {
-          return false;
-        }
-        const Mesh *extra = prepare_only->alternate_reference->highres_bake_mesh;
-        const uint64_t extra_charge = extra ? mesh_charge(*extra) : mesh_charge(*bake_level_mesh);
-        if (extra_charge > budget - charge) return false;
-        break;
+        if (bake_uses_highres_reference(pass, geometry)) needs_high = true;
+        else needs_low = true;
       }
+      const uint64_t retained_base = charge;
+      if ((needs_low && !add_estimate(uint64_t(bake_level_mesh->corners_num), 128)) ||
+          (needs_high && !add_estimate(uint64_t(subdiv_ccg->positions.size()), 1024))) {
+        return false;
+      }
+      charge = retained_base;
+    }
+    const auto admit_reference = [&](const MultiresBakeRender &pass, BakeReferenceCache &cache) {
+      if (!prepare_bake_reference(pass, geometry, *subdiv_ccg, *source_cage,
+                                  *bake_level_mesh, cache) ||
+          !cache.detached_ready(*bake_level_mesh, bake_uses_highres_reference(pass, geometry))) {
+        return false;
+      }
+      if (passes.size() == 1) return true;
+      const auto add_charge = [&](uint64_t bytes) {
+        if (charge > budget || bytes > budget - charge) return false;
+        charge += bytes;
+        return true;
+      };
+      return (!cache.highres_bake_mesh || add_charge(mesh_charge(*cache.highres_bake_mesh))) &&
+             add_charge(uint64_t(cache.corner_grid_coords.size()) * sizeof(GridCoord)) &&
+             add_charge(uint64_t(cache.compact_grid_coords.legacy_coords.size()) * sizeof(GridCoord)) &&
+             add_charge(uint64_t(cache.compact_grid_coords.corner_uvs.size()) * sizeof(float2)) &&
+             add_charge(uint64_t(cache.compact_grid_coords.face_grid_indices.size()) * sizeof(int));
+    };
+    if (!admit_reference(first, prepare_only->reference) || multiresbake_test_break(first)) {
+      return false;
+    }
+    for (const MultiresBakeRender &pass : passes) {
+      if (bake_uses_highres_reference(pass, geometry) == prepare_only->reference.high_reference) {
+        continue;
+      }
+      prepare_only->alternate_reference = std::make_unique<BakeReferenceCache>();
+      if (!admit_reference(pass, *prepare_only->alternate_reference)) return false;
+      break;
     }
     for (const MultiresBakeRender &pass : passes) {
       if (!sampled_surface_valid(sampled_surface_view(*subdiv_ccg), pass.type) ||
@@ -7229,8 +7261,6 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
     prepare_only->use_low_resolution_mesh = first.use_low_resolution_mesh;
     prepare_only->samples.take(*subdiv_ccg);
     subdiv_ccg.reset();
-    prepare_only->level_mesh.reset(owned_level_mesh ? owned_level_mesh.release() :
-                                                      owned_cage.release());
     /* Reference mapping is finished, no consumer needs grid displacement
      * or mask payloads on the private raster mesh. */
     CustomData_free_layers(&prepare_only->level_mesh->corner_data, CD_MDISPS);
@@ -7396,6 +7426,18 @@ bool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &p
   {
     return false;
   }
+  const auto &contract = prepared.contracts[0];
+  if (!prepared.reference.detached_ready(*prepared.level_mesh,
+                                         prepared.reference.high_reference) ||
+      bake.ob_image.size() != contract.images.size() ||
+      bake.ob_image.size() != contract.image_uids.size() || multiresbake_test_break(bake)) {
+    return false;
+  }
+  for (int64_t slot = 0; slot < bake.ob_image.size(); ++slot) {
+    Image *image = bake.ob_image[slot];
+    if (image != contract.images[slot] ||
+        (image && image->id.session_uid != contract.image_uids[slot])) return false;
+  }
   prepared.consumed = true;
   const bool ok = raster_prepared_pass(bake, prepared.geometry, prepared.samples.view(),
                                       prepared.level_mesh.get(), prepared.reference,
@@ -7403,17 +7445,17 @@ bool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &p
   prepared.clear_references();
   prepared.samples.clear();
   prepared.level_mesh.reset();
-  return ok;
+  return ok && !multiresbake_test_break(bake);
 }
 
-/* Internal homogeneous batch consumer. Validate all destinations before
- * consuming the shared payload; the caller owns output rollback. */
+/* Validate all destination identities and both reference classes before
+ * touching images. The caller owns output lifetime and rollback. */
 bool RE_multires_bake_prepared_group(MutableSpan<MultiresBakeRender> passes,
                                      MultiresBakePrepared &prepared)
 {
   using namespace blender::render;
-  if (prepared.consumed || !prepared.level_mesh || passes.is_empty() ||
-      passes.size() != prepared.pass_count) {
+  if (prepared.consumed || !prepared.level_mesh || passes.size() < 2 ||
+      passes.size() > 8 || passes.size() != prepared.pass_count) {
     return false;
   }
   Set<Image *> images;
@@ -7427,11 +7469,17 @@ bool RE_multires_bake_prepared_group(MutableSpan<MultiresBakeRender> passes,
         multiresbake_test_break(pass)) {
       return false;
     }
-    if (pass.ob_image.size() != contract.images.size()) return false;
+    const bool high = bake_uses_highres_reference(pass, prepared.geometry);
+    const BakeReferenceCache *reference = prepared.reference_for(high);
+    if (!reference || !reference->detached_ready(*prepared.level_mesh, high) ||
+        !sampled_surface_valid(prepared.samples.view(), pass.type) ||
+        pass.ob_image.size() != contract.images.size() ||
+        pass.ob_image.size() != contract.image_uids.size()) return false;
     for (int64_t slot = 0; slot < pass.ob_image.size(); ++slot) {
       Image *image = pass.ob_image[slot];
       if (image != contract.images[slot] ||
-          (image && image->id.session_uid != contract.image_uids[slot])) return false;
+          (image && (contract.image_uids[slot] == 0 ||
+                     image->id.session_uid != contract.image_uids[slot]))) return false;
     }
     Set<Image *> local;
     for (Image *image : pass.ob_image) {
@@ -7444,49 +7492,61 @@ bool RE_multires_bake_prepared_group(MutableSpan<MultiresBakeRender> passes,
     }
   }
   prepared.consumed = true;
-  /* Experimental detached fusion is restricted to the owning thread until
-   * output buffers and publication have an independent worker contract. */
-  if (BLI_thread_is_main() &&
-      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_DETACHED_FUSION_V01", false)) {
-    const bool high = bake_uses_highres_reference(passes[0], prepared.geometry);
-    bool compatible = true;
-    for (const MultiresBakeRender &pass : passes) {
-      compatible &= bake_uses_highres_reference(pass, prepared.geometry) == high;
-    }
-    BakeReferenceCache *reference = prepared.reference_for(high);
-    if (compatible && reference) {
-      const FusionPairStatus status = try_fusion_group(
-          passes, prepared.geometry, nullptr, prepared.samples.view(),
-          nullptr, *prepared.level_mesh, *reference);
-      if (status != FusionPairStatus::Refused) {
-        bool ok = status == FusionPairStatus::Done;
-        for (const MultiresBakeRender &pass : passes) {
-          ok &= !multiresbake_test_break(pass);
-        }
-        prepared.clear_references();
-        prepared.samples.clear();
-        prepared.level_mesh.reset();
-        return ok;
-      }
-    }
-  }
+  /* Fusion stays on the owning thread. Try only consecutive compatible
+   * subgroups, and retry sequentially only after a pre-write refusal. */
+  const bool fusion = BLI_thread_is_main() &&
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_DETACHED_FUSION_V01", false);
   bool ok = true;
   for (int64_t i = 0; i < passes.size(); ++i) {
-    const bool last = i + 1 == passes.size();
     const bool high = bake_uses_highres_reference(passes[i], prepared.geometry);
     BakeReferenceCache *reference = prepared.reference_for(high);
+    if (!reference || multiresbake_test_break(passes[i])) {
+      ok = false;
+      break;
+    }
+    if (fusion) {
+      int64_t limit = 1;
+      while (limit < RasterizeTile::fusion_max_consumers && i + limit < passes.size() &&
+             bake_uses_highres_reference(passes[i + limit], prepared.geometry) == high) {
+        ++limit;
+      }
+      bool fused = false;
+      for (int64_t count = limit; count >= 2; --count) {
+        const FusionPairStatus status = try_fusion_group(
+            passes.slice(i, count), prepared.geometry, nullptr, prepared.samples.view(),
+            nullptr, *prepared.level_mesh, *reference);
+        if (status == FusionPairStatus::Failed) {
+          ok = false;
+          break;
+        }
+        if (status == FusionPairStatus::Done) {
+          for (int64_t j = i; j < i + count; ++j) {
+            ok &= !multiresbake_test_break(passes[j]);
+          }
+          std::fprintf(stderr, "[TITAN_DETACHED_FUSION] route=fused passes=%lld\n",
+                       static_cast<long long>(count));
+          i += count - 1;
+          bool keep = false;
+          for (int64_t j = i + 1; j < passes.size(); ++j) {
+            keep |= bake_uses_highres_reference(passes[j], prepared.geometry) == high;
+          }
+          if (!keep) reference->clear();
+          fused = true;
+          break;
+        }
+      }
+      if (!ok) break;
+      if (fused) continue;
+    }
+    const bool last = i + 1 == passes.size();
     bool keep = false;
     for (int64_t j = i + 1; j < passes.size(); ++j) {
       keep |= bake_uses_highres_reference(passes[j], prepared.geometry) == high;
     }
-    if (!reference || multiresbake_test_break(passes[i]) ||
-        !raster_prepared_pass(passes[i], prepared.geometry, prepared.samples.view(),
+    if (!raster_prepared_pass(passes[i], prepared.geometry, prepared.samples.view(),
                               prepared.level_mesh.get(), *reference,
-                              keep, last, true, [&]() { prepared.samples.clear(); })) {
-      ok = false;
-      break;
-    }
-    if (multiresbake_test_break(passes[i])) {
+                              keep, last, true, [&]() { prepared.samples.clear(); }) ||
+        multiresbake_test_break(passes[i])) {
       ok = false;
       break;
     }
