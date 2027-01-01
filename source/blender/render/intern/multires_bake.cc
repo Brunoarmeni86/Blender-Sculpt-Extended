@@ -7034,13 +7034,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
 
   BakeGeometrySettings geometry{first.multires_modifier->lvl, first.multires_modifier->totlvl, {}};
   BKE_multires_subdiv_settings_init(&geometry.subdivision, first.multires_modifier);
-  if (prepare_only) {
-    for (const MultiresBakeRender &pass : passes) {
-      if (bake_uses_highres_reference(pass, geometry) != bake_uses_highres_reference(first, geometry)) {
-        return false;
-      }
-    }
-  }
+
   BakeStageTimer total_timer("multires_total");
   /* Match the modifier's L0 composition, but never write into the original
    * cage or merge a visible layer into native MDisps. Both CCG and the
@@ -7193,6 +7187,24 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
       budget = std::min(budget, available > reserve ? (available - reserve) / 8 : uint64_t(0));
 #endif
       if (charge > budget) return false;
+      for (const MultiresBakeRender &pass : passes) {
+        const bool high = bake_uses_highres_reference(pass, geometry);
+        if (high == prepare_only->reference.high_reference) continue;
+        /* Bound the second reference before constructing it. CCG sample count
+         * is a deliberately pessimistic proxy for high-resolution topology. */
+        const uint64_t units = high ? uint64_t(subdiv_ccg->positions.size()) :
+                                      uint64_t(bake_level_mesh->corners_num);
+        if (units > (budget - charge) / 1024) return false;
+        prepare_only->alternate_reference = std::make_unique<BakeReferenceCache>();
+        if (!prepare_bake_reference(pass, geometry, *subdiv_ccg, *source_cage,
+                                    *bake_level_mesh, *prepare_only->alternate_reference)) {
+          return false;
+        }
+        const Mesh *extra = prepare_only->alternate_reference->highres_bake_mesh;
+        const uint64_t extra_charge = extra ? mesh_charge(*extra) : mesh_charge(*bake_level_mesh);
+        if (extra_charge > budget - charge) return false;
+        break;
+      }
     }
     for (const MultiresBakeRender &pass : passes) {
       if (!sampled_surface_valid(sampled_surface_view(*subdiv_ccg), pass.type) ||
@@ -7421,10 +7433,16 @@ bool RE_multires_bake_prepared_group(MutableSpan<MultiresBakeRender> passes,
   bool ok = true;
   for (int64_t i = 0; i < passes.size(); ++i) {
     const bool last = i + 1 == passes.size();
-    if (multiresbake_test_break(passes[i]) ||
+    const bool high = bake_uses_highres_reference(passes[i], prepared.geometry);
+    BakeReferenceCache *reference = prepared.reference_for(high);
+    bool keep = false;
+    for (int64_t j = i + 1; j < passes.size(); ++j) {
+      keep |= bake_uses_highres_reference(passes[j], prepared.geometry) == high;
+    }
+    if (!reference || multiresbake_test_break(passes[i]) ||
         !raster_prepared_pass(passes[i], prepared.geometry, prepared.samples.view(),
-                              prepared.level_mesh.get(), prepared.reference,
-                              !last, last, true, [&]() { prepared.samples.clear(); })) {
+                              prepared.level_mesh.get(), *reference,
+                              keep, last, true, [&]() { prepared.samples.clear(); })) {
       ok = false;
       break;
     }
