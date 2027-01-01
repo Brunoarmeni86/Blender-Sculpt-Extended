@@ -1588,6 +1588,10 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     geometry_count += multipass_map_enabled(op, input) ? 1 : 0;
   }
   const bool geometry_requested = geometry_count != 0;
+  if (geometry_requested && !new_targets && RNA_boolean_get(op->ptr, "protect_existing_images")) {
+    BKE_report(op->reports, RPT_ERROR, "Protected baking requires Create New Images; existing destinations are not transactional");
+    return OPERATOR_CANCELLED;
+  }
   const bool cancellable = RNA_boolean_get(op->ptr, "experimental_cancellable_job");
   if (cancellable &&
       (G.background || !wm || !CTX_wm_window(C) || !new_targets || geometry_count != 1 ||
@@ -2134,6 +2138,10 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
   geometry.prop(op->ptr,"use_map_selection",UI_ITEM_NONE,std::nullopt,ICON_NONE);
   const bool selection = RNA_boolean_get(op->ptr, "use_map_selection");
   const bool create = selection && RNA_boolean_get(op->ptr, "create_new_images");
+  if (!create) {
+    geometry.prop(op->ptr, "protect_existing_images", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    geometry.label("Existing image writes cannot be rolled back", ICON_INFO);
+  }
   if (selection) {
     geometry.prop(op->ptr, "create_new_images", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     if (create) {
@@ -2325,6 +2333,8 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
                  "Empty uses active UV; selection applies only to private bake cage");
   RNA_def_boolean(ot->srna, "experimental_gui_fusion", false, "Experimental Multipass Fusion",
                   "Allow guarded synchronous fusion for independent generated images");
+  RNA_def_boolean(ot->srna, "protect_existing_images", true, "Protect Existing Images",
+                  "Reject writes to existing geometry images; disable only to allow legacy non-transactional baking");
   RNA_def_boolean(ot->srna, "experimental_cancellable_job", false, "Experimental Cancellable Job",
                   "One new geometry map without color or nodes; cancel rasterization from job progress after synchronous preparation");
   RNA_def_boolean(ot->srna, "group_compatible_maps", false, "Group Compatible Maps",
