@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdint>
 #include "BKE_customdata.hh"
+#include "ED_sculpt.hh"
 #include "BKE_lib_id.hh"
 #include "BLI_string.h"
 #include <vector>
@@ -968,8 +969,10 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const RasterSettings *captured = nullptr,
                                   const RasterGeometry *geometry = nullptr,
                                   const RasterColor *color = nullptr,
-                                  RasterScratch *shared_scratch = nullptr)
+                                  RasterScratch *shared_scratch = nullptr,
+                                  PolypaintBakeOutputs *handoff = nullptr)
 {
+  if (handoff && (handoff->count || !destinations.is_empty())) return OPERATOR_CANCELLED;
   const RasterSettings settings = captured ? *captured : capture_raster_settings(op);
   const auto cancelled = [&]() { return control && control->cancelled(); };
   if (cancelled()) return OPERATOR_CANCELLED;
@@ -1282,6 +1285,17 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   }
   raster_release_written_image(image,ibuf,lock);
   ibuf=nullptr;
+  if (handoff) {
+    handoff->images[0]=image;
+    handoff->session_uids[0]=image->id.session_uid;
+    for (int i=0;i<output_count-1;++i) {
+      handoff->images[i+1]=extra_images[i];
+      handoff->session_uids[i+1]=extra_images[i]->id.session_uid;
+    }
+    handoff->count=output_count;
+    rollback.committed=true;
+    return OPERATOR_FINISHED;
+  }
   rollback.committed=true;
   if (destinations.is_empty()) {
     Image *published[4] = {};
@@ -1499,8 +1513,10 @@ static wmOperatorStatus bake_tiles(bContext *C,
                                    const int output_count,
                                    BakeControl *control = nullptr,
                                    RasterGeometry *geometry = nullptr,
-                                   const bool staged = false)
+                                   const bool staged = false,
+                                    PolypaintBakeOutputs *handoff = nullptr)
 {
+  if (handoff && (handoff->count || staged)) return OPERATOR_CANCELLED;
   if (tiles.is_empty() || output_count < 1 || output_count > 4) {
     return OPERATOR_CANCELLED;
   }
@@ -1585,14 +1601,25 @@ static wmOperatorStatus bake_tiles(bContext *C,
   }
   if (control && control->cancelled()) return OPERATOR_CANCELLED;
   if (control) control->phase.store(BakeControl::Phase::Publication);
-  raster_publish_images(C,Span<Image *>(job.images,output_count),true);
+  if (handoff) {
+    for (int i=0;i<output_count;++i) {
+      handoff->images[i]=job.images[i];
+      handoff->session_uids[i]=job.uids[i];
+    }
+    handoff->count=output_count;
+  }
+  else {
+    raster_publish_images(C,Span<Image *>(job.images,output_count),true);
+  }
   job.published = true;
   return OPERATOR_FINISHED;
 }
 
 static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &control,
-                                    const bool staged = false)
+                                    const bool staged = false,
+                                    PolypaintBakeOutputs *handoff = nullptr)
 {
+  if (handoff && (handoff->count || staged)) return OPERATOR_CANCELLED;
   /* Reject overlapping native bake jobs before snapshots or image allocation.
    * This also protects synchronous calls while a staged job owns the UI. */
   auto *wm=CTX_wm_manager(C);
@@ -1606,7 +1633,7 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
     control.total_tiles.store(1);
     control.active_tile.store(RNA_int_get(op->ptr, "tile"));
     control.phase.store(BakeControl::Phase::Raster);
-    const wmOperatorStatus status = bake_tile(C, op, control.active_tile.load(), {}, &control);
+    const wmOperatorStatus status = bake_tile(C, op, control.active_tile.load(), {}, &control, nullptr, nullptr, nullptr, nullptr, handoff);
     if (status == OPERATOR_FINISHED) control.completed_tiles.store(1);
     return status;
   }
@@ -1739,7 +1766,7 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
     RNA_string_get(op->ptr,property,name);
     if (name[0]) ++output_count;
   }
-  return bake_tiles(C,op,Span<int>(tiles.data(),tiles.size()),output_count,&control,&geometry,staged);
+  return bake_tiles(C,op,Span<int>(tiles.data(),tiles.size()),output_count,&control,&geometry,staged,handoff);
 }
 
 /* The synchronous adapter owns control for the entire invocation. A future
