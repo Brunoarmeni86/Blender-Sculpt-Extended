@@ -70,6 +70,13 @@ struct BakeControl {
   bool cancelled() const { return stop.load(std::memory_order_relaxed); }
 };
 
+/* Owned UV/topology snapshot; no borrowed UV attribute storage survives capture.
+ * Color sampling still requires the live mesh and modifier on the main thread. */
+struct RasterGeometry {
+  std::vector<float2> uv;
+  std::vector<int> offsets;
+};
+
 struct RasterSettings {
   int resolution;
   int samples;
@@ -95,7 +102,8 @@ static RasterSettings capture_raster_settings(wmOperator *op)
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
                                   BakeControl *control = nullptr,
-                                  const RasterSettings *captured = nullptr)
+                                  const RasterSettings *captured = nullptr,
+                                  const RasterGeometry *geometry = nullptr)
 {
   const RasterSettings settings = captured ? *captured : capture_raster_settings(op);
   const auto cancelled = [&]() { return control && control->cancelled(); };
@@ -154,7 +162,9 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     if (active_uv) BLI_strncpy(uv_name, active_uv, sizeof(uv_name));
   }
   const bke::AttributeAccessor attrs = mesh.attributes();
-  const VArray<float2> uv = *attrs.lookup<float2>(uv_name, bke::AttrDomain::Corner);
+  const VArray<float2> uv = geometry ?
+      VArray<float2>::ForSpan(Span<float2>(geometry->uv.data(), geometry->uv.size())) :
+      *attrs.lookup<float2>(uv_name, bke::AttrDomain::Corner);
   if (!uv || uv.size() != mesh.corners_num) {
     BKE_report(op->reports, RPT_ERROR, "UV map not found; enter its exact name");
     return OPERATOR_CANCELLED;
@@ -277,7 +287,8 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
       extra_data[i]=extra_pixels[i].data();
     }
   }
-  const OffsetIndices<int> faces = mesh.faces();
+  const OffsetIndices<int> faces = geometry ?
+      OffsetIndices<int>(Span<int>(geometry->offsets.data(), geometry->offsets.size())) : mesh.faces();
   const bool grouped = output_count > 1 || settings.grouped;
   const bool prepared = grouped || settings.prepared;
   std::mutex patch_prepare_mutex;
@@ -478,7 +489,8 @@ static wmOperatorStatus bake_tiles(bContext *C,
                                    wmOperator *op,
                                    const Span<int> tiles,
                                    const int output_count,
-                                   BakeControl *control = nullptr)
+                                   BakeControl *control = nullptr,
+                                   const RasterGeometry *geometry = nullptr)
 {
   if (tiles.is_empty() || output_count < 1 || output_count > 4) {
     return OPERATOR_CANCELLED;
@@ -557,7 +569,7 @@ static wmOperatorStatus bake_tiles(bContext *C,
   for (const int number : tiles) {
     if (control) control->active_tile.store(number);
     if (control && control->cancelled()) return OPERATOR_CANCELLED;
-    if (bake_tile(C, op, number, Span<Image *>(job.images, output_count), control, &settings) != OPERATOR_FINISHED) {
+    if (bake_tile(C, op, number, Span<Image *>(job.images, output_count), control, &settings, geometry) != OPERATOR_FINISHED) {
       return OPERATOR_CANCELLED;
     }
     if (control) control->completed_tiles.fetch_add(1, std::memory_order_relaxed);
@@ -604,20 +616,31 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
       return OPERATOR_CANCELLED;
     }
   }
+  RasterGeometry geometry;
+  geometry.uv.reserve(mesh.corners_num);
+  for (int i = 0; i < mesh.corners_num; ++i) {
+    if (control.cancelled()) return OPERATOR_CANCELLED;
+    geometry.uv.push_back((*uv)[i]);
+  }
+  geometry.offsets.reserve(mesh.faces_num + 1);
+  for (const IndexRange face : mesh.faces()) geometry.offsets.push_back(face.start());
+  geometry.offsets.push_back(mesh.corners_num);
+  const Span<float2> snapshot_uv(geometry.uv.data(), geometry.uv.size());
+  const OffsetIndices<int> snapshot_faces(Span<int>(geometry.offsets.data(), geometry.offsets.size()));
   bool occupied[1000] = {};
   /* Clip the actual corner patch footprint, not just its vertices.
    * The raster kernel uses the same center and edge midpoints. */
-  for (const IndexRange face : mesh.faces()) {
+  for (const IndexRange face : snapshot_faces) {
     if (control.cancelled()) return OPERATOR_CANCELLED;
     if (face.size() < 3) continue;
     float2 center(0.0f);
-    for (int ci : face) center += (*uv)[ci]/float(face.size());
+    for (int ci : face) center += snapshot_uv[ci]/float(face.size());
     for (int local = 0; local < face.size(); ++local) {
       const int ci = face.start()+local;
       const float2 a = center;
-      const float2 b = ((*uv)[ci]+(*uv)[face.start()+(local+1)%face.size()])*0.5f;
-      const float2 c = ((*uv)[ci]+(*uv)[face.start()+(local+face.size()-1)%face.size()])*0.5f;
-      const float2 d = (*uv)[ci];
+      const float2 b = (snapshot_uv[ci]+snapshot_uv[face.start()+(local+1)%face.size()])*0.5f;
+      const float2 c = (snapshot_uv[ci]+snapshot_uv[face.start()+(local+face.size()-1)%face.size()])*0.5f;
+      const float2 d = snapshot_uv[ci];
       const int xmin = std::max(0,int(std::floor(std::min({a.x,b.x,c.x,d.x}))));
       const int xmax = std::min(9,int(std::ceil(std::max({a.x,b.x,c.x,d.x})))-1);
       const int ymin = std::max(0,int(std::floor(std::min({a.y,b.y,c.y,d.y}))));
@@ -669,7 +692,7 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
     RNA_string_get(op->ptr,property,name);
     if (name[0]) ++output_count;
   }
-  return bake_tiles(C,op,Span<int>(tiles.data(),tiles.size()),output_count,&control);
+  return bake_tiles(C,op,Span<int>(tiles.data(),tiles.size()),output_count,&control,&geometry);
 }
 
 /* The synchronous adapter owns control for the entire invocation. A future
