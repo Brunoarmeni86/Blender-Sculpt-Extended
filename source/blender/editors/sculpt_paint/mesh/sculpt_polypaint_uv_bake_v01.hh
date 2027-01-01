@@ -58,7 +58,10 @@ static bool inverse_patch(const float2 &a, const float2 &b, const float2 &c,
 }
 
 /* Keep the single-tile raster kernel independent of the RNA tile selection. */
-static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile)
+/* Optional destinations are owned by the caller, which must roll back the
+ * entire job on failure. Never pass pre-existing user images here. */
+static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
+                                  const Span<Image *> destinations = {})
 {
   Object *object = CTX_data_active_object(C);
   if (!object || object->type != OB_MESH || object->mode != OB_MODE_OBJECT) {
@@ -101,6 +104,13 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile)
       }
     }
     BLI_strncpy(attributes[output_count++], name, sizeof(attributes[0]));
+  }
+  if (!destinations.is_empty()) {
+    if (destinations.size() != output_count) return OPERATOR_CANCELLED;
+    for (Image *destination : destinations) {
+      if (!destination || destination->source != IMA_SRC_TILED ||
+          !BKE_image_get_tile(destination, tile)) return OPERATOR_CANCELLED;
+    }
   }
   if (!uv_name[0]) {
     const char *active_uv = CustomData_get_active_layer_name(&mesh.corner_data, CD_PROP_FLOAT2);
@@ -156,8 +166,8 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile)
   float *image_pixels = nullptr;
   const auto discard_output = [&]() {
     if (image) {
-      BKE_image_release_ibuf(image, ibuf, lock);
-      BKE_id_free(CTX_data_main(C), image);
+      if (ibuf) BKE_image_release_ibuf(image, ibuf, lock);
+      if (destinations.is_empty()) BKE_id_free(CTX_data_main(C), image);
       image = nullptr;
     }
   };
@@ -165,10 +175,16 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile)
     char name[128];
     std::snprintf(name,sizeof(name),"PolypaintBake.%d",tile);
     const float clear[4]={0,0,0,0};
-    image=BKE_image_add_generated(CTX_data_main(C),size,size,name,32,1,IMA_GENTYPE_BLANK,clear,false,false,false);
+    image=destinations.is_empty() ?
+        BKE_image_add_generated(CTX_data_main(C),size,size,name,32,1,IMA_GENTYPE_BLANK,clear,false,false,false) :
+        destinations[0];
     if (!image) return false;
-    ibuf=BKE_image_acquire_ibuf(image,nullptr,&lock);
-    if (!ibuf || !ibuf->float_buffer.data || !(image_pixels=ibuf->float_data_for_write())) {
+    ImageUser user;
+    BKE_imageuser_default(&user);
+    user.tile = tile;
+    ibuf=BKE_image_acquire_ibuf(image,destinations.is_empty() ? nullptr : &user,&lock);
+    if (!ibuf || ibuf->x != size || ibuf->y != size ||
+        (ibuf->channels != 0 && ibuf->channels != 4) || !ibuf->float_buffer.data || !(image_pixels=ibuf->float_data_for_write())) {
       discard_output();
       return false;
     }
@@ -189,8 +205,8 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile)
   const auto discard_extras = [&]() {
     for (int i=0;i<output_count-1;++i) {
       if (!extra_images[i]) continue;
-      BKE_image_release_ibuf(extra_images[i],extra_ibufs[i],extra_locks[i]);
-      BKE_id_free(CTX_data_main(C),extra_images[i]);
+      if (extra_ibufs[i]) BKE_image_release_ibuf(extra_images[i],extra_ibufs[i],extra_locks[i]);
+      if (destinations.is_empty()) BKE_id_free(CTX_data_main(C),extra_images[i]);
       extra_images[i]=nullptr;
     }
   };
@@ -198,11 +214,17 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile)
     char name[128];
     std::snprintf(name,sizeof(name),"PolypaintBake.%d.%s",tile,attributes[i+1]);
     const float clear[4]={0,0,0,0};
-    extra_images[i]=BKE_image_add_generated(CTX_data_main(C),size,size,name,32,1,IMA_GENTYPE_BLANK,clear,false,false,false);
+    extra_images[i]=destinations.is_empty() ?
+        BKE_image_add_generated(CTX_data_main(C),size,size,name,32,1,IMA_GENTYPE_BLANK,clear,false,false,false) :
+        destinations[i+1];
     if (!extra_images[i]) return false;
-    extra_ibufs[i]=BKE_image_acquire_ibuf(extra_images[i],nullptr,&extra_locks[i]);
+    ImageUser user;
+    BKE_imageuser_default(&user);
+    user.tile = tile;
+    extra_ibufs[i]=BKE_image_acquire_ibuf(extra_images[i],destinations.is_empty() ? nullptr : &user,&extra_locks[i]);
     ImBuf *extra=extra_ibufs[i];
-    return extra && extra->float_buffer.data && (extra_data[i]=extra->float_data_for_write());
+    return extra && extra->x == size && extra->y == size &&
+           (extra->channels == 0 || extra->channels == 4) && extra->float_buffer.data && (extra_data[i]=extra->float_data_for_write());
   };
   for (int i=0;i<output_count-1;++i) {
     extra_coverage[i] = Array<uint16_t>(pixels_num, uint16_t(0));
@@ -394,12 +416,14 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile)
   for (int i=0;i<output_count-1;++i) {
     extra_ibufs[i]->userflags |= IB_BITMAPDIRTY;
     BKE_image_release_ibuf(extra_images[i],extra_ibufs[i],extra_locks[i]);
-    WM_event_add_notifier(C,NC_IMAGE|NA_ADDED,extra_images[i]);
+    if (destinations.is_empty()) WM_event_add_notifier(C,NC_IMAGE|NA_ADDED,extra_images[i]);
   }
   ibuf->userflags |= IB_BITMAPDIRTY;
   BKE_image_release_ibuf(image,ibuf,lock);
-  WM_event_add_notifier(C,NC_IMAGE|NA_ADDED,image);
-  BKE_reportf(op->reports,RPT_INFO,"Created %s: %d covered pixels. Save from Image Editor",image->id.name+2,painted);
+  if (destinations.is_empty()) {
+    WM_event_add_notifier(C,NC_IMAGE|NA_ADDED,image);
+    BKE_reportf(op->reports,RPT_INFO,"Created %s: %d covered pixels. Save from Image Editor",image->id.name+2,painted);
+  }
   return OPERATOR_FINISHED;
 }
 static wmOperatorStatus exec(bContext *C, wmOperator *op)
