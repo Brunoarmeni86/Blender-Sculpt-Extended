@@ -1130,7 +1130,10 @@ static bool multipass_udim_tiles(const Mesh &mesh,
 static std::string multipass_resolve_uv(const Mesh &mesh, std::string requested)
 {
   if (!requested.empty()) {
-    return requested;
+    for (const auto &name : mesh.uv_map_names()) {
+      if (requested == std::string(name)) return requested;
+    }
+    return {};
   }
   requested = std::string(mesh.active_uv_map_name());
   if (requested.empty()) {
@@ -1441,7 +1444,9 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       if (uv.empty()) uv=RNA_string_get(op->ptr,"polypaint_uv_map");
       const Object *active = CTX_data_active_object(C);
       if (!active || active->type != OB_MESH) return false;
+      if (uv.empty()) uv=RNA_string_get(op->ptr,"geometry_uv_map");
       uv = multipass_resolve_uv(*id_cast<Mesh *>(active->data), std::move(uv));
+      if (uv.empty()) return false;
       requests[count++] = {attribute,setting("resolution"),setting("samples"),setting("margin"),
                            std::max(1001,setting("tile")),uv,false};
     }
@@ -1526,7 +1531,8 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       return OPERATOR_CANCELLED;
     }
     const Mesh &color_mesh = *id_cast<Mesh *>(object->data);
-    const std::string default_uv = RNA_string_get(op->ptr,"polypaint_uv_map");
+    std::string default_uv = RNA_string_get(op->ptr,"polypaint_uv_map");
+    if (default_uv.empty()) default_uv=RNA_string_get(op->ptr,"geometry_uv_map");
     for (int i=1;i<=4;++i) {
       const std::string suffix=i==1 ? "" : "_"+std::to_string(i);
       if (i>1 && RNA_string_get(op->ptr,("polypaint_attribute"+suffix).c_str()).empty()) continue;
@@ -1586,6 +1592,13 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     if (geometry_uv.empty() || !uv || (*uv).size() != geometry_mesh.corners_num) {
       BKE_report(op->reports, RPT_ERROR, "Missing or invalid geometry UV map");
       return OPERATOR_CANCELLED;
+    }
+    for (const int corner : IndexRange(geometry_mesh.corners_num)) {
+      const float2 value=(*uv)[corner];
+      if (!std::isfinite(value.x) || !std::isfinite(value.y)) {
+        BKE_report(op->reports,RPT_ERROR,"Geometry UV contains non-finite coordinates");
+        return OPERATOR_CANCELLED;
+      }
     }
   }
   Set<int> occupied_tiles;
