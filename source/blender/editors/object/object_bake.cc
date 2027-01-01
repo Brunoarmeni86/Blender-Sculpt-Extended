@@ -1203,6 +1203,17 @@ struct MultipassNewImages {
 
   void track(Image *image)
   {
+    /* Reserve both arrays before changing either logical size. */
+    try {
+      images.reserve(images.size() + 1);
+      identities.reserve(identities.size() + 1);
+    }
+    catch (...) {
+      if (bmain && image && ID_REAL_USERS(&image->id) == 1) {
+        BKE_id_free(bmain, image);
+      }
+      throw;
+    }
     images.append(image);
     identities.append(image->id.session_uid);
   }
