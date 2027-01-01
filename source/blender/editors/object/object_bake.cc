@@ -1049,7 +1049,10 @@ static int multipass_map_resolution(wmOperator *op, const MultipassMapInput &inp
 
 /* Conservative tile discovery: clip each UV triangle against tile bounds.
  * Boundary-only contact does not allocate a tile. */
-static bool multipass_udim_tiles(const Mesh &mesh, StringRef uv_name, Set<int> &tiles)
+static bool multipass_udim_tiles(const Mesh &mesh,
+                                StringRef uv_name,
+                                Set<int> &tiles,
+                                const int material_slot = -1)
 {
   const auto uv = mesh.attributes().lookup<float2>(uv_name,
                                                   bke::AttrDomain::Corner);
@@ -1063,7 +1066,15 @@ static bool multipass_udim_tiles(const Mesh &mesh, StringRef uv_name, Set<int> &
       return false;
     }
   }
-  for (const int3 &tri : mesh.corner_tris()) {
+  const Span<int3> tris = mesh.corner_tris();
+  const Span<int> tri_faces = mesh.corner_tri_faces();
+  const VArraySpan<int> material_indices = *mesh.attributes().lookup_or_default<int>(
+      "material_index", bke::AttrDomain::Face, 0);
+  for (const int tri_index : tris.index_range()) {
+    if (material_slot >= 0 && material_indices[tri_faces[tri_index]] != material_slot) {
+      continue;
+    }
+    const int3 &tri = tris[tri_index];
     const float2 a = (*uv)[tri[0]], b = (*uv)[tri[1]], c = (*uv)[tri[2]];
     const int xmin = std::max(0, int(std::floor(std::min({a.x,b.x,c.x}))));
     const int xmax = std::min(9, int(std::ceil(std::max({a.x,b.x,c.x}))) - 1);
@@ -1112,6 +1123,71 @@ static bool multipass_udim_tiles(const Mesh &mesh, StringRef uv_name, Set<int> &
     }
   }
   return !tiles.is_empty();
+}
+
+/* The UI and execution resolve the same UV name. A single UV layer is
+ * unambiguous even if the active-layer metadata was not initialized. */
+static std::string multipass_resolve_uv(const Mesh &mesh, std::string requested)
+{
+  if (!requested.empty()) {
+    return requested;
+  }
+  requested = std::string(mesh.active_uv_map_name());
+  if (requested.empty()) {
+    const auto names = mesh.uv_map_names();
+    if (names.size() == 1) {
+      requested = std::string(*names.begin());
+    }
+  }
+  return requested;
+}
+
+static void multipass_uv_preview(ui::Layout &layout,
+                                const Mesh &mesh,
+                                const std::string &uv_name,
+                                const bool limited,
+                                const int first,
+                                const int last)
+{
+  const auto uv = mesh.attributes().lookup<float2>(uv_name, bke::AttrDomain::Corner);
+  if (uv_name.empty() || !uv || (*uv).size() != mesh.corners_num) {
+    layout.label("No valid UV map selected", ICON_ERROR);
+    return;
+  }
+  const std::string resolved = "UV: " + uv_name;
+  layout.label(resolved.c_str(), ICON_INFO);
+  /* Avoid a complete triangle scan on every popup redraw for huge base meshes.
+   * Execution always computes exact coverage without this preview limit. */
+  if (mesh.faces_num > 250000 || mesh.corners_num > 1000000) {
+    layout.label("Large UV layout: tiles determined at Bake", ICON_INFO);
+    return;
+  }
+  Set<int> tiles;
+  if (!multipass_udim_tiles(mesh, uv_name, tiles)) {
+    layout.label("No valid UDIM triangle coverage", ICON_ERROR);
+    return;
+  }
+  std::string summary;
+  int count = 0;
+  for (int tile = 1001; tile <= 2000; ++tile) {
+    if (!tiles.contains(tile) || (limited && (tile < first || tile > last))) {
+      continue;
+    }
+    if (count < 12) {
+      if (!summary.empty()) {
+        summary += ", ";
+      }
+      summary += std::to_string(tile);
+    }
+    ++count;
+  }
+  if (count == 0) {
+    layout.label("No occupied tiles in selected range", ICON_ERROR);
+    return;
+  }
+  const std::string status = std::to_string(count) + " occupied tiles: " + summary +
+                             (count > 12 ? ", ..." : "");
+  layout.label(status.c_str(), ICON_INFO);
 }
 
 /* Generated images have no external owner until successful geometric publication.
@@ -1349,6 +1425,9 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       };
       std::string uv = i ? RNA_string_get(op->ptr,("polypaint_uv_map"+suffix).c_str()) : "";
       if (uv.empty()) uv=RNA_string_get(op->ptr,"polypaint_uv_map");
+      const Object *active = CTX_data_active_object(C);
+      if (!active || active->type != OB_MESH) return false;
+      uv = multipass_resolve_uv(*id_cast<Mesh *>(active->data), std::move(uv));
       requests[count++] = {attribute,setting("resolution"),setting("samples"),setting("margin"),
                            std::max(1001,setting("tile")),uv,false};
     }
@@ -1432,12 +1511,9 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       if (i>1 && RNA_string_get(op->ptr,("polypaint_attribute"+suffix).c_str()).empty()) continue;
       std::string uv_name=i==1 ? default_uv : RNA_string_get(op->ptr,("polypaint_uv_map"+suffix).c_str());
       if (uv_name.empty()) uv_name=default_uv;
-      if (uv_name.empty()) {
-        const char *active=CustomData_get_active_layer_name(&color_mesh.corner_data,CD_PROP_FLOAT2);
-        if (active) uv_name=active;
-      }
+      uv_name = multipass_resolve_uv(color_mesh, std::move(uv_name));
       const auto uv=color_mesh.attributes().lookup<float2>(uv_name,bke::AttrDomain::Corner);
-      if (!uv || (*uv).size()!=color_mesh.corners_num) {
+      if (uv_name.empty() || !uv || (*uv).size()!=color_mesh.corners_num) {
         BKE_report(op->reports,RPT_ERROR,"Invalid Polypaint UV map");
         return OPERATOR_CANCELLED;
       }
@@ -1480,15 +1556,15 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     }
   }
   const Mesh &geometry_mesh = *id_cast<Mesh *>(object->data);
-  std::string geometry_uv = RNA_string_get(op->ptr, "geometry_uv_map");
+  const std::string geometry_uv = multipass_resolve_uv(
+      geometry_mesh, RNA_string_get(op->ptr, "geometry_uv_map"));
   const bool explicit_geometry_uv = !geometry_uv.empty();
-  if (geometry_uv.empty()) {
-    geometry_uv = std::string(geometry_mesh.active_uv_map_name());
-  }
-  if (geometry_requested && (new_targets || explicit_geometry_uv) &&
-      !geometry_mesh.attributes().lookup<float2>(geometry_uv, bke::AttrDomain::Corner)) {
-    BKE_report(op->reports, RPT_ERROR, "Invalid geometry UV map");
-    return OPERATOR_CANCELLED;
+  if (geometry_requested) {
+    const auto uv = geometry_mesh.attributes().lookup<float2>(geometry_uv, bke::AttrDomain::Corner);
+    if (geometry_uv.empty() || !uv || (*uv).size() != geometry_mesh.corners_num) {
+      BKE_report(op->reports, RPT_ERROR, "Missing or invalid geometry UV map");
+      return OPERATOR_CANCELLED;
+    }
   }
   Set<int> occupied_tiles;
   const bool auto_udim = new_targets && RNA_boolean_get(op->ptr, "auto_udim");
@@ -1605,6 +1681,20 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     used_slots.add(slot);
   }
 
+  /* The explicit map-selection path promises complete UV coverage. Check each
+   * material against its own occupied tiles, not the union of other slots.
+   * Legacy named-node scripts retain their prior partial-atlas behavior. */
+  const bool validate_existing_tiles = !new_targets && RNA_boolean_get(op->ptr, "use_map_selection");
+  Vector<Set<int>> slot_tiles(slot_count);
+  if (validate_existing_tiles) {
+    for (const int slot : used_slots) {
+      if (!multipass_udim_tiles(*mesh, geometry_uv, slot_tiles[slot], slot)) {
+        BKE_reportf(op->reports, RPT_ERROR, "Invalid UV coverage in material slot %d", slot + 1);
+        return OPERATOR_CANCELLED;
+      }
+    }
+  }
+
   const bool insert_nodes = new_targets && RNA_boolean_get(op->ptr, "insert_image_nodes");
   Set<bNodeTree *> target_trees;
   if (insert_nodes) {
@@ -1693,6 +1783,17 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
                       "Invalid or shared destination '%s' in material slot %d",
                       node_name.c_str(), slot + 1);
           return OPERATOR_CANCELLED;
+        }
+        if (validate_existing_tiles) {
+          for (const int tile : slot_tiles[slot]) {
+            if ((image->source == IMA_SRC_TILED && !BKE_image_get_tile(image, tile)) ||
+                (image->source != IMA_SRC_TILED && tile != 1001)) {
+              BKE_reportf(op->reports, RPT_ERROR,
+                          "Missing UDIM %d for %s in material slot %d",
+                          tile, input.image_suffix, slot + 1);
+              return OPERATOR_CANCELLED;
+            }
+          }
         }
         pass_images.add(image);
       }
@@ -1835,10 +1936,6 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
   ui::Layout &geometry = layout.box();
   geometry.label("Geometry Maps", ICON_NONE);
   uv_selector(geometry, "geometry_uv_map");
-  if (mesh) {
-    const std::string uv_name = std::string(mesh->active_uv_map_name());
-    geometry.label(uv_name.empty() ? "No active geometry UV" : uv_name.c_str(), ICON_INFO);
-  }
   const bool selection = RNA_boolean_get(op->ptr, "use_map_selection");
   const bool create = selection && RNA_boolean_get(op->ptr, "create_new_images");
   if (selection) {
@@ -1854,16 +1951,30 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
       geometry.label("Existing images keep their dimensions", ICON_INFO);
     }
   }
+  ui::Layout &table = geometry.column(true);
+  table.use_property_split_set(false);
+  ui::Layout &header = table.split(0.55f, true);
+  header.label("Map", ICON_NONE);
+  header.label(create ? "Resolution" : "Image Node / Color Size", ICON_NONE);
   for (const MultipassMapInput &input : multipass_map_inputs) {
+    ui::Layout &row = table.split(0.55f, true);
     if (selection) {
-      geometry.prop(op->ptr, input.enabled_property, UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      if (!multipass_map_enabled(op, input)) {
-        continue;
-      }
+      row.prop(op->ptr, input.enabled_property, UI_ITEM_NONE, std::nullopt, ICON_NONE);
     }
-    geometry.prop(op->ptr, create ? input.resolution_property : input.node_property,
-                  UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    else {
+      row.label(input.image_suffix, ICON_NONE);
+    }
+    ui::Layout &destination = row.row(true);
+    destination.enabled_set(!selection || multipass_map_enabled(op, input));
+    destination.prop(op->ptr, create ? input.resolution_property : input.node_property,
+                     UI_ITEM_NONE, std::optional<StringRef>(""), ICON_NONE);
   }
+  ui::Layout &color_row = table.split(0.55f, true);
+  color_row.prop(op->ptr, "polypaint", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  ui::Layout &color_size = color_row.row(true);
+  color_size.enabled_set(RNA_boolean_get(op->ptr, "polypaint"));
+  color_size.prop(op->ptr, "polypaint_resolution", UI_ITEM_NONE, std::optional<StringRef>(""), ICON_NONE);
+
   if (create) {
     geometry.prop(op->ptr, "auto_udim", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     if (RNA_boolean_get(op->ptr, "auto_udim")) {
@@ -1875,12 +1986,26 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
     }
     geometry.label("0 inherits default resolution; resolution is per tile", ICON_INFO);
   }
-  ui::Layout &color = layout.box();
-  color.prop(op->ptr, "polypaint", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  if (mesh && object->mode == OB_MODE_OBJECT) {
+    const bool limited = create && RNA_boolean_get(op->ptr, "auto_udim") &&
+                         RNA_boolean_get(op->ptr, "limit_udim_tiles");
+    multipass_uv_preview(geometry, *mesh,
+                         multipass_resolve_uv(*mesh, RNA_string_get(op->ptr, "geometry_uv_map")),
+                         limited, RNA_int_get(op->ptr, "udim_first"), RNA_int_get(op->ptr, "udim_last"));
+  }
+  else {
+    geometry.label("Select a mesh in Object Mode to inspect UVs", ICON_INFO);
+  }
   if (RNA_boolean_get(op->ptr, "polypaint")) {
+    ui::Layout &color = layout.box();
+    color.label("Polypaint Settings (one tile per color output)", ICON_INFO);
     color_selector(color, "polypaint_attribute");
     uv_selector(color, "polypaint_uv_map");
-    color.prop(op->ptr, "polypaint_resolution", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    if (mesh && object->mode == OB_MODE_OBJECT) {
+      multipass_uv_preview(color, *mesh,
+                           multipass_resolve_uv(*mesh, RNA_string_get(op->ptr, "polypaint_uv_map")),
+                           false, 1001, 2000);
+    }
     color.prop(op->ptr, "polypaint_tile", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     color.prop(op->ptr, "polypaint_samples", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     color.prop(op->ptr, "polypaint_margin", UI_ITEM_NONE, std::nullopt, ICON_NONE);
@@ -1937,7 +2062,12 @@ static wmOperatorStatus multiresbake_multipass_invoke(bContext *C, wmOperator *o
       RNA_boolean_set(op->ptr, "create_new_images", !named);
     }
   }
-  return WM_operator_props_dialog_popup(C, op, 500, "Bake Multires Multipass", "Bake", false,
+  /* Interactive new-image baking defaults to automatic UDIM. Preserve an
+   * explicit caller override and the legacy EXEC_DEFAULT API default. */
+  if (!RNA_struct_property_is_set(op->ptr, "auto_udim")) {
+    RNA_boolean_set(op->ptr, "auto_udim", true);
+  }
+  return WM_operator_props_dialog_popup(C, op, 560, "Bake Multires Multipass", "Bake", false,
                                         "Choose maps and destinations. Save or pack newly baked images.");
 }
 
@@ -1954,7 +2084,7 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
   RNA_def_boolean(ot->srna, "create_new_images", false, "Create New Images",
                   "Create separate float data images without editing existing materials or nodes");
   RNA_def_boolean(ot->srna, "auto_udim", false, "Automatic UDIM",
-                  "Create tiles from occupied active UV triangles");
+                  "Create tiles from occupied triangles of the selected UV map");
   RNA_def_boolean(ot->srna, "limit_udim_tiles", false, "Limit UDIM Range",
                   "Bake only occupied tiles inside the selected inclusive range");
   RNA_def_int(ot->srna, "udim_first", 1001, 1001, 2000, "First Tile",

@@ -1,0 +1,11 @@
+# TITAN-BAKING-UV01 — native Multipass UV/UDIM and map table
+Parent FINAL03 6378440e7268853d9943c5d482ac821499b87119. Source object_bake.cc original blob 0ab589d0fbfe3cad37818aee723b8697698122a9.
+
+## Changes
+- Interactive new-image popup defaults Automatic UDIM on when no explicit override is supplied. Legacy EXEC_DEFAULT default remains false to preserve existing scripts. Explicit off retains tile 1001-only validation. Existing image destinations are not recreated.
+- Shared UV resolution for geometry, color and preview: explicit name, active UV, or the sole UV if active metadata is missing. Invalid explicit name does not fall back silently. Private cage selection unchanged; source UV untouched. Render path already reads active UV on the bake mesh.
+- Preview lists actual occupied tiles of the resolved layer, inclusive range where enabled. On huge base meshes defer full scan to execution rather than scanning every redraw. Exact triangle clipping retained. Explicit selection of existing images checks occupied tiles per material before invoking raster writes; legacy named-only API retains its partial atlas behavior.
+- Four geometry maps and the main Polypaint output in a shared table, enabled with the native RNA flags. Independent size/node cells; disabled maps do not request work. Retain advanced per-color choices and per-output options. Polypaint uses its selected UV with a tile preview but is still one explicitly chosen tile per color output, not automatic multi-tile color generation. No change to experimental fusion, memory guards, native raster math, GPU or physical brushes. Cancel remains scoped to existing experimental single-map job.
+- Synthetic smoke script (not run): alternate UV occupies 1002 and 1011, single map only, active UV unchanged, regular 1001 compatibility, missing-tile existing image refusal. Does not verify color pixels, mixed resolution, interactive redraw or numerical equivalence. No user fixture provided; original failure root cause not yet reproduced.
+
+U10 remains manual and suspended. Source and workflow repin only; no compilation/test/Action or merge.
