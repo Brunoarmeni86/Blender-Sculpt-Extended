@@ -8,8 +8,9 @@
 
 namespace blender::bke::multires_subdivide_policy {
 
-/* BC1: Only the explicitly admitted optimization flags default to enabled.
- * Diagnostics, fault injection, experiments and unknown names remain opt-in. */
+/* TITAN Unified: preserve the historical BUILD10 T02-A 15/17 release profile.
+ * Standalone V03 topology and base phase remain explicit opt-ins; Combined V05
+ * keeps its own topology route. Diagnostics and unknown names remain opt-in. */
 inline bool flag_enabled(const char *name, const char *value)
 {
   if (value != nullptr) {
@@ -20,9 +21,7 @@ inline bool flag_enabled(const char *name, const char *value)
       "BLENDER_SCULPT_SUBDIVIDE_ZERO_V01",
       "BLENDER_SCULPT_SUBDIVIDE_MOVE_SCRATCH_V02",
       "BLENDER_SCULPT_SUBDIVIDE_COARSE_REUSE_V02",
-      "BLENDER_SCULPT_SUBDIVIDE_TOPOLOGY_V03",
       "BLENDER_SCULPT_SUBDIVIDE_REGIONAL_V03",
-      "BLENDER_SCULPT_SUBDIVIDE_BASE_PHASE_V03",
       "BLENDER_SCULPT_SUBDIVIDE_MASK_SCRATCH_V04",
       "BLENDER_SCULPT_SUBDIVIDE_PREPARE_PARALLEL_V04",
       "BLENDER_SCULPT_SUBDIVIDE_COMBINED_V05",

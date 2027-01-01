@@ -253,7 +253,9 @@ static bool subdivide_flag_v03(const char *name)
 
 static int64_t subdivide_base_budget_v03()
 {
-  long mb = 256;
+  /* T02-A release profile: no retained base cache by default. Explicit bounded
+   * overrides remain available for independent A/B comparisons. */
+  long mb = 0;
   const char *value = std::getenv("BLENDER_SCULPT_SUBDIVIDE_BASE_CACHE_MB_V03");
   if (value && value[0]) {
     char *end = nullptr;

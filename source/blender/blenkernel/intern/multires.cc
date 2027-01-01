@@ -9765,6 +9765,17 @@ static MultiresLocalCommitResult multires_sculpt_layer_commit_top_level_local(
       }
     }
     perf02_plan.mark_published();
+    if (commit_trace) {
+      int64_t bulk_grids = 0;
+      for (const int dirty_i : grids.index_range()) {
+        bulk_grids += int64_t(full_grid(dirty_i));
+      }
+      std::printf("[TITAN_UNIFIED_GRID_COPY] enabled=%d bulk_grids=%lld scalar_grids=%lld compact=%d\\n",
+                  int(full_grid_enabled),
+                  static_cast<long long>(bulk_grids),
+                  static_cast<long long>(grids.size() - bulk_grids),
+                  int(compact_staging));
+    }
     std::printf("[PERF02_LAYER_PUBLISH] result=COMMITTED grids=%lld allocated=%d "
                 "reserved_bytes=%llu authority=0\n",
                 static_cast<long long>(grids.size()), allocated,

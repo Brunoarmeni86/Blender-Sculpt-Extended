@@ -788,6 +788,7 @@ if(WITH_GTESTS)
     intern/scene_test.cc
     intern/subdiv_ccg_test.cc
     intern/multires_customdata_test.cc
+    intern/multires_subdivide_flag_policy_test.cc
     intern/multires_shared_page_v00_test.cc
     intern/multires_resident_directory_v01_test.cc
     intern/multires_resident_directory_v02_test.cc
