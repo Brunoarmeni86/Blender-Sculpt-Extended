@@ -72,3 +72,10 @@ Source commits: D3-C 95ab9653, 81d67182; D3-D b26a0788; D3-E 8bf4e2db; D4-A 0a2a
 Static inspection verified WM callback signatures and const ColorPatchConsumer patch pointer. Found missing secondary accumulation in non-grouped raster adapter; restored all-attribute validation and accumulation in D5-D1. No compilation or runtime qualification.
 
 Open audit gates: native worker stop/global break synchronization; modal identity and terminal outcome/undo semantics; interface lock ownership; null image-buffer release contract; active attribute resolution and duplicate admission parity; UV optional lookup safety; scratch peak accounting and snapshot capture costs; native tiled image flags and persistence; grouped/non-grouped equivalence; failure reporting; Multipass nested synchronous behavior and rollback of existing geometry pixels. Do not enable async by default or integrate nested async calls until these gates are addressed. No Actions launched.
+
+
+## UV03-D6-D3 — native geometry reuse audit
+
+Static source audit of source/blender/render/intern/multires_bake.cc, bake_passes_impl: one composed L0 cage, one SubdivCCG, one high shrinkwrap projection and one bake-level mesh per admitted batch. Reference reuse is gated by BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01 and strict ownership FIX16; adjacent passes must agree on high-resolution reference semantics. Fusion group/pair admission remains guarded by GUI synchronous context, private geometry or experimental editor contract, and renderer checks. FUSION05 numerical qualification remains open; do not enable by default. Existing mixed API sequences geometry then color, not a transaction. No new build/test executed.
+
+D6 source commits: 188dd79a1393 (UV defaults), eb074170917a (map selection UI), a03de0b7a7f5 (secondary color selection), 39ef855bfe2e (color UDIM admission), 15be26781daf (two-dimensional grouping key). All uncompiled. Next: inspect reference cache key and ownership, group raster admission and scratch lifetime; preserve sequential fallback. Memory estimates are not peak reservations. Async ownership and modal terminal semantics remain open.
