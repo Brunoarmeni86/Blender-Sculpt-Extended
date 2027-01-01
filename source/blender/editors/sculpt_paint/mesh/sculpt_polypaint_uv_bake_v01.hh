@@ -1549,14 +1549,24 @@ static wmOperatorStatus bake_tiles(bContext *C,
     Main *bmain;
     Image *images[4] = {};
     bool published = false;
+    unsigned int uids[4] = {};
     ~JobImages()
     {
-      if (!published) {
-        for (Image *image : images) if (image) BKE_id_free(bmain, image);
+      if (!published && bmain) {
+        for (int i=0;i<4;++i) {
+          if (!images[i] || !uids[i]) continue;
+          for (Image &live : bmain->images) {
+            if (&live==images[i] && live.id.session_uid==uids[i] &&
+                ID_REAL_USERS(&live.id)==1) {
+              BKE_id_free(bmain,&live);
+              break;
+            }
+          }
+        }
       }
     }
   } job{CTX_data_main(C)};
-  if (!allocate_native_udim_images(job.bmain,op,tiles,size,output_count,job.images,control)) {
+  if (!allocate_native_udim_images(job.bmain,op,tiles,size,output_count,job.images,control,job.uids)) {
     return OPERATOR_CANCELLED;
   }
   RasterScratch scratch_buffers;
