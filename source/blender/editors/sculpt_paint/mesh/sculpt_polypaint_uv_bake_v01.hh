@@ -953,9 +953,30 @@ static bool prepare_staged_job(StagedRasterJob &job, RasterGeometry &geometry,
   const uint64_t estimate=uint64_t(settings.resolution)*settings.resolution*
       (64+uint64_t(color.outputs-1)*32)+(64ull<<20);
   if (estimate>scratch_budget) return false;
+  /* Admit all simultaneously resident payloads, not just worker scratch.
+   * Subtraction avoids overflow in cumulative accounting. */
+  uint64_t remaining=geometry.admission_budget;
+  const auto charge = [&](const uint64_t bytes) {
+    if (bytes>remaining) return false;
+    remaining-=bytes;
+    return true;
+  };
+  if (!charge(geometry.bytes()) ||
+      color.patches.capacity()>remaining/sizeof(OwnedColorPatch) ||
+      !charge(uint64_t(color.patches.capacity())*sizeof(OwnedColorPatch))) return false;
+  for (const auto &patch : color.patches) {
+    if (patch.colors.capacity()>remaining/sizeof(float) ||
+        !charge(uint64_t(patch.colors.capacity())*sizeof(float))) return false;
+  }
+  const uint64_t image_bytes=uint64_t(settings.resolution)*settings.resolution*
+      16*color.outputs*uint64_t(tiles.size());
+  if (!charge(image_bytes) || !charge(scratch_budget) ||
+      !charge(sizeof(StagedRasterJob))) return false;
   std::vector<int> tile_list;
   try { tile_list.assign(tiles.begin(),tiles.end()); }
   catch (const std::exception &) { return false; }
+  if (tile_list.capacity()>remaining/sizeof(int) ||
+      !charge(uint64_t(tile_list.capacity())*sizeof(int))) return false;
   job.settings=settings;
   job.settings.direct=false;
   job.scratch_budget=scratch_budget;
