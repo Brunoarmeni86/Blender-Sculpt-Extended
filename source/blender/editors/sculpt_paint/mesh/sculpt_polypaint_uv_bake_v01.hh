@@ -1526,14 +1526,34 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
 {
   BakeControl control;
   wmOperatorStatus status = OPERATOR_CANCELLED;
-  try { status = execute_job(C, op, control); }
+  const bool staged=RNA_boolean_get(op->ptr,"experimental_async") &&
+                    RNA_boolean_get(op->ptr,"auto_udim");
+  try { status = execute_job(C, op, control, staged); }
   catch (const std::exception &) {
     BKE_report(op->reports,RPT_ERROR,"Polypaint bake failed during allocation or processing");
+  }
+  if (status==OPERATOR_RUNNING_MODAL) {
+    WM_event_add_modal_handler(C,op);
+    return status;
   }
   control.active_tile.store(0);
   control.phase.store(status == OPERATOR_FINISHED ? BakeControl::Phase::Finished :
                       control.cancelled() ? BakeControl::Phase::Cancelled : BakeControl::Phase::Failed);
   return status;
+}
+static wmOperatorStatus modal(bContext *C, wmOperator *, const wmEvent *event)
+{
+  auto *wm=CTX_wm_manager(C);
+  auto *scene=CTX_data_scene(C);
+  if (!wm || !scene || !WM_jobs_test(wm,scene,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE)) {
+    return OPERATOR_FINISHED|OPERATOR_PASS_THROUGH;
+  }
+  if (event->type==EVT_ESCKEY) {
+    /* Native break is observed by the producer and timer. */
+    G.is_break=true;
+    return OPERATOR_RUNNING_MODAL;
+  }
+  return OPERATOR_PASS_THROUGH;
 }
 } // namespace blender::ed::sculpt_paint::polypaint_uv_v01
 
@@ -1548,6 +1568,7 @@ static void SCULPT_OT_multires_polypaint_uv_bake_v01(wmOperatorType *ot)
   ot->idname="SCULPT_OT_multires_polypaint_uv_bake_v01";
   ot->description="Bake high-resolution Polypaint master to one UV tile as an image";
   ot->exec=polypaint_uv_v01::exec;
+  ot->modal=polypaint_uv_v01::modal;
   ot->invoke=polypaint_uv_bake_v01_invoke;
   ot->flag=OPTYPE_REGISTER|OPTYPE_UNDO;
   RNA_def_string(ot->srna,"attribute",nullptr,256,"Color Attribute","Empty uses the active Multires Polypaint attribute");
@@ -1557,6 +1578,7 @@ static void SCULPT_OT_multires_polypaint_uv_bake_v01(wmOperatorType *ot)
   RNA_def_string(ot->srna,"uv_map",nullptr,256,"UV Map","Empty uses active UV map; V01 uses bilinear cage UV patches");
   RNA_def_int(ot->srna,"resolution",2048,64,16384,"Resolution","Square image size (subject to memory admission)",64,16384);
   RNA_def_boolean(ot->srna,"auto_udim",false,"Automatic UDIM","Bake occupied UV tiles into native tiled images");
+  RNA_def_boolean(ot->srna,"experimental_async",false,"Experimental Async UDIM","Use staged background rasterization for automatic UDIM only");
   RNA_def_int(ot->srna,"tile",1001,1001,2000,"UDIM Tile","One separate image per invocation",1001,1100);
   RNA_def_int(ot->srna,"samples",2,1,4,"Samples per Axis","1 to 4 samples per axis",1,4);
   RNA_def_int(ot->srna,"margin",8,0,64,"Margin","Pixel dilation within this tile",0,32);
