@@ -2566,11 +2566,10 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
   ot->poll = ED_operator_object_active;
   RNA_def_boolean(ot->srna, "polypaint", false, "Polypaint", "Bake independent color outputs");
   RNA_def_string(ot->srna, "polypaint_attribute", nullptr, 256, "Color Attribute", "Empty uses active attribute");
-  for (int i=2;i<=4;++i) {
-    const std::string property="polypaint_enabled_"+std::to_string(i);
-    const std::string label="Bake Color "+std::to_string(i);
-    RNA_def_boolean(ot->srna,property.c_str(),false,label.c_str(),"Enable this secondary color output");
-  }
+  /* RNA retains identifier and UI strings; use static storage, not temporary std::string. */
+  RNA_def_boolean(ot->srna, "polypaint_enabled_2", false, "Bake Color 2", "Enable this secondary color output");
+  RNA_def_boolean(ot->srna, "polypaint_enabled_3", false, "Bake Color 3", "Enable this secondary color output");
+  RNA_def_boolean(ot->srna, "polypaint_enabled_4", false, "Bake Color 4", "Enable this secondary color output");
   RNA_def_string(ot->srna, "polypaint_attribute_2", nullptr, 256, "Color Attribute 2", "Optional");
   RNA_def_string(ot->srna, "polypaint_attribute_3", nullptr, 256, "Color Attribute 3", "Optional");
   RNA_def_string(ot->srna, "polypaint_attribute_4", nullptr, 256, "Color Attribute 4", "Optional");
