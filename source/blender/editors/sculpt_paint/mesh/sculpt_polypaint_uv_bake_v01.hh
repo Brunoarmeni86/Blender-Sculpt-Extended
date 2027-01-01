@@ -310,6 +310,25 @@ static bool raster_expand_margin(Array<uint16_t> &covered, float *pixels,
   return !cancelled();
 }
 
+/* Publication boundary: caller must be on the main thread and own the images.
+ * No notifier is sent for a tile belonging to an unpublished UDIM job. */
+static void raster_release_written_image(Image *image, ImBuf *ibuf, void *lock)
+{
+  ibuf->userflags |= IB_BITMAPDIRTY;
+  BKE_image_release_ibuf(image,ibuf,lock);
+}
+
+static void raster_publish_images(bContext *C, const Span<Image *> images, const bool adopt)
+{
+  for (Image *image : images) {
+    if (adopt) {
+      id_us_min(&image->id);
+      id_fake_user_set(&image->id);
+    }
+    WM_event_add_notifier(C,NC_IMAGE|NA_ADDED,image);
+  }
+}
+
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
                                   BakeControl *control = nullptr,
@@ -579,6 +598,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   if (!direct) {
     if (!create_output()) return OPERATOR_CANCELLED;
     std::copy_n(pixels, int64_t(pixels_num)*4, image_pixels);
+    if (abort_cancelled()) return OPERATOR_CANCELLED;
   }
   if (!direct) {
     for (int i=0;i<output_count-1;++i) {
@@ -589,17 +609,19 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
         return OPERATOR_CANCELLED;
       }
       std::copy_n(source,int64_t(pixels_num)*4,extra_data[i]);
+      if (abort_cancelled()) return OPERATOR_CANCELLED;
     }
   }
+  if (abort_cancelled()) return OPERATOR_CANCELLED;
   for (int i=0;i<output_count-1;++i) {
-    extra_ibufs[i]->userflags |= IB_BITMAPDIRTY;
-    BKE_image_release_ibuf(extra_images[i],extra_ibufs[i],extra_locks[i]);
-    if (destinations.is_empty()) WM_event_add_notifier(C,NC_IMAGE|NA_ADDED,extra_images[i]);
+    raster_release_written_image(extra_images[i],extra_ibufs[i],extra_locks[i]);
   }
-  ibuf->userflags |= IB_BITMAPDIRTY;
-  BKE_image_release_ibuf(image,ibuf,lock);
+  raster_release_written_image(image,ibuf,lock);
   if (destinations.is_empty()) {
-    WM_event_add_notifier(C,NC_IMAGE|NA_ADDED,image);
+    Image *published[4] = {};
+    for (int i=0;i<output_count-1;++i) published[i]=extra_images[i];
+    published[output_count-1]=image;
+    raster_publish_images(C,Span<Image *>(published,output_count),false);
     BKE_reportf(op->reports,RPT_INFO,"Created %s: %d covered pixels. Save from Image Editor",image->id.name+2,painted);
   }
   return OPERATOR_FINISHED;
@@ -736,11 +758,7 @@ static wmOperatorStatus bake_tiles(bContext *C,
   }
   if (control && control->cancelled()) return OPERATOR_CANCELLED;
   if (control) control->phase.store(BakeControl::Phase::Publication);
-  for (int i = 0; i < output_count; ++i) {
-    id_us_min(&job.images[i]->id);
-    id_fake_user_set(&job.images[i]->id);
-    WM_event_add_notifier(C, NC_IMAGE|NA_ADDED, job.images[i]);
-  }
+  raster_publish_images(C,Span<Image *>(job.images,output_count),true);
   job.published = true;
   return OPERATOR_FINISHED;
 }
