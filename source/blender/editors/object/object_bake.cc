@@ -1864,6 +1864,14 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
   } /* Release evaluated cage and layer snapshot before color allocation. */
+  /* Keep new geometry private until all color groups succeed. Existing
+   * destinations are not transactional and may already contain new pixels. */
+  if (color_requested && !bake_color()) {
+    BKE_report(op->reports, RPT_ERROR, new_targets ?
+        "Polypaint failed; unpublished geometry images discarded" :
+        "Polypaint failed; existing geometric outputs may have been updated");
+    return OPERATOR_CANCELLED;
+  }
   if (new_targets) {
     generated.publish();
     if (insert_nodes) {
@@ -1905,10 +1913,6 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     WM_event_add_notifier(C, NC_ID | NA_ADDED, nullptr);
     BKE_report(op->reports, RPT_INFO,
                "Geometry images created; select them in the Image Editor and save or pack them");
-  }
-  if (color_requested && !bake_color()) {
-    BKE_report(op->reports, RPT_ERROR, "Polypaint failed; geometric outputs already updated");
-    return OPERATOR_CANCELLED;
   }
   return OPERATOR_FINISHED;
 }
