@@ -1645,7 +1645,9 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     occupied_tiles = std::move(selected);
   }
   if (color_requested || (geometry_requested && new_targets)) {
-    uint64_t estimate = 64ull << 20;
+    uint64_t geometry_estimate = 0;
+    uint64_t color_permanent = 0;
+    uint64_t color_scratch = 0;
     if (color_requested) {
       /* Admission and execution consume the same frozen requests. */
       for (int i=0;i<count;++i) {
@@ -1680,7 +1682,9 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
           tile_count=std::max<uint64_t>(1,candidates.size());
         }
         const uint64_t pixels=uint64_t(size)*size;
-        estimate+=(pixels*20+(64ull<<10))*tile_count+pixels*64+(64ull<<20);
+        color_permanent += (pixels*20+(64ull<<10))*tile_count;
+        /* Sum per-output scratch: compatible color outputs may run together. */
+        color_scratch += pixels*64+(64ull<<20);
       }
     }
     if (new_targets) {
@@ -1695,10 +1699,14 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         }
         /* Float RGBA targets plus preliminary allowance for raster scratch.
          * This is not a bound for evaluated geometry or subdivision memory. */
-        estimate += uint64_t(resolution) * uint64_t(resolution) * 64 *
+        geometry_estimate += uint64_t(resolution) * uint64_t(resolution) * 64 *
                     (auto_udim ? occupied_tiles.size() : 1);
       }
     }
+    /* Keep the conservative cumulative admission until geometry lifetime
+     * and grouped scratch peaks are measured. Report components separately. */
+    const uint64_t estimate = (64ull << 20) + geometry_estimate +
+                              color_permanent + color_scratch;
     uint64_t budget = 2ull << 30;
 #ifdef _WIN32
     MEMORYSTATUSEX memory{};
@@ -1712,9 +1720,12 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
 #endif
     if (estimate > budget) {
       BKE_reportf(op->reports, RPT_ERROR,
-                  "Estimated bake memory %llu MiB exceeds available budget %llu MiB",
+                  "Estimated bake memory %llu MiB exceeds budget %llu MiB (geometry %llu, color images %llu, color scratch %llu MiB)",
                   static_cast<unsigned long long>((estimate + (1ull << 20) - 1) >> 20),
-                  static_cast<unsigned long long>(budget >> 20));
+                  static_cast<unsigned long long>(budget >> 20),
+                  static_cast<unsigned long long>(geometry_estimate >> 20),
+                  static_cast<unsigned long long>(color_permanent >> 20),
+                  static_cast<unsigned long long>(color_scratch >> 20));
       return OPERATOR_CANCELLED;
     }
   }
