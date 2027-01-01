@@ -58,3 +58,31 @@ Verified live stable/opt-stable01 head 5e7786afbefce8b603fec7cc57ae5bb3e4c1264a 
 
 ## Handover checkpoint 21
 Read 21_AUDIT_HANDOVER_CLOSURE.md before resuming. Documentary baseline consolidated; full technical audit and native qualification remain open.
+
+
+## 2027-01-01 — ARCHIVE01-FINAL-A22 master navigation
+This section supersedes earlier navigation order, not historical qualification or scope restrictions. Audit branch is documentation-only.
+
+- [10_PROJECT_RESUME.md](10_PROJECT_RESUME.md) — verified blob `44a7bd1babdfd6d0405a591e7e9574bd95d6d391`
+- [03_ARCHITECTURE.md](03_ARCHITECTURE.md) — verified blob `9f90fcce61d5521bacb135314038bbdbed215130`
+- [02_NATIVE_CODE_MAP.md](02_NATIVE_CODE_MAP.md) — verified blob `a593078abdc630d5a27a1129c327ff82d20c93f8`
+- [08I08_BUILD11_CANDIDATE_REGISTER.md](08I08_BUILD11_CANDIDATE_REGISTER.md) — verified blob `b7bd5384ef93766b9b3e2c08dbb2223d2f1ec80c`
+- [BSE_OPTIMIZATION_MATRIX.json](BSE_OPTIMIZATION_MATRIX.json) — verified blob `2075ab8592173f18888f21296eb1721cf96a79e4`
+- [BSE_BENCHMARK_CATALOG.json](BSE_BENCHMARK_CATALOG.json) — verified blob `b8bc95c005b046cbe102a4af657748dc1ea02f5f`
+- [BSE_REGRESSION_CATALOG.json](BSE_REGRESSION_CATALOG.json) — verified blob `372ecd04fd37a3eb4d53982d8b992e30ed1ef8ef`
+- [BSE_DEPENDENCY_MANIFEST.json](BSE_DEPENDENCY_MANIFEST.json) — verified blob `7221ee37676ce2899e9c9a9fa61c0e50448a7262`
+- [BSE_ARCHIVE_MANIFEST.json](BSE_ARCHIVE_MANIFEST.json) — verified blob `2a9183b613d7594b33abef798f5baedaaa91e099`
+- [13_BUILD_CI_REPRODUCIBILITY.md](13_BUILD_CI_REPRODUCIBILITY.md) — verified blob `5266d6e1e209436365fe59a0343ec3f66fd4d5b1`
+- [16_INDEPENDENT_HANDOVER_VALIDATION.md](16_INDEPENDENT_HANDOVER_VALIDATION.md) — verified blob `9734a3cd1a0c2c4f931d64f9ed31bf26896f5c71`
+- [11_PORT54_CONTINUITY.md](11_PORT54_CONTINUITY.md) — verified blob `6a3f377f1a19a9238e7dcb1d1ccc5263ae8ecf3e`
+- [21_AUDIT_HANDOVER_CLOSURE.md](21_AUDIT_HANDOVER_CLOSURE.md) — verified blob `35d364ac02411ae211c85afc49edced9b561d55b`
+
+### Future roadmap (proposed, not implementation authorization)
+1. A23 reconcile missing evidence and manifest document identities; classify gaps and archive access.
+2. Recover original receipts, FIX16/FIX17 and TITAN qualification mapping; reconcile BUILD10 binary identities, complete optimization schema and exact source/function/flag mapping.
+3. Verify current archive/LFS/dependency integrity and permanent storage; no deletion or bulk recovery without approval.
+4. Independent restore and clean build under explicit authorization, with T01–T08 and targeted native gates.
+5. Resume M05/HIGH ownership only under approved scope; resolve open correctness and lifetime gates before production admission.
+6. Select BUILD11 or future port donor explicitly; preserve TITAN/BUILD10 and negative experiments; follow port P0–P8. No merge or automatic promotion.
+
+Status PARTIAL / NOT CERTIFIED. No new native execution.
