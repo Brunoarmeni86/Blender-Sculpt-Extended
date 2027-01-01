@@ -869,6 +869,72 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   }
   return OPERATOR_FINISHED;
 }
+/* Main-thread capture shared by synchronous and staged preparation. */
+static bool capture_owned_color(bContext *C, wmOperator *op, const int output_count,
+                                uint64_t &remaining, RasterColor &color, BakeControl *control)
+{
+  if (output_count<1 || output_count>4 || !color.patches.empty()) return false;
+    Object *object = CTX_data_active_object(C);
+    if (!object || object->type != OB_MESH) return false;
+    Mesh &mesh = *id_cast<Mesh *>(object->data);
+    MultiresModifierData *mmd = nullptr;
+    for (ModifierData &md : object->modifiers) {
+      if (md.type == eModifierType_Multires) {
+        if (mmd) return false;
+        mmd = reinterpret_cast<MultiresModifierData *>(&md);
+      }
+    }
+    if (!mmd) return false;
+    color.corners = mesh.corners_num;
+    color.outputs = output_count;
+    const uint64_t count = uint64_t(color.corners) * output_count;
+    if (count > remaining / sizeof(OwnedColorPatch)) return false;
+    try { color.patches.resize(size_t(count)); }
+    catch (const std::exception &) { return false; }
+    if (color.patches.capacity() > remaining / sizeof(OwnedColorPatch)) return false;
+    remaining -= color.patches.capacity() * sizeof(OwnedColorPatch);
+    int k = 0;
+    for (const char *property : {"attribute","attribute_2","attribute_3","attribute_4"}) {
+      char name[256] = {};
+      RNA_string_get(op->ptr,property,name);
+      if (!name[0] && k) continue;
+      if (!name[0]) BLI_strncpy(name,mmd->sculpt_color_attribute,sizeof(name));
+      if (!name[0] || k >= output_count) return false;
+      for (int ci=0;ci<color.corners;++ci) {
+        if (control && control->cancelled()) return false;
+        if (!bke::multires_layers::polypaint_owned_bake_patch_capture(*mmd,mesh,name,ci,remaining,
+              color.patches[size_t(k)*color.corners+ci])) {
+          BKE_report(op->reports,RPT_ERROR,"Owned color snapshot unavailable or exceeds budget");
+          return false;
+        }
+      }
+      ++k;
+    }
+    if (k != output_count) return false;
+  return true;
+}
+
+/* Validate immutable topology and tile ordering before ownership transfer. */
+static bool validate_staged_geometry(const RasterGeometry &geometry, const Span<int> tiles)
+{
+  if (geometry.uv.empty() || geometry.offsets.size()<2 || geometry.offsets.front()!=0 ||
+      geometry.offsets.back()<0 || size_t(geometry.offsets.back())!=geometry.uv.size() ||
+      tiles.is_empty()) return false;
+  for (size_t i=1;i<geometry.offsets.size();++i) {
+    if (geometry.offsets[i]<geometry.offsets[i-1] ||
+        geometry.offsets[i]-geometry.offsets[i-1]<3) return false;
+  }
+  for (const float2 &uv : geometry.uv) {
+    if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return false;
+  }
+  int previous=1000;
+  for (const int tile : tiles) {
+    if (tile<=previous || tile>2000) return false;
+    previous=tile;
+  }
+  return true;
+}
+
 /* Job-owned native UDIM destinations. The caller supplies sorted, unique
  * occupied tiles and the resolved attribute count. No user images are reused. */
 static wmOperatorStatus bake_tiles(bContext *C,
@@ -908,44 +974,8 @@ static wmOperatorStatus bake_tiles(bContext *C,
   const char *owned_flag = std::getenv("BLENDER_POLYPAINT_OWNED_SNAPSHOT_V01");
   const bool use_owned = owned_flag && std::strcmp(owned_flag,"1") == 0;
   if (use_owned) {
-    Object *object = CTX_data_active_object(C);
-    if (!object || object->type != OB_MESH) return OPERATOR_CANCELLED;
-    Mesh &mesh = *id_cast<Mesh *>(object->data);
-    MultiresModifierData *mmd = nullptr;
-    for (ModifierData &md : object->modifiers) {
-      if (md.type == eModifierType_Multires) {
-        if (mmd) return OPERATOR_CANCELLED;
-        mmd = reinterpret_cast<MultiresModifierData *>(&md);
-      }
-    }
-    if (!mmd) return OPERATOR_CANCELLED;
-    color.corners = mesh.corners_num;
-    color.outputs = output_count;
     uint64_t remaining = budget - permanent - scratch;
-    const uint64_t count = uint64_t(color.corners) * output_count;
-    if (count > remaining / sizeof(OwnedColorPatch)) return OPERATOR_CANCELLED;
-    try { color.patches.resize(size_t(count)); }
-    catch (const std::exception &) { return OPERATOR_CANCELLED; }
-    if (color.patches.capacity() > remaining / sizeof(OwnedColorPatch)) return OPERATOR_CANCELLED;
-    remaining -= color.patches.capacity() * sizeof(OwnedColorPatch);
-    int k = 0;
-    for (const char *property : {"attribute","attribute_2","attribute_3","attribute_4"}) {
-      char name[256] = {};
-      RNA_string_get(op->ptr,property,name);
-      if (!name[0] && k) continue;
-      if (!name[0]) BLI_strncpy(name,mmd->sculpt_color_attribute,sizeof(name));
-      if (!name[0] || k >= output_count) return OPERATOR_CANCELLED;
-      for (int ci=0;ci<color.corners;++ci) {
-        if (control && control->cancelled()) return OPERATOR_CANCELLED;
-        if (!bke::multires_layers::polypaint_owned_bake_patch_capture(*mmd,mesh,name,ci,remaining,
-              color.patches[size_t(k)*color.corners+ci])) {
-          BKE_report(op->reports,RPT_ERROR,"Owned color snapshot unavailable or exceeds budget");
-          return OPERATOR_CANCELLED;
-        }
-      }
-      ++k;
-    }
-    if (k != output_count) return OPERATOR_CANCELLED;
+    if (!capture_owned_color(C,op,output_count,remaining,color,control)) return OPERATOR_CANCELLED;
   }
   struct JobImages {
     Main *bmain;
