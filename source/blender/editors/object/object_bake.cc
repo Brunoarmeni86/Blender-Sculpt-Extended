@@ -1275,7 +1275,7 @@ struct MultipassPreparedJob {
 
   MultipassNewImages generated;
   OwnedPreparedBake prepared;
-  MultiresBakeRender pass;
+  Vector<MultiresBakeRender> passes;
   Set<Image *> cleared_images;
   wmWindowManager *locked_wm = nullptr;
   bool previous_break = false;
@@ -1286,13 +1286,19 @@ static void multipass_prepared_start(void *data, wmJobWorkerStatus *status)
 {
   auto &job = *static_cast<MultipassPreparedJob *>(data);
   if (!status->stop && !G.is_break) {
-    job.pass.stop = &status->stop;
-    job.pass.progress = &status->progress;
-    job.pass.do_update = &status->do_update;
-    job.success = RE_multires_bake_prepared(job.pass, *job.prepared);
-    job.pass.stop = nullptr;
-    job.pass.progress = nullptr;
-    job.pass.do_update = nullptr;
+    for (MultiresBakeRender &pass : job.passes) {
+      pass.stop = &status->stop;
+      pass.progress = &status->progress;
+      pass.do_update = &status->do_update;
+    }
+    job.success = job.passes.size() == 1 ?
+        RE_multires_bake_prepared(job.passes[0], *job.prepared) :
+        RE_multires_bake_prepared_group(job.passes.as_mutable_span(), *job.prepared);
+    for (MultiresBakeRender &pass : job.passes) {
+      pass.stop = nullptr;
+      pass.progress = nullptr;
+      pass.do_update = nullptr;
+    }
   }
   if (!job.success || status->stop || G.is_break) {
     status->stop = true;
@@ -1310,7 +1316,7 @@ static void multipass_prepared_start(void *data, wmJobWorkerStatus *status)
 static void multipass_prepared_completed(void *data)
 {
   auto &job = *static_cast<MultipassPreparedJob *>(data);
-  if (!job.success || !job.generated.publish()) {
+  if (!job.success || G.is_break || !job.generated.publish()) {
     job.success = false;
     return;
   }
@@ -1341,8 +1347,11 @@ static bool multipass_prepared_enqueue(bContext *C,
                                        wmOperator *op,
                                        Scene *scene,
                                        MultipassNewImages &generated,
-                                       MultiresBakeRender &source)
+                                       MutableSpan<MultiresBakeRender> sources)
 {
+  if (sources.is_empty() || sources.size() > 4 || !generated.can_publish()) {
+    return false;
+  }
   wmWindowManager *wm = CTX_wm_manager(C);
   if (!wm || !CTX_wm_window(C) || G.is_rendering || WM_jobs_has_running(wm) ||
       WM_jobs_test(wm, scene, WM_JOB_TYPE_OBJECT_BAKE_TEXTURE))
@@ -1355,8 +1364,9 @@ static bool multipass_prepared_enqueue(bContext *C,
    * Do not silently fall back to a blocking bake on ownership refusal. */
   const bool previous_break = G.is_break;
   G.is_break = false;
-  OwnedPreparedBake prepared(RE_multires_bake_prepare(source));
-  if (!prepared) {
+  OwnedPreparedBake prepared(sources.size() == 1 ?
+      RE_multires_bake_prepare(sources[0]) : RE_multires_bake_prepare_group(sources));
+  if (!prepared || G.is_break || !generated.can_publish()) {
     G.is_break = previous_break;
     BKE_report(op->reports, RPT_ERROR,
                "Cannot detach this bake source; disable Experimental Cancellable Job or use a supported bake level");
@@ -1365,22 +1375,30 @@ static bool multipass_prepared_enqueue(bContext *C,
 
   auto *job = MEM_new<MultipassPreparedJob>(__func__, generated.bmain);
   job->prepared = std::move(prepared);
-  /* Build a fresh descriptor: the input contains borrowed source pointers. */
-  job->pass.type = source.type;
-  job->pass.displacement_space = source.displacement_space;
-  job->pass.use_low_resolution_mesh = source.use_low_resolution_mesh;
-  job->pass.bake_margin = source.bake_margin;
-  job->pass.bake_margin_type = source.bake_margin_type;
-  job->pass.ob_image = std::move(source.ob_image);
-  job->pass.num_total_objects = 1;
-  job->pass.cleared_images = source.cleared_images ? &job->cleared_images : nullptr;
+  /* Fresh descriptors contain no borrowed geometry or invocation-local
+   * stop pointers. The job owns the shared payload and clear ledger. */
+  job->passes.reserve(sources.size());
+  for (int64_t i = 0; i < sources.size(); ++i) {
+    MultiresBakeRender &source = sources[i];
+    MultiresBakeRender pass;
+    pass.type = source.type;
+    pass.displacement_space = source.displacement_space;
+    pass.use_low_resolution_mesh = source.use_low_resolution_mesh;
+    pass.bake_margin = source.bake_margin;
+    pass.bake_margin_type = source.bake_margin_type;
+    pass.ob_image = std::move(source.ob_image);
+    pass.num_total_objects = int(sources.size());
+    pass.num_baked_objects = int(i);
+    pass.cleared_images = source.cleared_images ? &job->cleared_images : nullptr;
+    job->passes.append(std::move(pass));
+  }
   std::swap(job->generated.images, generated.images);
   std::swap(job->generated.identities, generated.identities);
 
   wmJob *wm_job = WM_jobs_get(wm,
                               CTX_wm_window(C),
                               scene,
-                              "Baking Multires Map...",
+                              "Baking Multires Maps...",
                               WM_JOB_EXCL_RENDER | WM_JOB_PROGRESS,
                               WM_JOB_TYPE_OBJECT_BAKE_TEXTURE);
   WM_jobs_customdata_set(wm_job, job, multipass_prepared_free);
@@ -1711,11 +1729,11 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   }
   const bool cancellable = RNA_boolean_get(op->ptr, "experimental_cancellable_job");
   if (cancellable &&
-      (G.background || !wm || !CTX_wm_window(C) || !new_targets || geometry_count != 1 ||
+      (G.background || !wm || !CTX_wm_window(C) || !new_targets || geometry_count < 1 ||
        color_requested || RNA_boolean_get(op->ptr, "insert_image_nodes")))
   {
     BKE_report(op->reports, RPT_ERROR,
-               "Experimental Cancellable Job requires one new geometry map, no Polypaint or image nodes, and a window");
+               "Experimental Cancellable Job requires new geometry maps, no Polypaint or image nodes, and a window");
     return OPERATOR_CANCELLED;
   }
   if (!geometry_requested && !color_requested) {
@@ -2137,14 +2155,14 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   }
 
   if (cancellable) {
-    if (!multipass_prepared_enqueue(C, op, scene, generated, passes[0])) {
+    if (!multipass_prepared_enqueue(C, op, scene, generated, passes.as_mutable_span())) {
       return OPERATOR_CANCELLED;
     }
     /* The properties popup may release its operator immediately. The WM job
      * is independent and can be canceled through the native job progress UI.
      * FINISHED here means enqueue succeeded, not that the image was baked. */
     BKE_report(op->reports, RPT_INFO,
-               "Bake job started; cancel from job progress. Image is published only on success.");
+               "Bake job started; cancel from job progress. Images are published only on success.");
     return OPERATOR_FINISHED;
   }
 
@@ -2174,7 +2192,35 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   for (MultiresBakeRender &pass : passes) {
     pass.atomic_stop = &mixed_stop;
   }
-  const bool ok = RE_multires_bake_passes(passes.as_mutable_span());
+  bool ok = false;
+  bool consumed_detached = false;
+  if (new_targets && passes.size() >= 2 &&
+      RNA_boolean_get(op->ptr, "experimental_detached_group")) {
+    if (!generated.can_publish()) return OPERATOR_CANCELLED;
+    OwnedPreparedBake prepared(RE_multires_bake_prepare_group(passes.as_mutable_span()));
+    if (mixed_cancelled() || !generated.can_publish()) return OPERATOR_CANCELLED;
+    if (prepared) {
+      /* From this point onward no native retry: a failed consumer may have
+       * written staging buffers that must instead be discarded together. */
+      consumed_detached = true;
+      for (MultiresBakeRender &pass : passes) {
+        pass.base_mesh = nullptr;
+        pass.multires_modifier = nullptr;
+        pass.shrinkwrap_depsgraph = nullptr;
+        pass.shrinkwrap_object = nullptr;
+        pass.shrinkwrap_modifier = nullptr;
+      }
+      std::fprintf(stderr, "[TITAN_DETACHED] route=prepared passes=%lld\n",
+                   static_cast<long long>(passes.size()));
+      ok = RE_multires_bake_prepared_group(passes.as_mutable_span(), *prepared);
+    }
+    else {
+      std::fprintf(stderr, "[TITAN_DETACHED] route=native reason=prepare_refused\n");
+    }
+  }
+  if (!consumed_detached && !mixed_cancelled()) {
+    ok = RE_multires_bake_passes(passes.as_mutable_span());
+  }
   if (!new_targets) {
     WM_event_add_notifier(C, NC_SCENE | ND_RENDER_RESULT, scene);
   }
@@ -2296,6 +2342,7 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
       geometry.prop(op->ptr, "insert_image_nodes", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       geometry.prop(op->ptr, "group_compatible_maps", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       geometry.prop(op->ptr, "experimental_gui_fusion", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      geometry.prop(op->ptr, "experimental_detached_group", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       geometry.prop(op->ptr, "experimental_cancellable_job", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     }
     else {
@@ -2497,10 +2544,12 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
                  "Empty uses active UV; selection applies only to private bake cage");
   RNA_def_boolean(ot->srna, "experimental_gui_fusion", false, "Experimental Multipass Fusion",
                   "Allow guarded synchronous fusion for independent generated images");
+  RNA_def_boolean(ot->srna, "experimental_detached_group", false, "Experimental Detached Group",
+                  "Prepare shared geometry for two or more new maps; native fallback only before rasterization");
   RNA_def_boolean(ot->srna, "protect_existing_images", true, "Protect Existing Images",
                   "Reject writes to existing geometry images; disable only to allow legacy non-transactional baking");
   RNA_def_boolean(ot->srna, "experimental_cancellable_job", false, "Experimental Cancellable Job",
-                  "One new geometry map without color or nodes; cancel rasterization from job progress after synchronous preparation");
+                  "New geometry maps without color or nodes; cancel rasterization from job progress after synchronous preparation");
   RNA_def_boolean(ot->srna, "group_compatible_maps", false, "Group Compatible Maps",
                   "Experimentally group independent generated maps by resolution");
   RNA_def_boolean(ot->srna, "insert_image_nodes", false, "Add Image Texture Nodes",
