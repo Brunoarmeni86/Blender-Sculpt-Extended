@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #ifdef _WIN32
 #  ifndef NOMINMAX
 #    define NOMINMAX
@@ -43,25 +44,48 @@
 namespace blender::ed::sculpt_paint {
 namespace polypaint_uv_v01 {
 static bool inverse_patch(const float2 &a, const float2 &b, const float2 &c,
-                          const float2 &d, const float2 &p, float &u, float &v)
+                          const float2 &d, const double sample_x, const double sample_y, float &u, float &v)
 {
-  u = v = 0.5f;
-  for (int i = 0; i < 16; i++) {
-    const float2 q = a * ((1-u)*(1-v)) + b*(u*(1-v)) + c*((1-u)*v) + d*(u*v);
-    const float2 du = (b-a)*(1-v)+(d-c)*v;
-    const float2 dv = (c-a)*(1-u)+(d-b)*u;
-    const float det = du.x*dv.y-du.y*dv.x;
-    if (std::abs(det) < 1e-20f) return false;
-    const float2 e = q-p;
-    const float su = (e.x*dv.y-e.y*dv.x)/det;
-    const float sv = (du.x*e.y-du.y*e.x)/det;
-    u -= su; v -= sv;
-    if (!std::isfinite(u) || !std::isfinite(v)) return false;
-    if (std::abs(su)+std::abs(sv) < 1e-6f) break;
+  /* Translate to patch-local coordinates before solving; high UDIM rows
+   * otherwise lose precision in the weighted sum of absolute UVs. */
+  const double bx=double(b.x)-a.x, by=double(b.y)-a.y;
+  const double cx=double(c.x)-a.x, cy=double(c.y)-a.y;
+  const double dx=double(d.x)-b.x-c.x+a.x, dy=double(d.y)-b.y-c.y+a.y;
+  const double px=sample_x-a.x, py=sample_y-a.y;
+  double x=0.5, y=0.5;
+  for (int i=0; i<16; ++i) {
+    const double ex=bx*x+cx*y+dx*x*y-px, ey=by*x+cy*y+dy*x*y-py;
+    const double ux=bx+dx*y, uy=by+dy*y, vx=cx+dx*x, vy=cy+dy*x;
+    const double det=ux*vy-uy*vx;
+    if (!std::isfinite(det) || std::abs(det)<1e-20) return false;
+    const double su=(ex*vy-ey*vx)/det, sv=(ux*ey-uy*ex)/det;
+    x-=su; y-=sv;
+    if (!std::isfinite(x) || !std::isfinite(y)) return false;
+    if (std::abs(su)+std::abs(sv)<1e-6) break;
   }
-  const float2 q = a*((1-u)*(1-v))+b*(u*(1-v))+c*((1-u)*v)+d*(u*v);
-  return u >= -2e-5f && u <= 1.00002f && v >= -2e-5f && v <= 1.00002f &&
-         std::abs(q.x-p.x)+std::abs(q.y-p.y) < 2e-5f;
+  const double ex=bx*x+cx*y+dx*x*y-px, ey=by*x+cy*y+dy*x*y-py;
+  if (x < -2e-5 || x > 1.00002 || y < -2e-5 || y > 1.00002 ||
+      std::abs(ex)+std::abs(ey)>=2e-5) return false;
+  u=float(x); v=float(y);
+  return true;
+}
+
+/* Match the Multipass UV selector: an explicit name must identify a UV map;
+ * the only unambiguous fallback without active metadata is a single UV map. */
+static bool resolve_uv_name(const Mesh &mesh, char (&name)[256])
+{
+  const auto names = mesh.uv_map_names();
+  if (name[0]) {
+    for (const auto &candidate : names) {
+      if (std::string(candidate) == name) return true;
+    }
+    return false;
+  }
+  std::string active(mesh.active_uv_map_name());
+  if (active.empty() && names.size() == 1) active = std::string(*names.begin());
+  if (active.empty()) return false;
+  BLI_strncpy(name, active.c_str(), sizeof(name));
+  return true;
 }
 
 /* Keep the single-tile raster kernel independent of the RNA tile selection. */
@@ -217,7 +241,6 @@ static void raster_geometry_band(const OffsetIndices<int> faces, const UV &uv,
                                  const int row_begin, const int row_end,
                                  const Span<int> indexed_faces, const bool indexed)
 {
-  bool missing = false;
   for (const int index : IndexRange(indexed ? indexed_faces.size() : faces.size())) {
     if (cancelled() || failed.load(std::memory_order_relaxed)) return;
     const int fi = indexed ? indexed_faces[index] : index;
@@ -226,6 +249,7 @@ static void raster_geometry_band(const OffsetIndices<int> faces, const UV &uv,
     float2 center(0.0f);
     for (int ci : face) center += uv[ci]/float(face.size());
     for (int local = 0; local < face.size(); local++) {
+      if (cancelled() || failed.load(std::memory_order_relaxed)) return;
       const int ci = face.start()+local;
       const float2 a = center;
       const float2 b = (uv[ci]+uv[face.start()+(local+1)%face.size()])*0.5f;
@@ -246,25 +270,25 @@ static void raster_geometry_band(const OffsetIndices<int> faces, const UV &uv,
         if (x == x0 && cancelled()) return;
         const int index=y*size+x;
         if (covered[index] == full_mask) continue;
-        for (int sy=0; sy<samples && !missing; sy++) {
+        for (int sy=0; sy<samples; sy++) {
           for (int sx=0; sx<samples; sx++) {
             const uint16_t bit = uint16_t(1u << (sy*samples+sx));
             if (covered[index] & bit) continue;
             float u,v;
-            const float px = tx+(x+(sx+0.5f)/samples)/size;
-            const float py = ty+(y+(sy+0.5f)/samples)/size;
-            if (!inverse_patch(a,b,c,d,float2(px,py),u,v)) continue;
+            const double px = tx+(x+(sx+0.5)/samples)/size;
+            const double py = ty+(y+(sy+0.5)/samples)/size;
+            if (!inverse_patch(a,b,c,d,px,py,u,v)) continue;
             u=std::clamp(u,0.0f,1.0f);v=std::clamp(v,0.0f,1.0f);
-            if (!sample(index,bit,u,v)) { missing = true; break; }
+            if (!sample(index,bit,u,v)) {
+              failed.store(true, std::memory_order_relaxed);
+              return;
+            }
 
           }
         }
       }
-      if (missing) break;
     }
-    if (missing) break;
   }
-  if (missing) failed.store(true, std::memory_order_relaxed);
 }
 
 enum class RasterFinalizeStatus { Success, Missing, Empty, CoverageMismatch, Cancelled, MarginFailed };
@@ -295,8 +319,14 @@ static RasterFinalizeResult raster_finalize_pixels(
   for (int i=0;i<pixels_num;++i) {
     if ((i & 65535) == 0 && cancelled()) return {RasterFinalizeStatus::Cancelled,0};
     consumer.finalize(i);
+    for (int c=0;c<4;++c) {
+      if (!std::isfinite(consumer.pixels[int64_t(i)*4+c])) return {RasterFinalizeStatus::Missing,0};
+    }
     for (int j=0;j<output_count-1;++j) {
       ColorPixelConsumer{extra_data[j],extra_coverage[j].data(),sample_count}.finalize(i);
+      for (int c=0;c<4;++c) {
+        if (!std::isfinite(extra_data[j][int64_t(i)*4+c])) return {RasterFinalizeStatus::Missing,0};
+      }
     }
   }
   return {RasterFinalizeStatus::Success,painted};
@@ -984,9 +1014,9 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
           !BKE_image_get_tile(destination, tile)) return OPERATOR_CANCELLED;
     }
   }
-  if (!uv_name[0]) {
-    const char *active_uv = CustomData_get_active_layer_name(&mesh.corner_data, CD_PROP_FLOAT2);
-    if (active_uv) BLI_strncpy(uv_name, active_uv, sizeof(uv_name));
+  if (!geometry && !resolve_uv_name(mesh, uv_name)) {
+    BKE_report(op->reports, RPT_ERROR, "No valid UV map selected");
+    return OPERATOR_CANCELLED;
   }
   const bke::AttributeAccessor attrs = mesh.attributes();
   VArray<float2> uv;
@@ -1036,7 +1066,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   float *image_pixels = nullptr;
   const auto discard_output = [&]() {
     if (image) {
-      if (ibuf) BKE_image_release_ibuf(image, ibuf, lock);
+      if (ibuf || lock) BKE_image_release_ibuf(image, ibuf, lock);
       if (destinations.is_empty()) BKE_id_free(CTX_data_main(C), image);
       image = nullptr;
     }
@@ -1079,7 +1109,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   const auto discard_extras = [&]() {
     for (int i=0;i<output_count-1;++i) {
       if (!extra_images[i]) continue;
-      if (extra_ibufs[i]) BKE_image_release_ibuf(extra_images[i],extra_ibufs[i],extra_locks[i]);
+      if (extra_ibufs[i] || extra_locks[i]) BKE_image_release_ibuf(extra_images[i],extra_ibufs[i],extra_locks[i]);
       if (destinations.is_empty()) BKE_id_free(CTX_data_main(C),extra_images[i]);
       extra_images[i]=nullptr;
     }
@@ -1538,7 +1568,7 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
    * This also protects synchronous calls while a staged job owns the UI. */
   auto *wm=CTX_wm_manager(C);
   auto *scene=CTX_data_scene(C);
-  if (G.is_rendering || (wm && scene &&
+  if (active_staged_job || G.is_rendering || (wm && scene &&
       WM_jobs_test(wm,scene,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE))) {
     BKE_report(op->reports,RPT_ERROR,"Another render or bake job is active");
     return OPERATOR_CANCELLED;
@@ -1558,12 +1588,15 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
   const Mesh &mesh = *id_cast<Mesh *>(object->data);
   char uv_name[256] = {};
   RNA_string_get(op->ptr, "uv_map", uv_name);
-  if (!uv_name[0]) {
-    const char *active = CustomData_get_active_layer_name(&mesh.corner_data, CD_PROP_FLOAT2);
-    if (active) BLI_strncpy(uv_name, active, sizeof(uv_name));
+  if (!resolve_uv_name(mesh, uv_name)) {
+    BKE_report(op->reports, RPT_ERROR, "No valid UV map selected");
+    return OPERATOR_CANCELLED;
   }
   const auto uv = mesh.attributes().lookup<float2>(uv_name, bke::AttrDomain::Corner);
-  if (!uv || (*uv).size() != mesh.corners_num) return OPERATOR_CANCELLED;
+  if (!uv || (*uv).size() != mesh.corners_num) {
+    BKE_report(op->reports, RPT_ERROR, "UV map has invalid corner data");
+    return OPERATOR_CANCELLED;
+  }
   for (int i = 0; i < mesh.corners_num; ++i) {
     const float2 p = (*uv)[i];
     if (!std::isfinite(p.x) || !std::isfinite(p.y) ||
@@ -1590,14 +1623,16 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
     if (control.cancelled()) return OPERATOR_CANCELLED;
     geometry.uv.push_back((*uv)[i]);
   }
-  for (const IndexRange face : mesh.faces()) geometry.offsets.push_back(face.start());
+  const OffsetIndices<int> mesh_faces = mesh.faces();
+  for (const int fi : mesh_faces.index_range()) geometry.offsets.push_back(mesh_faces[fi].start());
   geometry.offsets.push_back(mesh.corners_num);
   const Span<float2> snapshot_uv(geometry.uv.data(), geometry.uv.size());
   const OffsetIndices<int> snapshot_faces(Span<int>(geometry.offsets.data(), geometry.offsets.size()));
   bool occupied[1000] = {};
   /* Clip the actual corner patch footprint, not just its vertices.
    * The raster kernel uses the same center and edge midpoints. */
-  for (const IndexRange face : snapshot_faces) {
+  for (const int fi : snapshot_faces.index_range()) {
+    const IndexRange face = snapshot_faces[fi];
     if (control.cancelled()) return OPERATOR_CANCELLED;
     if (face.size() < 3) continue;
     float2 center(0.0f);
@@ -1613,6 +1648,7 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
       const int ymin = std::max(0,int(std::floor(std::min({a.y,b.y,c.y,d.y}))));
       const int ymax = std::min(99,int(std::ceil(std::max({a.y,b.y,c.y,d.y})))-1);
       for (int y=ymin; y<=ymax; ++y) for (int x=xmin; x<=xmax; ++x) {
+        if (control.cancelled()) return OPERATOR_CANCELLED;
         if (occupied[x+10*y]) continue;
         struct Point { double x,y; };
         Point p[16] = {{a.x,a.y},{b.x,b.y},{d.x,d.y},{c.x,c.y}};
@@ -1686,15 +1722,11 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
                       control.cancelled() ? BakeControl::Phase::Cancelled : BakeControl::Phase::Failed);
   return status;
 }
-static wmOperatorStatus modal(bContext *C, wmOperator *op, const wmEvent *event)
+static wmOperatorStatus modal(bContext * /*C*/, wmOperator *op, const wmEvent *event)
 {
-  auto *wm=CTX_wm_manager(C);
-  auto *scene=CTX_data_scene(C);
   const uint64_t token=uint64_t(RNA_int_get(op->ptr,"staged_job_token")) |
       (uint64_t(RNA_int_get(op->ptr,"staged_job_epoch")) << 31);
-  if (!wm || !scene || !active_staged_job ||
-      active_staged_job->identity!=token ||
-      !WM_jobs_test(wm,scene,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE)) {
+  if (!active_staged_job || active_staged_job->identity!=token) {
     const bool success=staged_terminal_identity!=0 &&
         staged_terminal_identity==token && staged_terminal_success;
     if (staged_terminal_identity!=0 && staged_terminal_identity==token) {
@@ -1726,6 +1758,9 @@ static wmOperatorStatus modal(bContext *C, wmOperator *op, const wmEvent *event)
 
 static wmOperatorStatus polypaint_uv_bake_v01_invoke(bContext *C, wmOperator *op, const wmEvent *)
 {
+  if (!RNA_struct_property_is_set(op->ptr, "auto_udim")) {
+    RNA_boolean_set(op->ptr, "auto_udim", true);
+  }
   return WM_operator_props_dialog_popup(C, op, 420);
 }
 
@@ -1733,7 +1768,7 @@ static void SCULPT_OT_multires_polypaint_uv_bake_v01(wmOperatorType *ot)
 {
   ot->name="Bake Multires Polypaint to UV";
   ot->idname="SCULPT_OT_multires_polypaint_uv_bake_v01";
-  ot->description="Bake high-resolution Polypaint master to one UV tile as an image";
+  ot->description="Bake high-resolution Polypaint to an image or occupied UDIM tiles";
   ot->exec=polypaint_uv_v01::exec;
   ot->modal=polypaint_uv_v01::modal;
   ot->invoke=polypaint_uv_bake_v01_invoke;
@@ -1742,7 +1777,7 @@ static void SCULPT_OT_multires_polypaint_uv_bake_v01(wmOperatorType *ot)
   RNA_def_string(ot->srna,"attribute_2",nullptr,256,"Color Attribute 2","Optional second output");
   RNA_def_string(ot->srna,"attribute_3",nullptr,256,"Color Attribute 3","Optional third output");
   RNA_def_string(ot->srna,"attribute_4",nullptr,256,"Color Attribute 4","Optional fourth output");
-  RNA_def_string(ot->srna,"uv_map",nullptr,256,"UV Map","Empty uses active UV map; V01 uses bilinear cage UV patches");
+  RNA_def_string(ot->srna,"uv_map",nullptr,256,"UV Map","Empty uses active or sole UV map; V01 uses bilinear cage UV patches");
   RNA_def_int(ot->srna,"resolution",2048,64,16384,"Resolution","Square image size (subject to memory admission)",64,16384);
   RNA_def_boolean(ot->srna,"auto_udim",false,"Automatic UDIM","Bake occupied UV tiles into native tiled images");
   RNA_def_boolean(ot->srna,"experimental_async",false,"Experimental Async UDIM","Use staged background rasterization for automatic UDIM only");
