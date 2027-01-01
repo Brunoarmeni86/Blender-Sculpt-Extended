@@ -124,3 +124,7 @@ Use isolated U10 candidate checkout/build/install under C:\BSE-Release, verified
 | Mixed jobs | new images rollback on failure, protected existing images unchanged; existing overwrite remains intentionally nontransactional; verify material nodes and image IDs |
 
 Open implementation/qualification boundaries: native WM stop synchronization, single terminal diagnostic slot, modal destruction/undo, transparent policy for no-subpixel occupied tiles, folded patches, precise color-patch tile preview, full mixed-job publication transaction and unified live progress. Historical optimization flags already present and gated; no speculative re-enable or claim of speedup. U10 remains suspended until explicitly authorized. Release promotion requires evidence, not this checkpoint.
+
+### UV04-A — frozen color settings
+
+033fa0279fc40d5dd5c7cfc0fffa1ec2caffc1a9 validates resolved resolution, samples, margin and tile before allocation, rejects invalid secondary overrides instead of clamping, and defaults interactive color UDIM on while preserving explicit overrides and EXEC_DEFAULT behavior. Source only; no build or tests. U10 pin must be refreshed before authorized dispatch.
