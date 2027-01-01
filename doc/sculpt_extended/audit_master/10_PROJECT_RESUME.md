@@ -62,3 +62,7 @@ Verified live stable/opt-stable01 head 5e7786afbefce8b603fec7cc57ae5bb3e4c1264a 
 
 ## Handover checkpoint 21
 Read 21_AUDIT_HANDOVER_CLOSURE.md before resuming. Documentary baseline consolidated; full technical audit and native qualification remain open.
+
+
+## 2027-01-01 — ARCHIVE01-FINAL-A01 intake (PARTIAL / NOT CERTIFIED)
+Resume from checkpoint 21, not from the December 20 snapshot. Historical resume commit 49d84c98a17130a062ac9fd6dd7ad93852b482c5 verified in source repository. Reuse 08I08, 09, 10A and chapters 10B–21; retain historical failures and scope limitations. Infrastructure ARCHIVE01 commit search returned 39 matches; f41f860f516526bf778d82832430f140631ae2ab contains bounded LFS recovery (100 objects/2 GiB), size and SHA256 checks, but prior_store_reverified=false. Historical qualification run 51418227350, LFS01 51419273098, preflight 51423881793 are references in workflow code, not newly verified run outcomes. BSE-Build-Archive exists, public, reported size zero; do not publish private infrastructure evidence there without review. User-reported TITAN source 57164299d0893e30e6023f3180c2da5081a09178 and cleanup runs 53118943178/53118280707 require independent evidence reconciliation. Next recover C05/C06 reports, current residual manifests, then reconcile M05/HIGH and baking/TITAN against historical registers. No local verification, new tests, dispatch, deletion, functional edits or release changes authorized. Preserve C:\BSE-Release only.
