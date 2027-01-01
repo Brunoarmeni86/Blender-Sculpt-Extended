@@ -628,13 +628,21 @@ struct StagedRasterWMJob {
   wmWindowManager *locked_wm = nullptr;
   bool published = false;
 
+  /* Main-thread only, after producer return, or before enqueue.
+   * Clear each ownership entry before freeing; repeated rollback is harmless. */
+  void rollback_images()
+  {
+    if (published || !bmain) return;
+    for (Image *&image : images) {
+      Image *owned=image;
+      image=nullptr;
+      if (owned) BKE_id_free(bmain,owned);
+    }
+  }
+
   ~StagedRasterWMJob()
   {
-    if (!published && bmain) {
-      for (Image *&image : images) {
-        if (image) { BKE_id_free(bmain,image); image=nullptr; }
-      }
-    }
+    rollback_images();
   }
 };
 
@@ -642,7 +650,10 @@ static void staged_raster_wm_free(void *data)
 {
   auto *owner=static_cast<StagedRasterWMJob *>(data);
   wmWindowManager *wm=owner->locked_wm;
-  if (!owner->published) owner->raster.finish_after_join(false);
+  if (!owner->published) {
+    owner->raster.finish_after_join(false);
+    owner->rollback_images();
+  }
   delete owner;
   if (wm) {
     G.is_rendering=false;
@@ -774,6 +785,7 @@ static void staged_raster_wm_completed(void *data)
   }
   if (!valid || !job.finish_after_join(true)) {
     job.finish_after_join(false);
+    owner.rollback_images();
     return;
   }
   /* Commit all ownership changes before notifying observers. */
@@ -789,9 +801,11 @@ static void staged_raster_wm_completed(void *data)
 
 static void staged_raster_wm_canceled(void *data)
 {
-  auto &job = static_cast<StagedRasterWMJob *>(data)->raster;
+  auto &owner=*static_cast<StagedRasterWMJob *>(data);
+  auto &job=owner.raster;
   job.request_stop();
   job.finish_after_join(false);
+  owner.rollback_images();
 }
 
 /* Experimental registration adapter. Ownership transfers only on success.
