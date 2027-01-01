@@ -694,6 +694,28 @@ static bool staged_copy_ready_tile(StagedRasterWMJob &owner)
   return !job.control.cancelled();
 }
 
+/* WM timer_step, main thread only. Acknowledge only after every output
+ * of this tile has been copied and all image locks have been released.
+ * On failure the producer must stop, never reuse the rejected slot. */
+static void staged_raster_wm_timer_step(void *data)
+{
+  auto &owner=*static_cast<StagedRasterWMJob *>(data);
+  auto &job=owner.raster;
+  if (G.is_break) {
+    job.request_stop();
+    return;
+  }
+  if (job.slot.load()!=StagedRasterJob::Slot::Ready || job.control.cancelled()) return;
+  try {
+    if (!staged_copy_ready_tile(owner) || !job.acknowledge_copy()) {
+      job.reject_copy();
+    }
+  }
+  catch (const std::exception &) {
+    job.reject_copy();
+  }
+}
+
 /* WM owns the producer thread. No context, operator, image or mesh ID is
  * accessed by this callback. Registration is deferred until the main-thread
  * Ready-slot consumer and rollback callbacks exist. */
