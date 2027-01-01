@@ -1492,6 +1492,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       }
     } transaction{CTX_data_main(C), {}, false};
     for (int i=0;i<count;++i) {
+      if (G.is_break) return false;
       if (requests[i].consumed) continue;
       PointerRNA props = WM_operator_properties_create_ptr(type);
       int group_count=0;
@@ -1531,7 +1532,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         }
       }
       WM_operator_properties_free(&props);
-      if (!(status & OPERATOR_FINISHED)) {
+      if (G.is_break || !(status & OPERATOR_FINISHED)) {
         BKE_reportf(op->reports, RPT_ERROR, "Multipass phase %d failed after %d of %d color maps (%llu output tiles)", int(phase), completed_color_maps, count, static_cast<unsigned long long>(completed_color_tiles));
         return false;
       }
@@ -1540,6 +1541,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       completed_color_work += double(group_tiles) * requests[i].resolution *
                               requests[i].resolution * std::max(1, requests[i].samples);
     }
+    if (G.is_break) return false;
     transaction.committed = true;
     BKE_reportf(op->reports, RPT_INFO,
                 "Polypaint: %d maps, %llu output tiles; estimated work %.0f / %.0f",
@@ -2017,10 +2019,11 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       }
     }
   }
+  if (G.is_break) return OPERATOR_CANCELLED;
   phase = MixedPhase::Geometry;
   const bool ok = RE_multires_bake_passes(passes.as_mutable_span());
   WM_event_add_notifier(C, NC_SCENE | ND_RENDER_RESULT, scene);
-  if (!ok) {
+  if (!ok || G.is_break) {
     BKE_report(op->reports, RPT_ERROR, new_targets ?
         "Multipass failed; new geometry images discarded" :
         "Multipass failed; earlier maps may have been updated");
