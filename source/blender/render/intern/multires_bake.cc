@@ -1167,6 +1167,9 @@ class MultiresBaker {
 
 static bool multiresbake_test_break(const MultiresBakeRender &bake)
 {
+  if (bake.atomic_stop) {
+    return bake.atomic_stop->load(std::memory_order_relaxed);
+  }
   if (!bake.stop) {
     /* This means baker is executed outside from job system (for example, from Python API).
      * In this case there is no need to cancel, as it will be quite strange to cancel out
