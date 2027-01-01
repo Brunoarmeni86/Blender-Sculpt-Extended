@@ -1083,7 +1083,19 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
       if (!(prepared ? bke::multires_layers::polypaint_bake_patch_sample(state.patch,u,v,rgba) :
           bke::multires_layers::polypaint_sample_with_base(*mmd,mesh,attribute,ci,u,v,rgba))) return false;
       for (float v : rgba) if (!std::isfinite(v)) return false;
+      float extra_rgba[3][4];
+      for (int i=1;i<output_count;++i) {
+        if (!(prepared ? bke::multires_layers::polypaint_bake_patch_sample(
+                            state.extras[i-1],u,v,extra_rgba[i-1]) :
+                        bke::multires_layers::polypaint_sample_with_base(
+                            *mmd,mesh,attributes[i],ci,u,v,extra_rgba[i-1]))) return false;
+        for (const float value : extra_rgba[i-1]) if (!std::isfinite(value)) return false;
+      }
       consumer.accumulate(index,bit,rgba);
+      for (int i=1;i<output_count;++i) {
+        ColorPixelConsumer{extra_data[i-1],extra_coverage[i-1].data(),sample_count}
+            .accumulate(index,bit,extra_rgba[i-1]);
+      }
       return true;
     };
   };
