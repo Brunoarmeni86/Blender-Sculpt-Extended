@@ -1403,6 +1403,7 @@ struct MultipassBakeCapture {
 static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
 {
   const bool color_requested = RNA_boolean_get(op->ptr, "polypaint");
+  const bool color_udim = RNA_boolean_get(op->ptr, "polypaint_auto_udim");
   const auto bake_color = [&]() -> bool {
     wmOperatorType *type = WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true);
     if (!type) return false;
@@ -1440,7 +1441,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
             requests[j].resolution != requests[i].resolution ||
             requests[j].samples != requests[i].samples ||
             requests[j].margin != requests[i].margin ||
-            requests[j].tile != requests[i].tile || requests[j].uv != requests[i].uv) continue;
+            (!color_udim && requests[j].tile != requests[i].tile) || requests[j].uv != requests[i].uv) continue;
         const std::string property = group_count ? "attribute_"+std::to_string(group_count+1) : "attribute";
         RNA_string_set(&props,property.c_str(),requests[j].attribute.c_str());
         requests[j].consumed=true;
@@ -1448,6 +1449,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       }
       RNA_string_set(&props,"uv_map",requests[i].uv.c_str());
       RNA_int_set(&props,"tile",requests[i].tile);
+      RNA_boolean_set(&props,"auto_udim",color_udim);
       RNA_int_set(&props,"resolution",requests[i].resolution);
       RNA_int_set(&props,"samples",requests[i].samples);
       RNA_int_set(&props,"margin",requests[i].margin);
@@ -1519,8 +1521,9 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       }
       for (int corner=0;corner<color_mesh.corners_num;++corner) {
         const float2 value=(*uv)[corner];
-        if (!std::isfinite(value.x) || !std::isfinite(value.y)) {
-          BKE_report(op->reports,RPT_ERROR,"Non-finite Polypaint UV coordinate");
+        if (!std::isfinite(value.x) || !std::isfinite(value.y) ||
+            (color_udim && (value.x < 0 || value.x > 10 || value.y < 0 || value.y > 100))) {
+          BKE_report(op->reports,RPT_ERROR,"Invalid Polypaint UV coordinate for selected tile mode");
           return OPERATOR_CANCELLED;
         }
       }
@@ -1998,7 +2001,8 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
   }
   if (RNA_boolean_get(op->ptr, "polypaint")) {
     ui::Layout &color = layout.box();
-    color.label("Polypaint Settings (one tile per color output)", ICON_INFO);
+    color.label("Polypaint Settings", ICON_INFO);
+    color.prop(op->ptr, "polypaint_auto_udim", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     color_selector(color, "polypaint_attribute");
     uv_selector(color, "polypaint_uv_map");
     if (mesh && object->mode == OB_MODE_OBJECT) {
@@ -2006,7 +2010,9 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
                            multipass_resolve_uv(*mesh, RNA_string_get(op->ptr, "polypaint_uv_map")),
                            false, 1001, 2000);
     }
-    color.prop(op->ptr, "polypaint_tile", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    if (!RNA_boolean_get(op->ptr, "polypaint_auto_udim")) {
+      color.prop(op->ptr, "polypaint_tile", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    }
     color.prop(op->ptr, "polypaint_samples", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     color.prop(op->ptr, "polypaint_margin", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     color.prop(op->ptr, "show_color_advanced", UI_ITEM_NONE, std::nullopt, ICON_NONE);
@@ -2014,19 +2020,25 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
       color_selector(color, "polypaint_attribute_2");
       uv_selector(color, "polypaint_uv_map_2");
       color.prop(op->ptr, "polypaint_resolution_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr, "polypaint_tile_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      if (!RNA_boolean_get(op->ptr, "polypaint_auto_udim")) {
+        color.prop(op->ptr, "polypaint_tile_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      }
       color.prop(op->ptr, "polypaint_samples_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_margin_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color_selector(color, "polypaint_attribute_3");
       uv_selector(color, "polypaint_uv_map_3");
       color.prop(op->ptr, "polypaint_resolution_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr, "polypaint_tile_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      if (!RNA_boolean_get(op->ptr, "polypaint_auto_udim")) {
+        color.prop(op->ptr, "polypaint_tile_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      }
       color.prop(op->ptr, "polypaint_samples_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_margin_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color_selector(color, "polypaint_attribute_4");
       uv_selector(color, "polypaint_uv_map_4");
       color.prop(op->ptr, "polypaint_resolution_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr, "polypaint_tile_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      if (!RNA_boolean_get(op->ptr, "polypaint_auto_udim")) {
+        color.prop(op->ptr, "polypaint_tile_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      }
       color.prop(op->ptr, "polypaint_samples_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color.prop(op->ptr, "polypaint_margin_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     }
@@ -2118,6 +2130,8 @@ void OBJECT_OT_bake_multires_multipass(wmOperatorType *ot)
   RNA_def_string(ot->srna, "polypaint_attribute_4", nullptr, 256, "Color Attribute 4", "Optional");
   RNA_def_string(ot->srna, "polypaint_uv_map", nullptr, 256, "Color UV Map", "Empty uses active UV");
   RNA_def_int(ot->srna, "polypaint_resolution", 2048, 64, 16384, "Color Resolution", "", 64, 16384);
+  RNA_def_boolean(ot->srna, "polypaint_auto_udim", false, "Automatic Color UDIM",
+                  "Bake occupied tiles into one native tiled image per color attribute");
   RNA_def_int(ot->srna, "polypaint_tile", 1001, 1001, 2000, "Color Tile", "", 1001, 1100);
   RNA_def_int(ot->srna, "polypaint_samples", 2, 1, 4, "Color Samples", "", 1, 4);
   RNA_def_int(ot->srna, "polypaint_margin", 8, 0, 64, "Color Margin", "", 0, 32);
