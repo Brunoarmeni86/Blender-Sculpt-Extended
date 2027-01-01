@@ -14,3 +14,8 @@ U10 remains manual and suspended. Source and workflow repin only; no compilation
 ## UV02-B1/B2 — destination ownership foundation
 
 Source commit `7137e05366b83f4a8548fd3cd33e076f13854a30` introduces optional caller-owned tiled destinations in the Polypaint raster kernel, validates tile membership and buffer dimensions, and acquires the requested tile via ImageUser. Legacy execution remains unchanged in its destination selection. Caller-owned images are not freed or announced by the tile kernel; the future job owner must roll back all job-created images on failure. Native tiled image creation, tile discovery, job orchestration and GUI routing remain pending. No compilation, tests or qualification performed. U10 remains suspended.
+
+
+## UV02 native tiled job foundation
+
+Commit `d99384cb264336fa5d27109f336e65ac7c9ac2c4` adds an internal bake_tiles helper with one native tiled image per attribute, explicit sorted unique tile input, conservative permanent/scratch admission, sequential tile rasterization and job-owned rollback on returned errors. Grouped raster path is retained. Scratch is released per tile, not yet reused across tiles. Helper is not yet called by production operators; automatic UV discovery and GUI wiring remain pending. No compilation or tests performed; U10 remains suspended.
