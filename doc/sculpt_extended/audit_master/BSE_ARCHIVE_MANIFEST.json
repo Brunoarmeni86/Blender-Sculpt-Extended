@@ -1,0 +1,173 @@
+{
+  "schema": "BSE_ARCHIVE_MANIFEST_v1",
+  "date": "2027-01-01",
+  "status": "PARTIAL_NOT_CERTIFIED",
+  "repositories": [
+    {
+      "name": "Brunoarmeni86/Blender-Sculpt-Extended",
+      "role": "source and continuity documentation",
+      "branch": "audit/master-bse-continuity"
+    },
+    {
+      "name": "Brunoarmeni86/BSE-Build-Infrastructure",
+      "role": "private workflows and receipts"
+    },
+    {
+      "name": "Brunoarmeni86/BSE-Build-Archive",
+      "role": "separate archive destination",
+      "status": "population not verified; public visibility requires review"
+    }
+  ],
+  "documents": [
+    {
+      "path": "doc/sculpt_extended/audit_master/10_PROJECT_RESUME.md",
+      "git_blob": "44a7bd1babdfd6d0405a591e7e9574bd95d6d391"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/13_BUILD_CI_REPRODUCIBILITY.md",
+      "git_blob": "5266d6e1e209436365fe59a0343ec3f66fd4d5b1"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/BSE_OPTIMIZATION_MATRIX.json",
+      "git_blob": "2075ab8592173f18888f21296eb1721cf96a79e4"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/BSE_BENCHMARK_CATALOG.json",
+      "git_blob": "b8bc95c005b046cbe102a4af657748dc1ea02f5f"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/BSE_REGRESSION_CATALOG.json",
+      "git_blob": "372ecd04fd37a3eb4d53982d8b992e30ed1ef8ef"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/BSE_DEPENDENCY_MANIFEST.json",
+      "git_blob": "7221ee37676ce2899e9c9a9fa61c0e50448a7262"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/21_AUDIT_HANDOVER_CLOSURE.md",
+      "git_blob": "35d364ac02411ae211c85afc49edced9b561d55b"
+    }
+  ],
+  "release": {
+    "name": "TITAN 1.0",
+    "source_commit": "57164299d0893e30e6023f3180c2da5081a09178",
+    "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/releases/tag/titan-v1.0",
+    "zip_sha256": "772302C0E449C75FED70E92CFF9516616A558CFAA08BC9FB693A07550C41E15C",
+    "evidence": "continuity intake and cleanup run 53118943178; independent download verification pending"
+  },
+  "build10": {
+    "source_commit": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+    "historical_exe_sha256": "4f43482dba2a48403a34293878a9c6fba9533295b994210f56be40f205e6ad58",
+    "protected_local_exe_sha256": "14176866FD20725F8D9315D6B9CC204EA168A33397D7BBB600EA77951706FAEE",
+    "identity_reconciliation": "PENDING"
+  },
+  "historical_receipts": [
+    {
+      "run": 51375941674,
+      "kind": "inventory",
+      "files": 275025,
+      "bytes": 181340870839,
+      "objects": 7203
+    },
+    {
+      "run": 51380046125,
+      "kind": "technical index",
+      "objects": 7203
+    },
+    {
+      "run": 51382290979,
+      "kind": "configuration index"
+    },
+    {
+      "run": 51388635249,
+      "kind": "workflow history",
+      "campaigns": 114,
+      "logs": 110
+    },
+    {
+      "run": 51390236796,
+      "kind": "artifact preservation",
+      "artifacts": 19
+    },
+    {
+      "run": 51394051073,
+      "kind": "correlation"
+    },
+    {
+      "run": 51398791676,
+      "kind": "log witnesses"
+    },
+    {
+      "run": 51405842098,
+      "kind": "master catalog"
+    },
+    {
+      "run": 51408236835,
+      "kind": "source preservation"
+    },
+    {
+      "run": 51418227350,
+      "kind": "Git restore",
+      "bundles": 3,
+      "fsck_pass": 3,
+      "sha256_files_verified": 19,
+      "build_qualified": false
+    },
+    {
+      "run": 51419273098,
+      "kind": "LFS initial",
+      "preserved": 7806,
+      "missing": 11417
+    },
+    {
+      "run": 51451591813,
+      "kind": "LFS recovery",
+      "new_verified": 500
+    },
+    {
+      "run": 51457466137,
+      "kind": "LFS classification",
+      "preserved": 8306,
+      "missing": 10917
+    },
+    {
+      "run": 51458666690,
+      "kind": "LFS path classification"
+    },
+    {
+      "run": 53118280707,
+      "kind": "residual audit"
+    },
+    {
+      "run": 53118943178,
+      "kind": "log compaction",
+      "bytes_saved": 690414392
+    }
+  ],
+  "local_archive": {
+    "status": "historical receipts only; current presence and hashes not independently reverified",
+    "root_policy": "BSE-Release/Archive",
+    "lfs": {
+      "total": 19223,
+      "preserved_historical": 8306,
+      "missing_historical": 10917,
+      "missing_at_archived_original_heads": 0,
+      "unmapped_preserved": 421
+    }
+  },
+  "gaps": [
+    "Independent clean build and restore",
+    "C05-C/D and C06 qualification",
+    "Full current LFS and dependency integrity",
+    "Original benchmark reports and fixture hashes",
+    "BUILD10 binary identity reconciliation",
+    "FIX16/FIX17 and final TITAN qualification mapping",
+    "Complete upstream ancestry and tags",
+    "Permanent archive repository population and access review"
+  ],
+  "notes": [
+    "Git blob identifiers are not SHA256 file hashes",
+    "Historical receipts are not current filesystem inspection",
+    "No new build, deletion or workflow dispatch"
+  ]
+}
