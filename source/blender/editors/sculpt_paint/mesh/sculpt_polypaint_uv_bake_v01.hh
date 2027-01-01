@@ -131,13 +131,18 @@ static void raster_dispatch_bands(const OffsetIndices<int> faces,
                                   const int size,
                                   const int ty,
                                   const bool regional,
+                                  std::vector<std::vector<int>> &index,
                                   const Cancel &cancelled,
                                   const RasterBand &raster_band)
 {
   if (regional) {
     const int band_count = (size + 31) / 32;
-    std::vector<std::vector<int>> index(band_count);
+    index.resize(band_count);
+    for (auto &band : index) band.clear();
     int64_t entries = 0;
+    uint64_t retained = 0;
+    constexpr uint64_t capacity_limit = 8000000;
+    for (const auto &band : index) retained += band.capacity();
     bool indexed = true;
     for (const int fi : faces.index_range()) {
       if (cancelled()) return;
@@ -150,7 +155,22 @@ static void raster_dispatch_bands(const OffsetIndices<int> faces,
       const int first = std::max(0, int(std::floor(std::clamp(lo, 0.0f, 1.0f)*size))-2)/32;
       const int last = std::min(size-1, int(std::ceil(std::clamp(hi, 0.0f, 1.0f)*size))+2)/32;
       if (entries + last - first + 1 > 4000000) { indexed = false; break; }
-      for (int band = first; band <= last; ++band) index[band].push_back(fi);
+      for (int band = first; band <= last; ++band) {
+        auto &bucket = index[band];
+        const size_t old_capacity = bucket.capacity();
+        if (bucket.size() == old_capacity) {
+          const uint64_t desired = std::max<uint64_t>(1,uint64_t(old_capacity)*2);
+          if (desired > capacity_limit || retained-old_capacity > capacity_limit-desired) {
+            indexed = false; break;
+          }
+          try { bucket.reserve(size_t(desired)); }
+          catch (const std::exception &) { indexed = false; break; }
+          retained += bucket.capacity()-old_capacity;
+          if (retained > capacity_limit) { indexed = false; break; }
+        }
+        bucket.push_back(fi);
+      }
+      if (!indexed) break;
       entries += last - first + 1;
     }
     if (indexed) {
@@ -334,6 +354,7 @@ static void raster_publish_images(bContext *C, const Span<Image *> images, const
 /* Job-local scratch. Every tile resets contents before any raster worker starts.
  * Direct image mode keeps only coverage arrays, not redundant staging pixels. */
 struct RasterScratch {
+  std::vector<std::vector<int>> regional_index;
   std::vector<int> margin_frontier;
   std::vector<int> margin_next;
   Array<float> staging;
@@ -589,7 +610,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     raster_geometry_band(faces,uv,size,tx,ty,samples,full_mask,covered,failed,cancelled,prepare,
                          row_begin,row_end,indexed_faces,indexed);
   };
-  raster_dispatch_bands(faces, uv, size, ty, prepared && settings.regional, cancelled, raster_band);
+  raster_dispatch_bands(faces, uv, size, ty, prepared && settings.regional, scratch.regional_index, cancelled, raster_band);
   const auto abort_cancelled = [&]() {
     if (!cancelled()) return false;
     discard_extras();
