@@ -617,12 +617,45 @@ struct StagedRasterJob {
   }
 };
 
+/* WM custom-data owner. Only the main thread may mutate image ownership.
+ * WM must have returned from the producer callback before destroying this
+ * object. Images remain private until the future completed callback commits. */
+struct StagedRasterWMJob {
+  StagedRasterJob raster;
+  Main *bmain = nullptr;
+  Image *images[4] = {};
+  wmWindowManager *locked_wm = nullptr;
+  bool published = false;
+
+  ~StagedRasterWMJob()
+  {
+    if (!published && bmain) {
+      for (Image *&image : images) {
+        if (image) { BKE_id_free(bmain,image); image=nullptr; }
+      }
+    }
+  }
+};
+
+static void staged_raster_wm_free(void *data)
+{
+  auto *owner=static_cast<StagedRasterWMJob *>(data);
+  wmWindowManager *wm=owner->locked_wm;
+  if (!owner->published) owner->raster.finish_after_join(false);
+  delete owner;
+  if (wm) {
+    G.is_rendering=false;
+    WM_locked_interface_set(wm,false);
+  }
+  WM_main_add_notifier(NC_IMAGE,nullptr);
+}
+
 /* WM owns the producer thread. No context, operator, image or mesh ID is
  * accessed by this callback. Registration is deferred until the main-thread
  * Ready-slot consumer and rollback callbacks exist. */
 static void staged_raster_wm_start(void *data, wmJobWorkerStatus *status)
 {
-  auto &job = *static_cast<StagedRasterJob *>(data);
+  auto &job = static_cast<StagedRasterWMJob *>(data)->raster;
   try {
     /* Worker owns WM progress writes. The main-thread consumer publishes
      * acknowledged tile counts atomically. Reserve final progress for Done. */
@@ -656,7 +689,7 @@ static void staged_raster_wm_start(void *data, wmJobWorkerStatus *status)
  * It must not publish images; the future owner wrapper performs rollback. */
 static void staged_raster_wm_canceled(void *data)
 {
-  auto &job = *static_cast<StagedRasterJob *>(data);
+  auto &job = static_cast<StagedRasterWMJob *>(data)->raster;
   job.request_stop();
   job.finish_after_join(false);
 }
