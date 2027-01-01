@@ -9,3 +9,8 @@ Parent FINAL03 6378440e7268853d9943c5d482ac821499b87119. Source object_bake.cc o
 - Synthetic smoke script (not run): alternate UV occupies 1002 and 1011, single map only, active UV unchanged, regular 1001 compatibility, missing-tile existing image refusal. Does not verify color pixels, mixed resolution, interactive redraw or numerical equivalence. No user fixture provided; original failure root cause not yet reproduced.
 
 U10 remains manual and suspended. Source and workflow repin only; no compilation/test/Action or merge.
+
+
+## UV02-B1/B2 — destination ownership foundation
+
+Source commit `7137e05366b83f4a8548fd3cd33e076f13854a30` introduces optional caller-owned tiled destinations in the Polypaint raster kernel, validates tile membership and buffer dimensions, and acquires the requested tile via ImageUser. Legacy execution remains unchanged in its destination selection. Caller-owned images are not freed or announced by the tile kernel; the future job owner must roll back all job-created images on failure. Native tiled image creation, tile discovery, job orchestration and GUI routing remain pending. No compilation, tests or qualification performed. U10 remains suspended.
