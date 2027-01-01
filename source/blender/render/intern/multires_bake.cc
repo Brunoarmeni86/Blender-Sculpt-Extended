@@ -5870,7 +5870,7 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
   const int side = multires_bake_quality_sample_side();
   if ((!G.background && !(BLI_thread_is_main() &&
       (bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01", false) ||
-       (a.synchronous_editor_fusion && b.synchronous_editor_fusion)))) || a.stop || b.stop ||
+       (a.synchronous_editor_fusion && b.synchronous_editor_fusion)))) || a.stop || b.stop || a.atomic_stop != b.atomic_stop ||
       bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_STAGE_OUTPUT_V01", false) ||
       side <= 1 || side > 4 || !multires_bake_quality_uv_coverage_enabled() ||
       !ELEM(a.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT) ||
@@ -6122,7 +6122,8 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
      * recursive UDIM dispatch. A single opted-in pass is not sufficient. */
     if ((!G.background && !pass.synchronous_editor_fusion &&
          !bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01", false)) ||
-        pass.stop || (!G.background && (pass.progress || pass.do_update)) ||
+        pass.stop || pass.atomic_stop != a.atomic_stop ||
+        (!G.background && (pass.progress || pass.do_update)) ||
         !ELEM(pass.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT, R_BAKE_DISPLACEMENT) ||
         bake_uses_highres_reference(pass, geometry) != bake_uses_highres_reference(a, geometry) ||
         pass.ob_image.is_empty() || pass.ob_image.size() != a.ob_image.size()) {
@@ -7169,6 +7170,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
                  int(editor_contract), int(strict_reference_ownership));
   }
   for (int64_t i = 0; i < passes.size(); ++i) {
+    if (multiresbake_test_break(passes[i])) return false;
     if (fusion_reference_admitted &&
         (adaptive_fusion || bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FUSION_V02", true)) && subdiv_ccg) {
       const int64_t limit = std::min<int64_t>(RasterizeTile::fusion_max_consumers, passes.size() - i);
