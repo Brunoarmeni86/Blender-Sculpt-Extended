@@ -210,7 +210,15 @@ try {
     $referenceName = ''
     $mismatches = @()
     $snapshotCount = 0
-    foreach ($directory in @(Get-ChildItem -LiteralPath $runRoot -Directory | Sort-Object Name)) {
+    $expectedRuns = @()
+    foreach ($mode in $Configurations) {
+        for ($rep=1; $rep -le $Repetitions; $rep++) { $expectedRuns += "${mode}_${rep}" }
+    }
+    $runDirs = @(Get-ChildItem -LiteralPath $runRoot -Directory | Sort-Object Name)
+    if ($runDirs.Count -ne $expectedRuns.Count -or @($runDirs | Where-Object { $_.Name -notin $expectedRuns }).Count -ne 0) {
+        $mismatches += "Unexpected replay session population"
+    }
+    foreach ($directory in $runDirs) {
         $phases = @{}
         $stencilDabs = [int64]0
         $stencilRoots = [int64]0

@@ -58,7 +58,8 @@ def desired_flags(mode):
         result["BLENDER_PP07_AUDIT_GRAPH_PARALLEL_V01"] = "1"
     result["BLENDER_PP08_LOCAL_STENCIL_V01"] = "1" if mode == "PP08_STENCIL" else "0"
     # Isolate the measured groups; later experiments were not in these comparisons.
-    for name in ("BLENDER_PP08_GI_V01", "BLENDER_PP09_V01", "BLENDER_PP10_SMEAR_PREPARED"):
+    for name in ("BLENDER_PP08_GI_V01", "BLENDER_PP08_PROTECTION_PROBE",
+                 "BLENDER_PP09_V01", "BLENDER_PP10_SMEAR_PREPARED"):
         result[name] = "0"
     if mode.startswith("PP08_"):
         result["BLENDER_SCULPT_POLYPAINT_LAZY_MASTER"] = "1"

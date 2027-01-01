@@ -178,7 +178,15 @@ try {
     $referenceName = ''
     $mismatches = @()
     $snapshotCount = 0
-    foreach ($directory in @(Get-ChildItem -LiteralPath $runRoot -Directory | Sort-Object Name)) {
+    $expectedRuns = @()
+    foreach ($mode in $Configurations) {
+        for ($rep=1; $rep -le $Repetitions; $rep++) { $expectedRuns += "${mode}_${rep}" }
+    }
+    $runDirs = @(Get-ChildItem -LiteralPath $runRoot -Directory | Sort-Object Name)
+    if ($runDirs.Count -ne $expectedRuns.Count -or @($runDirs | Where-Object { $_.Name -notin $expectedRuns }).Count -ne 0) {
+        $mismatches += "Unexpected replay session population"
+    }
+    foreach ($directory in $runDirs) {
         $phases = @{}
         foreach ($file in @(Get-ChildItem -LiteralPath $directory.FullName -Filter '*_HR.json' -File)) {
             $prefix = $directory.Name + '_'
@@ -196,7 +204,9 @@ try {
                 $snapshotCount++
             } catch { $mismatches += "$($directory.Name)/${phase}: $($_.Exception.Message)" }
         }
-        if ($phases.Count -eq 0) { $mismatches += "$($directory.Name): no HR snapshots"; continue }
+        $expectedPhases = if ($UndoBrush) { 7 } else { 11 }
+        if ($phases.Count -ne $expectedPhases) { $mismatches += "$($directory.Name): $($phases.Count) phases, expected $expectedPhases" }
+        if ($phases.Count -eq 0) { continue }
         if (!$referenceName) { $reference = $phases; $referenceName = $directory.Name; continue }
         foreach ($phase in $reference.Keys) {
             if (!$phases.ContainsKey($phase)) { $mismatches += "$($directory.Name)/${phase}: missing" }

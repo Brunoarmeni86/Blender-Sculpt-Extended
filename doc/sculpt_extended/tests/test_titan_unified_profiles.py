@@ -27,6 +27,13 @@ class TestProfiles(unittest.TestCase):
         self.assertEqual(profiles.apply_requested_profile(env), ("PP08_STENCIL", ("BLENDER_PP09_V01",)))
         self.assertEqual(env, before)
 
+    def test_protection_probe_not_part_of_performance_profile(self):
+        env = {profiles.PROFILE_ENV: "PP08_STENCIL", "BLENDER_PP08_PROTECTION_PROBE": "1"}
+        before = env.copy()
+        self.assertEqual(profiles.apply_requested_profile(env),
+                         ("PP08_STENCIL", ("BLENDER_PP08_PROTECTION_PROBE",)))
+        self.assertEqual(env, before)
+
     def test_pp08_budget_and_reference(self):
         off = profiles.desired_flags("PP08_REFERENCE")
         on = profiles.desired_flags("PP08_STENCIL")
