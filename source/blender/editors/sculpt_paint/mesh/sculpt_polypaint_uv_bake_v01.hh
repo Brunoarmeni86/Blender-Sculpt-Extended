@@ -404,6 +404,33 @@ static bool raster_sample_owned(const RasterColor &color, const int ci,
   return true;
 }
 
+/* Owned-only raster stage: no Blender context, RNA, mesh or image access.
+ * Caller initializes coverage and pixel buffers and retains them until join. */
+template<typename UV, typename Cancel>
+static void raster_owned_tile(const OffsetIndices<int> faces, const UV &uv,
+                              const RasterColor &color, const RasterSettings &settings,
+                              const int tile, const ColorPixelConsumer &consumer,
+                              float *const (&extra_data)[3], RasterScratch &scratch,
+                              std::atomic<bool> &failed, const Cancel &cancelled)
+{
+  const int size = settings.resolution;
+  const int samples = settings.samples;
+  const int sample_count = samples*samples;
+  const uint16_t full_mask = uint16_t((1u << sample_count)-1u);
+  const int tx = (tile-1001)%10, ty = (tile-1001)/10;
+  const auto prepare = [&](const int ci) {
+    return [&,ci](int index,uint16_t bit,float u,float v) {
+      return raster_sample_owned(color,ci,index,bit,u,v,consumer,extra_data,
+                                 scratch.extra_coverage,color.outputs,sample_count);
+    };
+  };
+  const auto band = [&](int begin,int end,Span<int> indexed_faces,bool indexed) {
+    raster_geometry_band(faces,uv,size,tx,ty,samples,full_mask,scratch.covered,
+                         failed,cancelled,prepare,begin,end,indexed_faces,indexed);
+  };
+  raster_dispatch_bands(faces,uv,size,ty,settings.regional,scratch.regional_index,cancelled,band);
+}
+
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
                                   BakeControl *control = nullptr,
@@ -639,7 +666,12 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     raster_geometry_band(faces,uv,size,tx,ty,samples,full_mask,covered,failed,cancelled,prepare,
                          row_begin,row_end,indexed_faces,indexed);
   };
-  raster_dispatch_bands(faces, uv, size, ty, prepared && settings.regional, scratch.regional_index, cancelled, raster_band);
+  if (color && geometry) {
+    raster_owned_tile(faces,uv,*color,settings,tile,consumer,extra_data,scratch,failed,cancelled);
+  }
+  else {
+    raster_dispatch_bands(faces, uv, size, ty, prepared && settings.regional, scratch.regional_index, cancelled, raster_band);
+  }
   const auto abort_cancelled = [&]() {
     if (!cancelled()) return false;
     discard_extras();
