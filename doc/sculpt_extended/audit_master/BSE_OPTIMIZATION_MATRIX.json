@@ -1156,10 +1156,22 @@
       "dependencies": null,
       "build10": null,
       "build11": null,
-      "titan": null,
+      "titan": {
+        "status": "SOURCE_FLAG_PRESENT_RUNTIME_NOT_CERTIFIED",
+        "commit": "57164299d0893e30e6023f3180c2da5081a09178",
+        "path": "source/blender/render/intern/multires_bake.cc",
+        "blob": "b828152a1ef00ce0c79e77331adc24ff8980d23f"
+      },
       "porting": null,
       "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
-      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending",
+      "screening": {
+        "run": 52742275876,
+        "status": "PASS_NUMERIC_SCOPED",
+        "resolution": 512,
+        "campaign_comparisons": 360,
+        "campaign_exact": 360
+      }
     },
     {
       "id": "OPT-063",
@@ -1174,10 +1186,22 @@
       "dependencies": null,
       "build10": null,
       "build11": null,
-      "titan": null,
+      "titan": {
+        "status": "SOURCE_FLAG_PRESENT_RUNTIME_NOT_CERTIFIED",
+        "commit": "57164299d0893e30e6023f3180c2da5081a09178",
+        "path": "source/blender/render/intern/multires_bake.cc",
+        "blob": "b828152a1ef00ce0c79e77331adc24ff8980d23f"
+      },
       "porting": null,
       "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
-      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending",
+      "screening": {
+        "run": 52742275876,
+        "status": "PASS_NUMERIC_SCOPED",
+        "resolution": 512,
+        "campaign_comparisons": 360,
+        "campaign_exact": 360
+      }
     },
     {
       "id": "OPT-064",
@@ -1192,10 +1216,22 @@
       "dependencies": null,
       "build10": null,
       "build11": null,
-      "titan": null,
+      "titan": {
+        "status": "SOURCE_FLAG_PRESENT_RUNTIME_NOT_CERTIFIED",
+        "commit": "57164299d0893e30e6023f3180c2da5081a09178",
+        "path": "source/blender/render/intern/multires_bake.cc",
+        "blob": "b828152a1ef00ce0c79e77331adc24ff8980d23f"
+      },
       "porting": null,
       "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
-      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending",
+      "screening": {
+        "run": 52742275876,
+        "status": "PASS_NUMERIC_SCOPED",
+        "resolution": 512,
+        "campaign_comparisons": 360,
+        "campaign_exact": 360
+      }
     },
     {
       "id": "OPT-065",
@@ -1210,10 +1246,22 @@
       "dependencies": null,
       "build10": null,
       "build11": null,
-      "titan": null,
+      "titan": {
+        "status": "SOURCE_FLAG_PRESENT_RUNTIME_NOT_CERTIFIED",
+        "commit": "57164299d0893e30e6023f3180c2da5081a09178",
+        "path": "source/blender/render/intern/multires_bake.cc",
+        "blob": "b828152a1ef00ce0c79e77331adc24ff8980d23f"
+      },
       "porting": null,
       "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
-      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending",
+      "screening": {
+        "run": 52742275876,
+        "status": "PASS_NUMERIC_SCOPED",
+        "resolution": 512,
+        "campaign_comparisons": 360,
+        "campaign_exact": 360
+      }
     },
     {
       "id": "OPT-066",
@@ -1228,10 +1276,22 @@
       "dependencies": null,
       "build10": null,
       "build11": null,
-      "titan": null,
+      "titan": {
+        "status": "SOURCE_FLAG_PRESENT_RUNTIME_NOT_CERTIFIED",
+        "commit": "57164299d0893e30e6023f3180c2da5081a09178",
+        "path": "source/blender/render/intern/multires_bake.cc",
+        "blob": "b828152a1ef00ce0c79e77331adc24ff8980d23f"
+      },
       "porting": null,
       "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
-      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending",
+      "screening": {
+        "run": 52742275876,
+        "status": "PASS_NUMERIC_SCOPED",
+        "resolution": 512,
+        "campaign_comparisons": 360,
+        "campaign_exact": 360
+      }
     },
     {
       "id": "OPT-067",
@@ -1246,10 +1306,22 @@
       "dependencies": null,
       "build10": null,
       "build11": null,
-      "titan": null,
+      "titan": {
+        "status": "SOURCE_FLAG_PRESENT_RUNTIME_NOT_CERTIFIED",
+        "commit": "57164299d0893e30e6023f3180c2da5081a09178",
+        "path": "source/blender/render/intern/multires_bake.cc",
+        "blob": "b828152a1ef00ce0c79e77331adc24ff8980d23f"
+      },
       "porting": null,
       "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
-      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending",
+      "screening": {
+        "run": 52742275876,
+        "status": "PASS_NUMERIC_SCOPED",
+        "resolution": 512,
+        "campaign_comparisons": 360,
+        "campaign_exact": 360
+      }
     },
     {
       "id": "OPT-068",
@@ -1264,10 +1336,22 @@
       "dependencies": null,
       "build10": null,
       "build11": null,
-      "titan": null,
+      "titan": {
+        "status": "SOURCE_FLAG_PRESENT_RUNTIME_NOT_CERTIFIED",
+        "commit": "57164299d0893e30e6023f3180c2da5081a09178",
+        "path": "source/blender/render/intern/multires_bake.cc",
+        "blob": "b828152a1ef00ce0c79e77331adc24ff8980d23f"
+      },
       "porting": null,
       "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
-      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending",
+      "screening": {
+        "run": 52742275876,
+        "status": "PASS_NUMERIC_SCOPED",
+        "resolution": 512,
+        "campaign_comparisons": 360,
+        "campaign_exact": 360
+      }
     },
     {
       "id": "OPT-069",
@@ -1282,10 +1366,22 @@
       "dependencies": null,
       "build10": null,
       "build11": null,
-      "titan": null,
+      "titan": {
+        "status": "SOURCE_FLAG_PRESENT_RUNTIME_NOT_CERTIFIED",
+        "commit": "57164299d0893e30e6023f3180c2da5081a09178",
+        "path": "source/blender/render/intern/multires_bake.cc",
+        "blob": "b828152a1ef00ce0c79e77331adc24ff8980d23f"
+      },
       "porting": null,
       "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
-      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending",
+      "screening": {
+        "run": 52742275876,
+        "status": "PASS_NUMERIC_SCOPED",
+        "resolution": 512,
+        "campaign_comparisons": 360,
+        "campaign_exact": 360
+      }
     },
     {
       "id": "OPT-070",
