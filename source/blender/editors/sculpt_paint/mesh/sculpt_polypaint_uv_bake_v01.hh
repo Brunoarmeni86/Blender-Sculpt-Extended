@@ -231,6 +231,41 @@ static void raster_geometry_band(const OffsetIndices<int> faces, const UV &uv,
   if (missing) failed.store(true, std::memory_order_relaxed);
 }
 
+enum class RasterFinalizeStatus { Success, Missing, Empty, CoverageMismatch, Cancelled };
+struct RasterFinalizeResult {
+  RasterFinalizeStatus status;
+  int painted;
+};
+
+/* No Blender context, reports, image IDs or publication authority. */
+template<typename Cancel>
+static RasterFinalizeResult raster_finalize_pixels(
+    const bool missing, const Array<uint16_t> &covered,
+    Array<uint16_t> (&extra_coverage)[3], const ColorPixelConsumer &consumer,
+    float *const (&extra_data)[3], const int output_count,
+    const int sample_count, const int pixels_num, const Cancel &cancelled)
+{
+  if (cancelled()) return {RasterFinalizeStatus::Cancelled,0};
+  if (missing) return {RasterFinalizeStatus::Missing,0};
+  int painted = 0;
+  for (int i=0;i<pixels_num;++i) {
+    if ((i & 65535) == 0 && cancelled()) return {RasterFinalizeStatus::Cancelled,0};
+    if (covered[i]) ++painted;
+    for (int j=0;j<output_count-1;++j) {
+      if (covered[i] != extra_coverage[j][i]) return {RasterFinalizeStatus::CoverageMismatch,0};
+    }
+  }
+  if (!painted) return {RasterFinalizeStatus::Empty,0};
+  for (int i=0;i<pixels_num;++i) {
+    if ((i & 65535) == 0 && cancelled()) return {RasterFinalizeStatus::Cancelled,0};
+    consumer.finalize(i);
+    for (int j=0;j<output_count-1;++j) {
+      ColorPixelConsumer{extra_data[j],extra_coverage[j].data(),sample_count}.finalize(i);
+    }
+  }
+  return {RasterFinalizeStatus::Success,painted};
+}
+
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
                                   BakeControl *control = nullptr,
@@ -474,32 +509,20 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     return true;
   };
   if (abort_cancelled()) return OPERATOR_CANCELLED;
-  const bool missing = failed.load(std::memory_order_relaxed);
-  const int painted = int(std::count_if(covered.begin(), covered.end(),
-                                        [](const uint16_t value) { return value != 0; }));
-  if (missing || !painted) {
+  const RasterFinalizeResult finalized = raster_finalize_pixels(
+      failed.load(std::memory_order_relaxed), covered, extra_coverage,
+      consumer, extra_data, output_count, sample_count, pixels_num, cancelled);
+  if (finalized.status != RasterFinalizeStatus::Success) {
+    if (abort_cancelled()) return OPERATOR_CANCELLED;
     discard_extras();
     discard_output();
-    BKE_report(op->reports,RPT_ERROR,missing ? "Color samples unavailable or non-finite; no image created" : "No UV coverage in selected tile");
+    BKE_report(op->reports,RPT_ERROR,
+        finalized.status == RasterFinalizeStatus::Missing ? "Color samples unavailable or non-finite; no image created" :
+        finalized.status == RasterFinalizeStatus::Empty ? "No UV coverage in selected tile" :
+        "Polypaint group coverage mismatch");
     return OPERATOR_CANCELLED;
   }
-  /* All group consumers commit the same sample bit together. Verify this
-   * invariant before sharing the margin frontier. */
-  for (int j=0;j<output_count-1;++j) {
-    if (!std::equal(covered.begin(),covered.end(),extra_coverage[j].begin())) {
-      discard_extras();
-      discard_output();
-      BKE_report(op->reports,RPT_ERROR,"Polypaint group coverage mismatch");
-      return OPERATOR_CANCELLED;
-    }
-  }
-  for (int i=0;i<pixels_num;i++) {
-    if ((i & 65535) == 0 && abort_cancelled()) return OPERATOR_CANCELLED;
-    consumer.finalize(i);
-    for (int j=0;j<output_count-1;++j) {
-      ColorPixelConsumer{extra_data[j], extra_coverage[j].data(), sample_count}.finalize(i);
-    }
-  }
+  const int painted = finalized.painted;
   std::vector<int> frontier;
   for(int i=0;i<pixels_num;i++) if(covered[i]) {
     const int x=i%size,y=i/size;
