@@ -1231,13 +1231,24 @@ struct MultipassNewImages {
     }
   }
 
-  void publish()
+  bool can_publish() const
   {
+    if (published || images.is_empty() || images.size() != identities.size()) return false;
+    for (const int64_t i : images.index_range()) {
+      if (!owns_live(i) || ID_REAL_USERS(&images[i]->id) != 1) return false;
+    }
+    return true;
+  }
+
+  bool publish()
+  {
+    if (!can_publish()) return false;
     for (Image *image : images) {
       id_us_min(&image->id); /* Drop the initial allocation user. */
       id_fake_user_set(&image->id);
     }
     published = true;
+    return true;
   }
 };
 
@@ -1282,13 +1293,13 @@ static void multipass_prepared_start(void *data, wmJobWorkerStatus *status)
 static void multipass_prepared_completed(void *data)
 {
   auto &job = *static_cast<MultipassPreparedJob *>(data);
-  if (!job.success) {
+  if (!job.success || !job.generated.publish()) {
+    job.success = false;
     return;
   }
   for (Image *image : job.generated.images) {
     BKE_image_partial_update_mark_full_update(image);
   }
-  job.generated.publish();
   WM_main_add_notifier(NC_ID | NA_ADDED, nullptr);
   WM_main_add_notifier(NC_IMAGE, nullptr);
 }
@@ -2032,6 +2043,10 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   } /* Release evaluated cage and layer snapshot before color allocation. */
   /* Keep new geometry private until all color groups succeed. Existing
    * destinations are not transactional and may already contain new pixels. */
+  if (new_targets && !generated.can_publish()) {
+    BKE_report(op->reports, RPT_ERROR, "Geometry image ownership changed before publication");
+    return OPERATOR_CANCELLED;
+  }
   if (color_requested && !bake_color()) {
     BKE_report(op->reports, RPT_ERROR, new_targets ?
         "Polypaint failed; unpublished geometry images discarded" :
@@ -2040,7 +2055,10 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   }
   phase = MixedPhase::Publication;
   if (new_targets) {
-    generated.publish();
+    if (!generated.publish()) {
+      BKE_report(op->reports, RPT_ERROR, "Geometry publication rejected; completed color outputs may remain");
+      return OPERATOR_CANCELLED;
+    }
     if (insert_nodes) {
       struct AddedNode { bNodeTree *tree; bNode *node; };
       Vector<AddedNode> added;
