@@ -251,7 +251,7 @@ static void raster_geometry_band(const OffsetIndices<int> faces, const UV &uv,
   if (missing) failed.store(true, std::memory_order_relaxed);
 }
 
-enum class RasterFinalizeStatus { Success, Missing, Empty, CoverageMismatch, Cancelled };
+enum class RasterFinalizeStatus { Success, Missing, Empty, CoverageMismatch, Cancelled, MarginFailed };
 struct RasterFinalizeResult {
   RasterFinalizeStatus status;
   int painted;
@@ -429,6 +429,28 @@ static void raster_owned_tile(const OffsetIndices<int> faces, const UV &uv,
                          failed,cancelled,prepare,begin,end,indexed_faces,indexed);
   };
   raster_dispatch_bands(faces,uv,size,ty,settings.regional,scratch.regional_index,cancelled,band);
+}
+
+/* Finalization is independent of publication and works on job-owned staging. */
+template<typename Cancel>
+static RasterFinalizeResult raster_finish_tile(
+    const bool missing, RasterScratch &scratch, const RasterSettings &settings,
+    const ColorPixelConsumer &consumer, float *pixels, float *const (&extra_data)[3],
+    const int output_count, const Cancel &cancelled)
+{
+  const int size = settings.resolution;
+  const int pixels_num = size*size;
+  const int sample_count = settings.samples*settings.samples;
+  const RasterFinalizeResult result = raster_finalize_pixels(
+      missing,scratch.covered,scratch.extra_coverage,consumer,extra_data,
+      output_count,sample_count,pixels_num,cancelled);
+  if (result.status != RasterFinalizeStatus::Success) return result;
+  if (!raster_expand_margin(scratch.covered,pixels,extra_data,output_count,size,pixels_num,
+                            settings.margin,scratch.margin_frontier,scratch.margin_next,cancelled)) {
+    return {cancelled() ? RasterFinalizeStatus::Cancelled : RasterFinalizeStatus::MarginFailed,0};
+  }
+  if (cancelled()) return {RasterFinalizeStatus::Cancelled,0};
+  return result;
 }
 
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
@@ -680,9 +702,9 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     return true;
   };
   if (abort_cancelled()) return OPERATOR_CANCELLED;
-  const RasterFinalizeResult finalized = raster_finalize_pixels(
-      failed.load(std::memory_order_relaxed), covered, extra_coverage,
-      consumer, extra_data, output_count, sample_count, pixels_num, cancelled);
+  const RasterFinalizeResult finalized = raster_finish_tile(
+      failed.load(std::memory_order_relaxed),scratch,settings,consumer,pixels,
+      extra_data,output_count,cancelled);
   if (finalized.status != RasterFinalizeStatus::Success) {
     if (abort_cancelled()) return OPERATOR_CANCELLED;
     discard_extras();
@@ -690,18 +712,11 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     BKE_report(op->reports,RPT_ERROR,
         finalized.status == RasterFinalizeStatus::Missing ? "Color samples unavailable or non-finite; no image created" :
         finalized.status == RasterFinalizeStatus::Empty ? "No UV coverage in selected tile" :
+        finalized.status == RasterFinalizeStatus::MarginFailed ? "Polypaint margin allocation failed" :
         "Polypaint group coverage mismatch");
     return OPERATOR_CANCELLED;
   }
   const int painted = finalized.painted;
-  if (!raster_expand_margin(covered,pixels,extra_data,output_count,size,pixels_num,
-                            settings.margin,scratch.margin_frontier,scratch.margin_next,cancelled)) {
-    if (abort_cancelled()) return OPERATOR_CANCELLED;
-    discard_extras();
-    discard_output();
-    BKE_report(op->reports,RPT_ERROR,"Polypaint margin allocation failed");
-    return OPERATOR_CANCELLED;
-  }
   if (abort_cancelled()) return OPERATOR_CANCELLED;
   if (!direct) {
     if (!create_output()) return OPERATOR_CANCELLED;
