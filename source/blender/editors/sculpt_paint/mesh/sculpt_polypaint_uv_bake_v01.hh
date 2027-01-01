@@ -361,6 +361,19 @@ struct RasterScratch {
   Array<uint16_t> covered;
   Array<float> extra_pixels[3];
   Array<uint16_t> extra_coverage[3];
+  uint64_t retained_bytes() const
+  {
+    uint64_t bytes = uint64_t(staging.size())*sizeof(float) +
+                     uint64_t(covered.size())*sizeof(uint16_t);
+    for (int i=0;i<3;++i) {
+      bytes += uint64_t(extra_pixels[i].size())*sizeof(float) +
+               uint64_t(extra_coverage[i].size())*sizeof(uint16_t);
+    }
+    bytes += (uint64_t(margin_frontier.capacity())+margin_next.capacity())*sizeof(int);
+    bytes += uint64_t(regional_index.capacity())*sizeof(std::vector<int>);
+    for (const auto &band : regional_index) bytes += uint64_t(band.capacity())*sizeof(int);
+    return bytes;
+  }
   template<typename T>
   static void reset(Array<T> &buffer, const int64_t count)
   {
@@ -460,7 +473,8 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   const uint64_t pixel_count = uint64_t(size) * uint64_t(size);
   const uint64_t estimated_bytes = pixel_count * (64 + uint64_t(output_count-1)*32) + (64ull << 20);
   const uint64_t budget = geometry ? geometry->admission_budget : raster_memory_budget();
-  if (estimated_bytes > budget) {
+  if (estimated_bytes > budget ||
+      (shared_scratch && shared_scratch->retained_bytes() > estimated_bytes)) {
     BKE_report(op->reports, RPT_ERROR, "Polypaint bake exceeds conservative available memory budget");
     return OPERATOR_CANCELLED;
   }
@@ -809,6 +823,10 @@ static wmOperatorStatus bake_tiles(bContext *C,
     if (control) control->active_tile.store(number);
     if (control && control->cancelled()) return OPERATOR_CANCELLED;
     if (bake_tile(C, op, number, Span<Image *>(job.images, output_count), control, &settings, geometry, use_owned ? &color : nullptr, &scratch_buffers) != OPERATOR_FINISHED) {
+      return OPERATOR_CANCELLED;
+    }
+    if (scratch_buffers.retained_bytes() > scratch) {
+      BKE_report(op->reports,RPT_ERROR,"UDIM retained scratch exceeds admitted budget");
       return OPERATOR_CANCELLED;
     }
     if (control) control->completed_tiles.fetch_add(1, std::memory_order_relaxed);
