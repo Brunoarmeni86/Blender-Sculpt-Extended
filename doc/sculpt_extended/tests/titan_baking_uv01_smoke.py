@@ -78,4 +78,53 @@ else:
     assert result == {"CANCELLED"}, result
 assert {im.name for im in bpy.data.images} == before
 assert mesh.uv_layers.active.name == base.name
+# Numerically compare native and detached geometry, with two reference classes.
+# The workflow checks the real routing receipt and repeats with a zero budget.
+import math
+import os
+
+mod.levels = 0
+bpy.context.view_layer.update()
+for poly in mesh.polygons:
+    for corner, loop in enumerate(poly.loop_indices):
+        u, v = coords[corner]
+        base.uv[loop].vector = (0.5 * u + 0.5 * poly.index, v)
+mesh.update()
+labels = ("Normal", "Vector Tangent", "Vector Object", "Displacement")
+
+def group_pixels(detached):
+    before = {im.name for im in bpy.data.images}
+    result = bpy.ops.object.bake_multires_multipass(
+        use_map_selection=True, create_new_images=True, auto_udim=False,
+        geometry_uv_map=base.name, geometry_resolution=64,
+        bake_normal=True, bake_vector_tangent=True, bake_vector_object=True,
+        bake_displacement=True, vector_tangent_lowres=False,
+        vector_object_lowres=False, displacement_lowres=False,
+        experimental_detached_group=detached, experimental_gui_fusion=False,
+        polypaint=False)
+    assert result == {"FINISHED"}, result
+    fresh = [im for im in bpy.data.images if im.name not in before]
+    assert len(fresh) == len(labels), [im.name for im in fresh]
+    snapshots = {}
+    for label in labels:
+        matches = [im for im in fresh if im.name.startswith("UV01_Probe - " + label)]
+        assert len(matches) == 1, (label, [im.name for im in fresh])
+        im = matches[0]
+        assert im.use_fake_user and tuple(im.size) == (64, 64), im.name
+        pixels = list(im.pixels)
+        assert len(pixels) == 64 * 64 * 4 and all(math.isfinite(x) for x in pixels), label
+        snapshots[label] = pixels
+    for im in fresh:
+        bpy.data.images.remove(im)
+    assert mesh.uv_layers.active.name == base.name
+    return snapshots
+
+native = group_pixels(False)
+detached = group_pixels(True)
+for label in labels:
+    delta = max(abs(a - b) for a, b in zip(native[label], detached[label]))
+    print("TITAN_DETACHED_AB", label, "max_delta", delta)
+    assert delta <= 1e-5, (label, delta)
+print("TITAN_DETACHED_AB_PASS")
+
 print("TITAN_UV01_SMOKE_PASS")
