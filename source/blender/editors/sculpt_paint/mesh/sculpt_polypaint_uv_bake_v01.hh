@@ -650,6 +650,50 @@ static void staged_raster_wm_free(void *data)
   WM_main_add_notifier(NC_IMAGE,nullptr);
 }
 
+/* Main-thread only. Ready scratch remains immutable until acknowledgement.
+ * Copy one destination at a time to avoid holding multiple image locks.
+ * Partial copies are private to the owner and must be rolled back on failure. */
+static bool staged_copy_ready_tile(StagedRasterWMJob &owner)
+{
+  auto &job=owner.raster;
+  if (owner.published || job.slot.load()!=StagedRasterJob::Slot::Ready ||
+      job.control.cancelled()) return false;
+  const int tile=job.control.active_tile.load();
+  const int size=job.settings.resolution;
+  const int outputs=job.color.outputs;
+  if (tile<1001 || tile>2000 || size<64 || size>16384 || outputs<1 || outputs>4) return false;
+  const int64_t count=int64_t(size)*size*4;
+  for (int i=0;i<outputs;++i) {
+    if (job.control.cancelled()) return false;
+    Image *image=owner.images[i];
+    const auto &pixels=i==0 ? job.scratch.staging : job.scratch.extra_pixels[i-1];
+    if (!image || image->source!=IMA_SRC_TILED || !BKE_image_get_tile(image,tile) ||
+        pixels.size()!=count) return false;
+    ImageUser user;
+    BKE_imageuser_default(&user);
+    user.tile=tile;
+    void *lock=nullptr;
+    ImBuf *ibuf=BKE_image_acquire_ibuf(image,&user,&lock);
+    struct BufferRelease {
+      Image *image;
+      ImBuf *ibuf;
+      void *lock;
+      ~BufferRelease() { BKE_image_release_ibuf(image,ibuf,lock); }
+    } release{image,ibuf,lock};
+    if (!ibuf || ibuf->x!=size || ibuf->y!=size ||
+        (ibuf->channels!=0 && ibuf->channels!=4) || !ibuf->float_buffer.data) return false;
+    float *dst=ibuf->float_data_for_write();
+    if (!dst) return false;
+    for (int64_t offset=0;offset<count;offset+=65536) {
+      if (job.control.cancelled()) return false;
+      const int64_t length=std::min<int64_t>(65536,count-offset);
+      std::copy_n(pixels.data()+offset,length,dst+offset);
+    }
+    ibuf->userflags |= IB_BITMAPDIRTY;
+  }
+  return !job.control.cancelled();
+}
+
 /* WM owns the producer thread. No context, operator, image or mesh ID is
  * accessed by this callback. Registration is deferred until the main-thread
  * Ready-slot consumer and rollback callbacks exist. */
