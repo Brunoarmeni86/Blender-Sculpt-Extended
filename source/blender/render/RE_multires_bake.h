@@ -84,6 +84,12 @@ MultiresBakePrepared *RE_multires_bake_prepare(MultiresBakeRender &bake);
 /** Consume at most once, using the same map kind, space and reference mode.
  * Geometry source pointers must be null; no graph access is needed. */
 bool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &prepared);
+/** Experimental homogeneous batch, 2–8 passes. Prepare on the source
+ * owning thread. Consume once with detached source pointers and disjoint
+ * output images. Caller owns output lifetime and rollback on failure. */
+MultiresBakePrepared *RE_multires_bake_prepare_group(MutableSpan<MultiresBakeRender> passes);
+bool RE_multires_bake_prepared_group(MutableSpan<MultiresBakeRender> passes,
+                                     MultiresBakePrepared &prepared);
 void RE_multires_bake_prepared_free(MultiresBakePrepared *prepared);
 
 /** Ordinary sources retain their normal path. Corrected Axis/Low sources
