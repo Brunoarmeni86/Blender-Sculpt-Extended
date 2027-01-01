@@ -1262,6 +1262,7 @@ struct MultipassPreparedJob {
   MultiresBakeRender pass;
   Set<Image *> cleared_images;
   wmWindowManager *locked_wm = nullptr;
+  bool previous_break = false;
   bool success = false;
 };
 
@@ -1308,10 +1309,12 @@ static void multipass_prepared_free(void *data)
 {
   auto *job = static_cast<MultipassPreparedJob *>(data);
   wmWindowManager *wm = job->locked_wm;
+  const bool previous_break = job->previous_break;
   /* Discard unpublished images while editor exclusion still holds. WM has
    * stopped the worker (or it has completed) before freeing custom data. */
   MEM_delete(job);
   if (wm) {
+    G.is_break = previous_break;
     G.is_rendering = false;
     WM_locked_interface_set(wm, false);
   }
@@ -1334,9 +1337,11 @@ static bool multipass_prepared_enqueue(bContext *C,
 
   /* Source evaluation and detached preparation remain on the main thread.
    * Do not silently fall back to a blocking bake on ownership refusal. */
+  const bool previous_break = G.is_break;
   G.is_break = false;
   OwnedPreparedBake prepared(RE_multires_bake_prepare(source));
   if (!prepared) {
+    G.is_break = previous_break;
     BKE_report(op->reports, RPT_ERROR,
                "Cannot detach this bake source; disable Experimental Cancellable Job or use a supported bake level");
     return false;
@@ -1367,6 +1372,7 @@ static bool multipass_prepared_enqueue(bContext *C,
   WM_jobs_callbacks_ex(wm_job, multipass_prepared_start, nullptr, nullptr, nullptr,
                        multipass_prepared_completed, nullptr);
   job->locked_wm = wm;
+  job->previous_break = previous_break;
   G.is_rendering = true;
   WM_locked_interface_set_with_flags(wm, REGION_DRAW_LOCK_RENDER);
   WM_jobs_start(wm, wm_job);
