@@ -935,6 +935,44 @@ static bool validate_staged_geometry(const RasterGeometry &geometry, const Span<
   return true;
 }
 
+/* Main-thread only, before producer launch. Failure leaves input snapshots
+ * untouched. The only potentially allocating transfer is the small tile list. */
+static bool prepare_staged_job(StagedRasterJob &job, RasterGeometry &geometry,
+                               RasterColor &color, const RasterSettings &settings,
+                               const Span<int> tiles, const uint64_t scratch_budget)
+{
+  if (job.slot.load()!=StagedRasterJob::Slot::Idle || job.next_tile!=0 ||
+      !job.tiles.empty() || !job.geometry.uv.empty() || !job.color.patches.empty() ||
+      job.control.cancelled() || !validate_staged_geometry(geometry,tiles)) return false;
+  if (settings.resolution<64 || settings.resolution>16384 ||
+      settings.samples<1 || settings.samples>4 || settings.margin<0 || settings.margin>64 ||
+      color.outputs<1 || color.outputs>4 || color.corners<1 ||
+      size_t(color.corners)!=geometry.uv.size() ||
+      color.patches.size()!=size_t(color.corners)*color.outputs) return false;
+  for (const auto &patch : color.patches) if (!patch.valid) return false;
+  const uint64_t estimate=uint64_t(settings.resolution)*settings.resolution*
+      (64+uint64_t(color.outputs-1)*32)+(64ull<<20);
+  if (estimate>scratch_budget) return false;
+  std::vector<int> tile_list;
+  try { tile_list.assign(tiles.begin(),tiles.end()); }
+  catch (const std::exception &) { return false; }
+  job.settings=settings;
+  job.settings.direct=false;
+  job.scratch_budget=scratch_budget;
+  job.geometry.uv.swap(geometry.uv);
+  job.geometry.offsets.swap(geometry.offsets);
+  job.geometry.admission_budget=geometry.admission_budget;
+  job.color.patches.swap(color.patches);
+  job.color.corners=color.corners;
+  job.color.outputs=color.outputs;
+  color.corners=0;
+  color.outputs=0;
+  job.tiles.swap(tile_list);
+  job.control.total_tiles.store(int(job.tiles.size()));
+  job.control.phase.store(BakeControl::Phase::Allocation);
+  return true;
+}
+
 /* Job-owned native UDIM destinations. The caller supplies sorted, unique
  * occupied tiles and the resolved attribute count. No user images are reused. */
 static wmOperatorStatus bake_tiles(bContext *C,
