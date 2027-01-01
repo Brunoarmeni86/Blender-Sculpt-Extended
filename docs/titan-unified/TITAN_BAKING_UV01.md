@@ -19,3 +19,8 @@ Source commit `7137e05366b83f4a8548fd3cd33e076f13854a30` introduces optional cal
 ## UV02 native tiled job foundation
 
 Commit `d99384cb264336fa5d27109f336e65ac7c9ac2c4` adds an internal bake_tiles helper with one native tiled image per attribute, explicit sorted unique tile input, conservative permanent/scratch admission, sequential tile rasterization and job-owned rollback on returned errors. Grouped raster path is retained. Scratch is released per tile, not yet reused across tiles. Helper is not yet called by production operators; automatic UV discovery and GUI wiring remain pending. No compilation or tests performed; U10 remains suspended.
+
+
+## UV02-B3/B7 — operator and Multipass routing
+
+`704284010da36d12ebb47a21d0c8c099ccf8b807`: opt-in auto_udim on the Polypaint operator, occupied corner-patch clipping and sorted tile dispatch. `c2590efa3b4e7f40f260414136371770c5e15355`: Multipass polypaint_auto_udim checkbox, property forwarding, compatible grouping independent of manual tile in automatic mode, UV range preflight. Default remains legacy single tile. Patch occupancy and subpixel coverage can differ for tiny or folded patches; qualification required. Rollback currently scoped to each color group, not entire Multipass. Scratch reuse, per-attribute preview, full cancellation and cumulative tests remain pending. No compilation or tests performed.
