@@ -1873,6 +1873,82 @@ PolypaintBakePatch polypaint_bake_patch_prepare(const MultiresModifierData &mmd,
   return patch;
 }
 
+bool polypaint_owned_bake_patch_capture(const MultiresModifierData &mmd,
+                                       const Mesh &mesh,
+                                       const char *attribute,
+                                       const int corner,
+                                       uint64_t &remaining_bytes,
+                                       PolypaintOwnedBakePatch &result)
+{
+  if (result.valid || !result.colors.empty() || corner < 0 || corner >= mesh.corners_num) {
+    return false;
+  }
+  MultiresModifierData view{};
+  const bool active = !mmd.sculpt_color_attribute[0] ||
+                      (attribute && STREQ(mmd.sculpt_color_attribute, attribute));
+  const MultiresModifierData *source = active ? &mmd :
+      (polypaint_attribute_view(mmd, attribute, view) ? &view : nullptr);
+  PolypaintOwnedBakePatch captured;
+  if (source && source->sculpt_color_grids && corner < source->sculpt_color_grids_num) {
+    if (MEM_allocN_len(source->sculpt_color_grids) / sizeof(MultiresColorGrid) <= size_t(corner)) {
+      return false;
+    }
+    const MultiresColorGrid &grid = source->sculpt_color_grids[corner];
+    if (grid.colors) {
+      if (grid.level < 1 || grid.level > 13) return false;
+      const int side = subdiv::grid_size_from_level(grid.level);
+      const uint64_t count = uint64_t(side) * side;
+      const uint64_t bytes = count * sizeof(float[4]);
+      if (uint64_t(grid.totcolor) != count || bytes > remaining_bytes ||
+          bytes > MEM_allocN_len(grid.colors)) return false;
+      try {
+        captured.colors.resize(size_t(count * 4));
+      }
+      catch (const std::bad_alloc &) { return false; }
+      catch (const std::length_error &) { return false; }
+      const uint64_t allocated = uint64_t(captured.colors.capacity()) * sizeof(float);
+      if (allocated > remaining_bytes) return false;
+      std::memcpy(captured.colors.data(), grid.colors, size_t(bytes));
+      captured.level = grid.level;
+      captured.valid = true;
+      result = std::move(captured);
+      remaining_bytes -= allocated;
+      return true;
+    }
+  }
+  captured.valid = polypaint_base_patch(mesh, attribute, corner, captured.base);
+  if (!captured.valid) return false;
+  result = std::move(captured);
+  return true;
+}
+
+bool polypaint_owned_bake_patch_sample(const PolypaintOwnedBakePatch &patch,
+                                      const float u, const float v, float rgba[4])
+{
+  if (!patch.valid || !rgba || !std::isfinite(u) || !std::isfinite(v)) return false;
+  if (patch.colors.empty()) {
+    multires_polypaint_cpu::sample_patch(patch.base, u, v, rgba);
+    return true;
+  }
+  if (patch.level < 1 || patch.level > 13) return false;
+  const int side = subdiv::grid_size_from_level(patch.level);
+  if (patch.colors.size() != size_t(side) * side * 4) return false;
+  const float x = std::clamp(u, 0.0f, 1.0f) * float(side - 1);
+  const float y = std::clamp(v, 0.0f, 1.0f) * float(side - 1);
+  const int x0 = int(x), y0 = int(y);
+  const int x1 = std::min(x0 + 1, side - 1), y1 = std::min(y0 + 1, side - 1);
+  const float tx = x - float(x0), ty = y - float(y0);
+  const auto value = [&](int px, int py, int channel) {
+    return patch.colors[(size_t(py) * side + px) * 4 + channel];
+  };
+  for (int c = 0; c < 4; ++c) {
+    const float a = value(x0,y0,c) * (1.0f-tx) + value(x1,y0,c) * tx;
+    const float b = value(x0,y1,c) * (1.0f-tx) + value(x1,y1,c) * tx;
+    rgba[c] = a * (1.0f-ty) + b * ty;
+  }
+  return true;
+}
+
 bool polypaint_bake_patch_sample(const PolypaintBakePatch &patch,
                                  const float u, const float v, float rgba[4])
 {
