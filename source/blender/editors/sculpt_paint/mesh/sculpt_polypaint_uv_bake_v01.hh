@@ -648,6 +648,15 @@ struct StagedRasterWMJob {
   StagedRasterJob raster;
   Main *bmain = nullptr;
   Image *images[4] = {};
+  unsigned int image_uids[4] = {};
+  bool owns_live(const int i) const
+  {
+    if (!bmain || i<0 || i>=4 || !images[i] || !image_uids[i]) return false;
+    for (const Image &image : bmain->images) {
+      if (&image==images[i] && image.id.session_uid==image_uids[i]) return true;
+    }
+    return false;
+  }
   wmWindowManager *locked_wm = nullptr;
   bool published = false;
   bool previous_break = false;
@@ -658,10 +667,11 @@ struct StagedRasterWMJob {
   void rollback_images()
   {
     if (published || !bmain) return;
-    for (Image *&image : images) {
-      Image *owned=image;
-      image=nullptr;
-      if (owned) BKE_id_free(bmain,owned);
+    for (int i=0;i<4;++i) {
+      Image *owned=owns_live(i) ? images[i] : nullptr;
+      images[i]=nullptr;
+      image_uids[i]=0;
+      if (owned && ID_REAL_USERS(&owned->id)==1) BKE_id_free(bmain,owned);
     }
   }
 
@@ -710,7 +720,7 @@ static bool staged_copy_ready_tile(StagedRasterWMJob &owner)
     if (job.control.cancelled()) return false;
     Image *image=owner.images[i];
     const auto &pixels=i==0 ? job.scratch.staging : job.scratch.extra_pixels[i-1];
-    if (!image || image->source!=IMA_SRC_TILED || !BKE_image_get_tile(image,tile) ||
+    if (!owner.owns_live(i) || image->source!=IMA_SRC_TILED || !BKE_image_get_tile(image,tile) ||
         pixels.size()!=count) return false;
     ImageUser user;
     BKE_imageuser_default(&user);
@@ -810,7 +820,7 @@ static void staged_raster_wm_completed(void *data)
       job.control.completed_tiles.load()==int(job.tiles.size());
   for (int i=0;valid && i<outputs;++i) {
     Image *image=owner.images[i];
-    valid=image && image->source==IMA_SRC_TILED;
+    valid=owner.owns_live(i) && image->source==IMA_SRC_TILED && ID_REAL_USERS(&image->id)==1;
     for (const int tile : job.tiles) {
       if (!valid || !BKE_image_get_tile(image,tile)) { valid=false; break; }
     }
@@ -855,7 +865,7 @@ static bool enqueue_staged_udim_job(bContext *C, StagedRasterWMJob *owner)
   if (!wm || !window || !scene || G.is_rendering ||
       WM_jobs_test(wm,scene,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE)) return false;
   for (int i=0;i<owner->raster.color.outputs;++i) {
-    if (!owner->images[i]) return false;
+    if (!owner->owns_live(i)) return false;
   }
   wmJob *wm_job=WM_jobs_get(wm,window,scene,"Baking Polypaint UDIM...",
       WM_JOB_EXCL_RENDER|WM_JOB_PROGRESS,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE);
@@ -1334,7 +1344,7 @@ static bool prepare_staged_job(StagedRasterJob &job, RasterGeometry &geometry,
  * Caller owns every created ID immediately, including on partial failure. */
 static bool allocate_native_udim_images(Main *bmain, wmOperator *op, const Span<int> tiles,
                                        const int size, const int output_count,
-                                       Image *(&images)[4], BakeControl *control)
+                                       Image *(&images)[4], BakeControl *control, unsigned int *uids = nullptr)
 {
   if (!bmain || tiles.is_empty() || output_count<1 || output_count>4 ||
       size<64 || size>16384) return false;
@@ -1358,7 +1368,9 @@ static bool allocate_native_udim_images(Main *bmain, wmOperator *op, const Span<
     Image *image = BKE_image_add_generated(bmain,size,size,name,32,true,
                                           IMA_GENTYPE_BLANK,clear,false,false,true);
     if (!image) return false;
-    images[output++] = image;
+    images[output] = image;
+    if (uids) uids[output]=image->id.session_uid;
+    ++output;
     if (image->source!=IMA_SRC_TILED) return false;
     ImageTile *first = static_cast<ImageTile *>(image->tiles.first);
     if (!first) return false;
@@ -1389,7 +1401,7 @@ static bool allocate_staged_udim_images(StagedRasterWMJob &owner, wmOperator *op
       job.control.phase.load()!=BakeControl::Phase::Allocation) return false;
   return allocate_native_udim_images(owner.bmain,op,
       Span<int>(job.tiles.data(),job.tiles.size()),job.settings.resolution,
-      job.color.outputs,owner.images,&job.control);
+      job.color.outputs,owner.images,&job.control,owner.image_uids);
 }
 
 /* Job-owned native UDIM destinations. The caller supplies sorted, unique
