@@ -2253,9 +2253,15 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
     color_selector(color, "polypaint_attribute");
     uv_selector(color, "polypaint_uv_map");
     if (mesh && object->mode == OB_MODE_OBJECT) {
+      std::string requested_uv = RNA_string_get(op->ptr, "polypaint_uv_map");
+      if (requested_uv.empty()) {
+        requested_uv = RNA_string_get(op->ptr, "geometry_uv_map");
+      }
+      const bool manual_tile = !RNA_boolean_get(op->ptr, "polypaint_auto_udim");
+      const int tile = RNA_int_get(op->ptr, "polypaint_tile");
       multipass_uv_preview(color, *mesh,
-                           multipass_resolve_uv(*mesh, RNA_string_get(op->ptr, "polypaint_uv_map")),
-                           false, 1001, 2000);
+                           multipass_resolve_uv(*mesh, requested_uv),
+                           manual_tile, manual_tile ? tile : 1001, manual_tile ? tile : 2000);
     }
     if (!RNA_boolean_get(op->ptr, "polypaint_auto_udim")) {
       color.prop(op->ptr, "polypaint_tile", UI_ITEM_NONE, std::nullopt, ICON_NONE);
