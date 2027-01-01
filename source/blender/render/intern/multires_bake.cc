@@ -7108,7 +7108,11 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
    * This is an opt-in safety gate; the existing path remains available for A/B. */
   const bool strict_reference_ownership =
       bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_STRICT_REFERENCE_OWNER_FIX16", false);
-  const bool private_reference_geometry = bool(owned_cage) && bool(owned_level_mesh);
+  /* At level zero the private composed cage can itself be the raster-level
+   * mesh. Requiring a second owner in that case incorrectly rejects reuse.
+   * Both source and level identities must still be invocation-owned. */
+  const bool private_reference_geometry = bool(owned_cage) &&
+      (bool(owned_level_mesh) || bake_level_mesh == owned_cage.get());
   const bool reuse_reference = passes.size() > 1 &&
       bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_REUSE_REFERENCE_V01", false) &&
       (!strict_reference_ownership || private_reference_geometry);
