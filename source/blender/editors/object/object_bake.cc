@@ -79,6 +79,7 @@
 #include "DEG_depsgraph_query.hh"
 
 #include "ED_screen.hh"
+#include "ED_sculpt.hh"
 #include "ED_uvedit.hh"
 
 #include "object_intern.hh"
@@ -1486,37 +1487,113 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   uint64_t completed_color_tiles = 0;
   double planned_color_work = 0.0;
   double completed_color_work = 0.0;
-    /* Synchronous child operators create only their own output images.
-     * Track new datablock identities, never names, across color groups. */
-    struct ColorTransaction {
-      Main *bmain;
-      struct CreatedImage {
-        Image *address;
-        unsigned int uid;
-      };
-      Vector<CreatedImage> created;
-      bool committed = false;
-      ~ColorTransaction()
-      {
-        if (!committed && bmain) {
-          for (const CreatedImage &owned : created) {
-            Image *live = nullptr;
-            for (Image &image : bmain->images) {
-              if (&image == owned.address && owned.uid != 0 &&
-                  image.id.session_uid == owned.uid) {
-                live = &image;
-                break;
-              }
-            }
-            /* A published child output has only its fake user. Never free
-             * a replaced ID or an image acquired by another consumer. */
-            if (live && ID_REAL_USERS(&live->id) == 0) {
-              BKE_id_free(bmain, live);
+  /* Staging journal: only the producer's explicit handoff can enter this
+   * transaction. Reserve all slots before raster work; no discovery by
+   * comparing Main before and after the child bake. */
+  struct ColorTransaction {
+    Main *bmain;
+    sculpt_paint::PolypaintBakeOutputs groups[4] = {};
+    int group_count = 0;
+    bool committed = false;
+
+    Image *live_image(const int g, const int i) const
+    {
+      const auto &owned = groups[g];
+      if (!bmain || !owned.images[i] || !owned.session_uids[i]) {
+        return nullptr;
+      }
+      for (Image &image : bmain->images) {
+        if (&image == owned.images[i] && image.id.session_uid == owned.session_uids[i]) {
+          return &image;
+        }
+      }
+      return nullptr;
+    }
+
+    bool valid_group(const int g, const int expected) const
+    {
+      if (expected < 1 || expected > 4 || groups[g].count != expected) {
+        return false;
+      }
+      for (int i = 0; i < 4; ++i) {
+        if (i >= expected) {
+          if (groups[g].images[i] || groups[g].session_uids[i]) {
+            return false;
+          }
+          continue;
+        }
+        Image *image = live_image(g, i);
+        if (!image || ID_REAL_USERS(&image->id) != 1) {
+          return false;
+        }
+        for (int prior = 0; prior <= g; ++prior) {
+          const int limit = prior == g ? i : 4;
+          for (int j = 0; j < limit; ++j) {
+            if (groups[prior].images[j] == image) {
+              return false;
             }
           }
         }
       }
-    } transaction{CTX_data_main(C), {}, false};
+      return true;
+    }
+
+    bool can_publish(const int expected) const
+    {
+      if (committed || !bmain || expected < 0 || expected > 4 ||
+          group_count < 0 || group_count > 4) {
+        return false;
+      }
+      int total = 0;
+      for (int g = 0; g < group_count; ++g) {
+        if (!valid_group(g, groups[g].count)) {
+          return false;
+        }
+        total += groups[g].count;
+      }
+      return total == expected;
+    }
+
+    ~ColorTransaction()
+    {
+      if (!committed) {
+        /* Inspect every recorded slot, including a rejected handoff. Do not
+         * dereference a stale address or free an externally acquired ID. */
+        for (int g = 0; g < group_count; ++g) {
+          for (int i = 0; i < 4; ++i) {
+            Image *image = live_image(g, i);
+            if (image && ID_REAL_USERS(&image->id) == 1) {
+              BKE_id_free(bmain, image);
+            }
+          }
+        }
+      }
+    }
+
+    /* Main thread only, immediately after successful ownership preflight.
+     * No additional allocation, callback or fallible operation between
+     * geometry and color adoption. */
+    void adopt()
+    {
+      for (int g = 0; g < group_count; ++g) {
+        for (int i = 0; i < groups[g].count; ++i) {
+          Image *image = groups[g].images[i];
+          id_us_min(&image->id);
+          id_fake_user_set(&image->id);
+        }
+      }
+      committed = true;
+    }
+
+    void notify(bContext *C) const
+    {
+      for (int g = 0; g < group_count; ++g) {
+        for (int i = 0; i < groups[g].count; ++i) {
+          WM_event_add_notifier(C, NC_IMAGE | NA_ADDED, groups[g].images[i]);
+        }
+      }
+    }
+  } transaction{CTX_data_main(C)};
   const auto bake_color = [&]() -> bool {
     phase = MixedPhase::Color;
     wmOperatorType *type = WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true);
@@ -1525,6 +1602,13 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       if (G.is_break) return false;
       if (requests[i].consumed) continue;
       PointerRNA props = WM_operator_properties_create_ptr(type);
+      struct PropertyGuard {
+        PointerRNA &props;
+        ~PropertyGuard()
+        {
+          WM_operator_properties_free(&props);
+        }
+      } property_guard{props};
       int group_count=0;
       for (int j=i;j<count;++j) {
         if (requests[j].consumed ||
@@ -1544,19 +1628,20 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       RNA_int_set(&props,"samples",requests[i].samples);
       RNA_int_set(&props,"margin",requests[i].margin);
       uint64_t group_tiles = 0;
-      int group_images = 0;
-      if (!transaction.bmain) {
-        WM_operator_properties_free(&props);
+      if (!transaction.bmain || transaction.group_count >= 4) {
         return false;
       }
-      Set<Image *> before;
-      for (Image &image : transaction.bmain->images) before.add(&image);
-      transaction.created.reserve(transaction.created.size()+group_count);
-      const wmOperatorStatus status = WM_operator_name_call_ptr(C, type, wm::OpCallContext::ExecDefault, &props, nullptr);
-      for (Image &image : transaction.bmain->images) {
-        if (!before.contains(&image)) {
-          transaction.created.append({&image, image.id.session_uid});
-          ++group_images;
+      const int g = transaction.group_count++;
+      auto &outputs = transaction.groups[g];
+      wmOperator child{};
+      child.ptr = &props;
+      child.reports = op->reports;
+      child.type = type;
+      const bool ok = sculpt_paint::polypaint_bake_unpublished(C, &child, outputs);
+      const bool valid = ok && transaction.valid_group(g, group_count);
+      if (valid) {
+        for (int j = 0; j < outputs.count; ++j) {
+          const Image &image = *outputs.images[j];
           if (image.source == IMA_SRC_TILED) {
             for (const ImageTile &tile : image.tiles) {
               (void)tile;
@@ -1568,8 +1653,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
           }
         }
       }
-      WM_operator_properties_free(&props);
-      if (G.is_break || !(status & OPERATOR_FINISHED) || group_images != group_count) {
+      if (G.is_break || !valid) {
         BKE_reportf(op->reports, RPT_ERROR, "Multipass phase %d failed after %d of %d color maps (%llu output tiles)", int(phase), completed_color_maps, count, static_cast<unsigned long long>(completed_color_tiles));
         return false;
       }
@@ -1785,7 +1869,9 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
           /* Bound patch coverage by each face's UV bounding box. Unlike triangle
            * coverage this also admits bilinear Polypaint patches on concave faces. */
           Set<int> candidates;
-          for (const IndexRange face : geometry_mesh.faces()) {
+          const auto faces = geometry_mesh.faces();
+          for (const int face_index : faces.index_range()) {
+            const IndexRange face = faces[face_index];
             if (face.size()<3) continue;
             float2 lo=(*uv)[face.start()],hi=lo;
             for (const int ci : face) {
@@ -1853,8 +1939,15 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     }
   }
   if (color_requested && !geometry_requested) {
-    if (!bake_color()) return OPERATOR_CANCELLED;
-    transaction.committed = true;
+    if (!bake_color() || G.is_break) return OPERATOR_CANCELLED;
+    phase = MixedPhase::Publication;
+    if (!transaction.can_publish(count)) {
+      BKE_report(op->reports, RPT_ERROR, "Color image ownership changed before publication");
+      return OPERATOR_CANCELLED;
+    }
+    transaction.adopt();
+    transaction.notify(C);
+    phase = MixedPhase::Finished;
     return OPERATOR_FINISHED;
   }
   if (!multiresbake_check(C, op, false)) {
@@ -2072,7 +2165,9 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   if (G.is_break) return OPERATOR_CANCELLED;
   phase = MixedPhase::Geometry;
   const bool ok = RE_multires_bake_passes(passes.as_mutable_span());
-  WM_event_add_notifier(C, NC_SCENE | ND_RENDER_RESULT, scene);
+  if (!new_targets) {
+    WM_event_add_notifier(C, NC_SCENE | ND_RENDER_RESULT, scene);
+  }
   if (!ok || G.is_break) {
     BKE_report(op->reports, RPT_ERROR, new_targets ?
         "Multipass failed; new geometry images discarded" :
@@ -2093,12 +2188,20 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
   phase = MixedPhase::Publication;
+  if (G.is_break || !transaction.can_publish(count) ||
+      (new_targets && !generated.can_publish())) {
+    BKE_report(op->reports, RPT_ERROR, "Multipass publication rejected; staged outputs discarded");
+    return OPERATOR_CANCELLED;
+  }
+  /* Both journals have been checked before either changes ownership. */
+  if (new_targets && !generated.publish()) {
+    BKE_report(op->reports, RPT_ERROR, "Geometry publication rejected");
+    return OPERATOR_CANCELLED;
+  }
+  transaction.adopt();
+  transaction.notify(C);
   if (new_targets) {
-    if (!generated.publish()) {
-      BKE_report(op->reports, RPT_ERROR, "Geometry publication rejected; completed color outputs may remain");
-      return OPERATOR_CANCELLED;
-    }
-    transaction.committed = true;
+    WM_event_add_notifier(C, NC_SCENE | ND_RENDER_RESULT, scene);
     if (insert_nodes) {
       struct AddedNode { bNodeTree *tree; bNode *node; };
       Vector<AddedNode> added;
@@ -2139,7 +2242,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     BKE_report(op->reports, RPT_INFO,
                "Geometry images created; select them in the Image Editor and save or pack them");
   }
-  transaction.committed = true;
+  phase = MixedPhase::Finished;
   return OPERATOR_FINISHED;
 }
 
