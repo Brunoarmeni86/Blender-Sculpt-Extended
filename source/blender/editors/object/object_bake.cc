@@ -1644,15 +1644,46 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   if (color_requested || (geometry_requested && new_targets)) {
     uint64_t estimate = 64ull << 20;
     if (color_requested) {
-      const uint64_t base_size = uint64_t(RNA_int_get(op->ptr,"polypaint_resolution"));
-      estimate += base_size * base_size * 64;
-      for (int i=2;i<=4;++i) {
-        const std::string suffix="_"+std::to_string(i);
+      const int base_size=RNA_int_get(op->ptr,"polypaint_resolution");
+      for (int i=1;i<=4;++i) {
         if (!multipass_color_enabled(op,i)) continue;
-        const int override_size=RNA_int_get(op->ptr,("polypaint_resolution"+suffix).c_str());
-        const uint64_t size=override_size<0 ? base_size : uint64_t(std::max(64,override_size));
-        /* Conservative sum includes retained outputs and scratch for every request. */
-        estimate += size*size*64;
+        const std::string suffix=i==1 ? "" : "_"+std::to_string(i);
+        const int override_size=i==1 ? -1 : RNA_int_get(op->ptr,("polypaint_resolution"+suffix).c_str());
+        const int size=override_size<0 ? base_size : override_size;
+        if (size<64 || size>16384) {
+          BKE_report(op->reports,RPT_ERROR,"Color resolution must be 64-16384 pixels or inherit (-1)");
+          return OPERATOR_CANCELLED;
+        }
+        uint64_t tile_count=1;
+        if (color_udim) {
+          std::string uv_name=RNA_string_get(op->ptr,("polypaint_uv_map"+suffix).c_str());
+          if (uv_name.empty()) uv_name=RNA_string_get(op->ptr,"polypaint_uv_map");
+          if (uv_name.empty()) uv_name=RNA_string_get(op->ptr,"geometry_uv_map");
+          uv_name=multipass_resolve_uv(geometry_mesh,std::move(uv_name));
+          const auto uv=geometry_mesh.attributes().lookup<float2>(uv_name,bke::AttrDomain::Corner);
+          if (!uv || (*uv).size()!=geometry_mesh.corners_num) return OPERATOR_CANCELLED;
+          /* Bound patch coverage by each face's UV bounding box. Unlike triangle
+           * coverage this also admits bilinear Polypaint patches on concave faces. */
+          Set<int> candidates;
+          for (const IndexRange face : geometry_mesh.faces()) {
+            if (face.size()<3) continue;
+            float2 lo=(*uv)[face.start()],hi=lo;
+            for (const int ci : face) {
+              const float2 p=(*uv)[ci];
+              lo.x=std::min(lo.x,p.x); lo.y=std::min(lo.y,p.y);
+              hi.x=std::max(hi.x,p.x); hi.y=std::max(hi.y,p.y);
+            }
+            const int xmin=std::max(0,int(std::floor(lo.x-0.0001f)));
+            const int xmax=std::min(9,int(std::floor(hi.x+0.0001f)));
+            const int ymin=std::max(0,int(std::floor(lo.y-0.0001f)));
+            const int ymax=std::min(99,int(std::floor(hi.y+0.0001f)));
+            for (int y=ymin;y<=ymax;++y) for (int x=xmin;x<=xmax;++x)
+              candidates.add(1001+x+10*y);
+          }
+          tile_count=std::max<uint64_t>(1,candidates.size());
+        }
+        const uint64_t pixels=uint64_t(size)*size;
+        estimate+=(pixels*20+(64ull<<10))*tile_count+pixels*64+(64ull<<20);
       }
     }
     if (new_targets) {
