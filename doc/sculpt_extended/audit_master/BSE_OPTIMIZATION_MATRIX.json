@@ -1142,6 +1142,187 @@
       "titan": null,
       "porting": null,
       "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)"
+    },
+    {
+      "id": "OPT-062",
+      "component": "FIX16 UV_OWNER_REJECT",
+      "status": "SCREENING_CONTRACT_VERIFIED_RESULTS_PENDING",
+      "source": "a67b171f0010bf761fc5b1ed3a23ffafede0a8ce",
+      "flags": [
+        "BLENDER_MULTIRES_BAKE_UV_OWNER_REJECT_FIX16"
+      ],
+      "files": null,
+      "functions": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+    },
+    {
+      "id": "OPT-063",
+      "component": "FIX16 UV_CENTER_REUSE",
+      "status": "SCREENING_CONTRACT_VERIFIED_RESULTS_PENDING",
+      "source": "a67b171f0010bf761fc5b1ed3a23ffafede0a8ce",
+      "flags": [
+        "BLENDER_MULTIRES_BAKE_UV_CENTER_REUSE_FIX16"
+      ],
+      "files": null,
+      "functions": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+    },
+    {
+      "id": "OPT-064",
+      "component": "FIX16 SCALAR_TRIANGLE_UV",
+      "status": "SCREENING_CONTRACT_VERIFIED_RESULTS_PENDING",
+      "source": "a67b171f0010bf761fc5b1ed3a23ffafede0a8ce",
+      "flags": [
+        "BLENDER_MULTIRES_BAKE_SCALAR_TRIANGLE_UV_FIX16"
+      ],
+      "files": null,
+      "functions": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+    },
+    {
+      "id": "OPT-065",
+      "component": "FIX16 SCALAR_UV_AXES",
+      "status": "SCREENING_CONTRACT_VERIFIED_RESULTS_PENDING",
+      "source": "a67b171f0010bf761fc5b1ed3a23ffafede0a8ce",
+      "flags": [
+        "BLENDER_MULTIRES_BAKE_SCALAR_UV_AXES_FIX16"
+      ],
+      "files": null,
+      "functions": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+    },
+    {
+      "id": "OPT-066",
+      "component": "FIX16 SCALAR_CENTER_ONLY",
+      "status": "SCREENING_CONTRACT_VERIFIED_RESULTS_PENDING",
+      "source": "a67b171f0010bf761fc5b1ed3a23ffafede0a8ce",
+      "flags": [
+        "BLENDER_MULTIRES_BAKE_SCALAR_CENTER_ONLY_FIX16"
+      ],
+      "files": null,
+      "functions": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+    },
+    {
+      "id": "OPT-067",
+      "component": "FIX16 NORMAL_SAMPLE_REUSE",
+      "status": "SCREENING_CONTRACT_VERIFIED_RESULTS_PENDING",
+      "source": "a67b171f0010bf761fc5b1ed3a23ffafede0a8ce",
+      "flags": [
+        "BLENDER_MULTIRES_BAKE_NORMAL_SAMPLE_REUSE_FIX16"
+      ],
+      "files": null,
+      "functions": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+    },
+    {
+      "id": "OPT-068",
+      "component": "FIX16 GRID_CELL",
+      "status": "SCREENING_CONTRACT_VERIFIED_RESULTS_PENDING",
+      "source": "a67b171f0010bf761fc5b1ed3a23ffafede0a8ce",
+      "flags": [
+        "BLENDER_MULTIRES_BAKE_GRID_CELL_FIX16"
+      ],
+      "files": null,
+      "functions": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+    },
+    {
+      "id": "OPT-069",
+      "component": "FIX16 SHARED_GRID_CELL",
+      "status": "SCREENING_CONTRACT_VERIFIED_RESULTS_PENDING",
+      "source": "a67b171f0010bf761fc5b1ed3a23ffafede0a8ce",
+      "flags": [
+        "BLENDER_MULTIRES_BAKE_SHARED_GRID_CELL_FIX16"
+      ],
+      "files": null,
+      "functions": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "FIX16 screening driver infrastructure commit a5c7d191969563c6690274f42426eac3fc3e5dc6; candidate workflow 2374bbd437b45c309852c70c9ccaed81368ca149",
+      "limitation": "Flag existence in test contract verified; source implementation and actual per-flag results pending"
+    },
+    {
+      "id": "OPT-070",
+      "component": "TITAN FINAL02 baking screening",
+      "status": "WORKFLOW_CONTRACT_VERIFIED_RESULTS_PENDING",
+      "source": "6f2df1fabe187d065cbfe6bdbc03db167ba5f340",
+      "evidence": "Infrastructure commit 90f39327d8ce49118f1b0a05a8856dbd2ffa91c6",
+      "metrics": {
+        "planned_sessions": 33,
+        "planned_comparisons": 360,
+        "scenarios": [
+          "seam",
+          "overlap",
+          "mixed"
+        ],
+        "size": 512,
+        "coverage_mismatch": 0,
+        "limits": {
+          "Normal": [
+            0.000002,
+            2e-7
+          ],
+          "Tangent": [
+            0.000002,
+            2e-7
+          ],
+          "Vector": [
+            0.00002,
+            0.000002
+          ],
+          "Scalar": [
+            0.01,
+            0.0002
+          ]
+        }
+      },
+      "limitation": "Pinned earlier TITAN candidate, not final release source; execution not verified"
     }
   ]
 }
