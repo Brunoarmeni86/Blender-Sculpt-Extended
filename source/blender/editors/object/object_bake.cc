@@ -61,6 +61,8 @@
 #include "BKE_scene.hh"
 #include "BKE_screen.hh"
 
+#include <atomic>
+
 #include "RE_multires_bake.h"
 #include "RE_pipeline.h"
 
@@ -1483,6 +1485,11 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   int count = 0;
   enum class MixedPhase { Planning, Geometry, Color, Publication, Finished };
   MixedPhase phase = MixedPhase::Planning;
+  std::atomic<bool> mixed_stop{false};
+  const auto mixed_cancelled = [&]() {
+    if (G.is_break) mixed_stop.store(true, std::memory_order_relaxed);
+    return mixed_stop.load(std::memory_order_relaxed);
+  };
   int completed_color_maps = 0;
   uint64_t completed_color_tiles = 0;
   double planned_color_work = 0.0;
@@ -1599,7 +1606,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     wmOperatorType *type = WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true);
     if (!type) return false;
     for (int i=0;i<count;++i) {
-      if (G.is_break) return false;
+      if (mixed_cancelled()) return false;
       if (requests[i].consumed) continue;
       PointerRNA props = WM_operator_properties_create_ptr(type);
       struct PropertyGuard {
@@ -1637,7 +1644,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       child.ptr = &props;
       child.reports = op->reports;
       child.type = type;
-      const bool ok = sculpt_paint::polypaint_bake_unpublished(C, &child, outputs);
+      const bool ok = sculpt_paint::polypaint_bake_unpublished(C, &child, outputs, &mixed_stop);
       const bool valid = ok && transaction.valid_group(g, group_count);
       if (valid) {
         for (int j = 0; j < outputs.count; ++j) {
@@ -1653,7 +1660,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
           }
         }
       }
-      if (G.is_break || !valid) {
+      if (mixed_cancelled() || !valid) {
         BKE_reportf(op->reports, RPT_ERROR, "Multipass phase %d failed after %d of %d color maps (%llu output tiles)", int(phase), completed_color_maps, count, static_cast<unsigned long long>(completed_color_tiles));
         return false;
       }
@@ -1662,7 +1669,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       completed_color_work += double(group_tiles) * requests[i].resolution *
                               requests[i].resolution * std::max(1, requests[i].samples);
     }
-    if (G.is_break) return false;
+    if (mixed_cancelled()) return false;
     BKE_reportf(op->reports, RPT_INFO,
                 "Polypaint: %d maps, %llu output tiles; estimated work %.0f / %.0f",
                 completed_color_maps, static_cast<unsigned long long>(completed_color_tiles),
@@ -1939,7 +1946,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     }
   }
   if (color_requested && !geometry_requested) {
-    if (!bake_color() || G.is_break) return OPERATOR_CANCELLED;
+    if (!bake_color() || mixed_cancelled()) return OPERATOR_CANCELLED;
     phase = MixedPhase::Publication;
     if (!transaction.can_publish(count)) {
       BKE_report(op->reports, RPT_ERROR, "Color image ownership changed before publication");
@@ -2162,13 +2169,16 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       }
     }
   }
-  if (G.is_break) return OPERATOR_CANCELLED;
+  if (mixed_cancelled()) return OPERATOR_CANCELLED;
   phase = MixedPhase::Geometry;
+  for (MultiresBakeRender &pass : passes) {
+    pass.atomic_stop = &mixed_stop;
+  }
   const bool ok = RE_multires_bake_passes(passes.as_mutable_span());
   if (!new_targets) {
     WM_event_add_notifier(C, NC_SCENE | ND_RENDER_RESULT, scene);
   }
-  if (!ok || G.is_break) {
+  if (!ok || mixed_cancelled()) {
     BKE_report(op->reports, RPT_ERROR, new_targets ?
         "Multipass failed; new geometry images discarded" :
         "Multipass failed; earlier maps may have been updated");
@@ -2188,7 +2198,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
   phase = MixedPhase::Publication;
-  if (G.is_break || !transaction.can_publish(count) ||
+  if (mixed_cancelled() || !transaction.can_publish(count) ||
       (new_targets && !generated.can_publish())) {
     BKE_report(op->reports, RPT_ERROR, "Multipass publication rejected; staged outputs discarded");
     return OPERATOR_CANCELLED;
