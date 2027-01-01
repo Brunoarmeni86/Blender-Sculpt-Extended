@@ -57,7 +57,8 @@ static bool inverse_patch(const float2 &a, const float2 &b, const float2 &c,
          std::abs(q.x-p.x)+std::abs(q.y-p.y) < 2e-5f;
 }
 
-static wmOperatorStatus exec(bContext *C, wmOperator *op)
+/* Keep the single-tile raster kernel independent of the RNA tile selection. */
+static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile)
 {
   Object *object = CTX_data_active_object(C);
   if (!object || object->type != OB_MESH || object->mode != OB_MODE_OBJECT) {
@@ -118,7 +119,6 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
     }
   }
   const int size = RNA_int_get(op->ptr, "resolution");
-  const int tile = RNA_int_get(op->ptr, "tile");
   const int tx = (tile-1001)%10, ty = (tile-1001)/10;
   /* POLYPAINT_UV_AA_V02: ownership tracked per subpixel, including patch seams. */
   const int samples = RNA_int_get(op->ptr, "samples");
@@ -401,6 +401,10 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   WM_event_add_notifier(C,NC_IMAGE|NA_ADDED,image);
   BKE_reportf(op->reports,RPT_INFO,"Created %s: %d covered pixels. Save from Image Editor",image->id.name+2,painted);
   return OPERATOR_FINISHED;
+}
+static wmOperatorStatus exec(bContext *C, wmOperator *op)
+{
+  return bake_tile(C, op, RNA_int_get(op->ptr, "tile"));
 }
 } // namespace blender::ed::sculpt_paint::polypaint_uv_v01
 
