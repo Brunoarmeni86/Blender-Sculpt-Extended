@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <atomic>
+
 #include "DNA_scene_types.h"
 
 #include "BLI_math_matrix_types.hh"
@@ -67,6 +69,8 @@ struct MultiresBakeRender {
   /* Explicit synchronous editor contract: no concurrent geometry edits. */
   bool synchronous_editor_fusion = false;
 
+  /* Optional invocation-owned atomic cancellation, valid through worker join. */
+  const std::atomic<bool> *atomic_stop = nullptr;
   bool *stop = nullptr;
   bool *do_update = nullptr;
   float *progress = nullptr;
