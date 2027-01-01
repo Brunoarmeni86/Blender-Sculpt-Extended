@@ -481,7 +481,7 @@ struct StagedRasterJob {
   std::vector<int> tiles;
   uint64_t scratch_budget = 0;
   size_t next_tile = 0;
-  enum class Slot { Idle, Computing, Ready, Failed, Cancelled, Done };
+  enum class Slot { Idle, Computing, Ready, Copying, Failed, Cancelled, Done };
   std::atomic<Slot> slot{Slot::Idle};
   enum class Failure { None, Raster, Copy, Publication, Exception };
   std::atomic<Failure> failure{Failure::None};
@@ -552,7 +552,7 @@ struct StagedRasterJob {
       std::unique_lock<std::mutex> lock(slot_mutex);
       /* WM kill joins before its main-thread callbacks. Never depend on
        * those callbacks to wake a producer awaiting a tile copy. */
-      while (!cancelled() && slot.load()==Slot::Ready) {
+      while (!cancelled() && (slot.load()==Slot::Ready || slot.load()==Slot::Copying)) {
         slot_changed.wait_for(lock,std::chrono::milliseconds(25));
         progress();
       }
@@ -620,10 +620,18 @@ struct StagedRasterJob {
   }
   /* Consumer calls only after successful main-thread copy; worker is joined
    * or waiting on the slot. Ready pixels must not be accessed after this call. */
+  bool begin_copy()
+  {
+    std::lock_guard<std::mutex> lock(slot_mutex);
+    if (control.cancelled() || slot.load()!=Slot::Ready) return false;
+    slot.store(Slot::Copying);
+    return true;
+  }
+
   bool acknowledge_copy()
   {
     std::unique_lock<std::mutex> lock(slot_mutex);
-    if (slot.load()!=Slot::Ready) return false;
+    if (slot.load()!=Slot::Copying) return false;
     if (control.cancelled()) {
       slot.store(Slot::Cancelled);
       lock.unlock();
@@ -721,7 +729,7 @@ static void staged_raster_wm_free(void *data)
 static bool staged_copy_ready_tile(StagedRasterWMJob &owner)
 {
   auto &job=owner.raster;
-  if (owner.published || job.slot.load()!=StagedRasterJob::Slot::Ready ||
+  if (owner.published || job.slot.load()!=StagedRasterJob::Slot::Copying ||
       job.control.cancelled()) return false;
   const int tile=job.control.active_tile.load();
   const int size=job.settings.resolution;
@@ -772,7 +780,7 @@ static void staged_raster_wm_timer_step(void *data)
   }
   if (job.slot.load()!=StagedRasterJob::Slot::Ready || job.control.cancelled()) return;
   try {
-    if (!staged_copy_ready_tile(owner) || !job.acknowledge_copy()) {
+    if (!job.begin_copy() || !staged_copy_ready_tile(owner) || !job.acknowledge_copy()) {
       job.reject_copy();
     }
   }
