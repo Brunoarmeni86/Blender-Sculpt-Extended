@@ -518,6 +518,13 @@ struct StagedRasterJob {
 
   /* Main-thread terminal transition, only after producer join and after
    * all ready-buffer reads have ended. Done means copied, not published. */
+  bool ready_to_publish()
+  {
+    std::lock_guard<std::mutex> lock(slot_mutex);
+    return slot.load()==Slot::Done && !control.cancelled() &&
+           failure.load()==Failure::None && next_tile==tiles.size();
+  }
+
   bool finish_after_join(const bool published)
   {
     std::lock_guard<std::mutex> lock(slot_mutex);
@@ -848,7 +855,8 @@ static void staged_raster_wm_completed(void *data)
     }
   }
   if (!valid && !job.control.cancelled()) job.record_failure(StagedRasterJob::Failure::Publication);
-  if (!valid || !job.finish_after_join(true)) {
+  if (!valid || !job.ready_to_publish()) {
+    if (!job.control.cancelled()) job.record_failure(StagedRasterJob::Failure::Publication);
     job.finish_after_join(false);
     owner.rollback_images();
     return;
@@ -865,6 +873,8 @@ static void staged_raster_wm_completed(void *data)
     id_fake_user_set(&owner.images[i]->id);
   }
   owner.published=true;
+  /* Main-thread commit is complete; only now expose the terminal state. */
+  job.finish_after_join(true);
   for (int i=0;i<outputs;++i) {
     WM_main_add_notifier(NC_IMAGE|NA_ADDED,owner.images[i]);
   }
