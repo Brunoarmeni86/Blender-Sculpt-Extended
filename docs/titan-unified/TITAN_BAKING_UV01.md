@@ -39,3 +39,8 @@ Commit `d99384cb264336fa5d27109f336e65ac7c9ac2c4` adds an internal bake_tiles he
 ## UV03-C1/C2 raster input capture
 
 `1fa997c84028ec6a4267a3ff2df6467acb435e5e` captures raster settings once per tiled group. `c1223a4a92776172b077273be7151c3b32e5134d` adds owned UV and face-offset vectors shared by occupied-patch discovery and tile rasterization. Snapshot adds memory proportional to corner and face counts; admission must explicitly account for this before qualification. Live mesh/modifier color sampling and RNA/context/image management remain synchronous. No worker safety or performance improvement claimed. No compilation or tests performed.
+
+
+## UV03-C3-A/B color ownership audit
+
+Inspected BKE_multires_sculpt_layers.hh and intern/multires_sculpt_layers.cc. PolypaintBakePatch borrows a MultiresColorGrid descriptor or owns a 4x4 base patch. polypaint_swap_master swaps active grid pointer/count/level, not a reader lease. polypaint_grid_ensure_master returns mutable raw color storage; geometric High RC2 reader leases cannot be assumed to protect color. Do not send borrowed patches to asynchronous workers. Next: implement bounded owned color patch capture with sparse base fallback and explicit memory admission; preserve synchronous fallback. A zero-copy color lease requires a separate complete writer/lifetime audit including attribute switching, undo, topology and destruction. No source changes or tests in this audit.
