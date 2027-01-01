@@ -73,7 +73,24 @@ struct BakeControl {
 
 /* Owned UV/topology snapshot; no borrowed UV attribute storage survives capture.
  * Color sampling still requires the live mesh and modifier on the main thread. */
+static uint64_t raster_memory_budget()
+{
+#ifdef _WIN32
+  MEMORYSTATUSEX memory{};
+  memory.dwLength = sizeof(memory);
+  if (!GlobalMemoryStatusEx(&memory)) return 0;
+  const uint64_t reserve = 2ull << 30;
+  return memory.ullAvailPhys > reserve ? (memory.ullAvailPhys-reserve)/2 : 0;
+#else
+  return 2ull << 30;
+#endif
+}
+
 struct RasterGeometry {
+  uint64_t admission_budget = 0;
+  uint64_t bytes() const {
+    return uint64_t(uv.capacity()) * sizeof(float2) + uint64_t(offsets.capacity()) * sizeof(int);
+  }
   std::vector<float2> uv;
   std::vector<int> offsets;
 };
@@ -196,20 +213,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
    * Admission is not a process-wide allocation guarantee. */
   const uint64_t pixel_count = uint64_t(size) * uint64_t(size);
   const uint64_t estimated_bytes = pixel_count * (64 + uint64_t(output_count-1)*32) + (64ull << 20);
-  uint64_t budget = 2ull << 30;
-#ifdef _WIN32
-  MEMORYSTATUSEX memory{};
-  memory.dwLength = sizeof(memory);
-  if (!GlobalMemoryStatusEx(&memory)) {
-    BKE_report(op->reports, RPT_ERROR, "Cannot verify available memory for Polypaint bake");
-    return OPERATOR_CANCELLED;
-  }
-  {
-    const uint64_t available = uint64_t(memory.ullAvailPhys);
-    const uint64_t reserve = 2ull << 30;
-    budget = available > reserve ? (available - reserve) / 2 : 0;
-  }
-#endif
+  const uint64_t budget = geometry ? geometry->admission_budget : raster_memory_budget();
   if (estimated_bytes > budget) {
     BKE_report(op->reports, RPT_ERROR, "Polypaint bake exceeds conservative available memory budget");
     return OPERATOR_CANCELLED;
@@ -537,14 +541,10 @@ static wmOperatorStatus bake_tiles(bContext *C,
   const uint64_t permanent = uint64_t(size) * size * 16 * output_count * tiles.size();
   const uint64_t scratch = uint64_t(size) * size * (64 + uint64_t(output_count-1)*32) +
                            (64ull << 20);
-  uint64_t budget = 2ull << 30;
-#ifdef _WIN32
-  MEMORYSTATUSEX memory{};
-  memory.dwLength = sizeof(memory);
-  if (!GlobalMemoryStatusEx(&memory)) return OPERATOR_CANCELLED;
-  const uint64_t reserve = 2ull << 30;
-  budget = memory.ullAvailPhys > reserve ? (memory.ullAvailPhys-reserve)/2 : 0;
-#endif
+  const uint64_t total_budget = geometry ? geometry->admission_budget : raster_memory_budget();
+  const uint64_t geometry_bytes = geometry ? geometry->bytes() : 0;
+  if (geometry_bytes > total_budget) return OPERATOR_CANCELLED;
+  const uint64_t budget = total_budget - geometry_bytes;
   if (permanent > budget || scratch > budget-permanent) {
     BKE_report(op->reports, RPT_ERROR, "UDIM Polypaint images and scratch exceed memory budget");
     return OPERATOR_CANCELLED;
@@ -687,12 +687,23 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
     }
   }
   RasterGeometry geometry;
-  geometry.uv.reserve(mesh.corners_num);
+  geometry.admission_budget = raster_memory_budget();
+  const uint64_t geometry_estimate = uint64_t(mesh.corners_num)*sizeof(float2) +
+      (uint64_t(mesh.faces_num)+1)*sizeof(int);
+  if (geometry_estimate > geometry.admission_budget) {
+    BKE_report(op->reports,RPT_ERROR,"UV geometry snapshot exceeds memory budget");
+    return OPERATOR_CANCELLED;
+  }
+  try {
+    geometry.uv.reserve(mesh.corners_num);
+    geometry.offsets.reserve(size_t(mesh.faces_num)+1);
+  }
+  catch (const std::exception &) { return OPERATOR_CANCELLED; }
+  if (geometry.bytes() > geometry.admission_budget) return OPERATOR_CANCELLED;
   for (int i = 0; i < mesh.corners_num; ++i) {
     if (control.cancelled()) return OPERATOR_CANCELLED;
     geometry.uv.push_back((*uv)[i]);
   }
-  geometry.offsets.reserve(mesh.faces_num + 1);
   for (const IndexRange face : mesh.faces()) geometry.offsets.push_back(face.start());
   geometry.offsets.push_back(mesh.corners_num);
   const Span<float2> snapshot_uv(geometry.uv.data(), geometry.uv.size());
