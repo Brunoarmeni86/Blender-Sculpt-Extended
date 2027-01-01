@@ -5,6 +5,7 @@
 #include <exception>
 #include <mutex>
 #include <memory>
+#include <thread>
 #include <condition_variable>
 #include <chrono>
 #include <cstdlib>
@@ -530,8 +531,9 @@ struct StagedRasterJob {
   template<typename Stop, typename Progress>
   void run_producer(const Stop &external_stop, const Progress &progress)
   {
+    const auto producer_thread=std::this_thread::get_id();
     const auto cancelled = [&]() {
-      if (external_stop()) control.stop.store(true);
+      if (std::this_thread::get_id()==producer_thread && external_stop()) control.stop.store(true);
       return control.cancelled();
     };
     for (;;) {
@@ -639,6 +641,7 @@ struct StagedRasterWMJob {
   wmWindowManager *locked_wm = nullptr;
   bool published = false;
   bool previous_break = false;
+  uint64_t identity = 0;
 
   /* Main-thread only, after producer return, or before enqueue.
    * Clear each ownership entry before freeing; repeated rollback is harmless. */
@@ -658,6 +661,9 @@ struct StagedRasterWMJob {
   }
 };
 
+static uint64_t staged_job_identity=0; /* main-thread only */
+static StagedRasterWMJob *active_staged_job=nullptr; /* main-thread only */
+
 static void staged_raster_wm_free(void *data)
 {
   auto *owner=static_cast<StagedRasterWMJob *>(data);
@@ -667,6 +673,7 @@ static void staged_raster_wm_free(void *data)
     owner->raster.finish_after_join(false);
     owner->rollback_images();
   }
+  if (active_staged_job==owner) active_staged_job=nullptr;
   delete owner;
   if (wm) {
     G.is_rendering=false;
@@ -828,7 +835,7 @@ static void staged_raster_wm_canceled(void *data)
  * No operator lifetime is retained. Caller must prepare and allocate first. */
 static bool enqueue_staged_udim_job(bContext *C, StagedRasterWMJob *owner)
 {
-  if (!owner || !owner->bmain || owner->published ||
+  if (active_staged_job || !owner || !owner->bmain || owner->published ||
       owner->raster.slot.load()!=StagedRasterJob::Slot::Idle ||
       owner->raster.control.phase.load()!=BakeControl::Phase::Allocation ||
       owner->raster.control.cancelled()) return false;
@@ -852,6 +859,8 @@ static bool enqueue_staged_udim_job(bContext *C, StagedRasterWMJob *owner)
   owner->locked_wm=wm;
   G.is_rendering=true;
   WM_locked_interface_set_with_flags(wm,REGION_DRAW_LOCK_RENDER);
+  owner->identity=++staged_job_identity;
+  active_staged_job=owner;
   WM_jobs_start(wm,wm_job);
   return true;
 }
@@ -1585,6 +1594,8 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
     BKE_report(op->reports,RPT_ERROR,"Polypaint bake failed during allocation or processing");
   }
   if (status==OPERATOR_RUNNING_MODAL) {
+    /* Store identity in operator RNA, not a borrowed job pointer. */
+    RNA_int_set(op->ptr,"staged_job_token",int(staged_job_identity & 0x7fffffff));
     WM_event_add_modal_handler(C,op);
     return status;
   }
@@ -1593,16 +1604,17 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
                       control.cancelled() ? BakeControl::Phase::Cancelled : BakeControl::Phase::Failed);
   return status;
 }
-static wmOperatorStatus modal(bContext *C, wmOperator *, const wmEvent *event)
+static wmOperatorStatus modal(bContext *C, wmOperator *op, const wmEvent *event)
 {
   auto *wm=CTX_wm_manager(C);
   auto *scene=CTX_data_scene(C);
-  if (!wm || !scene || !WM_jobs_test(wm,scene,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE)) {
+  if (!wm || !scene || !active_staged_job ||
+      int(active_staged_job->identity & 0x7fffffff)!=RNA_int_get(op->ptr,"staged_job_token") ||
+      !WM_jobs_test(wm,scene,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE)) {
     return OPERATOR_FINISHED|OPERATOR_PASS_THROUGH;
   }
   if (event->type==EVT_ESCKEY) {
-    /* Native break is observed by the producer and timer. */
-    G.is_break=true;
+    active_staged_job->raster.request_stop();
     return OPERATOR_RUNNING_MODAL;
   }
   return OPERATOR_PASS_THROUGH;
@@ -1631,6 +1643,7 @@ static void SCULPT_OT_multires_polypaint_uv_bake_v01(wmOperatorType *ot)
   RNA_def_int(ot->srna,"resolution",2048,64,16384,"Resolution","Square image size (subject to memory admission)",64,16384);
   RNA_def_boolean(ot->srna,"auto_udim",false,"Automatic UDIM","Bake occupied UV tiles into native tiled images");
   RNA_def_boolean(ot->srna,"experimental_async",false,"Experimental Async UDIM","Use staged background rasterization for automatic UDIM only");
+  RNA_def_property_flag(RNA_def_int(ot->srna,"staged_job_token",0,0,2147483647,"Job Token","Internal job identity",0,2147483647),PROP_HIDDEN|PROP_SKIP_SAVE);
   RNA_def_int(ot->srna,"tile",1001,1001,2000,"UDIM Tile","One separate image per invocation",1001,1100);
   RNA_def_int(ot->srna,"samples",2,1,4,"Samples per Axis","1 to 4 samples per axis",1,4);
   RNA_def_int(ot->srna,"margin",8,0,64,"Margin","Pixel dilation within this tile",0,32);
