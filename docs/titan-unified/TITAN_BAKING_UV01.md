@@ -91,3 +91,8 @@ Qualification gates (not executed): verify private image IDs and session UIDs be
 ## UV03-D6-H1 — static API review
 
 H1-A cb3e3f6d37a9 adds direct BLI_set.hh and BKE_main.hh dependencies. DNA_image_types.h confirms ListBaseT<ImageTile> tiles. H1-B inspected WM_api.hh and BKE_image.hh against staged Polypaint call sites: WM_jobs_callbacks_ex (seven arguments), WM_jobs_timer (five arguments including timer callback), WM_jobs_start, WM_event_add_modal_handler, BKE_image_add_generated (final bool tiled), BKE_image_acquire_ibuf and BKE_image_release_ibuf signatures match. No source change required for these signatures. This is static inspection only, not compilation or lifetime validation. Remaining: snapshot APIs, UV lookup and offset views, color grid allocation and sampling, cancellation synchronization, publication and modal lifetime.
+
+
+## UV03-D6-H2 — concurrency and lifetime consolidation
+
+H1-C 43d626221988 replaces obsolete VArray::ForSpan with from_span. H2-A dfc86284ff01 excludes other running WM jobs; H2-B b9837f489cdb bridges global break on main thread; H2-C 17da1d0453b0 adds explicit Copying slot; H2-D f951ef60ceb1 retires owned source snapshots before notifications; H2-E 8549b5b19d60 separates publication eligibility from terminal success; H2-F b3716eed1ab7 stores 62-bit modal identity using two hidden RNA integers. Remaining limitations: native WM stop flag synchronization, single terminal diagnostic slot, modal destruction and undo lifecycle, mixed synchronous publication, and actual memory/cancellation qualification. No compilation or tests performed. H3 must compare patch coverage, sample coordinates, bilinear interpolation, overlap ordering, margins and tile boundaries against legacy and qualified references.
