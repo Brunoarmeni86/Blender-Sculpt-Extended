@@ -5258,6 +5258,27 @@ struct BakeReferenceCache {
   BakeReferenceCache(const BakeReferenceCache &) = delete;
   BakeReferenceCache &operator=(const BakeReferenceCache &) = delete;
 
+  /* Detached consumers cannot rebuild the reference from a retired evaluator.
+   * Check only owned raster data and the surviving private mesh. */
+  bool detached_ready(const Mesh &level_mesh, const bool expected_high_reference) const
+  {
+    if (!ready || high_reference != expected_high_reference ||
+        (expected_high_reference && !highres_bake_mesh)) {
+      return false;
+    }
+    const Mesh &mesh = highres_bake_mesh ? *highres_bake_mesh : level_mesh;
+    if (compact_shadow_verified && compact_grid_coords.compact &&
+        verified_grid_corner_count == mesh.corners_num &&
+        verified_grid_face_count == mesh.faces_num &&
+        compact_grid_coords.corner_uvs.size() == mesh.corners_num &&
+        compact_grid_coords.face_grid_indices.size() == mesh.faces_num) {
+      return true;
+    }
+    return corner_grid_coords.size() == mesh.corners_num ||
+           (!expected_high_reference && geometry_level_identity == 0 &&
+            corner_grid_coords.is_empty());
+  }
+
   void clear_arrays()
   {
     mesh_arrays.reset();
