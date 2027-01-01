@@ -62,6 +62,10 @@ static bool inverse_patch(const float2 &a, const float2 &b, const float2 &c,
  * entire job on failure. Never pass pre-existing user images here. */
 struct BakeControl {
   std::atomic<bool> stop{false};
+  enum class Phase { Discovery, Allocation, Raster, Publication, Finished, Failed, Cancelled };
+  std::atomic<Phase> phase{Phase::Discovery};
+  std::atomic<int> total_tiles{0};
+  std::atomic<int> active_tile{0};
   std::atomic<int> completed_tiles{0};
   bool cancelled() const { return stop.load(std::memory_order_relaxed); }
 };
@@ -459,6 +463,10 @@ static wmOperatorStatus bake_tiles(bContext *C,
   if (tiles.is_empty() || output_count < 1 || output_count > 4) {
     return OPERATOR_CANCELLED;
   }
+  if (control) {
+    control->total_tiles.store(int(tiles.size()));
+    control->phase.store(BakeControl::Phase::Allocation);
+  }
   int previous = 1000;
   for (const int number : tiles) {
     if (number <= previous || number > 2000) return OPERATOR_CANCELLED;
@@ -495,6 +503,7 @@ static wmOperatorStatus bake_tiles(bContext *C,
   const char *properties[] = {"attribute", "attribute_2", "attribute_3", "attribute_4"};
   int output = 0;
   for (int p = 0; p < 4; ++p) {
+    if (control && control->cancelled()) return OPERATOR_CANCELLED;
     char attribute[256] = {};
     RNA_string_get(op->ptr, properties[p], attribute);
     if (p && !attribute[0]) continue;
@@ -510,6 +519,7 @@ static wmOperatorStatus bake_tiles(bContext *C,
     if (!first) return OPERATOR_CANCELLED;
     if (first->tile_number != tiles[0]) BKE_image_reassign_tile(image, first, tiles[0]);
     for (const int number : tiles.drop_front(1)) {
+      if (control && control->cancelled()) return OPERATOR_CANCELLED;
       ImageTile *tile = BKE_image_add_tile(image, number, nullptr);
       if (!tile) return OPERATOR_CANCELLED;
       tile->gen_x = first->gen_x;
@@ -522,7 +532,9 @@ static wmOperatorStatus bake_tiles(bContext *C,
     }
   }
   if (output != output_count) return OPERATOR_CANCELLED;
+  if (control) control->phase.store(BakeControl::Phase::Raster);
   for (const int number : tiles) {
+    if (control) control->active_tile.store(number);
     if (control && control->cancelled()) return OPERATOR_CANCELLED;
     if (bake_tile(C, op, number, Span<Image *>(job.images, output_count), control) != OPERATOR_FINISHED) {
       return OPERATOR_CANCELLED;
@@ -530,6 +542,7 @@ static wmOperatorStatus bake_tiles(bContext *C,
     if (control) control->completed_tiles.fetch_add(1, std::memory_order_relaxed);
   }
   if (control && control->cancelled()) return OPERATOR_CANCELLED;
+  if (control) control->phase.store(BakeControl::Phase::Publication);
   for (int i = 0; i < output_count; ++i) {
     id_us_min(&job.images[i]->id);
     id_fake_user_set(&job.images[i]->id);
@@ -539,10 +552,15 @@ static wmOperatorStatus bake_tiles(bContext *C,
   return OPERATOR_FINISHED;
 }
 
-static wmOperatorStatus exec(bContext *C, wmOperator *op)
+static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &control)
 {
   if (!RNA_boolean_get(op->ptr, "auto_udim")) {
-    return bake_tile(C, op, RNA_int_get(op->ptr, "tile"));
+    control.total_tiles.store(1);
+    control.active_tile.store(RNA_int_get(op->ptr, "tile"));
+    control.phase.store(BakeControl::Phase::Raster);
+    const wmOperatorStatus status = bake_tile(C, op, control.active_tile.load(), {}, &control);
+    if (status == OPERATOR_FINISHED) control.completed_tiles.store(1);
+    return status;
   }
   Object *object = CTX_data_active_object(C);
   if (!object || object->type != OB_MESH || object->mode != OB_MODE_OBJECT) {
@@ -569,6 +587,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   /* Clip the actual corner patch footprint, not just its vertices.
    * The raster kernel uses the same center and edge midpoints. */
   for (const IndexRange face : mesh.faces()) {
+    if (control.cancelled()) return OPERATOR_CANCELLED;
     if (face.size() < 3) continue;
     float2 center(0.0f);
     for (int ci : face) center += (*uv)[ci]/float(face.size());
@@ -629,7 +648,19 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
     RNA_string_get(op->ptr,property,name);
     if (name[0]) ++output_count;
   }
-  return bake_tiles(C,op,Span<int>(tiles.data(),tiles.size()),output_count);
+  return bake_tiles(C,op,Span<int>(tiles.data(),tiles.size()),output_count,&control);
+}
+
+/* The synchronous adapter owns control for the entire invocation. A future
+ * WM job must own this state independently of the operator lifetime. */
+static wmOperatorStatus exec(bContext *C, wmOperator *op)
+{
+  BakeControl control;
+  const wmOperatorStatus status = execute_job(C, op, control);
+  control.active_tile.store(0);
+  control.phase.store(status == OPERATOR_FINISHED ? BakeControl::Phase::Finished :
+                      control.cancelled() ? BakeControl::Phase::Cancelled : BakeControl::Phase::Failed);
+  return status;
 }
 } // namespace blender::ed::sculpt_paint::polypaint_uv_v01
 
