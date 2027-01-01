@@ -266,6 +266,50 @@ static RasterFinalizeResult raster_finalize_pixels(
   return {RasterFinalizeStatus::Success,painted};
 }
 
+/* Shared deterministic four-neighbor margin, independent of image IDs.
+ * Two reusable frontiers preserve the original first-writer order. */
+template<typename Cancel>
+static bool raster_expand_margin(Array<uint16_t> &covered, float *pixels,
+                                 float *const (&extra_data)[3], const int output_count,
+                                 const int size, const int pixels_num, const int margin,
+                                 const Cancel &cancelled)
+{
+  if (cancelled()) return false;
+  if (margin <= 0) return true;
+  try {
+    std::vector<int> frontier, next;
+    for (int i=0;i<pixels_num;++i) {
+      if ((i & 65535) == 0 && cancelled()) return false;
+      if (!covered[i]) continue;
+      const int x=i%size,y=i/size;
+      if ((x && !covered[i-1]) || (x+1<size && !covered[i+1]) ||
+          (y && !covered[i-size]) || (y+1<size && !covered[i+size])) frontier.push_back(i);
+    }
+    for (int step=0;step<margin && !frontier.empty();++step) {
+      if (cancelled()) return false;
+      next.clear();
+      size_t visited=0;
+      for (int i:frontier) {
+        if ((visited++ & 65535) == 0 && cancelled()) return false;
+        const int x=i%size,y=i/size;
+        const int neighbors[4]={x?i-1:-1,x+1<size?i+1:-1,y?i-size:-1,y+1<size?i+size:-1};
+        for (int j:neighbors) {
+          if (j<0 || covered[j]) continue;
+          covered[j]=1;
+          std::copy_n(pixels+int64_t(i)*4,4,pixels+int64_t(j)*4);
+          for (int k=0;k<output_count-1;++k) {
+            std::copy_n(extra_data[k]+int64_t(i)*4,4,extra_data[k]+int64_t(j)*4);
+          }
+          next.push_back(j);
+        }
+      }
+      frontier.swap(next);
+    }
+  }
+  catch (const std::exception &) { return false; }
+  return !cancelled();
+}
+
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
                                   BakeControl *control = nullptr,
@@ -523,23 +567,13 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     return OPERATOR_CANCELLED;
   }
   const int painted = finalized.painted;
-  std::vector<int> frontier;
-  for(int i=0;i<pixels_num;i++) if(covered[i]) {
-    const int x=i%size,y=i/size;
-    if ((x && !covered[i-1]) || (x+1<size && !covered[i+1]) ||
-        (y && !covered[i-size]) || (y+1<size && !covered[i+size])) frontier.push_back(i);
-  }
-  for(int step=0;step<settings.margin && !frontier.empty();step++) {
+  if (!raster_expand_margin(covered,pixels,extra_data,output_count,size,pixels_num,
+                            settings.margin,cancelled)) {
     if (abort_cancelled()) return OPERATOR_CANCELLED;
-    std::vector<int> next;
-    for(int i:frontier) {
-      const int x=i%size,y=i/size;
-      const int neighbors[4]={x?i-1:-1,x+1<size?i+1:-1,y?i-size:-1,y+1<size?i+size:-1};
-      for(int j:neighbors) if(j>=0 && !covered[j]) {
-        covered[j]=1;std::copy_n(pixels+int64_t(i)*4,4,pixels+int64_t(j)*4);for (int k=0;k<output_count-1;++k) std::copy_n(extra_data[k]+int64_t(i)*4,4,extra_data[k]+int64_t(j)*4);next.push_back(j);
-      }
-    }
-    frontier.swap(next);
+    discard_extras();
+    discard_output();
+    BKE_report(op->reports,RPT_ERROR,"Polypaint margin allocation failed");
+    return OPERATOR_CANCELLED;
   }
   if (abort_cancelled()) return OPERATOR_CANCELLED;
   if (!direct) {
