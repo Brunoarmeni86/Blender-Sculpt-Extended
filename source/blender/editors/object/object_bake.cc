@@ -1434,12 +1434,30 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
      * Track new datablock identities, never names, across color groups. */
     struct ColorTransaction {
       Main *bmain;
-      Vector<Image *> created;
+      struct CreatedImage {
+        Image *address;
+        unsigned int uid;
+      };
+      Vector<CreatedImage> created;
       bool committed = false;
       ~ColorTransaction()
       {
-        if (!committed) {
-          for (Image *image : created) BKE_id_free(bmain, image);
+        if (!committed && bmain) {
+          for (const CreatedImage &owned : created) {
+            Image *live = nullptr;
+            for (Image &image : bmain->images) {
+              if (&image == owned.address && owned.uid != 0 &&
+                  image.id.session_uid == owned.uid) {
+                live = &image;
+                break;
+              }
+            }
+            /* A published child output has only its fake user. Never free
+             * a replaced ID or an image acquired by another consumer. */
+            if (live && ID_REAL_USERS(&live->id) == 0) {
+              BKE_id_free(bmain, live);
+            }
+          }
         }
       }
     } transaction{CTX_data_main(C), {}, false};
@@ -1468,7 +1486,9 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       for (Image &image : transaction.bmain->images) before.add(&image);
       const wmOperatorStatus status = WM_operator_name_call_ptr(C, type, wm::OpCallContext::ExecDefault, &props, nullptr);
       for (Image &image : transaction.bmain->images) {
-        if (!before.contains(&image)) transaction.created.append(&image);
+        if (!before.contains(&image)) {
+          transaction.created.append({&image, image.id.session_uid});
+        }
       }
       WM_operator_properties_free(&props);
       if (!(status & OPERATOR_FINISHED)) return false;
