@@ -1467,10 +1467,6 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   uint64_t completed_color_tiles = 0;
   double planned_color_work = 0.0;
   double completed_color_work = 0.0;
-  const auto bake_color = [&]() -> bool {
-    phase = MixedPhase::Color;
-    wmOperatorType *type = WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true);
-    if (!type) return false;
     /* Synchronous child operators create only their own output images.
      * Track new datablock identities, never names, across color groups. */
     struct ColorTransaction {
@@ -1502,6 +1498,10 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         }
       }
     } transaction{CTX_data_main(C), {}, false};
+  const auto bake_color = [&]() -> bool {
+    phase = MixedPhase::Color;
+    wmOperatorType *type = WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true);
+    if (!type) return false;
     for (int i=0;i<count;++i) {
       if (G.is_break) return false;
       if (requests[i].consumed) continue;
@@ -1553,7 +1553,6 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
                               requests[i].resolution * std::max(1, requests[i].samples);
     }
     if (G.is_break) return false;
-    transaction.committed = true;
     BKE_reportf(op->reports, RPT_INFO,
                 "Polypaint: %d maps, %llu output tiles; estimated work %.0f / %.0f",
                 completed_color_maps, static_cast<unsigned long long>(completed_color_tiles),
@@ -1816,7 +1815,9 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     }
   }
   if (color_requested && !geometry_requested) {
-    return bake_color() ? OPERATOR_FINISHED : OPERATOR_CANCELLED;
+    if (!bake_color()) return OPERATOR_CANCELLED;
+    transaction.committed = true;
+    return OPERATOR_FINISHED;
   }
   if (!multiresbake_check(C, op, false)) {
     return OPERATOR_CANCELLED;
@@ -2059,6 +2060,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       BKE_report(op->reports, RPT_ERROR, "Geometry publication rejected; completed color outputs may remain");
       return OPERATOR_CANCELLED;
     }
+    transaction.committed = true;
     if (insert_nodes) {
       struct AddedNode { bNodeTree *tree; bNode *node; };
       Vector<AddedNode> added;
@@ -2099,6 +2101,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     BKE_report(op->reports, RPT_INFO,
                "Geometry images created; select them in the Image Editor and save or pack them");
   }
+  transaction.committed = true;
   return OPERATOR_FINISHED;
 }
 
