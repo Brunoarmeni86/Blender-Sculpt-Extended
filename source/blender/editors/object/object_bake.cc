@@ -1454,6 +1454,8 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   MixedPhase phase = MixedPhase::Planning;
   int completed_color_maps = 0;
   uint64_t completed_color_tiles = 0;
+  double planned_color_work = 0.0;
+  double completed_color_work = 0.0;
   const auto bake_color = [&]() -> bool {
     phase = MixedPhase::Color;
     wmOperatorType *type = WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true);
@@ -1535,8 +1537,14 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       }
       completed_color_maps += group_count;
       completed_color_tiles += group_tiles;
+      completed_color_work += double(group_tiles) * requests[i].resolution *
+                              requests[i].resolution * std::max(1, requests[i].samples);
     }
     transaction.committed = true;
+    BKE_reportf(op->reports, RPT_INFO,
+                "Polypaint: %d maps, %llu output tiles; estimated work %.0f / %.0f",
+                completed_color_maps, static_cast<unsigned long long>(completed_color_tiles),
+                completed_color_work, planned_color_work);
     return true;
   };
   Scene *scene = CTX_data_scene(C);
@@ -1745,6 +1753,8 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
           tile_count=std::max<uint64_t>(1,candidates.size());
         }
         const uint64_t pixels=uint64_t(size)*size;
+        /* Upper-bound tile estimate, not a measured runtime prediction. */
+        planned_color_work += double(pixels) * tile_count * std::max(1, requests[i].samples);
         color_permanent += (pixels*20+(64ull<<10))*tile_count;
         /* Sum per-output scratch: compatible color outputs may run together. */
         color_scratch += pixels*64+(64ull<<20);
