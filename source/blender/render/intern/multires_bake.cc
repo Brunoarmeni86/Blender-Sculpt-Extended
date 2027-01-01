@@ -6412,9 +6412,15 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     reference_budget = 0;
   }
 #endif
-  const bool retain_reference = selected_tile >= 0 &&
+  const bool detached_reference = ccg == nullptr;
+  /* A detached reference cannot be rebuilt between tiles. Fail closed if
+   * retention exceeds the existing conservative admission budget. */
+  if (detached_reference && reference_estimate > reference_budget) {
+    return FusionPairStatus::Failed;
+  }
+  const bool retain_reference = detached_reference || (selected_tile >= 0 &&
       bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04", false) &&
-      reference_estimate <= reference_budget;
+      reference_estimate <= reference_budget);
   ReferenceExitCleanup reference_exit_cleanup{reference, retain_reference};
   if (selected_tile >= 0 && bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_UDIM_REFERENCE_REUSE_V04", false)) {
     std::fprintf(stderr, "[TITAN_UDIM_REFERENCE] retain=%d estimate=%llu budget=%llu\n",
