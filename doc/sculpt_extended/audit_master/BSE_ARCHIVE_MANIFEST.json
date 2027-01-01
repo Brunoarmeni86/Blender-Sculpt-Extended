@@ -46,6 +46,30 @@
     {
       "path": "doc/sculpt_extended/audit_master/21_AUDIT_HANDOVER_CLOSURE.md",
       "git_blob": "35d364ac02411ae211c85afc49edced9b561d55b"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/00_PROJECT_INDEX.md",
+      "git_blob": "de41f4bfa1010cb788de922ce73c652c1f27bda4"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/11_PORT54_CONTINUITY.md",
+      "git_blob": "6a3f377f1a19a9238e7dcb1d1ccc5263ae8ecf3e"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/16_INDEPENDENT_HANDOVER_VALIDATION.md",
+      "git_blob": "9734a3cd1a0c2c4f931d64f9ed31bf26896f5c71"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/03_ARCHITECTURE.md",
+      "git_blob": "9f90fcce61d5521bacb135314038bbdbed215130"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/02_NATIVE_CODE_MAP.md",
+      "git_blob": "a593078abdc630d5a27a1129c327ff82d20c93f8"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08I08_BUILD11_CANDIDATE_REGISTER.md",
+      "git_blob": "b7bd5384ef93766b9b3e2c08dbb2223d2f1ec80c"
     }
   ],
   "release": {
@@ -169,5 +193,21 @@
     "Git blob identifiers are not SHA256 file hashes",
     "Historical receipts are not current filesystem inspection",
     "No new build, deletion or workflow dispatch"
-  ]
+  ],
+  "final_documentary_check": {
+    "block": "A23",
+    "status": "PARTIAL_NOT_CERTIFIED",
+    "optimization_entries": 78,
+    "unique_optimization_ids": 78,
+    "benchmark_entries": 31,
+    "benchmark_orphan_ids": 0,
+    "regression_entries": 21,
+    "dependency_declarations": 149,
+    "limitations": [
+      "Optimization fields incomplete and heterogeneous; source/function/flag mapping not exhaustive",
+      "Benchmark raw receipts not all independently reconciled; planned metrics must not be interpreted as results",
+      "Historical LFS counts not fresh verification",
+      "Archive repository population and independent restore not verified"
+    ]
+  }
 }
