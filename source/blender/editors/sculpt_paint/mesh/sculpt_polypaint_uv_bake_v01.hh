@@ -612,7 +612,20 @@ static void staged_raster_wm_start(void *data, wmJobWorkerStatus *status)
 {
   auto &job = *static_cast<StagedRasterJob *>(data);
   try {
-    job.run_producer([&]() { return status->stop || G.is_break; });
+    /* Worker owns WM progress writes. The main-thread consumer publishes
+     * acknowledged tile counts atomically. Reserve final progress for Done. */
+    int last_completed=-1;
+    const auto poll = [&]() {
+      const int total=job.control.total_tiles.load();
+      const int completed=job.control.completed_tiles.load();
+      if (completed!=last_completed && total>0) {
+        status->progress=std::min(0.99f,float(completed)/float(total));
+        status->do_update=true;
+        last_completed=completed;
+      }
+      return status->stop || G.is_break;
+    };
+    job.run_producer(poll);
   }
   catch (const std::exception &) {
     job.set_slot(StagedRasterJob::Slot::Failed);
@@ -620,6 +633,10 @@ static void staged_raster_wm_start(void *data, wmJobWorkerStatus *status)
   if (job.slot.load()!=StagedRasterJob::Slot::Done || job.control.cancelled() ||
       status->stop || G.is_break) {
     status->stop=true;
+  }
+  else {
+    /* All tiles copied; actual image publication is still pending. */
+    status->progress=0.99f;
   }
   status->do_update=true;
 }
