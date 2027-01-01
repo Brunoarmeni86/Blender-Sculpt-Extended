@@ -6101,6 +6101,11 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   const int count = int(group.size());
   if (count < 2 || count > capacity) { return refuse("count"); }
   MultiresBakeRender &a = group[0];
+  /* Keep live reference preparation behind a single invocation-local boundary.
+   * A detached provider must eventually supply the same reference and samples. */
+  const auto ensure_reference = [&]() {
+    return prepare_bake_reference(a, geometry, ccg, source_cage, level_mesh, reference);
+  };
   const int side = multires_bake_quality_sample_side();
   if (side != 4) { return refuse("hq4_required"); }
   if ((!G.background && !(BLI_thread_is_main() &&
@@ -6251,7 +6256,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
       wrote_tile = true;
     }
     if (scalar_index >= 0) {
-      if (!prepare_bake_reference(a, geometry, ccg, source_cage, level_mesh, reference)) {
+      if (!ensure_reference()) {
         reference.clear();
         return FusionPairStatus::Failed;
       }
@@ -6354,7 +6359,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     return refuse("adaptive_scratch_budget");
   }
 
-  if (!prepare_bake_reference(a, geometry, ccg, source_cage, level_mesh, reference)) {
+  if (!ensure_reference()) {
     reference.clear();
     return FusionPairStatus::Failed;
   }
