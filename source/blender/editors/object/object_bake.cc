@@ -1923,10 +1923,10 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       for (const Image *image : pass.ob_image) {
         if (image && image->tiles.first) {
           const ImageTile *tile = static_cast<const ImageTile *>(image->tiles.first);
-          return tile->gen_x;
+          return uint64_t(uint32_t(tile->gen_x)) << 32 | uint32_t(tile->gen_y);
         }
       }
-      return 0;
+      return uint64_t(0);
     };
     /* At most four maps: stable insertion by adjacent swaps avoids the
      * MSVC stable_sort temporary buffer for over-aligned render descriptors. */
