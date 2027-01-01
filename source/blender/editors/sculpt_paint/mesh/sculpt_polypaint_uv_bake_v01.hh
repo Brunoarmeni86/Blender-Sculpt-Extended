@@ -793,6 +793,37 @@ static void staged_raster_wm_canceled(void *data)
   job.finish_after_join(false);
 }
 
+/* Experimental registration adapter. Ownership transfers only on success.
+ * No operator lifetime is retained. Caller must prepare and allocate first. */
+static bool enqueue_staged_udim_job(bContext *C, StagedRasterWMJob *owner)
+{
+  if (!owner || !owner->bmain || owner->published ||
+      owner->raster.slot.load()!=StagedRasterJob::Slot::Idle ||
+      owner->raster.control.phase.load()!=BakeControl::Phase::Allocation ||
+      owner->raster.control.cancelled()) return false;
+  auto *wm=CTX_wm_manager(C);
+  auto *window=CTX_wm_window(C);
+  auto *scene=CTX_data_scene(C);
+  if (!wm || !window || !scene || G.is_rendering ||
+      WM_jobs_test(wm,scene,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE)) return false;
+  for (int i=0;i<owner->raster.color.outputs;++i) {
+    if (!owner->images[i]) return false;
+  }
+  wmJob *wm_job=WM_jobs_get(wm,window,scene,"Baking Polypaint UDIM...",
+      WM_JOB_EXCL_RENDER|WM_JOB_PROGRESS,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE);
+  if (!wm_job) return false;
+  WM_jobs_customdata_set(wm_job,owner,staged_raster_wm_free);
+  WM_jobs_timer(wm_job,0.2,NC_IMAGE,NC_IMAGE,staged_raster_wm_timer_step);
+  WM_jobs_callbacks_ex(wm_job,staged_raster_wm_start,nullptr,nullptr,nullptr,
+                       staged_raster_wm_completed,staged_raster_wm_canceled);
+  G.is_break=false;
+  owner->locked_wm=wm;
+  G.is_rendering=true;
+  WM_locked_interface_set_with_flags(wm,REGION_DRAW_LOCK_RENDER);
+  WM_jobs_start(wm,wm_job);
+  return true;
+}
+
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
                                   BakeControl *control = nullptr,
