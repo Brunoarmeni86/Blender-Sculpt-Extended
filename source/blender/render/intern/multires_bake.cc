@@ -7444,6 +7444,32 @@ bool RE_multires_bake_prepared_group(MutableSpan<MultiresBakeRender> passes,
     }
   }
   prepared.consumed = true;
+  /* Experimental detached fusion is restricted to the owning thread until
+   * output buffers and publication have an independent worker contract. */
+  if (BLI_thread_is_main() &&
+      bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_DETACHED_FUSION_V01", false)) {
+    const bool high = bake_uses_highres_reference(passes[0], prepared.geometry);
+    bool compatible = true;
+    for (const MultiresBakeRender &pass : passes) {
+      compatible &= bake_uses_highres_reference(pass, prepared.geometry) == high;
+    }
+    BakeReferenceCache *reference = prepared.reference_for(high);
+    if (compatible && reference) {
+      const FusionPairStatus status = try_fusion_group(
+          passes, prepared.geometry, nullptr, prepared.samples.view(),
+          nullptr, *prepared.level_mesh, *reference);
+      if (status != FusionPairStatus::Refused) {
+        bool ok = status == FusionPairStatus::Done;
+        for (const MultiresBakeRender &pass : passes) {
+          ok &= !multiresbake_test_break(pass);
+        }
+        prepared.clear_references();
+        prepared.samples.clear();
+        prepared.level_mesh.reset();
+        return ok;
+      }
+    }
+  }
   bool ok = true;
   for (int64_t i = 0; i < passes.size(); ++i) {
     const bool last = i + 1 == passes.size();
