@@ -34,3 +34,8 @@ Commit `d99384cb264336fa5d27109f336e65ac7c9ac2c4` adds an internal bake_tiles he
 ## UV03-A/B synchronous job control
 
 `01fb9b733dd88270b4665d1ee8ed26a9d369b6b7` adds optional atomic cooperative cancellation and tile completion accounting. `173d62d72245333dfc740633bad19ad23dc50615` connects a per-invocation BakeControl to the synchronous operator, records discovery/allocation/raster/publication/terminal phases and total/current/completed tiles, and checks cancellation during discovery and allocation. No external stop producer or progress UI is connected. Context, mesh, RNA and Main remain synchronous; do not move this adapter to a worker thread. Explicit ownership transfer and immutable prepared payload are required for WM Jobs. No compilation or tests performed.
+
+
+## UV03-C1/C2 raster input capture
+
+`1fa997c84028ec6a4267a3ff2df6467acb435e5e` captures raster settings once per tiled group. `c1223a4a92776172b077273be7151c3b32e5134d` adds owned UV and face-offset vectors shared by occupied-patch discovery and tile rasterization. Snapshot adds memory proportional to corner and face counts; admission must explicitly account for this before qualification. Live mesh/modifier color sampling and RNA/context/image management remain synchronous. No worker safety or performance improvement claimed. No compilation or tests performed.
