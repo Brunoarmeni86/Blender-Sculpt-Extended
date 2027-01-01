@@ -1453,6 +1453,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
   enum class MixedPhase { Planning, Geometry, Color, Publication, Finished };
   MixedPhase phase = MixedPhase::Planning;
   int completed_color_maps = 0;
+  uint64_t completed_color_tiles = 0;
   const auto bake_color = [&]() -> bool {
     phase = MixedPhase::Color;
     wmOperatorType *type = WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true);
@@ -1509,20 +1510,31 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       RNA_int_set(&props,"resolution",requests[i].resolution);
       RNA_int_set(&props,"samples",requests[i].samples);
       RNA_int_set(&props,"margin",requests[i].margin);
+      uint64_t group_tiles = 0;
       Set<Image *> before;
       for (Image &image : transaction.bmain->images) before.add(&image);
       const wmOperatorStatus status = WM_operator_name_call_ptr(C, type, wm::OpCallContext::ExecDefault, &props, nullptr);
       for (Image &image : transaction.bmain->images) {
         if (!before.contains(&image)) {
           transaction.created.append({&image, image.id.session_uid});
+          if (image.source == IMA_SRC_TILED) {
+            for (const ImageTile &tile : image.tiles) {
+              (void)tile;
+              ++group_tiles;
+            }
+          }
+          else {
+            ++group_tiles;
+          }
         }
       }
       WM_operator_properties_free(&props);
       if (!(status & OPERATOR_FINISHED)) {
-        BKE_reportf(op->reports, RPT_ERROR, "Multipass phase %d failed after %d of %d color maps", int(phase), completed_color_maps, count);
+        BKE_reportf(op->reports, RPT_ERROR, "Multipass phase %d failed after %d of %d color maps (%llu output tiles)", int(phase), completed_color_maps, count, static_cast<unsigned long long>(completed_color_tiles));
         return false;
       }
       completed_color_maps += group_count;
+      completed_color_tiles += group_tiles;
     }
     transaction.committed = true;
     return true;
