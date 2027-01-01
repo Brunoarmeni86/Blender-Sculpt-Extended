@@ -6085,7 +6085,7 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
 
 static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                                         const render::BakeGeometrySettings &geometry,
-                                        const SubdivCCG &ccg,
+                                        const SubdivCCG *ccg,
                                         const BakeSampledSurface &shared_samples,
                                         const Mesh &source_cage,
                                         Mesh &level_mesh,
@@ -6105,7 +6105,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   /* Keep live reference preparation behind a single invocation-local boundary.
    * A detached provider must eventually supply the same reference and samples. */
   const auto ensure_reference = [&]() {
-    return prepare_bake_reference(a, geometry, ccg, source_cage, level_mesh, reference);
+    return ccg && prepare_bake_reference(a, geometry, *ccg, source_cage, level_mesh, reference);
   };
   const int side = multires_bake_quality_sample_side();
   if (side != 4) { return refuse("hq4_required"); }
@@ -7183,7 +7183,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
       bool done = false;
       for (int64_t count = limit; count >= 2; --count) {
         const FusionPairStatus status = try_fusion_group(
-            passes.slice(i, count), geometry, *subdiv_ccg, sampled_surface_view(*subdiv_ccg),
+            passes.slice(i, count), geometry, subdiv_ccg.get(), sampled_surface_view(*subdiv_ccg),
             *source_cage, *bake_level_mesh, reference);
         if (status == FusionPairStatus::Failed) { return false; }
         if (status == FusionPairStatus::Done) {
