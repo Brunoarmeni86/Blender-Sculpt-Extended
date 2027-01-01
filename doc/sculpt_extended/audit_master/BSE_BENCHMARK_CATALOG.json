@@ -1,0 +1,471 @@
+{
+  "schema": "BSE_BENCHMARK_CATALOG_v1",
+  "date": "2027-01-01",
+  "status": "PARTIAL",
+  "matrix_blob": "2075ab8592173f18888f21296eb1721cf96a79e4",
+  "notes": [
+    "Historical documentary evidence, not fresh execution",
+    "Rows may share campaigns; do not sum test counts",
+    "Planned metrics are not measured results",
+    "Null means not recovered; no implied qualification"
+  ],
+  "entries": [
+    {
+      "optimization_id": "OPT-001",
+      "component": "Subdivision 17 mechanisms",
+      "source": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+      "run": null,
+      "status": "PASS_SCOPED",
+      "metrics": {
+        "L5_seconds": 8.034,
+        "L6_seconds": 28.098,
+        "L5_off_seconds": 33.837,
+        "L6_off_seconds": 118.424
+      },
+      "limitation": null,
+      "evidence": "10A_FINAL_QUALIFICATION_CHECKPOINT.md"
+    },
+    {
+      "optimization_id": "OPT-003",
+      "component": "Grid Owner V06",
+      "source": null,
+      "run": null,
+      "status": "PASS_SCOPED",
+      "metrics": {
+        "exact": 528,
+        "total": 528
+      },
+      "limitation": null,
+      "evidence": null
+    },
+    {
+      "optimization_id": "OPT-004",
+      "component": "SharedPage V00",
+      "source": "2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb",
+      "run": 50950619742,
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "passed": 6
+      },
+      "limitation": null,
+      "evidence": null
+    },
+    {
+      "optimization_id": "OPT-005",
+      "component": "ResidentDirectory V01/V02",
+      "source": "2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb",
+      "run": 50950619742,
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "passed": 18
+      },
+      "limitation": null,
+      "evidence": null
+    },
+    {
+      "optimization_id": "OPT-006",
+      "component": "HighOwner V02",
+      "source": "2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb",
+      "run": 50950619742,
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "passed": 23
+      },
+      "limitation": null,
+      "evidence": null
+    },
+    {
+      "optimization_id": "OPT-007",
+      "component": "Regional staging and CoW",
+      "source": "2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb",
+      "run": 50950619742,
+      "status": "PASS_NATIVE_BENCHMARK",
+      "metrics": {
+        "pages": 300000,
+        "samples_per_page": 81,
+        "deep_copy_ms": 116.124,
+        "share_ms": 2.579,
+        "regional_ms": 1.22
+      },
+      "limitation": null,
+      "evidence": null
+    },
+    {
+      "optimization_id": "OPT-008",
+      "component": "HIGH interactive integration",
+      "source": null,
+      "run": 50898628771,
+      "status": "INCOMPLETE",
+      "metrics": null,
+      "limitation": null,
+      "evidence": null
+    },
+    {
+      "optimization_id": "OPT-009",
+      "component": "Undo AB02",
+      "source": null,
+      "run": null,
+      "status": "FAIL_HISTORICAL",
+      "metrics": {
+        "changed": 1541,
+        "max_delta": 0.01086707
+      },
+      "limitation": null,
+      "evidence": null
+    },
+    {
+      "optimization_id": "OPT-014",
+      "component": "M05 idle release",
+      "source": "cf64d0dfe09a597ed5176801e2f1529146b8b2c8",
+      "run": 51131206846,
+      "status": "NOT_ADMITTED",
+      "metrics": {
+        "L5_settled_change_percent": -3.23,
+        "L6_settled_change_percent": 0.3
+      },
+      "limitation": "Cache counters zero; detach and eviction routes not separately attributed",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/PERF54_MEMORY_M04.md"
+    },
+    {
+      "optimization_id": "OPT-015",
+      "component": "Direct RAW/decode",
+      "source": null,
+      "run": 51098620527,
+      "status": "NOT_ADMITTED",
+      "metrics": null,
+      "limitation": "24 performance runs; no admission",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/PERF54_MEMORY_M04.md"
+    },
+    {
+      "optimization_id": "OPT-018",
+      "component": "Persistent layer 9 history fingerprint",
+      "source": null,
+      "run": 51156143287,
+      "status": "FAIL_HISTORICAL",
+      "metrics": {
+        "strict_pass": 11,
+        "strict_total": 23,
+        "history_mismatches": 12
+      },
+      "limitation": "Both flag states; deferred materialization hypothesis unproven",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/PERF54_MEMORY_M04.md"
+    },
+    {
+      "optimization_id": "OPT-019",
+      "component": "L5 cumulative qualification",
+      "source": "cf64d0dfe09a597ed5176801e2f1529146b8b2c8",
+      "run": 51162118837,
+      "status": "EXECUTION_PASS_REVIEW_REQUIRED",
+      "metrics": {
+        "stages_pass": 12,
+        "stages_total": 12,
+        "baseline_private_bytes": 6724108288,
+        "peak_sampled_private_bytes": 11014864896,
+        "settled_private_bytes": 9416355840
+      },
+      "limitation": "No leak verdict or release admission; Shape Keys, Draw Transport, Strength/Commit, subdivision and live Separate remain open",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/PERF54_MEMORY_M04.md"
+    },
+    {
+      "optimization_id": "OPT-020",
+      "component": "F5 D3 ownership and lifetime",
+      "source": "c70bb56f855e9fa6b97b059275b878274966bae3",
+      "run": 51795920559,
+      "status": "PASS_NATIVE_NOT_ADMITTED",
+      "metrics": {
+        "tests": 95,
+        "reuse_admitted": 0,
+        "reuse_observations": 26
+      },
+      "limitation": "L5 geometry not measured",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md"
+    },
+    {
+      "optimization_id": "OPT-021",
+      "component": "H02 rejection instrumentation",
+      "source": "3b3664bb7da14aeddb68d228b12f824b05869636",
+      "run": 51799670452,
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "tests": 95,
+        "empty_destination": 26
+      },
+      "limitation": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md"
+    },
+    {
+      "optimization_id": "OPT-022",
+      "component": "H02 repeated populated destination reuse",
+      "source": "5aa5540ec099d5d9aaad0fa1222bf4b2ea189c5b",
+      "run": 51803725151,
+      "status": "PASS_NATIVE_SCOPED",
+      "metrics": {
+        "tests": 96,
+        "repeated_reuses": 8,
+        "aliases": 0
+      },
+      "limitation": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md"
+    },
+    {
+      "optimization_id": "OPT-023",
+      "component": "H03 populated destination microbenchmark",
+      "source": "a8a7dfc5fabf209a32313d16a161852baea9ea3c",
+      "run": 51807216189,
+      "status": "NO_PERFORMANCE_BENEFIT_OBSERVED",
+      "metrics": {
+        "tests": 97,
+        "ordinary_us": 399,
+        "reuse_us": 559,
+        "grids": 128,
+        "samples": 256,
+        "copies": 12
+      },
+      "limitation": "Single run; full-page verification later commit 49f16cd32f987ec2469e305c7af4aa44ce196ee5 not qualified by this run",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md"
+    },
+    {
+      "optimization_id": "OPT-027",
+      "component": "H05 detached layer ownership",
+      "source": "26385818c2771d4fd143903c76cbe7ddae3f9c69",
+      "run": 51188916315,
+      "status": "PASS_NATIVE_PRIVATE_ORACLE_REPLAY",
+      "metrics": {
+        "native_tests": 67,
+        "private_exact_cases": 4,
+        "avoided_copy_request_bytes": 99144
+      },
+      "limitation": "Initial oracle failed unequal receipt populations; replay corrected, no new native execution",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)"
+    },
+    {
+      "optimization_id": "OPT-028",
+      "component": "H06 scoped native owner",
+      "source": "bd6dadf0d427ee91466fb716ec00c0c81908c072",
+      "run": null,
+      "status": "HISTORICAL_NATIVE_PASS_REPORTED",
+      "metrics": {
+        "tests": 72
+      },
+      "limitation": "Run ID not recovered; no synchronization or production writer admission",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)"
+    },
+    {
+      "optimization_id": "OPT-030",
+      "component": "B01 layer runtime attachment",
+      "source": "d61cfe3e43fbaf15648d08b9ba931c1d5657732d",
+      "run": 51320770841,
+      "status": "HISTORICAL_SUCCESS_REPORTED",
+      "metrics": null,
+      "limitation": "File and MemFile interoperability not established",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)"
+    },
+    {
+      "optimization_id": "OPT-031",
+      "component": "C01 PERF02 regional staging",
+      "source": "b303ea7f2d6dc8f7b9363b8fd67c1b8aa45c7542",
+      "run": 51321231962,
+      "status": "HISTORICAL_SUCCESS_REPORTED",
+      "metrics": null,
+      "limitation": "No live master admission; exact test count pending",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)"
+    },
+    {
+      "optimization_id": "OPT-033",
+      "component": "FINAL-AB native primitives",
+      "source": "5964eb164d99180207338a4379a7db6cee876232",
+      "run": 51334193443,
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "tests": 93
+      },
+      "limitation": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)"
+    },
+    {
+      "optimization_id": "OPT-034",
+      "component": "FINAL-C02 payload exchange",
+      "source": "3d1b0766ec11a3ba5dbdec864ed4950e3eb497a9",
+      "run": 51340661941,
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "tests": 94
+      },
+      "limitation": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)"
+    },
+    {
+      "optimization_id": "OPT-035",
+      "component": "FINAL-C02.5 cumulative adoption",
+      "source": "23269a72420382e030b8fcb90b6124a44b7229f6",
+      "run": 51354460332,
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "tests": 106,
+        "stack_tests": 12
+      },
+      "limitation": "Preparation refusal is not allocator failure; exclusive allocation provenance and reader retirement caller obligations",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)"
+    },
+    {
+      "optimization_id": "OPT-036",
+      "component": "C02.6 terminal Separate L3",
+      "source": "cc73c8eda4ec",
+      "run": 51372944574,
+      "status": "PASS_SCOPED",
+      "metrics": {
+        "undo_redo_cycles": 3,
+        "restored_snapshots": 6
+      },
+      "limitation": "106 prior tests reused; diagnostic L3 only",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)"
+    },
+    {
+      "optimization_id": "OPT-037",
+      "component": "PERF02 F2 direct diagnostic",
+      "source": "f337cb54bedd96bbd7ced4ffcf58c627caa6bc38",
+      "run": 51619809463,
+      "status": "PASS_SCOPED",
+      "metrics": {
+        "native_tests": 99,
+        "L5_cases": 11
+      },
+      "limitation": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)"
+    },
+    {
+      "optimization_id": "OPT-038",
+      "component": "F3 exclusive rollback REC and channel witnesses",
+      "source": "f329bc8f62a820e157f06ddc9928d4e8b3fa8719",
+      "run": 51644921782,
+      "status": "PASS_DIAGNOSTIC",
+      "metrics": {
+        "native_tests": 106,
+        "fault_cases": 44,
+        "L5_F2_operator_s": 1.073041,
+        "L5_F3_operator_s": 0.993352
+      },
+      "limitation": "Distinct fault scenarios, not repeated benchmark; no production Separate",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)"
+    },
+    {
+      "optimization_id": "OPT-039",
+      "component": "F4 reversible HIGH authority journal",
+      "source": null,
+      "run": 51652771904,
+      "status": "PASS_SCOPED",
+      "metrics": {
+        "native_tests": 110,
+        "diagnostic_cases": 44,
+        "L3_reused_bytes": 9600
+      },
+      "limitation": "Late MemFile rollback and terminal L3 pass; preparation copies retained",
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md (blob 087dd0a14f972db606380d3b81a943b8dda1dbb6)"
+    },
+    {
+      "optimization_id": "OPT-070",
+      "component": "TITAN FINAL02 baking screening",
+      "source": "6f2df1fabe187d065cbfe6bdbc03db167ba5f340",
+      "run": null,
+      "status": "WORKFLOW_CONTRACT_VERIFIED_RESULTS_PENDING",
+      "metrics": {
+        "planned_sessions": 33,
+        "planned_comparisons": 360,
+        "scenarios": [
+          "seam",
+          "overlap",
+          "mixed"
+        ],
+        "size": 512,
+        "coverage_mismatch": 0,
+        "limits": {
+          "Normal": [
+            0.000002,
+            2e-7
+          ],
+          "Tangent": [
+            0.000002,
+            2e-7
+          ],
+          "Vector": [
+            0.00002,
+            0.000002
+          ],
+          "Scalar": [
+            0.01,
+            0.0002
+          ]
+        }
+      },
+      "limitation": "Pinned earlier TITAN candidate, not final release source; execution not verified",
+      "evidence": "Infrastructure commit 90f39327d8ce49118f1b0a05a8856dbd2ffa91c6"
+    },
+    {
+      "optimization_id": "OPT-071",
+      "component": "FUSION05 V02",
+      "run": 52167965426,
+      "status": "FAIL_NUMERIC_HISTORICAL",
+      "metrics": {
+        "resolution_px": [
+          512,
+          2048,
+          4096,
+          8192
+        ],
+        "time_reduction_percent": [
+          40.48,
+          34.21,
+          21.31,
+          20.14
+        ],
+        "failed_comparisons": 20
+      },
+      "limitation": "Numeric checks at 512 only; no 16K result",
+      "evidence": "Infrastructure f6dbffc2444049667cf83f5690665b17e437a5d4"
+    },
+    {
+      "optimization_id": "OPT-039",
+      "component": "F4 vs F3 diagnostic fault zero",
+      "run": 51652771904,
+      "status": "PASS_SCOPED",
+      "metrics": {
+        "L4_peak_private_bytes_F3_F4": [
+          1659269120,
+          1751207936
+        ],
+        "L5_peak_private_bytes_F3_F4": [
+          4224438272,
+          3742076928
+        ],
+        "L4_operator_seconds_F3_F4": [
+          0.3679196,
+          0.3550784
+        ],
+        "L5_operator_seconds_F3_F4": [
+          1.0128946,
+          1.5473734
+        ]
+      },
+      "limitation": "Single diagnostic samples",
+      "evidence": "HIGH_COW01.md F4 QUAL01"
+    },
+    {
+      "optimization_id": "OPT-001",
+      "component": "BUILD10 subdivision memory",
+      "run": null,
+      "status": "PASS_SCOPED",
+      "metrics": {
+        "L5_peak_working_MiB_on_off": [
+          3872.53,
+          4614.98
+        ],
+        "L6_peak_working_MiB_on_off": [
+          12580.38,
+          15332.38
+        ]
+      },
+      "limitation": "LionSculpt ten legacy layers; not stock Blender comparison",
+      "evidence": "10_PROJECT_RESUME.md at 49d84c98a17130a062ac9fd6dd7ad93852b482c5"
+    }
+  ]
+}
