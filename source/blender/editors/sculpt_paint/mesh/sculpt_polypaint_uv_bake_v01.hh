@@ -800,14 +800,16 @@ static void staged_raster_wm_start(void *data, wmJobWorkerStatus *status)
         last_completed=completed;
       }
     };
-    job.run_producer([&]() { return status->stop || G.is_break; },progress);
+    /* Global break is bridged by the main-thread timer and modal handler.
+     * Keep native WM stop polling for kill/join, which precedes callbacks. */
+    job.run_producer([&]() { return status->stop; },progress);
   }
   catch (const std::exception &) {
     job.record_failure(StagedRasterJob::Failure::Exception);
     job.set_slot(StagedRasterJob::Slot::Failed);
   }
   if (job.slot.load()!=StagedRasterJob::Slot::Done || job.control.cancelled() ||
-      status->stop || G.is_break) {
+      status->stop) {
     status->stop=true;
   }
   else {
