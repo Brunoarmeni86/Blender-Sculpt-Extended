@@ -453,6 +453,83 @@ static RasterFinalizeResult raster_finish_tile(
   return result;
 }
 
+/* Single-slot staged job. Producer and main-thread consumer must serialize
+ * access to scratch; no next tile until the current result is acknowledged.
+ * This type does not start threads or own Blender IDs. */
+struct StagedRasterJob {
+  RasterGeometry geometry;
+  RasterColor color;
+  RasterSettings settings{};
+  RasterScratch scratch;
+  BakeControl control;
+  std::vector<int> tiles;
+  uint64_t scratch_budget = 0;
+  size_t next_tile = 0;
+  enum class Slot { Idle, Computing, Ready, Failed, Cancelled, Done };
+  std::atomic<Slot> slot{Slot::Idle};
+  RasterFinalizeResult result{RasterFinalizeStatus::Cancelled,0};
+
+  bool compute_next()
+  {
+    Slot expected = Slot::Idle;
+    if (!slot.compare_exchange_strong(expected,Slot::Computing)) return false;
+    const auto cancelled = [&]() { return control.cancelled(); };
+    const auto fail = [&]() {
+      slot.store(cancelled() ? Slot::Cancelled : Slot::Failed);
+      return false;
+    };
+    if (cancelled()) return fail();
+    if (next_tile == tiles.size()) { slot.store(Slot::Done); return false; }
+    const int size = settings.resolution, outputs = color.outputs;
+    if (size<64 || size>16384 || settings.samples<1 || settings.samples>4 ||
+        settings.margin<0 || settings.margin>64 || outputs<1 || outputs>4 ||
+        color.corners<1 || size_t(color.corners)!=geometry.uv.size() ||
+        color.patches.size()!=size_t(color.corners)*outputs ||
+        geometry.offsets.empty() || geometry.offsets.front()!=0 ||
+        geometry.offsets.back()!=color.corners ||
+        tiles[next_tile]<1001 || tiles[next_tile]>2000) return fail();
+    const int pixels = size*size;
+    const uint64_t estimate = uint64_t(pixels)*(64+uint64_t(outputs-1)*32)+(64ull<<20);
+    if (estimate>scratch_budget) return fail();
+    control.active_tile.store(tiles[next_tile]);
+    control.phase.store(BakeControl::Phase::Raster);
+    try {
+      RasterScratch::reset(scratch.staging,int64_t(pixels)*4);
+      RasterScratch::reset(scratch.covered,pixels);
+      float *extra[3]={};
+      for (int i=0;i<3;++i) {
+        RasterScratch::reset(scratch.extra_pixels[i],i<outputs-1 ? int64_t(pixels)*4 : 0);
+        RasterScratch::reset(scratch.extra_coverage[i],i<outputs-1 ? pixels : 0);
+        if (i<outputs-1) extra[i]=scratch.extra_pixels[i].data();
+      }
+      const ColorPixelConsumer consumer{scratch.staging.data(),scratch.covered.data(),
+                                        settings.samples*settings.samples};
+      const OffsetIndices<int> faces(Span<int>(geometry.offsets.data(),geometry.offsets.size()));
+      const auto uv = VArray<float2>::ForSpan(Span<float2>(geometry.uv.data(),geometry.uv.size()));
+      std::atomic<bool> failed{false};
+      raster_owned_tile(faces,uv,color,settings,tiles[next_tile],consumer,extra,scratch,failed,cancelled);
+      result=raster_finish_tile(failed.load(),scratch,settings,consumer,scratch.staging.data(),
+                                extra,outputs,cancelled);
+      if (result.status!=RasterFinalizeStatus::Success || cancelled() ||
+          scratch.retained_bytes()>scratch_budget) return fail();
+    }
+    catch (const std::exception &) { return fail(); }
+    slot.store(Slot::Ready);
+    return true;
+  }
+  /* Consumer calls only after successful main-thread copy; worker is joined
+   * or waiting on the slot. Ready pixels must not be accessed after this call. */
+  bool acknowledge_copy()
+  {
+    if (slot.load()!=Slot::Ready) return false;
+    if (control.cancelled()) { slot.store(Slot::Cancelled); return false; }
+    ++next_tile;
+    control.completed_tiles.fetch_add(1);
+    slot.store(next_tile==tiles.size() ? Slot::Done : Slot::Idle);
+    return true;
+  }
+};
+
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
                                   BakeControl *control = nullptr,
