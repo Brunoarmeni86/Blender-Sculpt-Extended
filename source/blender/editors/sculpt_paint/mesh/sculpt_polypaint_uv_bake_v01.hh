@@ -853,6 +853,12 @@ static void staged_raster_wm_completed(void *data)
     owner.rollback_images();
     return;
   }
+  /* Producer has returned and all tile copies were acknowledged.
+   * Release owned source payloads before notifying image observers.
+   * Keep output count, tile list and terminal diagnostics intact. */
+  std::vector<float2>().swap(job.geometry.uv);
+  std::vector<int>().swap(job.geometry.offsets);
+  std::vector<OwnedColorPatch>().swap(job.color.patches);
   /* Commit all ownership changes before notifying observers. */
   for (int i=0;i<outputs;++i) {
     id_us_min(&owner.images[i]->id);
