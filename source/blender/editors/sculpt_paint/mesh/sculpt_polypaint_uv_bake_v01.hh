@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <exception>
 #include <mutex>
 #include <cstdlib>
 #include <cstring>
@@ -77,6 +78,13 @@ struct RasterGeometry {
   std::vector<int> offsets;
 };
 
+using OwnedColorPatch = bke::multires_layers::PolypaintOwnedBakePatch;
+struct RasterColor {
+  std::vector<OwnedColorPatch> patches;
+  int corners = 0;
+  int outputs = 0;
+};
+
 struct RasterSettings {
   int resolution;
   int samples;
@@ -103,7 +111,8 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
                                   BakeControl *control = nullptr,
                                   const RasterSettings *captured = nullptr,
-                                  const RasterGeometry *geometry = nullptr)
+                                  const RasterGeometry *geometry = nullptr,
+                                  const RasterColor *color = nullptr)
 {
   const RasterSettings settings = captured ? *captured : capture_raster_settings(op);
   const auto cancelled = [&]() { return control && control->cancelled(); };
@@ -150,6 +159,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     }
     BLI_strncpy(attributes[output_count++], name, sizeof(attributes[0]));
   }
+  if (color && (color->corners != mesh.corners_num || color->outputs != output_count)) return OPERATOR_CANCELLED;
   if (!destinations.is_empty()) {
     if (destinations.size() != output_count) return OPERATOR_CANCELLED;
     for (Image *destination : destinations) {
@@ -290,7 +300,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   const OffsetIndices<int> faces = geometry ?
       OffsetIndices<int>(Span<int>(geometry->offsets.data(), geometry->offsets.size())) : mesh.faces();
   const bool grouped = output_count > 1 || settings.grouped;
-  const bool prepared = grouped || settings.prepared;
+  const bool prepared = color || grouped || settings.prepared;
   std::mutex patch_prepare_mutex;
   std::atomic<bool> failed{false};
   const auto raster_band = [&](const int row_begin, const int row_end, const Span<int> indexed_faces, const bool indexed) {
@@ -321,7 +331,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
       bke::multires_layers::PolypaintBakePatch patch;
       bke::multires_layers::PolypaintBakePatch extra_patches[3];
       ColorPatchConsumer group_entries[4] = {{consumer, &patch}};
-      if (prepared) {
+      if (prepared && !color) {
         /* Preparation may consult lazy mesh caches. Serialize only preparation;
          * the borrowed color grids are sampled read-only after releasing the lock. */
         std::lock_guard<std::mutex> guard(patch_prepare_mutex);
@@ -344,6 +354,23 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
             const float py = ty+(y+(sy+0.5f)/samples)/size;
             if (!inverse_patch(a,b,c,d,float2(px,py),u,v)) continue;
             u=std::clamp(u,0.0f,1.0f);v=std::clamp(v,0.0f,1.0f);
+            if (color) {
+              float values[4][4];
+              for (int k = 0; k < output_count; ++k) {
+                const auto &owned = color->patches[size_t(k) * color->corners + ci];
+                if (!bke::multires_layers::polypaint_owned_bake_patch_sample(owned,u,v,values[k])) {
+                  missing = true; break;
+                }
+                for (float v : values[k]) if (!std::isfinite(v)) missing = true;
+                if (missing) break;
+              }
+              if (missing) break;
+              consumer.accumulate(index,bit,values[0]);
+              for (int k=1;k<output_count;++k) {
+                ColorPixelConsumer{extra_data[k-1],extra_coverage[k-1].data(),sample_count}.accumulate(index,bit,values[k]);
+              }
+              continue;
+            }
             if (grouped) {
               if (!sample_color_group(Span<ColorPatchConsumer>(group_entries, output_count), index, bit, u, v)) {
                 missing = true;
@@ -522,6 +549,49 @@ static wmOperatorStatus bake_tiles(bContext *C,
     BKE_report(op->reports, RPT_ERROR, "UDIM Polypaint images and scratch exceed memory budget");
     return OPERATOR_CANCELLED;
   }
+  RasterColor color;
+  const char *owned_flag = std::getenv("BLENDER_POLYPAINT_OWNED_SNAPSHOT_V01");
+  const bool use_owned = owned_flag && std::strcmp(owned_flag,"1") == 0;
+  if (use_owned) {
+    Object *object = CTX_data_active_object(C);
+    if (!object || object->type != OB_MESH) return OPERATOR_CANCELLED;
+    Mesh &mesh = *id_cast<Mesh *>(object->data);
+    MultiresModifierData *mmd = nullptr;
+    for (ModifierData &md : object->modifiers) {
+      if (md.type == eModifierType_Multires) {
+        if (mmd) return OPERATOR_CANCELLED;
+        mmd = reinterpret_cast<MultiresModifierData *>(&md);
+      }
+    }
+    if (!mmd) return OPERATOR_CANCELLED;
+    color.corners = mesh.corners_num;
+    color.outputs = output_count;
+    uint64_t remaining = budget - permanent - scratch;
+    const uint64_t count = uint64_t(color.corners) * output_count;
+    if (count > remaining / sizeof(OwnedColorPatch)) return OPERATOR_CANCELLED;
+    try { color.patches.resize(size_t(count)); }
+    catch (const std::exception &) { return OPERATOR_CANCELLED; }
+    if (color.patches.capacity() > remaining / sizeof(OwnedColorPatch)) return OPERATOR_CANCELLED;
+    remaining -= color.patches.capacity() * sizeof(OwnedColorPatch);
+    int k = 0;
+    for (const char *property : {"attribute","attribute_2","attribute_3","attribute_4"}) {
+      char name[256] = {};
+      RNA_string_get(op->ptr,property,name);
+      if (!name[0] && k) continue;
+      if (!name[0]) BLI_strncpy(name,mmd->sculpt_color_attribute,sizeof(name));
+      if (!name[0] || k >= output_count) return OPERATOR_CANCELLED;
+      for (int ci=0;ci<color.corners;++ci) {
+        if (control && control->cancelled()) return OPERATOR_CANCELLED;
+        if (!bke::multires_layers::polypaint_owned_bake_patch_capture(*mmd,mesh,name,ci,remaining,
+              color.patches[size_t(k)*color.corners+ci])) {
+          BKE_report(op->reports,RPT_ERROR,"Owned color snapshot unavailable or exceeds budget");
+          return OPERATOR_CANCELLED;
+        }
+      }
+      ++k;
+    }
+    if (k != output_count) return OPERATOR_CANCELLED;
+  }
   struct JobImages {
     Main *bmain;
     Image *images[4] = {};
@@ -569,7 +639,7 @@ static wmOperatorStatus bake_tiles(bContext *C,
   for (const int number : tiles) {
     if (control) control->active_tile.store(number);
     if (control && control->cancelled()) return OPERATOR_CANCELLED;
-    if (bake_tile(C, op, number, Span<Image *>(job.images, output_count), control, &settings, geometry) != OPERATOR_FINISHED) {
+    if (bake_tile(C, op, number, Span<Image *>(job.images, output_count), control, &settings, geometry, use_owned ? &color : nullptr) != OPERATOR_FINISHED) {
       return OPERATOR_CANCELLED;
     }
     if (control) control->completed_tiles.fetch_add(1, std::memory_order_relaxed);
