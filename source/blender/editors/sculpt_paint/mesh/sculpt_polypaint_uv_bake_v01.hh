@@ -4,6 +4,7 @@
 #include <atomic>
 #include <exception>
 #include <mutex>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #ifdef _WIN32
@@ -467,6 +468,37 @@ struct StagedRasterJob {
   size_t next_tile = 0;
   enum class Slot { Idle, Computing, Ready, Failed, Cancelled, Done };
   std::atomic<Slot> slot{Slot::Idle};
+  std::mutex slot_mutex;
+  std::condition_variable slot_changed;
+
+  void set_slot(const Slot value)
+  {
+    { std::lock_guard<std::mutex> lock(slot_mutex); slot.store(value); }
+    slot_changed.notify_all();
+  }
+
+  void request_stop()
+  {
+    { std::lock_guard<std::mutex> lock(slot_mutex); control.stop.store(true); }
+    slot_changed.notify_all();
+  }
+
+  /* Called by the producer only. No Blender API is allowed here. */
+  void run_producer()
+  {
+    for (;;) {
+      if (!compute_next()) return;
+      std::unique_lock<std::mutex> lock(slot_mutex);
+      slot_changed.wait(lock,[&] { return control.cancelled() || slot.load()!=Slot::Ready; });
+      if (control.cancelled()) {
+        slot.store(Slot::Cancelled);
+        lock.unlock();
+        slot_changed.notify_all();
+        return;
+      }
+      if (slot.load()!=Slot::Idle) return;
+    }
+  }
   RasterFinalizeResult result{RasterFinalizeStatus::Cancelled,0};
 
   bool compute_next()
@@ -475,11 +507,11 @@ struct StagedRasterJob {
     if (!slot.compare_exchange_strong(expected,Slot::Computing)) return false;
     const auto cancelled = [&]() { return control.cancelled(); };
     const auto fail = [&]() {
-      slot.store(cancelled() ? Slot::Cancelled : Slot::Failed);
+      set_slot(cancelled() ? Slot::Cancelled : Slot::Failed);
       return false;
     };
     if (cancelled()) return fail();
-    if (next_tile == tiles.size()) { slot.store(Slot::Done); return false; }
+    if (next_tile == tiles.size()) { set_slot(Slot::Done); return false; }
     const int size = settings.resolution, outputs = color.outputs;
     if (size<64 || size>16384 || settings.samples<1 || settings.samples>4 ||
         settings.margin<0 || settings.margin>64 || outputs<1 || outputs>4 ||
@@ -514,18 +546,26 @@ struct StagedRasterJob {
           scratch.retained_bytes()>scratch_budget) return fail();
     }
     catch (const std::exception &) { return fail(); }
-    slot.store(Slot::Ready);
+    set_slot(Slot::Ready);
     return true;
   }
   /* Consumer calls only after successful main-thread copy; worker is joined
    * or waiting on the slot. Ready pixels must not be accessed after this call. */
   bool acknowledge_copy()
   {
+    std::unique_lock<std::mutex> lock(slot_mutex);
     if (slot.load()!=Slot::Ready) return false;
-    if (control.cancelled()) { slot.store(Slot::Cancelled); return false; }
+    if (control.cancelled()) {
+      slot.store(Slot::Cancelled);
+      lock.unlock();
+      slot_changed.notify_all();
+      return false;
+    }
     ++next_tile;
     control.completed_tiles.fetch_add(1);
     slot.store(next_tile==tiles.size() ? Slot::Done : Slot::Idle);
+    lock.unlock();
+    slot_changed.notify_all();
     return true;
   }
 };
