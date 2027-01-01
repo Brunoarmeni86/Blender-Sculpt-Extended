@@ -3,11 +3,20 @@ import importlib.util
 import os
 import sys
 from pathlib import Path
+from . import titan_unified_profiles
 
 _module = None
 
 def register():
     global _module
+    try:
+        mode, conflicts = titan_unified_profiles.apply_requested_profile(os.environ)
+        if conflicts:
+            print("[TITAN_POLYPAINT_PROFILE] refused=" + mode + " conflicts=" + ",".join(conflicts))
+        elif mode:
+            print("[TITAN_POLYPAINT_PROFILE] configured=" + mode + " runtime_qualification=PENDING")
+    except ValueError as exc:
+        print("[TITAN_POLYPAINT_PROFILE] refused: " + str(exc))
     for name in (
         'BLENDER_SCULPT_LAYER_DELTA_SMOOTH',
         'BLENDER_SCULPT_COARSE_SMOOTH_REFERENCE_V01',
