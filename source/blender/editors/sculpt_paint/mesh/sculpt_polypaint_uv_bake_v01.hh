@@ -4,6 +4,7 @@
 #include <atomic>
 #include <exception>
 #include <mutex>
+#include <memory>
 #include <condition_variable>
 #include <chrono>
 #include <cstdlib>
@@ -1315,7 +1316,8 @@ static wmOperatorStatus bake_tiles(bContext *C,
                                    const Span<int> tiles,
                                    const int output_count,
                                    BakeControl *control = nullptr,
-                                   const RasterGeometry *geometry = nullptr)
+                                   RasterGeometry *geometry = nullptr,
+                                   const bool staged = false)
 {
   if (tiles.is_empty() || output_count < 1 || output_count > 4) {
     return OPERATOR_CANCELLED;
@@ -1345,10 +1347,21 @@ static wmOperatorStatus bake_tiles(bContext *C,
   }
   RasterColor color;
   const char *owned_flag = std::getenv("BLENDER_POLYPAINT_OWNED_SNAPSHOT_V01");
-  const bool use_owned = owned_flag && std::strcmp(owned_flag,"1") == 0;
+  const bool use_owned = staged || (owned_flag && std::strcmp(owned_flag,"1") == 0);
   if (use_owned) {
     uint64_t remaining = budget - permanent - scratch;
     if (!capture_owned_color(C,op,output_count,remaining,color,control)) return OPERATOR_CANCELLED;
+  }
+  if (staged) {
+    auto owner=std::make_unique<StagedRasterWMJob>();
+    owner->bmain=CTX_data_main(C);
+    if (!geometry || !prepare_staged_job(owner->raster,*geometry,color,settings,tiles,scratch) ||
+        !allocate_staged_udim_images(*owner,op) || !enqueue_staged_udim_job(C,owner.get())) {
+      BKE_report(op->reports,RPT_ERROR,"Unable to prepare experimental staged Polypaint bake");
+      return OPERATOR_CANCELLED;
+    }
+    owner.release();
+    return OPERATOR_RUNNING_MODAL;
   }
   struct JobImages {
     Main *bmain;
@@ -1385,7 +1398,8 @@ static wmOperatorStatus bake_tiles(bContext *C,
   return OPERATOR_FINISHED;
 }
 
-static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &control)
+static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &control,
+                                    const bool staged = false)
 {
   if (!RNA_boolean_get(op->ptr, "auto_udim")) {
     control.total_tiles.store(1);
@@ -1503,7 +1517,7 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
     RNA_string_get(op->ptr,property,name);
     if (name[0]) ++output_count;
   }
-  return bake_tiles(C,op,Span<int>(tiles.data(),tiles.size()),output_count,&control,&geometry);
+  return bake_tiles(C,op,Span<int>(tiles.data(),tiles.size()),output_count,&control,&geometry,staged);
 }
 
 /* The synchronous adapter owns control for the entire invocation. A future
