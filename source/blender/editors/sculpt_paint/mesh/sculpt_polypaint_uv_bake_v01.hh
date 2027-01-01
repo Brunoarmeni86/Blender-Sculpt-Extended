@@ -171,6 +171,66 @@ static void raster_dispatch_bands(const OffsetIndices<int> faces,
   }
 }
 
+/* Pure geometry traversal; sampling policy owns all color access. */
+template<typename UV, typename Coverage, typename Cancel, typename Prepare>
+static void raster_geometry_band(const OffsetIndices<int> faces, const UV &uv,
+                                 const int size, const int tx, const int ty,
+                                 const int samples, const uint16_t full_mask,
+                                 const Coverage &covered, std::atomic<bool> &failed,
+                                 const Cancel &cancelled, const Prepare &prepare,
+                                 const int row_begin, const int row_end,
+                                 const Span<int> indexed_faces, const bool indexed)
+{
+  bool missing = false;
+  for (const int index : IndexRange(indexed ? indexed_faces.size() : faces.size())) {
+    if (cancelled() || failed.load(std::memory_order_relaxed)) return;
+    const int fi = indexed ? indexed_faces[index] : index;
+    const IndexRange face = faces[fi];
+    if (face.size() < 3) continue;
+    float2 center(0.0f);
+    for (int ci : face) center += uv[ci]/float(face.size());
+    for (int local = 0; local < face.size(); local++) {
+      const int ci = face.start()+local;
+      const float2 a = center;
+      const float2 b = (uv[ci]+uv[face.start()+(local+1)%face.size()])*0.5f;
+      const float2 c = (uv[ci]+uv[face.start()+(local+face.size()-1)%face.size()])*0.5f;
+      const float2 d = uv[ci];
+      const float minx = std::min({a.x,b.x,c.x,d.x})-tx;
+      const float maxx = std::max({a.x,b.x,c.x,d.x})-tx;
+      const float miny = std::min({a.y,b.y,c.y,d.y})-ty;
+      const float maxy = std::max({a.y,b.y,c.y,d.y})-ty;
+      if (maxx < 0 || minx > 1 || maxy < 0 || miny > 1) continue;
+      const int x0 = int(std::floor(std::clamp(minx,0.0f,1.0f)*size));
+      const int x1 = std::min(size-1,int(std::ceil(std::clamp(maxx,0.0f,1.0f)*size)));
+      const int y0 = std::max(row_begin, int(std::floor(std::clamp(miny,0.0f,1.0f)*size)));
+      const int y1 = std::min(row_end-1,int(std::ceil(std::clamp(maxy,0.0f,1.0f)*size)));
+      if (y0 > y1 || x0 > x1) continue;
+      auto sample = prepare(ci);
+      for (int y=y0;y<=y1;y++) for (int x=x0;x<=x1;x++) {
+        if (x == x0 && cancelled()) return;
+        const int index=y*size+x;
+        if (covered[index] == full_mask) continue;
+        for (int sy=0; sy<samples && !missing; sy++) {
+          for (int sx=0; sx<samples; sx++) {
+            const uint16_t bit = uint16_t(1u << (sy*samples+sx));
+            if (covered[index] & bit) continue;
+            float u,v;
+            const float px = tx+(x+(sx+0.5f)/samples)/size;
+            const float py = ty+(y+(sy+0.5f)/samples)/size;
+            if (!inverse_patch(a,b,c,d,float2(px,py),u,v)) continue;
+            u=std::clamp(u,0.0f,1.0f);v=std::clamp(v,0.0f,1.0f);
+            if (!sample(index,bit,u,v)) { missing = true; break; }
+
+          }
+        }
+      }
+      if (missing) break;
+    }
+    if (missing) break;
+  }
+  if (missing) failed.store(true, std::memory_order_relaxed);
+}
+
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
                                   BakeControl *control = nullptr,
@@ -354,97 +414,56 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   const bool prepared = color || grouped || settings.prepared;
   std::mutex patch_prepare_mutex;
   std::atomic<bool> failed{false};
-  const auto raster_band = [&](const int row_begin, const int row_end, const Span<int> indexed_faces, const bool indexed) {
-  bool missing = false;
-  for (const int index : IndexRange(indexed ? indexed_faces.size() : faces.size())) {
-    if (cancelled() || failed.load(std::memory_order_relaxed)) return;
-    const int fi = indexed ? indexed_faces[index] : index;
-    const IndexRange face = faces[fi];
-    if (face.size() < 3) continue;
-    float2 center(0.0f);
-    for (int ci : face) center += uv[ci]/float(face.size());
-    for (int local = 0; local < face.size(); local++) {
-      const int ci = face.start()+local;
-      const float2 a = center;
-      const float2 b = (uv[ci]+uv[face.start()+(local+1)%face.size()])*0.5f;
-      const float2 c = (uv[ci]+uv[face.start()+(local+face.size()-1)%face.size()])*0.5f;
-      const float2 d = uv[ci];
-      const float minx = std::min({a.x,b.x,c.x,d.x})-tx;
-      const float maxx = std::max({a.x,b.x,c.x,d.x})-tx;
-      const float miny = std::min({a.y,b.y,c.y,d.y})-ty;
-      const float maxy = std::max({a.y,b.y,c.y,d.y})-ty;
-      if (maxx < 0 || minx > 1 || maxy < 0 || miny > 1) continue;
-      const int x0 = int(std::floor(std::clamp(minx,0.0f,1.0f)*size));
-      const int x1 = std::min(size-1,int(std::ceil(std::clamp(maxx,0.0f,1.0f)*size)));
-      const int y0 = std::max(row_begin, int(std::floor(std::clamp(miny,0.0f,1.0f)*size)));
-      const int y1 = std::min(row_end-1,int(std::ceil(std::clamp(maxy,0.0f,1.0f)*size)));
-      if (y0 > y1 || x0 > x1) continue;
+  const auto prepare = [&](const int ci) {
+    struct PatchState {
       bke::multires_layers::PolypaintBakePatch patch;
-      bke::multires_layers::PolypaintBakePatch extra_patches[3];
-      ColorPatchConsumer group_entries[4] = {{consumer, &patch}};
-      if (prepared && !color) {
-        /* Preparation may consult lazy mesh caches. Serialize only preparation;
-         * the borrowed color grids are sampled read-only after releasing the lock. */
-        std::lock_guard<std::mutex> guard(patch_prepare_mutex);
-        patch=bke::multires_layers::polypaint_bake_patch_prepare(*mmd,mesh,attribute,ci);
-        for (int i=1;i<output_count;++i) {
-          extra_patches[i-1]=bke::multires_layers::polypaint_bake_patch_prepare(*mmd,mesh,attributes[i],ci);
-          group_entries[i]={{extra_data[i-1],extra_coverage[i-1].data(),sample_count},&extra_patches[i-1]};
-        }
+      bke::multires_layers::PolypaintBakePatch extras[3];
+    };
+    PatchState state;
+    if (prepared && !color) {
+      std::lock_guard<std::mutex> guard(patch_prepare_mutex);
+      state.patch = bke::multires_layers::polypaint_bake_patch_prepare(*mmd,mesh,attribute,ci);
+      for (int i=1;i<output_count;++i) {
+        state.extras[i-1] = bke::multires_layers::polypaint_bake_patch_prepare(*mmd,mesh,attributes[i],ci);
       }
-      for (int y=y0;y<=y1;y++) for (int x=x0;x<=x1;x++) {
-        if (x == x0 && cancelled()) return;
-        const int index=y*size+x;
-        if (covered[index] == full_mask) continue;
-        for (int sy=0; sy<samples && !missing; sy++) {
-          for (int sx=0; sx<samples; sx++) {
-            const uint16_t bit = uint16_t(1u << (sy*samples+sx));
-            if (covered[index] & bit) continue;
-            float u,v,rgba[4];
-            const float px = tx+(x+(sx+0.5f)/samples)/size;
-            const float py = ty+(y+(sy+0.5f)/samples)/size;
-            if (!inverse_patch(a,b,c,d,float2(px,py),u,v)) continue;
-            u=std::clamp(u,0.0f,1.0f);v=std::clamp(v,0.0f,1.0f);
+    }
+    return [&, ci, state](int index, uint16_t bit, float u, float v) {
+      float rgba[4];
+      bool missing = false;
             if (color) {
               float values[4][4];
               for (int k = 0; k < output_count; ++k) {
                 const auto &owned = color->patches[size_t(k) * color->corners + ci];
                 if (!bke::multires_layers::polypaint_owned_bake_patch_sample(owned,u,v,values[k])) {
-                  missing = true; break;
+                  return false;
                 }
                 for (float v : values[k]) if (!std::isfinite(v)) missing = true;
-                if (missing) break;
+                if (missing) return false;
               }
-              if (missing) break;
+              if (missing) return false;
               consumer.accumulate(index,bit,values[0]);
               for (int k=1;k<output_count;++k) {
                 ColorPixelConsumer{extra_data[k-1],extra_coverage[k-1].data(),sample_count}.accumulate(index,bit,values[k]);
               }
-              continue;
+              return true;
             }
-            if (grouped) {
-              if (!sample_color_group(Span<ColorPatchConsumer>(group_entries, output_count), index, bit, u, v)) {
-                missing = true;
-                break;
-              }
-              continue;
-            }
-            if (!(prepared ?
-                bke::multires_layers::polypaint_bake_patch_sample(patch,u,v,rgba) :
-                bke::multires_layers::polypaint_sample_with_base(*mmd,mesh,attribute,ci,u,v,rgba))) {
-              missing=true;break;
-            }
-            for (int k=0;k<4;k++) if (!std::isfinite(rgba[k])) missing=true;
-            if (missing) break;
-            consumer.accumulate(index, bit, rgba);
-          }
+      if (grouped) {
+        ColorPatchConsumer entries[4] = {{consumer, &state.patch}};
+        for (int i=1;i<output_count;++i) {
+          entries[i]={{extra_data[i-1],extra_coverage[i-1].data(),sample_count},&state.extras[i-1]};
         }
+        return sample_color_group(Span<ColorPatchConsumer>(entries,output_count),index,bit,u,v);
       }
-      if (missing) break;
-    }
-    if (missing) break;
-  }
-  if (missing) failed.store(true, std::memory_order_relaxed);
+      if (!(prepared ? bke::multires_layers::polypaint_bake_patch_sample(state.patch,u,v,rgba) :
+          bke::multires_layers::polypaint_sample_with_base(*mmd,mesh,attribute,ci,u,v,rgba))) return false;
+      for (float v : rgba) if (!std::isfinite(v)) return false;
+      consumer.accumulate(index,bit,rgba);
+      return true;
+    };
+  };
+  const auto raster_band = [&](int row_begin,int row_end,Span<int> indexed_faces,bool indexed) {
+    raster_geometry_band(faces,uv,size,tx,ty,samples,full_mask,covered,failed,cancelled,prepare,
+                         row_begin,row_end,indexed_faces,indexed);
   };
   raster_dispatch_bands(faces, uv, size, ty, prepared && settings.regional, cancelled, raster_band);
   const auto abort_cancelled = [&]() {
