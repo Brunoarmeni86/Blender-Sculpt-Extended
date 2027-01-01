@@ -60,9 +60,18 @@ static bool inverse_patch(const float2 &a, const float2 &b, const float2 &c,
 /* Keep the single-tile raster kernel independent of the RNA tile selection. */
 /* Optional destinations are owned by the caller, which must roll back the
  * entire job on failure. Never pass pre-existing user images here. */
+struct BakeControl {
+  std::atomic<bool> stop{false};
+  std::atomic<int> completed_tiles{0};
+  bool cancelled() const { return stop.load(std::memory_order_relaxed); }
+};
+
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
-                                  const Span<Image *> destinations = {})
+                                  const Span<Image *> destinations = {},
+                                  BakeControl *control = nullptr)
 {
+  const auto cancelled = [&]() { return control && control->cancelled(); };
+  if (cancelled()) return OPERATOR_CANCELLED;
   Object *object = CTX_data_active_object(C);
   if (!object || object->type != OB_MESH || object->mode != OB_MODE_OBJECT) {
     BKE_report(op->reports, RPT_ERROR, "Select a mesh in Object Mode before baking Polypaint");
@@ -251,6 +260,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   const auto raster_band = [&](const int row_begin, const int row_end, const Span<int> indexed_faces, const bool indexed) {
   bool missing = false;
   for (const int index : IndexRange(indexed ? indexed_faces.size() : faces.size())) {
+    if (cancelled() || failed.load(std::memory_order_relaxed)) return;
     const int fi = indexed ? indexed_faces[index] : index;
     const IndexRange face = faces[fi];
     if (face.size() < 3) continue;
@@ -286,6 +296,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
         }
       }
       for (int y=y0;y<=y1;y++) for (int x=x0;x<=x1;x++) {
+        if (x == x0 && cancelled()) return;
         const int index=y*size+x;
         if (covered[index] == full_mask) continue;
         for (int sy=0; sy<samples && !missing; sy++) {
@@ -356,6 +367,14 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   else {
     raster_band(0, size, {}, false);
   }
+  const auto abort_cancelled = [&]() {
+    if (!cancelled()) return false;
+    discard_extras();
+    discard_output();
+    BKE_report(op->reports, RPT_INFO, "Polypaint baking cancelled");
+    return true;
+  };
+  if (abort_cancelled()) return OPERATOR_CANCELLED;
   const bool missing = failed.load(std::memory_order_relaxed);
   const int painted = int(std::count_if(covered.begin(), covered.end(),
                                         [](const uint16_t value) { return value != 0; }));
@@ -376,6 +395,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     }
   }
   for (int i=0;i<pixels_num;i++) {
+    if ((i & 65535) == 0 && abort_cancelled()) return OPERATOR_CANCELLED;
     consumer.finalize(i);
     for (int j=0;j<output_count-1;++j) {
       ColorPixelConsumer{extra_data[j], extra_coverage[j].data(), sample_count}.finalize(i);
@@ -388,6 +408,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
         (y && !covered[i-size]) || (y+1<size && !covered[i+size])) frontier.push_back(i);
   }
   for(int step=0;step<RNA_int_get(op->ptr,"margin") && !frontier.empty();step++) {
+    if (abort_cancelled()) return OPERATOR_CANCELLED;
     std::vector<int> next;
     for(int i:frontier) {
       const int x=i%size,y=i/size;
@@ -398,6 +419,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     }
     frontier.swap(next);
   }
+  if (abort_cancelled()) return OPERATOR_CANCELLED;
   if (!direct) {
     if (!create_output()) return OPERATOR_CANCELLED;
     std::copy_n(pixels, int64_t(pixels_num)*4, image_pixels);
@@ -431,7 +453,8 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
 static wmOperatorStatus bake_tiles(bContext *C,
                                    wmOperator *op,
                                    const Span<int> tiles,
-                                   const int output_count)
+                                   const int output_count,
+                                   BakeControl *control = nullptr)
 {
   if (tiles.is_empty() || output_count < 1 || output_count > 4) {
     return OPERATOR_CANCELLED;
@@ -500,10 +523,13 @@ static wmOperatorStatus bake_tiles(bContext *C,
   }
   if (output != output_count) return OPERATOR_CANCELLED;
   for (const int number : tiles) {
-    if (bake_tile(C, op, number, Span<Image *>(job.images, output_count)) != OPERATOR_FINISHED) {
+    if (control && control->cancelled()) return OPERATOR_CANCELLED;
+    if (bake_tile(C, op, number, Span<Image *>(job.images, output_count), control) != OPERATOR_FINISHED) {
       return OPERATOR_CANCELLED;
     }
+    if (control) control->completed_tiles.fetch_add(1, std::memory_order_relaxed);
   }
+  if (control && control->cancelled()) return OPERATOR_CANCELLED;
   for (int i = 0; i < output_count; ++i) {
     id_us_min(&job.images[i]->id);
     id_fake_user_set(&job.images[i]->id);
