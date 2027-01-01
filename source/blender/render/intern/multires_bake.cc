@@ -5335,12 +5335,31 @@ struct MultiresBakePrepared {
   render::BakeGeometrySettings geometry{};
   std::unique_ptr<Mesh, MeshRelease> level_mesh;
   render::BakeReferenceCache reference;
+  /* Optional second reference, allocated only for a mixed reference batch.
+   * Both caches must retire before the private level mesh. */
+  std::unique_ptr<render::BakeReferenceCache> alternate_reference;
   render::BakeOwnedSamples samples;
   eBakeType type = R_BAKE_NORMALS;
   eBakeSpace space = R_BAKE_SPACE_OBJECT;
   bool use_low_resolution_mesh = false;
   bool consumed = false;
   int pass_count = 1;
+
+  render::BakeReferenceCache *reference_for(const bool high)
+  {
+    if (reference.ready && reference.high_reference == high) return &reference;
+    if (alternate_reference && alternate_reference->ready &&
+        alternate_reference->high_reference == high) {
+      return alternate_reference.get();
+    }
+    return nullptr;
+  }
+
+  void clear_references()
+  {
+    alternate_reference.reset();
+    reference.clear();
+  }
 };
 
 /* Pass-local image buffers and output extrema are never shared. Reference
@@ -7324,7 +7343,7 @@ bool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &p
   const bool ok = raster_prepared_pass(bake, prepared.geometry, prepared.samples.view(),
                                       prepared.level_mesh.get(), prepared.reference,
                                       false, true, true, [&]() { prepared.samples.clear(); });
-  prepared.reference.clear();
+  prepared.clear_references();
   prepared.samples.clear();
   prepared.level_mesh.reset();
   return ok;
@@ -7371,7 +7390,7 @@ bool RE_multires_bake_prepared_group(MutableSpan<MultiresBakeRender> passes,
       break;
     }
   }
-  prepared.reference.clear();
+  prepared.clear_references();
   prepared.samples.clear();
   prepared.level_mesh.reset();
   return ok;
