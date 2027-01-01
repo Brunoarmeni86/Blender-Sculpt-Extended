@@ -99,7 +99,12 @@ struct BakeControl {
   std::atomic<int> total_tiles{0};
   std::atomic<int> active_tile{0};
   std::atomic<int> completed_tiles{0};
-  bool cancelled() const { return stop.load(std::memory_order_relaxed); }
+  /* Borrowed only for a synchronous invocation; owner outlives all raster workers. */
+  const std::atomic<bool> *external_stop = nullptr;
+  bool cancelled() const {
+    return stop.load(std::memory_order_relaxed) ||
+           (external_stop && external_stop->load(std::memory_order_relaxed));
+  }
 };
 
 /* Owned UV/topology snapshot; no borrowed UV attribute storage survives capture.
