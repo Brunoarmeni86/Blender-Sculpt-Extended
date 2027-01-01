@@ -14,6 +14,7 @@ namespace blender {
 
 struct Depsgraph;
 struct Main;
+struct Image;
 struct Mesh;
 struct Object;
 struct RegionView3D;
@@ -26,6 +27,17 @@ struct wmKeyConfig;
 struct wmOperator;
 
 namespace ed::sculpt_paint {
+
+/** Fixed-capacity handoff of newly allocated, unpublished Polypaint images.
+ * Main thread only. Each entry retains its initial allocation user.
+ * The caller must adopt or roll back every returned image by session identity.
+ * No pre-existing image may be included. */
+struct PolypaintBakeOutputs {
+  Image *images[4] = {};
+  unsigned int session_uids[4] = {};
+  int count = 0;
+};
+
 
 /** Read-only opt-in test for retaining a completed Multires evaluation on file load. */
 bool object_sculpt_mode_restore_reuse_ready(Depsgraph &depsgraph, Scene &scene, Object &ob);
