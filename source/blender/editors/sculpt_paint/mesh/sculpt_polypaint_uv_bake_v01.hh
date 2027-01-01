@@ -428,7 +428,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
 }
 /* Job-owned native UDIM destinations. The caller supplies sorted, unique
  * occupied tiles and the resolved attribute count. No user images are reused. */
-[[maybe_unused]] static wmOperatorStatus bake_tiles(bContext *C,
+static wmOperatorStatus bake_tiles(bContext *C,
                                    wmOperator *op,
                                    const Span<int> tiles,
                                    const int output_count)
@@ -515,7 +515,95 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
 
 static wmOperatorStatus exec(bContext *C, wmOperator *op)
 {
-  return bake_tile(C, op, RNA_int_get(op->ptr, "tile"));
+  if (!RNA_boolean_get(op->ptr, "auto_udim")) {
+    return bake_tile(C, op, RNA_int_get(op->ptr, "tile"));
+  }
+  Object *object = CTX_data_active_object(C);
+  if (!object || object->type != OB_MESH || object->mode != OB_MODE_OBJECT) {
+    return OPERATOR_CANCELLED;
+  }
+  const Mesh &mesh = *id_cast<Mesh *>(object->data);
+  char uv_name[256] = {};
+  RNA_string_get(op->ptr, "uv_map", uv_name);
+  if (!uv_name[0]) {
+    const char *active = CustomData_get_active_layer_name(&mesh.corner_data, CD_PROP_FLOAT2);
+    if (active) BLI_strncpy(uv_name, active, sizeof(uv_name));
+  }
+  const auto uv = mesh.attributes().lookup<float2>(uv_name, bke::AttrDomain::Corner);
+  if (!uv || (*uv).size() != mesh.corners_num) return OPERATOR_CANCELLED;
+  for (int i = 0; i < mesh.corners_num; ++i) {
+    const float2 p = (*uv)[i];
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) ||
+        p.x < 0 || p.x > 10 || p.y < 0 || p.y > 100) {
+      BKE_report(op->reports, RPT_ERROR, "UV outside supported UDIM range");
+      return OPERATOR_CANCELLED;
+    }
+  }
+  bool occupied[1000] = {};
+  /* Clip the actual corner patch footprint, not just its vertices.
+   * The raster kernel uses the same center and edge midpoints. */
+  for (const IndexRange face : mesh.faces()) {
+    if (face.size() < 3) continue;
+    float2 center(0.0f);
+    for (int ci : face) center += (*uv)[ci]/float(face.size());
+    for (int local = 0; local < face.size(); ++local) {
+      const int ci = face.start()+local;
+      const float2 a = center;
+      const float2 b = ((*uv)[ci]+(*uv)[face.start()+(local+1)%face.size()])*0.5f;
+      const float2 c = ((*uv)[ci]+(*uv)[face.start()+(local+face.size()-1)%face.size()])*0.5f;
+      const float2 d = (*uv)[ci];
+      const int xmin = std::max(0,int(std::floor(std::min({a.x,b.x,c.x,d.x}))));
+      const int xmax = std::min(9,int(std::ceil(std::max({a.x,b.x,c.x,d.x})))-1);
+      const int ymin = std::max(0,int(std::floor(std::min({a.y,b.y,c.y,d.y}))));
+      const int ymax = std::min(99,int(std::ceil(std::max({a.y,b.y,c.y,d.y})))-1);
+      for (int y=ymin; y<=ymax; ++y) for (int x=xmin; x<=xmax; ++x) {
+        if (occupied[x+10*y]) continue;
+        struct Point { double x,y; };
+        Point p[16] = {{a.x,a.y},{b.x,b.y},{d.x,d.y},{c.x,c.y}};
+        int n=4;
+        for (int edge=0; edge<4 && n; ++edge) {
+          Point q[16]; int m=0;
+          const auto distance = [&](Point v) {
+            switch(edge) {
+              case 0: return v.x-x;
+              case 1: return x+1-v.x;
+              case 2: return v.y-y;
+              default: return y+1-v.y;
+            }
+          };
+          for (int i=0;i<n;++i) {
+            const Point u=p[i],v=p[(i+1)%n];
+            const double du=distance(u),dv=distance(v);
+            if (du>=0) q[m++]=u;
+            if ((du>=0)!=(dv>=0)) {
+              const double t=du/(du-dv);
+              q[m++]={u.x+t*(v.x-u.x),u.y+t*(v.y-u.y)};
+            }
+          }
+          n=m; std::copy_n(q,n,p);
+        }
+        double area=0;
+        for (int i=1;i+1<n;++i) {
+          area+=(p[i].x-p[0].x)*(p[i+1].y-p[0].y)-
+                (p[i].y-p[0].y)*(p[i+1].x-p[0].x);
+        }
+        if (area!=0) occupied[x+10*y]=true;
+      }
+    }
+  }
+  std::vector<int> tiles;
+  for (int i=0;i<1000;++i) if (occupied[i]) tiles.push_back(1001+i);
+  if (tiles.empty()) {
+    BKE_report(op->reports,RPT_ERROR,"No occupied Polypaint UDIM tiles");
+    return OPERATOR_CANCELLED;
+  }
+  int output_count=1;
+  for (const char *property : {"attribute_2","attribute_3","attribute_4"}) {
+    char name[256]={};
+    RNA_string_get(op->ptr,property,name);
+    if (name[0]) ++output_count;
+  }
+  return bake_tiles(C,op,Span<int>(tiles.data(),tiles.size()),output_count);
 }
 } // namespace blender::ed::sculpt_paint::polypaint_uv_v01
 
@@ -538,6 +626,7 @@ static void SCULPT_OT_multires_polypaint_uv_bake_v01(wmOperatorType *ot)
   RNA_def_string(ot->srna,"attribute_4",nullptr,256,"Color Attribute 4","Optional fourth output");
   RNA_def_string(ot->srna,"uv_map",nullptr,256,"UV Map","Empty uses active UV map; V01 uses bilinear cage UV patches");
   RNA_def_int(ot->srna,"resolution",2048,64,16384,"Resolution","Square image size (subject to memory admission)",64,16384);
+  RNA_def_boolean(ot->srna,"auto_udim",false,"Automatic UDIM","Bake occupied UV tiles into native tiled images");
   RNA_def_int(ot->srna,"tile",1001,1001,2000,"UDIM Tile","One separate image per invocation",1001,1100);
   RNA_def_int(ot->srna,"samples",2,1,4,"Samples per Axis","1 to 4 samples per axis",1,4);
   RNA_def_int(ot->srna,"margin",8,0,64,"Margin","Pixel dilation within this tile",0,32);
