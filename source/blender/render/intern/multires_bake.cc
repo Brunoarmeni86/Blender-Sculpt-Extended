@@ -6086,6 +6086,7 @@ static FusionPairStatus try_fusion_pair(MultiresBakeRender &a,
 static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                                         const render::BakeGeometrySettings &geometry,
                                         const SubdivCCG &ccg,
+                                        const BakeSampledSurface &shared_samples,
                                         const Mesh &source_cage,
                                         Mesh &level_mesh,
                                         render::BakeReferenceCache &reference,
@@ -6248,7 +6249,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
     bool wrote_tile = false;
     for (ImageTile &tile : images[0]->tiles) {
       const FusionPairStatus status = try_fusion_group(
-          group, geometry, ccg, source_cage, level_mesh, reference, tile.tile_number,
+          group, geometry, ccg, shared_samples, source_cage, level_mesh, reference, tile.tile_number,
           scalar_index >= 0 ? &scalar_result : nullptr);
       if (status != FusionPairStatus::Done) {
         return wrote_tile ? FusionPairStatus::Failed : status;
@@ -6399,7 +6400,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                  int(retain_reference), static_cast<unsigned long long>(reference_estimate),
                  static_cast<unsigned long long>(reference_budget));
   }
-  const BakeSampledSurface samples = sampled_surface_view(ccg);
+  const BakeSampledSurface &samples = shared_samples;
   for (auto &pass : group) {
     if (!sampled_surface_valid(samples, pass.type)) {
       /* ReferenceExitCleanup clears after local destructors. */
@@ -7182,7 +7183,8 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
       bool done = false;
       for (int64_t count = limit; count >= 2; --count) {
         const FusionPairStatus status = try_fusion_group(
-            passes.slice(i, count), geometry, *subdiv_ccg, *source_cage, *bake_level_mesh, reference);
+            passes.slice(i, count), geometry, *subdiv_ccg, sampled_surface_view(*subdiv_ccg),
+            *source_cage, *bake_level_mesh, reference);
         if (status == FusionPairStatus::Failed) { return false; }
         if (status == FusionPairStatus::Done) {
           if (last_normal_pass >= i && last_normal_pass < i + count && i + count < passes.size()) {
