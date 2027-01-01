@@ -7419,6 +7419,7 @@ MultiresBakePrepared *RE_multires_bake_prepare_group(MutableSpan<MultiresBakeRen
 
 bool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &prepared)
 {
+  using render::multiresbake_test_break;
   if (prepared.pass_count != 1 || prepared.consumed || !prepared.level_mesh || bake.base_mesh || bake.multires_modifier ||
       bake.shrinkwrap_depsgraph || bake.shrinkwrap_object || bake.shrinkwrap_modifier ||
       bake.type != prepared.type || bake.displacement_space != prepared.space ||
