@@ -131,10 +131,13 @@
 
 namespace blender::ed::sculpt_paint {
 
-bool polypaint_bake_unpublished(bContext *C, wmOperator *op, PolypaintBakeOutputs &outputs)
+bool polypaint_bake_unpublished(bContext *C, wmOperator *op, PolypaintBakeOutputs &outputs,
+                               const std::atomic<bool> *stop)
 {
   if (!C || !op || !op->ptr || outputs.count != 0) return false;
   polypaint_uv_v01::BakeControl control;
+  control.external_stop = stop;
+  if (control.cancelled()) return false;
   try {
     return polypaint_uv_v01::execute_job(C,op,control,false,&outputs)==OPERATOR_FINISHED;
   }
