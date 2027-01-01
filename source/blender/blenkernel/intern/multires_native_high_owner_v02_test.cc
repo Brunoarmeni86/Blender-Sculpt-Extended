@@ -1,0 +1,510 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "testing/testing.h"
+#include "multires_native_high_owner_v02.hh"
+
+namespace blender::bke::multires_layers::tests {
+
+namespace high = resident_high;
+
+TEST(MultiresNativeHighOwnerV02, AdoptShareDetachRelease)
+{
+  unsigned int master_hidden = 3, reader_hidden = 7;
+  MDisps master{4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 native test"), &master_hidden};
+  MDisps reader{4, 2, nullptr, &reader_hidden};
+  ASSERT_NE(master.disps, nullptr);
+  master.disps[1][2] = 5;
+  auto *original = master.disps;
+  SharedDisplacementPage a, b;
+  ASSERT_TRUE(high::adopt_exclusive(master, a));
+  ASSERT_TRUE(high::share_into(master, a, reader, b));
+  EXPECT_EQ(reader.disps, original);
+  auto *write = high::ensure_mutable(master, a);
+  ASSERT_NE(write, nullptr);
+  EXPECT_NE(write, original);
+  write[1][2] = 9;
+  EXPECT_EQ(master.disps, write);
+  EXPECT_EQ(reader.disps[1][2], 5);
+  EXPECT_EQ(master.hidden, &master_hidden);
+  EXPECT_EQ(reader.hidden, &reader_hidden);
+  ASSERT_TRUE(high::release(master, a));
+  EXPECT_EQ(master.disps, nullptr);
+  EXPECT_EQ(reader.disps, original);
+  ASSERT_TRUE(high::release(reader, b));
+  EXPECT_EQ(reader.disps, nullptr);
+  EXPECT_EQ(reader.totdisp, 4);
+  EXPECT_EQ(reader.level, 2);
+}
+
+TEST(MultiresNativeHighOwnerV02, RejectUnmanagedOrMismatched)
+{
+  MDisps unmanaged{4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 native unmanaged"), nullptr};
+  MDisps empty{4, 2, nullptr, nullptr};
+  ASSERT_NE(unmanaged.disps, nullptr);
+  const auto *original = unmanaged.disps;
+  SharedDisplacementPage a, b;
+  EXPECT_FALSE(high::share_into(unmanaged, a, empty, b));
+  EXPECT_FALSE(high::release(unmanaged, a));
+  EXPECT_EQ(high::ensure_mutable(unmanaged, a), nullptr);
+  EXPECT_EQ(unmanaged.disps, original);
+  ASSERT_TRUE(high::adopt_exclusive(unmanaged, a));
+  MDisps wrong{3, 2, nullptr, nullptr};
+  EXPECT_FALSE(high::share_into(unmanaged, a, wrong, b));
+  EXPECT_FALSE(high::exchange(unmanaged, a, wrong, b));
+  auto wrong_page = SharedDisplacementPage::zeroed(3);
+  EXPECT_FALSE(high::replace_prepared(unmanaged, a, std::move(wrong_page)));
+  EXPECT_NE(wrong_page.data(), nullptr);
+  ASSERT_TRUE(high::release(unmanaged, a));
+}
+
+TEST(MultiresNativeHighOwnerV02, ExchangeAndPreparedReplacement)
+{
+  unsigned int hidden_a = 1, hidden_b = 2;
+  MDisps a{4, 2, nullptr, &hidden_a}, b{4, 2, nullptr, &hidden_b};
+  SharedDisplacementPage a_owner, b_owner;
+  auto first = SharedDisplacementPage::zeroed(4);
+  ASSERT_NE(first.data(), nullptr);
+  auto *p = first.ensure_mutable();
+  p[3][2] = 4;
+  ASSERT_TRUE(high::replace_prepared(a, a_owner, std::move(first)));
+  auto snapshot = a_owner;
+  ASSERT_TRUE(high::exchange(a, a_owner, b, b_owner));
+  EXPECT_EQ(a.disps, nullptr);
+  EXPECT_EQ(b.disps, p);
+  EXPECT_EQ(a.hidden, &hidden_a);
+  EXPECT_EQ(b.hidden, &hidden_b);
+  ASSERT_TRUE(high::release(b, b_owner));
+  EXPECT_EQ(snapshot.data()[3][2], 4);
+  EXPECT_EQ(snapshot.data(), p);
+}
+
+TEST(MultiresNativeHighOwnerV02, LegacyPublishAndRelease)
+{
+  unsigned int hidden = 1;
+  MDisps grid{4, 2, nullptr, &hidden};
+  auto *staged = MEM_new_array_zeroed<float[3]>(4, "M05 legacy publish");
+  ASSERT_NE(staged, nullptr);
+  staged[2][1] = 9;
+  const auto *original = staged;
+  high::legacy_publish_missing(grid, staged);
+  EXPECT_EQ(staged, nullptr);
+  EXPECT_EQ(grid.disps, original);
+  EXPECT_EQ(grid.disps[2][1], 9);
+  high::legacy_release(grid);
+  high::legacy_release(grid);
+  EXPECT_EQ(grid.disps, nullptr);
+  EXPECT_EQ(grid.hidden, &hidden);
+  EXPECT_EQ(grid.level, 2);
+}
+
+TEST(MultiresNativeHighOwnerV02, LegacyExchangePreservesMetadata)
+{
+  unsigned int hidden_a = 1, hidden_b = 2;
+  MDisps a{4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 legacy exchange"), &hidden_a};
+  MDisps b{4, 2, nullptr, &hidden_b};
+  ASSERT_NE(a.disps, nullptr);
+  const auto *original = a.disps;
+  high::legacy_exchange(a, b);
+  EXPECT_EQ(a.disps, nullptr);
+  EXPECT_EQ(b.disps, original);
+  EXPECT_EQ(a.hidden, &hidden_a);
+  EXPECT_EQ(b.hidden, &hidden_b);
+  high::legacy_release(b);
+}
+
+TEST(MultiresNativeHighOwnerV02, LegacyRemapTransfersCompleteDescriptor)
+{
+  unsigned int hidden = 5;
+  MDisps src{4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 legacy remap"), &hidden};
+  MDisps dst{4, 2, nullptr, nullptr};
+  ASSERT_NE(src.disps, nullptr);
+  const auto *original = src.disps;
+  high::legacy_transfer_descriptor(dst, src);
+  EXPECT_EQ(dst.disps, original);
+  EXPECT_EQ(dst.hidden, &hidden);
+  EXPECT_EQ(dst.totdisp, 4);
+  EXPECT_EQ(src.disps, nullptr);
+  EXPECT_EQ(src.hidden, nullptr);
+  EXPECT_EQ(src.totdisp, 0);
+  high::legacy_release(dst);
+}
+
+
+TEST(MultiresNativeHighOwnerV02, DirectorySnapshotAndDetach)
+{
+  float values[2][3] = {{1, 2, 3}, {4, 5, 6}};
+  MDisps source[2] = {{2, 1, values, nullptr}, {2, 1, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  auto snapshot = master;
+  EXPECT_NE(master.data(), snapshot.data());
+  EXPECT_NE(master.data()[0].disps, values);
+  EXPECT_EQ(master.data()[0].disps, snapshot.data()[0].disps);
+  auto *write = master.prepare_existing_write(0);
+  ASSERT_NE(write, nullptr);
+  write[0][0] = 9;
+  EXPECT_EQ(snapshot.data()[0].disps[0][0], 1);
+  EXPECT_EQ(master.data()[0].disps[0][0], 9);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+  EXPECT_EQ(master.prepare_existing_write(1), nullptr);
+  ASSERT_TRUE(master.replace(0, {}));
+  EXPECT_EQ(snapshot.data()[0].disps[1][2], 6);
+}
+
+TEST(MultiresNativeHighOwnerV02, DirectoryRejectsHiddenBeforePublication)
+{
+  float values[2][3] = {{1, 2, 3}, {4, 5, 6}};
+  unsigned int hidden = 1;
+  MDisps source{2, 1, values, nullptr};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(&source, 1));
+  const auto *old = master.data()[0].disps;
+  source.hidden = &hidden;
+  EXPECT_FALSE(master.initialize_from_legacy(&source, 1));
+  EXPECT_EQ(master.data()[0].disps, old);
+  EXPECT_EQ(master.data()[0].disps[1][2], 6);
+}
+
+
+TEST(MultiresNativeHighOwnerV02, RegionalExchangeRollback)
+{
+  float values[2][3] = {{1, 2, 3}, {4, 5, 6}};
+  MDisps source[2] = {{2, 1, values, nullptr}, {2, 1, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  auto snapshot = master;
+  auto replacement = SharedDisplacementPage::zeroed(2);
+  ASSERT_NE(replacement.data(), nullptr);
+  const auto *new_data = replacement.data();
+  std::vector<high::NativeHighDirectory::StagedPage> staged;
+  staged.push_back({0, {}});
+  staged.push_back({1, std::move(replacement)});
+  ASSERT_TRUE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps, nullptr);
+  EXPECT_EQ(master.data()[1].disps, new_data);
+  EXPECT_EQ(staged[0].page.data(), snapshot.data()[0].disps);
+  ASSERT_TRUE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps, snapshot.data()[0].disps);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+  EXPECT_EQ(staged[1].page.data(), new_data);
+  staged.push_back({2, {}});
+  EXPECT_FALSE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps, snapshot.data()[0].disps);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+}
+
+TEST(MultiresNativeHighOwnerV02, DirectoryTakeExclusiveWithoutPayloadCopy)
+{
+  MDisps source[3] = {{4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 take"), nullptr},
+                      {4, 2, nullptr, nullptr},
+                      {4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 take"), nullptr}};
+  ASSERT_NE(source[0].disps, nullptr);
+  ASSERT_NE(source[2].disps, nullptr);
+  source[0].disps[1][2] = 7;
+  source[2].disps[0][0] = 11;
+  const auto *a = source[0].disps;
+  const auto *b = source[2].disps;
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.take_exclusive_legacy(source, 3));
+  EXPECT_EQ(source[0].disps, nullptr);
+  EXPECT_EQ(source[2].disps, nullptr);
+  EXPECT_EQ(master.data()[0].disps, a);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+  EXPECT_EQ(master.data()[2].disps, b);
+  auto snapshot = master;
+  auto *write = master.prepare_existing_write(0);
+  ASSERT_NE(write, nullptr);
+  EXPECT_NE(write, a);
+  write[1][2] = 13;
+  EXPECT_EQ(snapshot.data()[0].disps[1][2], 7);
+  EXPECT_EQ(master.data()[2].disps, b);
+  auto moved = std::move(master);
+  EXPECT_EQ(master.size(), 0);
+  EXPECT_EQ(moved.data()[0].disps[1][2], 13);
+}
+
+TEST(MultiresNativeHighOwnerV02, DirectoryTakeRejectsDuplicateAndInvalidExtent)
+{
+  auto *values = MEM_new_array_zeroed<float[3]>(4, "M05 take reject");
+  ASSERT_NE(values, nullptr);
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, values, nullptr}};
+  high::NativeHighDirectory master(0);
+  EXPECT_FALSE(master.take_exclusive_legacy(source, 2));
+  EXPECT_EQ(source[0].disps, values);
+  EXPECT_EQ(source[1].disps, values);
+  source[1].disps = MEM_new_array_zeroed<float[3]>(4, "M05 take extent");
+  ASSERT_NE(source[1].disps, nullptr);
+  const auto *second = source[1].disps;
+  source[1].totdisp = 1000000;
+  EXPECT_FALSE(master.take_exclusive_legacy(source, 2));
+  EXPECT_EQ(master.size(), 0);
+  EXPECT_EQ(source[0].disps, values);
+  EXPECT_EQ(source[1].disps, second);
+  high::legacy_release(source[0]);
+  high::legacy_release(source[1]);
+}
+
+TEST(MultiresNativeHighOwnerV02, RegionalExchangeRejectsDuplicateAndWrongExtent)
+{
+  float values[4][3] = {};
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  const auto *old = master.data()[0].disps;
+  std::vector<high::NativeHighDirectory::StagedPage> staged;
+  staged.push_back({0, {}});
+  staged.push_back({0, {}});
+  EXPECT_FALSE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps, old);
+  staged[1].grid = 1;
+  staged[1].page = SharedDisplacementPage::zeroed(3);
+  ASSERT_NE(staged[1].page.data(), nullptr);
+  EXPECT_FALSE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps, old);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+}
+
+TEST(MultiresNativeHighOwnerV02, DirectoryExclusiveRoundTrip)
+{
+  MDisps source[2] = {{4, 2, MEM_new_array_zeroed<float[3]>(4, "M05 return"), nullptr},
+                      {4, 2, nullptr, nullptr}};
+  ASSERT_NE(source[0].disps, nullptr);
+  source[0].disps[2][1] = 17;
+  const auto *original = source[0].disps;
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.take_exclusive_legacy(source, 2));
+  ASSERT_TRUE(master.return_exclusive_legacy(source, 2));
+  EXPECT_EQ(source[0].disps, original);
+  EXPECT_EQ(source[0].disps[2][1], 17);
+  EXPECT_EQ(source[1].disps, nullptr);
+  EXPECT_EQ(master.data()[0].disps, nullptr);
+  high::legacy_release(source[0]);
+}
+
+TEST(MultiresNativeHighOwnerV02, DirectoryReturnRejectsSharedAndInvalidDestination)
+{
+  float values[4][3] = {};
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, values, nullptr}};
+  MDisps destination[2] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  const auto *first = master.data()[0].disps;
+  const auto *second = master.data()[1].disps;
+  {
+    auto snapshot = master;
+    EXPECT_FALSE(master.return_exclusive_legacy(destination, 2));
+    EXPECT_EQ(snapshot.data()[0].disps, first);
+  }
+  destination[1].totdisp = 3;
+  EXPECT_FALSE(master.return_exclusive_legacy(destination, 2));
+  EXPECT_EQ(destination[0].disps, nullptr);
+  EXPECT_EQ(destination[1].disps, nullptr);
+  EXPECT_EQ(master.data()[0].disps, first);
+  EXPECT_EQ(master.data()[1].disps, second);
+  destination[1].totdisp = 4;
+  ASSERT_TRUE(master.return_exclusive_legacy(destination, 2));
+  EXPECT_EQ(destination[0].disps, first);
+  EXPECT_EQ(destination[1].disps, second);
+  high::legacy_release(destination[0]);
+  high::legacy_release(destination[1]);
+}
+
+TEST(MultiresNativeHighOwnerV02, LegacyExportPreservesSharedSnapshot)
+{
+  float values[4][3] = {};
+  values[2][1] = 19;
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, nullptr, nullptr}};
+  MDisps destination[2] = {{4, 2, nullptr, nullptr}, {4, 2, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  auto snapshot = master;
+  ASSERT_TRUE(master.copy_to_empty_legacy(destination, 2));
+  ASSERT_NE(destination[0].disps, nullptr);
+  EXPECT_NE(destination[0].disps, snapshot.data()[0].disps);
+  EXPECT_EQ(destination[0].disps[2][1], 19);
+  EXPECT_EQ(destination[1].disps, nullptr);
+  destination[0].disps[2][1] = 23;
+  EXPECT_EQ(snapshot.data()[0].disps[2][1], 19);
+  EXPECT_FALSE(master.copy_to_empty_legacy(destination, 2));
+  EXPECT_EQ(destination[0].disps[2][1], 23);
+  high::legacy_release(destination[0]);
+  destination[1].totdisp = 3;
+  EXPECT_FALSE(master.copy_to_empty_legacy(destination, 2));
+  EXPECT_EQ(destination[0].disps, nullptr);
+  EXPECT_EQ(destination[1].disps, nullptr);
+}
+
+TEST(MultiresNativeHighOwnerV02, RegionalPreparePublishAndRollback)
+{
+  float values[4][3] = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}, {10, 11, 12}};
+  MDisps source[3] = {{4, 2, values, nullptr},
+                      {4, 2, nullptr, nullptr},
+                      {4, 2, values, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 3));
+  auto snapshot = master;
+  std::vector<high::NativeHighDirectory::StagedPage> staged;
+  ASSERT_TRUE(master.prepare_region_write({0, 1}, staged));
+  ASSERT_EQ(staged.size(), 2);
+  EXPECT_EQ(staged[0].grid, 0);
+  EXPECT_EQ(staged[1].grid, 1);
+  EXPECT_EQ(staged[1].page.data(), nullptr);
+  EXPECT_NE(staged[0].page.data(), snapshot.data()[0].disps);
+  EXPECT_EQ(master.data()[0].disps, snapshot.data()[0].disps);
+  auto *write = staged[0].page.ensure_mutable();
+  ASSERT_NE(write, nullptr);
+  for (int i = 0; i < 4; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      EXPECT_EQ(write[i][j], values[i][j]);
+    }
+  }
+  write[2][1] = 42;
+  ASSERT_TRUE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps[2][1], 42);
+  EXPECT_EQ(snapshot.data()[0].disps[2][1], 8);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+  EXPECT_EQ(master.data()[2].disps, snapshot.data()[2].disps);
+  ASSERT_TRUE(master.exchange_region(staged));
+  EXPECT_EQ(master.data()[0].disps, snapshot.data()[0].disps);
+  EXPECT_EQ(staged[0].page.data()[2][1], 42);
+}
+
+TEST(MultiresNativeHighOwnerV02, RegionalPrepareRejectsInvalidWithoutMutation)
+{
+  float values[4][3] = {};
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  std::vector<high::NativeHighDirectory::StagedPage> staged;
+  ASSERT_TRUE(master.prepare_region_write({0}, staged));
+  const auto *old = staged[0].page.data();
+  const auto *original = master.data()[0].disps;
+  EXPECT_FALSE(master.prepare_region_write({0, 0}, staged));
+  EXPECT_FALSE(master.prepare_region_write({1, 0}, staged));
+  EXPECT_FALSE(master.prepare_region_write({0, 2}, staged));
+  ASSERT_EQ(staged.size(), 1);
+  EXPECT_EQ(staged[0].page.data(), old);
+  EXPECT_EQ(master.data()[0].disps, original);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+  ASSERT_TRUE(master.prepare_region_write({}, staged));
+  EXPECT_TRUE(staged.empty());
+  EXPECT_EQ(master.data()[0].disps, original);
+}
+
+TEST(MultiresNativeHighOwnerV02, CheckedRegionalWriteRejectsStaleBinding)
+{
+  float values[4][3] = {};
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, values, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  high::NativeHighDirectory::RegionalWrite transaction;
+  ASSERT_TRUE(master.prepare_checked_region_write({0, 1}, transaction));
+  const auto *first = master.data()[0].disps;
+  auto *write = master.prepare_existing_write(1);
+  ASSERT_NE(write, nullptr);
+  write[0][0] = 17;
+  EXPECT_FALSE(master.publish_checked_region_write(transaction));
+  EXPECT_EQ(master.data()[0].disps, first);
+  EXPECT_EQ(master.data()[1].disps, write);
+  EXPECT_EQ(master.data()[1].disps[0][0], 17);
+  EXPECT_EQ(transaction.expected.size(), 2);
+}
+
+TEST(MultiresNativeHighOwnerV02, CheckedRegionalWritePublishOnceAndRollback)
+{
+  float values[4][3] = {};
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, nullptr, nullptr}};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(source, 2));
+  high::NativeHighDirectory::RegionalWrite transaction;
+  ASSERT_TRUE(master.prepare_checked_region_write({0, 1}, transaction));
+  const auto *original = master.data()[0].disps;
+  auto *write = transaction.staged[0].page.ensure_mutable();
+  ASSERT_NE(write, nullptr);
+  write[0][0] = 23;
+  ASSERT_TRUE(master.publish_checked_region_write(transaction));
+  EXPECT_EQ(master.data()[0].disps[0][0], 23);
+  EXPECT_EQ(transaction.staged[0].page.data(), original);
+  EXPECT_TRUE(transaction.expected.empty());
+  EXPECT_FALSE(master.publish_checked_region_write(transaction));
+  EXPECT_EQ(master.data()[0].disps[0][0], 23);
+  ASSERT_TRUE(master.exchange_region(transaction.staged));
+  EXPECT_EQ(master.data()[0].disps, original);
+  EXPECT_EQ(master.data()[1].disps, nullptr);
+}
+
+TEST(MultiresNativeHighOwnerV02, CheckedRegionalWriteRejectsForeignDirectoryAndLayout)
+{
+  MDisps source{4, 2, nullptr, nullptr};
+  high::NativeHighDirectory master(0);
+  ASSERT_TRUE(master.initialize_from_legacy(&source, 1));
+  auto other = master;
+  high::NativeHighDirectory::RegionalWrite transaction;
+  ASSERT_TRUE(master.prepare_checked_region_write({0}, transaction));
+  EXPECT_FALSE(other.publish_checked_region_write(transaction));
+  source.totdisp = 9;
+  source.level = 3;
+  ASSERT_TRUE(master.initialize_from_legacy(&source, 1));
+  EXPECT_FALSE(master.publish_checked_region_write(transaction));
+  EXPECT_EQ(master.data()[0].totdisp, 9);
+  EXPECT_EQ(master.data()[0].disps, nullptr);
+  EXPECT_TRUE(transaction.prepared);
+}
+
+TEST(MultiresNativeHighOwnerV02, CheckedEmptyRegionalWriteIsConsumed)
+{
+  high::NativeHighDirectory master(0);
+  high::NativeHighDirectory::RegionalWrite transaction;
+  EXPECT_FALSE(master.publish_checked_region_write(transaction));
+  ASSERT_TRUE(master.prepare_checked_region_write({}, transaction));
+  ASSERT_TRUE(master.publish_checked_region_write(transaction));
+  EXPECT_FALSE(master.publish_checked_region_write(transaction));
+}
+
+TEST(MultiresNativeHighOwnerV02, PrivateReaderRetainsHighAndPreservesHidden)
+{
+  unsigned int hidden = 7;
+  float values[4][3] = {};
+  values[2][1] = 19;
+  MDisps source{4, 2, values, &hidden};
+  MDisps destination{4, 2, nullptr, &hidden};
+  {
+    high::PrivateHighReaderBinding binding;
+    {
+      high::NativeHighDirectory owner(0);
+      EXPECT_FALSE(owner.initialize_from_legacy(&source, 1));
+      ASSERT_TRUE(owner.initialize_high_snapshot(&source, 1, true));
+      EXPECT_EQ(owner.data()[0].hidden, nullptr);
+      ASSERT_TRUE(binding.bind(owner, &destination, 1));
+      EXPECT_EQ(destination.disps, owner.data()[0].disps);
+      EXPECT_FALSE(binding.bind(owner, &destination, 1));
+    }
+    ASSERT_NE(destination.disps, nullptr);
+    EXPECT_EQ(destination.disps[2][1], 19);
+    EXPECT_EQ(destination.hidden, &hidden);
+  }
+  EXPECT_EQ(destination.disps, nullptr);
+  EXPECT_EQ(destination.hidden, &hidden);
+  EXPECT_EQ(source.disps, values);
+}
+
+TEST(MultiresNativeHighOwnerV02, PrivateReaderRejectsPartialBinding)
+{
+  float values[4][3] = {};
+  MDisps source[2] = {{4, 2, values, nullptr}, {4, 2, values, nullptr}};
+  MDisps destination[2] = {{4, 2, nullptr, nullptr}, {9, 3, nullptr, nullptr}};
+  high::NativeHighDirectory owner(0);
+  ASSERT_TRUE(owner.initialize_from_legacy(source, 2));
+  high::PrivateHighReaderBinding binding;
+  EXPECT_FALSE(binding.bind(owner, destination, 2));
+  EXPECT_EQ(destination[0].disps, nullptr);
+  EXPECT_EQ(destination[1].disps, nullptr);
+  destination[1].totdisp = 4;
+  destination[1].level = 2;
+  ASSERT_TRUE(binding.bind(owner, destination, 2));
+  ASSERT_TRUE(binding.reset());
+  EXPECT_EQ(destination[0].disps, nullptr);
+  EXPECT_EQ(destination[1].disps, nullptr);
+  EXPECT_TRUE(binding.reset());
+}
+
+}  // namespace blender::bke::multires_layers::tests

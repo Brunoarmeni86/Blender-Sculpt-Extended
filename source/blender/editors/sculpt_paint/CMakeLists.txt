@@ -234,6 +234,9 @@ endif()
 option(WITH_SCULPT_XPBD_GRAB_EXPERIMENTAL
        "Build opt-in XPBD Grab research integration (normal mesh only)" OFF)
 if(WITH_SCULPT_XPBD_GRAB_EXPERIMENTAL)
+  message(FATAL_ERROR "TITAN Unified excludes experimental physical brushes (XPBD V12)")
+endif()
+if(WITH_SCULPT_XPBD_GRAB_EXPERIMENTAL)
   list(APPEND SRC
     "${CMAKE_SOURCE_DIR}/experimental/sculpt_physics_cpu/physics_core.cc"
     "${CMAKE_SOURCE_DIR}/experimental/sculpt_physics_cpu/physics_core.hh"
@@ -248,6 +251,9 @@ endif()
 # No CUDA, Warp Python, PBVH grids, Dyntopo or Multires support claimed.
 option(WITH_SCULPT_XPBD_GRAB_EXECUTOR_V14
        "Build opt-in native IPhysicsExecutor Grab preview (ordinary Mesh only)" OFF)
+if(WITH_SCULPT_XPBD_GRAB_EXECUTOR_V14)
+  message(FATAL_ERROR "TITAN Unified excludes experimental physical brushes (XPBD V14)")
+endif()
 if(WITH_SCULPT_XPBD_GRAB_EXECUTOR_V14)
   if(NOT WITH_SCULPT_XPBD_GRAB_EXPERIMENTAL)
     message(FATAL_ERROR "V14 Grab executor requires WITH_SCULPT_XPBD_GRAB_EXPERIMENTAL=ON")
@@ -268,6 +274,9 @@ endif()
 # standard Clay, Draw, Smooth or Clay Strips behavior.
 option(WITH_SCULPT_XPBD_OTHER_BRUSHES_V15
        "Build opt-in XPBD Clay/Draw/other sculpt brush preview (Mesh only)" OFF)
+if(WITH_SCULPT_XPBD_OTHER_BRUSHES_V15)
+  message(FATAL_ERROR "TITAN Unified excludes experimental physical brushes (XPBD V15)")
+endif()
 if(WITH_SCULPT_XPBD_OTHER_BRUSHES_V15)
   if(NOT WITH_SCULPT_XPBD_GRAB_EXECUTOR_V14)
     message(FATAL_ERROR "V15 other brushes require WITH_SCULPT_XPBD_GRAB_EXECUTOR_V14=ON")

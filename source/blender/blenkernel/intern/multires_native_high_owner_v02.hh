@@ -1,0 +1,554 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+
+#include <algorithm>
+#include <functional>
+#include <exception>
+#include <utility>
+#include <vector>
+
+#include "DNA_meshdata_types.h"
+#include "multires_shared_page_v00.hh"
+
+namespace blender::bke::multires_layers::resident_high {
+
+/* M05-V02 bridge for a native High descriptor and its explicitly associated
+ * compact token. This does not attach tokens to live layer storage yet.
+ *
+ * The caller owns descriptor lifetime and serializes token acquisition and
+ * mutable use. MDisps::disps is a borrowed mirror once a token is present,
+ * never an additional owning allocation. Hidden and CD_MDISPS base storage
+ * are outside this contract. Do not copy/free managed MDisps as raw owners. */
+/* Legacy exclusive-owner operations. These must never receive a managed
+ * descriptor (its disps pointer is then borrowed). Keeping the raw paths
+ * explicit allows call sites to be migrated before sharing is admitted. */
+inline void legacy_release(MDisps &grid)
+{
+  MEM_delete(grid.disps);
+  grid.disps = nullptr;
+}
+
+inline void legacy_publish_missing(MDisps &grid, float (*&staged)[3])
+{
+  BLI_assert(grid.disps == nullptr);
+  grid.disps = std::exchange(staged, nullptr);
+}
+
+inline void legacy_exchange(MDisps &a, MDisps &b)
+{
+  std::swap(a.disps, b.disps);
+}
+
+/* Remapping transfers both allocations and descriptor metadata. */
+inline void legacy_transfer_descriptor(MDisps &dst, MDisps &src)
+{
+  BLI_assert(&dst != &src && dst.disps == nullptr && dst.hidden == nullptr);
+  dst = src;
+  src = {};
+}
+
+inline bool layout_valid(const MDisps &grid)
+{
+  return grid.level > 0 && SharedDisplacementPage::valid_size(grid.totdisp);
+}
+
+inline bool matches(const MDisps &grid, const SharedDisplacementPage &owner)
+{
+  return layout_valid(grid) && grid.disps == owner.data() &&
+         (!grid.disps || owner.size() == grid.totdisp);
+}
+
+inline void mirror(MDisps &grid, const SharedDisplacementPage &owner)
+{
+  /* DNA has a mutable pointer field. Its mutability is governed by the
+   * owning sidecar and the external write boundary, not by this address. */
+  grid.disps = const_cast<float (*)[3]>(owner.data());
+}
+
+/* Explicit transition from a proven exclusive typed MEM allocation.
+ * Never call with a borrowed descriptor, a shallow copy or foreign allocator. */
+inline bool adopt_exclusive(MDisps &grid, SharedDisplacementPage &owner)
+{
+  if (!layout_valid(grid) || owner.data()) {
+    return false;
+  }
+  if (!grid.disps) {
+    return true;
+  }
+  if (!owner.adopt(grid.disps, grid.totdisp)) {
+    return false;
+  }
+  mirror(grid, owner);
+  return true;
+}
+
+/* Source must already be managed (or sparse); destination must be empty and
+ * have independent descriptor storage. Hidden/level/count are not copied. */
+inline bool share_into(const MDisps &src,
+                       const SharedDisplacementPage &src_owner,
+                       MDisps &dst,
+                       SharedDisplacementPage &dst_owner)
+{
+  if (&src == &dst || &src_owner == &dst_owner || !matches(src, src_owner) ||
+      !matches(dst, dst_owner) || dst.disps || src.level != dst.level ||
+      src.totdisp != dst.totdisp) {
+    return false;
+  }
+  dst_owner = src_owner;
+  mirror(dst, dst_owner);
+  return true;
+}
+
+/* Single-grid compatibility path. Multi-grid transactions must stage all
+ * necessary detaches before publishing any pointer. */
+inline float (*ensure_mutable(MDisps &grid, SharedDisplacementPage &owner))[3]
+{
+  if (!matches(grid, owner) || !grid.disps) {
+    return nullptr;
+  }
+  auto *data = owner.ensure_mutable();
+  if (data) {
+    mirror(grid, owner);
+  }
+  return data;
+}
+
+/* Publication of a completed independent replacement, or explicit sparse
+ * removal. The previous owner remains live only while another token pins it.
+ * The caller must finish its native invalidation before calling this. */
+inline bool replace_prepared(MDisps &grid,
+                             SharedDisplacementPage &owner,
+                             SharedDisplacementPage &&candidate)
+{
+  if (&owner == &candidate || !matches(grid, owner) ||
+      (candidate.data() && (candidate.size() != grid.totdisp || !candidate.is_exclusive()))) {
+    return false;
+  }
+  owner.swap(candidate);
+  mirror(grid, owner);
+  candidate = {};
+  return true;
+}
+
+inline bool exchange(MDisps &a,
+                     SharedDisplacementPage &a_owner,
+                     MDisps &b,
+                     SharedDisplacementPage &b_owner)
+{
+  if (&a == &b || &a_owner == &b_owner || !matches(a, a_owner) ||
+      !matches(b, b_owner) || a.level != b.level || a.totdisp != b.totdisp) {
+    return false;
+  }
+  a_owner.swap(b_owner);
+  mirror(a, a_owner);
+  mirror(b, b_owner);
+  return true;
+}
+
+/* Refuse unmanaged non-null payloads rather than guessing ownership. */
+inline bool release(MDisps &grid, SharedDisplacementPage &owner)
+{
+  return replace_prepared(grid, owner, SharedDisplacementPage{});
+}
+
+
+/* V04: independently owned native High descriptor snapshot. No hidden or
+ * correction ownership is implied. Never install this directory in a legacy
+ * layer whose destructor deletes raw payloads. Acquisition and writes require
+ * the same external serialization as SharedDisplacementPage. */
+class NativeHighDirectory {
+  std::vector<SharedDisplacementPage> owners_;
+  std::vector<MDisps> grids_;
+
+ public:
+  explicit NativeHighDirectory(const size_t count) : owners_(count), grids_(count) {}
+  NativeHighDirectory(const NativeHighDirectory &) = default;
+  NativeHighDirectory(NativeHighDirectory &&other) noexcept
+  {
+    owners_.swap(other.owners_);
+    grids_.swap(other.grids_);
+  }
+  NativeHighDirectory &operator=(NativeHighDirectory other) noexcept
+  {
+    owners_.swap(other.owners_);
+    grids_.swap(other.grids_);
+    return *this;
+  }
+
+  size_t size() const { return grids_.size(); }
+  const MDisps *data() const { return grids_.data(); }
+
+  /* Copy legacy bytes, never adopt an allocation of unknown provenance.
+   * Build the entire candidate before exchanging the current directory. */
+  bool initialize_from_legacy(const MDisps *source, const size_t count)
+  {
+    return initialize_high_snapshot(source, count, false);
+  }
+
+  /* High-only snapshot: hidden storage remains exclusively with the caller.
+   * The returned directory must never substitute for a complete layer.
+   * The caller must guarantee readable storage for the declared sample count.
+   * Unlike exclusive adoption, copying also accepts non-MEM input buffers. */
+  bool initialize_high_snapshot(const MDisps *source,
+                                const size_t count,
+                                const bool separate_hidden)
+  {
+    if (count && !source) {
+      return false;
+    }
+    NativeHighDirectory candidate(count);
+    for (size_t i = 0; i < count; ++i) {
+      const MDisps &src = source[i];
+      if (!layout_valid(src) || (src.hidden && !separate_hidden)) {
+        return false;
+      }
+      auto &dst = candidate.grids_[i];
+      dst.level = src.level;
+      dst.totdisp = src.totdisp;
+      if (src.disps) {
+        auto page = SharedDisplacementPage::copy_of(src.disps, src.totdisp);
+        if (!page.data() ||
+            !replace_prepared(dst, candidate.owners_[i], std::move(page))) {
+          return false;
+        }
+      }
+    }
+    *this = std::move(candidate);
+    return true;
+  }
+
+  /* Consume ONLY a proven exclusive, typed MEM allocation directory. The
+   * caller owns the source descriptors and must exclude all native readers
+   * and writers. On success the source slots become sparse: this is a
+   * destructive transfer, not a way to attach a live legacy master.
+   * No High bytes are copied; all potentially failing work precedes transfer. */
+  bool take_exclusive_legacy(MDisps *source, const size_t count)
+  {
+    if ((count && !source) || (source && source == grids_.data())) {
+      return false;
+    }
+    NativeHighDirectory candidate(count);
+    std::vector<const float (*)[3]> addresses;
+    addresses.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+      const auto &src = source[i];
+      if (!layout_valid(src) || src.hidden) {
+        return false;
+      }
+      candidate.grids_[i].level = src.level;
+      candidate.grids_[i].totdisp = src.totdisp;
+      if (src.disps) {
+        addresses.push_back(src.disps);
+      }
+    }
+    std::sort(addresses.begin(), addresses.end(), std::less<const float (*)[3]>{});
+    if (std::adjacent_find(addresses.begin(), addresses.end()) != addresses.end()) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      const auto &src = source[i];
+      if (src.disps &&
+          (MEM_allocN_len(src.disps) < size_t(src.totdisp) * sizeof(float[3]) ||
+           !candidate.owners_[i].prepare_adoption(src.totdisp))) {
+        return false;
+      }
+    }
+    for (size_t i = 0; i < count; ++i) {
+      if (source[i].disps) {
+        candidate.owners_[i].commit_adoption(source[i].disps);
+        mirror(candidate.grids_[i], candidate.owners_[i]);
+      }
+    }
+    *this = std::move(candidate);
+    return true;
+  }
+
+  /* Return an exclusively owned detached directory to legacy storage.
+   * All slots must be empty and layout-compatible. Shared pages cannot
+   * escape into raw ownership; reject the whole transaction before mutation. */
+  bool return_exclusive_legacy(MDisps *destination, const size_t count) noexcept
+  {
+    if (count != size() || (count && !destination) ||
+        (destination && destination == grids_.data())) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      const auto &dst = destination[i];
+      const auto &src = grids_[i];
+      if (dst.disps || dst.hidden || dst.level != src.level ||
+          dst.totdisp != src.totdisp || !matches(src, owners_[i]) ||
+          (src.disps && !owners_[i].is_exclusive())) {
+        return false;
+      }
+    }
+    for (size_t i = 0; i < count; ++i) {
+      auto &owner = owners_[i];
+      if (owner.info_) {
+        auto *info = const_cast<SharedDisplacementPage::PageSharingInfo *>(owner.info_);
+        destination[i].disps = std::exchange(info->data, nullptr);
+        owner = {};
+        mirror(grids_[i], owner);
+      }
+    }
+    return true;
+  }
+
+  /* Bind a private legacy descriptor array to this retained directory.
+   * The caller must keep this owner alive and unchanged until unbinding.
+   * No writer or legacy destructor may access borrowed High as owned data.
+   * Hidden remains independently owned by the destination. */
+  bool bind_private_reader(MDisps *destination, const size_t count) const noexcept
+  {
+    if (count != size() || (count && !destination) ||
+        (destination && destination == grids_.data())) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      const auto &dst = destination[i];
+      const auto &src = grids_[i];
+      if (dst.disps || dst.level != src.level || dst.totdisp != src.totdisp ||
+          !matches(src, owners_[i])) {
+        return false;
+      }
+    }
+    for (size_t i = 0; i < count; ++i) {
+      mirror(destination[i], owners_[i]);
+    }
+    return true;
+  }
+
+  /* Unlink all borrowed pointers before ordinary descriptor destruction.
+   * Refuse a changed binding without modifying any destination slot. */
+  bool unbind_private_reader(MDisps *destination, const size_t count) const noexcept
+  {
+    if (count != size() || (count && !destination) ||
+        (destination && destination == grids_.data())) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      if (!matches(destination[i], owners_[i]) ||
+          destination[i].level != grids_[i].level ||
+          destination[i].totdisp != grids_[i].totdisp) {
+        return false;
+      }
+    }
+    for (size_t i = 0; i < count; ++i) {
+      destination[i].disps = nullptr;
+    }
+    return true;
+  }
+
+  /* Prepare a legacy-owned copy for consumers that cannot retain a managed
+   * directory. Stage every allocation before publishing any destination.
+   * Unlike return_exclusive_legacy this preserves all existing snapshots. */
+  bool copy_to_empty_legacy(MDisps *destination, const size_t count) const
+  {
+    if (count != size() || (count && !destination)) {
+      return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      const auto &dst = destination[i];
+      const auto &src = grids_[i];
+      if (dst.disps || dst.hidden || dst.level != src.level ||
+          dst.totdisp != src.totdisp || !matches(src, owners_[i])) {
+        return false;
+      }
+    }
+    NativeHighDirectory candidate(0);
+    if (!candidate.initialize_from_legacy(grids_.data(), count)) {
+      return false;
+    }
+    return candidate.return_exclusive_legacy(destination, count);
+  }
+
+  /* Regional replacement of completed pages. Validate every destination
+   * before exchanging any owner. Old pages move into the caller's staging
+   * array, allowing allocation-free reverse exchange after a failed refresh.
+   * Caller must exclude readers of this directory throughout publication.
+   * Staging must be independent of this directory. */
+  struct StagedPage {
+    size_t grid;
+    SharedDisplacementPage page;
+  };
+
+  bool exchange_region(std::vector<StagedPage> &staged) noexcept
+  {
+    for (size_t i = 0; i < staged.size(); ++i) {
+      const auto &entry = staged[i];
+      if (entry.grid >= size() || (i && staged[i - 1].grid >= entry.grid)) {
+        return false;
+      }
+      const auto &grid = grids_[entry.grid];
+      if (!matches(grid, owners_[entry.grid]) ||
+          (entry.page.data() && entry.page.size() != grid.totdisp)) {
+        return false;
+      }
+    }
+    for (auto &entry : staged) {
+      owners_[entry.grid].swap(entry.page);
+      mirror(grids_[entry.grid], owners_[entry.grid]);
+    }
+    return true;
+  }
+
+  /* Stage independent copies of existing pages for a regional write.
+   * The caller must serialize this operation and subsequent publication
+   * against changes to the directory. Sparse pages remain sparse.
+   * On failure neither the directory nor the caller's staging is changed. */
+  bool prepare_region_write(const std::vector<size_t> &indices,
+                            std::vector<StagedPage> &staged) const
+  {
+    for (size_t i = 0; i < indices.size(); ++i) {
+      const size_t index = indices[i];
+      if (index >= size() || (i && indices[i - 1] >= index) ||
+          !matches(grids_[index], owners_[index])) {
+        return false;
+      }
+    }
+    std::vector<StagedPage> candidate;
+    candidate.reserve(indices.size());
+    for (const size_t index : indices) {
+      const auto &grid = grids_[index];
+      SharedDisplacementPage page;
+      if (grid.disps) {
+        page = SharedDisplacementPage::copy_of(grid.disps, grid.totdisp);
+        if (!page.data()) {
+          return false;
+        }
+      }
+      candidate.push_back({index, std::move(page)});
+    }
+    staged.swap(candidate);
+    return true;
+  }
+
+  /* Pin the expected pages until publication. Comparing the retained owners'
+   * addresses avoids pointer reuse after replacement. This is a stale-binding
+   * check, not a synchronization primitive: callers must still serialize
+   * preparation, publication and any in-place writes. */
+  struct RegionalWrite {
+    struct ExpectedPage {
+      size_t grid;
+      SharedDisplacementPage page;
+      int level;
+      int samples;
+    };
+    std::vector<ExpectedPage> expected;
+    std::vector<StagedPage> staged;
+    const NativeHighDirectory *directory = nullptr;
+    size_t directory_size = 0;
+    bool prepared = false;
+  };
+
+  bool prepare_checked_region_write(const std::vector<size_t> &indices,
+                                    RegionalWrite &transaction) const
+  {
+    RegionalWrite candidate;
+    if (!prepare_region_write(indices, candidate.staged)) {
+      return false;
+    }
+    candidate.directory = this;
+    candidate.directory_size = size();
+    candidate.prepared = true;
+    candidate.expected.reserve(indices.size());
+    for (const size_t index : indices) {
+      candidate.expected.push_back(
+          {index, owners_[index], grids_[index].level, grids_[index].totdisp});
+    }
+    transaction = std::move(candidate);
+    return true;
+  }
+
+  /* Exchange only if every pinned binding still matches. Consume the
+   * expectation on success; staged retains the previous owners for rollback.
+   * In-place writes and topology changes require external exclusion. */
+  bool publish_checked_region_write(RegionalWrite &transaction) noexcept
+  {
+    if (!transaction.prepared || transaction.directory != this ||
+        transaction.directory_size != size() ||
+        transaction.expected.size() != transaction.staged.size()) {
+      return false;
+    }
+    for (size_t i = 0; i < transaction.expected.size(); ++i) {
+      const auto &entry = transaction.expected[i];
+      if (entry.grid >= size() || entry.grid != transaction.staged[i].grid ||
+          entry.page.data() != owners_[entry.grid].data() ||
+          entry.level != grids_[entry.grid].level ||
+          entry.samples != grids_[entry.grid].totdisp) {
+        return false;
+      }
+    }
+    if (!exchange_region(transaction.staged)) {
+      return false;
+    }
+    transaction.expected.clear();
+    transaction.prepared = false;
+    return true;
+  }
+
+  bool replace(const size_t i, SharedDisplacementPage candidate)
+  {
+    return i < size() && replace_prepared(grids_[i], owners_[i], std::move(candidate));
+  }
+
+  /* Pointer valid only within the externally serialized write interval. */
+  float (*prepare_existing_write(const size_t i))[3]
+  {
+    return i < size() ? ensure_mutable(grids_[i], owners_[i]) : nullptr;
+  }
+};
+
+/* Scoped binding for a private descriptor array. The descriptor storage
+ * must outlive this guard. The retained directory is independent of the
+ * source directory and cannot be mutated through this guard. */
+class PrivateHighReaderBinding {
+  NativeHighDirectory retained_{0};
+  MDisps *destination_ = nullptr;
+  size_t count_ = 0;
+
+ public:
+  PrivateHighReaderBinding() = default;
+  PrivateHighReaderBinding(const PrivateHighReaderBinding &) = delete;
+  PrivateHighReaderBinding &operator=(const PrivateHighReaderBinding &) = delete;
+
+  bool bind(const NativeHighDirectory &source, MDisps *destination, size_t count)
+  {
+    if (destination_ || !destination || !count) {
+      return false;
+    }
+    NativeHighDirectory candidate(source);
+    if (!candidate.bind_private_reader(destination, count)) {
+      return false;
+    }
+    retained_ = std::move(candidate);
+    destination_ = destination;
+    count_ = count;
+    return true;
+  }
+
+  /* Call before freeing the private legacy descriptor array. */
+  bool reset() noexcept
+  {
+    if (!destination_) {
+      return true;
+    }
+    if (!retained_.unbind_private_reader(destination_, count_)) {
+      return false;
+    }
+    destination_ = nullptr;
+    count_ = 0;
+    retained_ = NativeHighDirectory(0);
+    return true;
+  }
+
+  ~PrivateHighReaderBinding()
+  {
+    /* A changed binding violates the private-reader lifetime contract.
+     * Do not release retained pages while raw aliases may still exist. */
+    if (!reset()) {
+      std::terminate();
+    }
+  }
+};
+
+}  // namespace blender::bke::multires_layers::resident_high
