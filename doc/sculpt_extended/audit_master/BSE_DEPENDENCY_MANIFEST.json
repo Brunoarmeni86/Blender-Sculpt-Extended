@@ -1,0 +1,1188 @@
+{
+  "schema": "BSE_DEPENDENCY_MANIFEST_v1",
+  "status": "SOURCE_DECLARATIONS_ONLY",
+  "source_commit": "57164299d0893e30e6023f3180c2da5081a09178",
+  "source_path": "build_files/build_environment/cmake/versions.cmake",
+  "source_blob": "07735a6045a26031ee69246387a026a1991da905",
+  "notes": [
+    "Raw CMake declarations; variable references not expanded",
+    "Declared source archive hashes are not installed library hashes",
+    "Ceres and Eigen commit pins supersede informal version labels for source recipe only",
+    "Actual prebuilt dependency bundle, SDK and toolchain hashes remain unverified"
+  ],
+  "entries": [
+    {
+      "name": "RELEASE_GCC",
+      "version": "14.2"
+    },
+    {
+      "name": "RELEASE_CUDA",
+      "version": "12.8"
+    },
+    {
+      "name": "RELEASE_HIP_WINDOWS",
+      "version": "7.1"
+    },
+    {
+      "name": "RELEASE_HIP_UNIX",
+      "version": "7.2"
+    },
+    {
+      "name": "ZLIB",
+      "version": "1.3.1",
+      "uri": "https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz",
+      "hash": "9855b6d802d7fe5b7bd5b196a2271655",
+      "hash_type": "MD5",
+      "file": "zlib-${ZLIB_VERSION}.tar.gz",
+      "license": "SPDX:Zlib"
+    },
+    {
+      "name": "OPENAL",
+      "version": "1.23.1",
+      "uri": "https://github.com/kcat/openal-soft/releases/download/${OPENAL_VERSION}/openal-soft-${OPENAL_VERSION}.tar.bz2",
+      "hash": "58a73698288d2787451b61f8f4431513",
+      "hash_type": "MD5",
+      "file": "openal-soft-${OPENAL_VERSION}.tar.bz2",
+      "license": "SPDX:LGPL-2.1-or-later"
+    },
+    {
+      "name": "PNG",
+      "version": "1.6.58",
+      "uri": "http://prdownloads.sourceforge.net/libpng/libpng-${PNG_VERSION}.tar.xz",
+      "hash": "28eb403f51f0f7405249132cecfe82ea5c0ef97f1b32c5a65828814ae0d34775",
+      "hash_type": "SHA256",
+      "file": "libpng-${PNG_VERSION}.tar.xz",
+      "license": "SPDX:libpng-2.0"
+    },
+    {
+      "name": "JPEG",
+      "version": "2.1.3",
+      "uri": "https://github.com/libjpeg-turbo/libjpeg-turbo/archive/${JPEG_VERSION}.tar.gz",
+      "hash": "627b980fad0573e08e4c3b80b290fc91",
+      "hash_type": "MD5",
+      "file": "libjpeg-turbo-${JPEG_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "BLOSC",
+      "version": "1.21.1",
+      "uri": "https://github.com/Blosc/c-blosc/archive/v${BLOSC_VERSION}.tar.gz",
+      "hash": "134b55813b1dca57019d2a2dc1f7a923",
+      "hash_type": "MD5",
+      "file": "blosc-${BLOSC_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "PTHREADS",
+      "version": "3.0.0",
+      "uri": "http://prdownloads.sourceforge.net/pthreads4w/pthreads4w-code-v${PTHREADS_VERSION}.zip",
+      "hash": "f3bf81bb395840b3446197bcf4ecd653",
+      "hash_type": "MD5",
+      "file": "pthreads4w-code-${PTHREADS_VERSION}.zip",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "DEFLATE",
+      "version": "1.18",
+      "uri": "https://github.com/ebiggers/libdeflate/archive/refs/tags/v${DEFLATE_VERSION}.tar.gz",
+      "hash": "a29d9dd653cbe03f2d5cd83972063f9e",
+      "hash_type": "MD5",
+      "file": "libdeflate-v${DEFLATE_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "OPENEXR",
+      "version": "3.4.10",
+      "uri": "https://github.com/AcademySoftwareFoundation/openexr/archive/v${OPENEXR_VERSION}.tar.gz",
+      "hash": "8926ba09c4e4cd21c7a0fa2d2b39fa82",
+      "hash_type": "MD5",
+      "file": "openexr-${OPENEXR_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "IMATH",
+      "version": "3.2.2",
+      "uri": "https://github.com/AcademySoftwareFoundation/Imath/archive/v${IMATH_VERSION}.tar.gz",
+      "hash": "e29f25ce926ac53d8e0a52197299f61b",
+      "hash_type": "MD5",
+      "file": "imath-${IMATH_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "FREETYPE",
+      "version": "2.13.3",
+      "uri": "http://prdownloads.sourceforge.net/freetype/freetype-${FREETYPE_VERSION}.tar.gz",
+      "hash": "ac1f0b517f62bd40d50bc995faa5741d",
+      "hash_type": "MD5",
+      "file": "freetype-${FREETYPE_VERSION}.tar.gz",
+      "license": "SPDX:FTL"
+    },
+    {
+      "name": "EPOXY",
+      "version": "1.5.10",
+      "uri": "https://github.com/anholt/libepoxy/archive/refs/tags/${EPOXY_VERSION}.tar.gz",
+      "hash": "f0730aad115c952e77591fcc805b1dc1",
+      "hash_type": "MD5",
+      "file": "libepoxy-${EPOXY_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "ALEMBIC",
+      "version": "1.8.3",
+      "uri": "https://github.com/alembic/alembic/archive/${ALEMBIC_VERSION}.tar.gz",
+      "hash": "2cd8d6e5a3ac4a014e24a4b04f4fadf9",
+      "hash_type": "MD5",
+      "file": "alembic-${ALEMBIC_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "OPENSUBDIV",
+      "version": "v3_7_0",
+      "uri": "https://github.com/PixarAnimationStudios/OpenSubdiv/archive/${OPENSUBDIV_VERSION}.tar.gz",
+      "hash": "470d53c4d4335a601c33a052ce7c33b4",
+      "hash_type": "MD5",
+      "file": "opensubdiv-${OPENSUBDIV_VERSION}.tar.gz",
+      "license": "TOST-1.0"
+    },
+    {
+      "name": "SDL",
+      "version": "3.4.2",
+      "uri": "https://github.com/libsdl-org/SDL/releases/download/release-${SDL_VERSION}/SDL3-${SDL_VERSION}.tar.gz",
+      "hash": "b488ea1ede947c06855588314effe905",
+      "hash_type": "MD5",
+      "file": "SDL3-${SDL_VERSION}.tar.gz",
+      "license": "SPDX:Zlib"
+    },
+    {
+      "name": "OPENCOLORIO",
+      "version": "2.5.0",
+      "uri": "https://github.com/AcademySoftwareFoundation/OpenColorIO/archive/v${OPENCOLORIO_VERSION}.tar.gz",
+      "hash": "41d6b62ac672ed333ebfdcc1108407e0",
+      "hash_type": "MD5",
+      "file": "OpenColorIO-${OPENCOLORIO_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "MINIZIPNG",
+      "version": "4.0.10",
+      "uri": "https://github.com/zlib-ng/minizip-ng/archive/${MINIZIPNG_VERSION}.tar.gz",
+      "hash": "9b4de14db78016419598d0f292fde244",
+      "hash_type": "MD5",
+      "file": "minizip-ng-${MINIZIPNG_VERSION}.tar.gz",
+      "license": "SPDX:Zlib"
+    },
+    {
+      "name": "LLVM",
+      "version": "20.1.8",
+      "uri": "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/llvm-project-${LLVM_VERSION}.src.tar.xz",
+      "hash": "915e251a657450a2ba8e4c106e4f9555",
+      "hash_type": "MD5",
+      "file": "llvm-project-${LLVM_VERSION}.src.tar.xz",
+      "license": "SPDX:Apache-2.0 WITH LLVM-exception"
+    },
+    {
+      "name": "OPENIMAGEIO",
+      "version": "v3.1.13.1",
+      "uri": "https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/refs/tags/${OPENIMAGEIO_VERSION}.tar.gz",
+      "hash": "9f6f083900680b79ca4a136270103844",
+      "hash_type": "MD5",
+      "file": "OpenImageIO-${OPENIMAGEIO_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "FMT",
+      "version": "12.1.0",
+      "uri": "https://github.com/fmtlib/fmt/archive/refs/tags/${FMT_VERSION}.tar.gz",
+      "hash": "ea7de4299689e12b6dddd392f9896f08fb0777ac7168897a244a6d6085043fea",
+      "hash_type": "SHA256",
+      "file": "fmt-${FMT_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "ROBINMAP",
+      "version": "v1.3.0",
+      "uri": "https://github.com/Tessil/robin-map/archive/refs/tags/${ROBINMAP_VERSION}.tar.gz",
+      "hash": "a8424ad3b0affd4c57ed26f0f3d8a29604f0e1f2ef2089f497f614b1c94c7236",
+      "hash_type": "SHA256",
+      "file": "robinmap-${ROBINMAP_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "TIFF",
+      "version": "4.7.1",
+      "uri": "http://download.osgeo.org/libtiff/tiff-${TIFF_VERSION}.tar.gz",
+      "hash": "f1044dd3b4466cc53464210148e08146",
+      "hash_type": "MD5",
+      "file": "tiff-${TIFF_VERSION}.tar.gz",
+      "license": "SPDX:libtiff"
+    },
+    {
+      "name": "OSL",
+      "version": "1.15.3.0",
+      "uri": "https://github.com/AcademySoftwareFoundation/OpenShadingLanguage/releases/download/v${OSL_VERSION}/OSL-${OSL_VERSION}.tar.gz",
+      "hash": "560232b3298e33f3bf45c6f21f20b484f5acc260f6d4035db0f76f22994d679a",
+      "hash_type": "SHA256",
+      "file": "OpenShadingLanguage-${OSL_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "MANIFOLD",
+      "version": "v3.5.2",
+      "uri": "https://github.com/elalish/manifold/archive/refs/tags/${MANIFOLD_VERSION}.tar.gz",
+      "hash": "4fc28c8318bd052f54e66b86b5947601",
+      "hash_type": "MD5",
+      "file": "Manifold-${MANIFOLD_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "RUBBERBAND",
+      "version": "4.0.0",
+      "uri": "https://breakfastquay.com/files/releases/rubberband-${RUBBERBAND_VERSION}.tar.bz2",
+      "hash": "93bf3159eb91048e76eba35cf1bf766f",
+      "hash_type": "MD5",
+      "file": "rubberband-${RUBBERBAND_VERSION}.tar.bz2",
+      "license": "SPDX:GPL-2.0-or-later"
+    },
+    {
+      "name": "PYTHON",
+      "version": "3.13.13",
+      "uri": "https://www.python.org/ftp/python/${PYTHON_VERSION}/Python-${PYTHON_VERSION}.tar.xz",
+      "hash": "3a19dd420883dd599728c9dd07c141e7",
+      "hash_type": "MD5",
+      "file": "Python-${PYTHON_VERSION}.tar.xz",
+      "license": "SPDX:Python-2.0"
+    },
+    {
+      "name": "PYTHON_SHORT",
+      "version": "3.13"
+    },
+    {
+      "name": "PYTHON_PIP",
+      "version": "25.2"
+    },
+    {
+      "name": "TBB",
+      "version": "v2022.3.0",
+      "uri": "https://github.com/uxlfoundation/oneTBB/archive/refs/tags/${TBB_VERSION}.tar.gz",
+      "hash": "2b242c465b194ac8e1451ea1354873ae",
+      "hash_type": "MD5",
+      "file": "oneTBB-${TBB_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "NANOBIND",
+      "version": "v2.1.0",
+      "uri": "https://github.com/wjakob/nanobind/archive/refs/tags/${NANOBIND_VERSION}.tar.gz",
+      "hash": "363e96957741869bb16ff983c042e72f",
+      "hash_type": "MD5",
+      "file": "nanobind-${NANOBIND_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "OPENVDB",
+      "version": "13.0.0",
+      "uri": "https://github.com/AcademySoftwareFoundation/openvdb/archive/v${OPENVDB_VERSION}.tar.gz",
+      "hash": "7a10f529ed12d9e3ed6d3fd50f157378",
+      "hash_type": "MD5",
+      "file": "openvdb-${OPENVDB_VERSION}.tar.gz",
+      "license": "SPDX:MPL-2.0"
+    },
+    {
+      "name": "ATTRS",
+      "version": "25.3.0"
+    },
+    {
+      "name": "CATTRS",
+      "version": "25.1.1"
+    },
+    {
+      "name": "FASTJSONSCHEMA",
+      "version": "2.21.1"
+    },
+    {
+      "name": "TYPING_EXTENSIONS",
+      "version": "4.14.1"
+    },
+    {
+      "name": "IDNA",
+      "version": "3.10"
+    },
+    {
+      "name": "CHARSET_NORMALIZER",
+      "version": "3.4.1"
+    },
+    {
+      "name": "URLLIB3",
+      "version": "2.4.0"
+    },
+    {
+      "name": "CERTIFI",
+      "version": "2025.4.26"
+    },
+    {
+      "name": "REQUESTS",
+      "version": "2.32.3"
+    },
+    {
+      "name": "CYTHON",
+      "version": "3.0.11",
+      "hash": "388b85b7c23f501320d19d991b169f5d",
+      "hash_type": "MD5",
+      "file": "cython-${CYTHON_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "ZSTANDARD",
+      "version": "0.25.0",
+      "uri": "https://github.com/indygreg/python-zstandard/releases/download/${ZSTANDARD_VERSION}/zstandard-${ZSTANDARD_VERSION}.tar.gz",
+      "hash": "7713e1179d162cf5c7906da876ec2ccb9c3a9dcbdffef0cc7f70c3667a205f0b",
+      "hash_type": "SHA256",
+      "file": "zstandard-${ZSTANDARD_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "AUTOPEP8",
+      "version": "2.3.1"
+    },
+    {
+      "name": "PYCODESTYLE",
+      "version": "2.13"
+    },
+    {
+      "name": "DOCUTILS",
+      "version": "0.22.4"
+    },
+    {
+      "name": "MESON",
+      "version": "1.9.0"
+    },
+    {
+      "name": "SETUPTOOLS",
+      "version": "80.9.0"
+    },
+    {
+      "name": "SETUPTOOLS_SCM",
+      "version": "9.2.2"
+    },
+    {
+      "name": "MESON_PYTHON",
+      "version": "0.18.0"
+    },
+    {
+      "name": "PACKAGING",
+      "version": "25.0"
+    },
+    {
+      "name": "PYPROJECT_METADATA",
+      "version": "0.9.1"
+    },
+    {
+      "name": "TOMLI_W",
+      "version": "1.2.0"
+    },
+    {
+      "name": "NUMPY",
+      "version": "2.3.4",
+      "uri": "https://github.com/numpy/numpy/releases/download/v${NUMPY_VERSION}/numpy-${NUMPY_VERSION}.tar.gz",
+      "hash": "8717ed1828a8a390c454c6636e91c46a",
+      "hash_type": "MD5",
+      "file": "numpy-${NUMPY_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "NUMPY_SHORT",
+      "version": "2.3"
+    },
+    {
+      "name": "LAME",
+      "version": "3.100",
+      "uri": "http://downloads.sourceforge.net/project/lame/lame/3.100/lame-${LAME_VERSION}.tar.gz",
+      "hash": "83e260acbe4389b54fe08e0bdbf7cddb",
+      "hash_type": "MD5",
+      "file": "lame-${LAME_VERSION}.tar.gz",
+      "license": "SPDX:LGPL-2.1-or-later"
+    },
+    {
+      "name": "OGG",
+      "version": "1.3.5",
+      "uri": "http://downloads.xiph.org/releases/ogg/libogg-${OGG_VERSION}.tar.gz",
+      "hash": "0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664",
+      "hash_type": "SHA256",
+      "file": "libogg-${OGG_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "VORBIS",
+      "version": "1.3.7",
+      "uri": "http://downloads.xiph.org/releases/vorbis/libvorbis-${VORBIS_VERSION}.tar.gz",
+      "hash": "0e982409a9c3fc82ee06e08205b1355e5c6aa4c36bca58146ef399621b0ce5ab",
+      "hash_type": "SHA256",
+      "file": "libvorbis-${VORBIS_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "THEORA",
+      "version": "1.1.1",
+      "uri": "http://downloads.xiph.org/releases/theora/libtheora-${THEORA_VERSION}.tar.bz2",
+      "hash": "b6ae1ee2fa3d42ac489287d3ec34c5885730b1296f0801ae577a35193d3affbc",
+      "hash_type": "SHA256",
+      "file": "libtheora-${THEORA_VERSION}.tar.bz2",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "FLAC",
+      "version": "1.4.2",
+      "uri": "http://downloads.xiph.org/releases/flac/flac-${FLAC_VERSION}.tar.xz",
+      "hash": "e322d58a1f48d23d9dd38f432672865f6f79e73a6f9cc5a5f57fcaa83eb5a8e4 ",
+      "hash_type": "SHA256",
+      "file": "flac-${FLAC_VERSION}.tar.xz",
+      "license": "SPDX:GPL-2.0-or-later"
+    },
+    {
+      "name": "VPX",
+      "version": "1.15.2",
+      "uri": "https://github.com/webmproject/libvpx/archive/v${VPX_VERSION}/libvpx-v${VPX_VERSION}.tar.gz",
+      "hash": "26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa",
+      "hash_type": "SHA256",
+      "file": "libvpx-v${VPX_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "OPUS",
+      "version": "1.3.1",
+      "uri": "https://archive.mozilla.org/pub/opus/opus-${OPUS_VERSION}.tar.gz",
+      "hash": "65b58e1e25b2a114157014736a3d9dfeaad8d41be1c8179866f144a2fb44ff9d",
+      "hash_type": "SHA256",
+      "file": "opus-${OPUS_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "X264",
+      "version": "35fe20d1ba49918ec739a5b068c208ca82f977f7",
+      "uri": "https://code.videolan.org/videolan/x264/-/archive/${X264_VERSION}/x264-${X264_VERSION}.tar.gz",
+      "hash": "bb4f7da03936b5a030ed5827133b58eb3f701d7e5dce32cca4ba6df93797d42e",
+      "hash_type": "SHA256",
+      "file": "x264-${X264_VERSION}.tar.gz",
+      "license": "SPDX:GPL-2.0-or-later"
+    },
+    {
+      "name": "X265",
+      "version": "4.1",
+      "uri": "https://bitbucket.org/multicoreware/x265_git/downloads/x265_${X265_VERSION}.tar.gz",
+      "hash": "a31699c6a89806b74b0151e5e6a7df65de4b49050482fe5ebf8a4379d7af8f29",
+      "hash_type": "SHA256",
+      "file": "x265-${X265_VERSION}.tar.gz",
+      "license": "SPDX:GPL-2.0-or-later"
+    },
+    {
+      "name": "OPENJPEG",
+      "version": "2.5.3",
+      "uri": "https://github.com/uclouvain/openjpeg/archive/v${OPENJPEG_VERSION}.tar.gz",
+      "hash": "368fe0468228e767433c9ebdea82ad9d801a3ad1e4234421f352c8b06e7aa707",
+      "hash_type": "SHA256",
+      "file": "openjpeg-v${OPENJPEG_VERSION}.tar.gz",
+      "license": "SPDX:BSD-2-Clause"
+    },
+    {
+      "name": "OPENJPEG_SHORT",
+      "version": "2.5"
+    },
+    {
+      "name": "OPENJPH",
+      "version": "0.25.2",
+      "uri": "https://github.com/aous72/OpenJPH/archive/refs/tags/${OPENJPH_VERSION}.tar.gz",
+      "hash": "ae5f09562cb811cb2fb881c5eb74583e18db941848cfa3c35787e2580f3defc6",
+      "hash_type": "SHA256",
+      "file": "openjph-v${OPENJPH_VERSION}.tar.gz",
+      "license": "SPDX:BSD-2-Clause"
+    },
+    {
+      "name": "FFMPEG",
+      "version": "8.1",
+      "uri": "http://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.bz2",
+      "hash": "c07039598df7d64d3c8b42c4e25b1959fc908621c6f6c2946881133f3b27eda2",
+      "hash_type": "SHA256",
+      "file": "ffmpeg-${FFMPEG_VERSION}.tar.bz2",
+      "license": "SPDX:LGPL-2.1-or-later"
+    },
+    {
+      "name": "FFTW",
+      "version": "3.3.10",
+      "uri": "http://www.fftw.org/fftw-${FFTW_VERSION}.tar.gz",
+      "hash": "8ccbf6a5ea78a16dbc3e1306e234cc5c",
+      "hash_type": "MD5",
+      "file": "fftw-${FFTW_VERSION}.tar.gz",
+      "license": "SPDX:GPL-2.0-or-later"
+    },
+    {
+      "name": "ICONV",
+      "version": "1.16",
+      "uri": "http://ftp.gnu.org/pub/gnu/libiconv/libiconv-${ICONV_VERSION}.tar.gz",
+      "hash": "7d2a800b952942bb2880efb00cfd524c",
+      "hash_type": "MD5",
+      "file": "libiconv-${ICONV_VERSION}.tar.gz",
+      "license": "SPDX:LGPL-2.1-or-later"
+    },
+    {
+      "name": "SNDFILE",
+      "version": "1.2.2",
+      "uri": "https://github.com/libsndfile/libsndfile/releases/download/1.2.2/libsndfile-${SNDFILE_VERSION}.tar.xz",
+      "hash": "04e2e6f726da7c5dc87f8cf72f250d04",
+      "hash_type": "MD5",
+      "file": "libsndfile-${SNDFILE_VERSION}.tar.xz",
+      "license": "SPDX:LGPL-2.1-or-later"
+    },
+    {
+      "name": "WEBP",
+      "version": "1.6.0",
+      "uri": "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-${WEBP_VERSION}.tar.gz",
+      "hash": "cceb6447180f961473b181c9ef38b630",
+      "hash_type": "MD5",
+      "file": "libwebp-${WEBP_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "SPNAV",
+      "version": "1.1",
+      "uri": "https://github.com/FreeSpacenav/libspnav/releases/download/v${SPNAV_VERSION}/libspnav-${SPNAV_VERSION}.tar.gz",
+      "hash": "7c0032034672dfba3c4bb9b49a440e70",
+      "hash_type": "MD5",
+      "file": "libspnav-${SPNAV_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "XML2",
+      "version": "2.14.6",
+      "uri": "https://download.gnome.org/sources/libxml2/2.14/libxml2-${XML2_VERSION}.tar.xz",
+      "hash": "a2bb2b6cb8fc7be1fafa14f500e4f7c5",
+      "hash_type": "MD5",
+      "file": "libxml2-${XML2_VERSION}.tar.xz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "YAMLCPP",
+      "version": "0.8.0",
+      "uri": "https://github.com/jbeder/yaml-cpp/archive/refs/tags/${YAMLCPP_VERSION}.tar.gz",
+      "hash": "1d2c7975edba60e995abe3c4af6480e5",
+      "hash_type": "MD5",
+      "file": "yaml-cpp-${YAMLCPP_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "PYSTRING",
+      "version": "v1.1.3",
+      "uri": "https://codeload.github.com/imageworks/pystring/tar.gz/refs/tags/${PYSTRING_VERSION}",
+      "hash": "f2c68786b359f5e4e62bed53bc4fb86d",
+      "hash_type": "MD5",
+      "file": "pystring-${PYSTRING_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "EXPAT",
+      "version": "2_7_5",
+      "uri": "https://github.com/libexpat/libexpat/archive/R_${EXPAT_VERSION}.tar.gz",
+      "hash": "aecc4366ab1a5189d8f027c369305c9a",
+      "hash_type": "MD5",
+      "file": "libexpat-${EXPAT_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "PUGIXML",
+      "version": "1.10",
+      "uri": "https://github.com/zeux/pugixml/archive/v${PUGIXML_VERSION}.tar.gz",
+      "hash": "0c208b0664c7fb822bf1b49ad035e8fd",
+      "hash_type": "MD5",
+      "file": "pugixml-${PUGIXML_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "FLEXBISON",
+      "version": "2.5.24",
+      "uri": "http://prdownloads.sourceforge.net/winflexbison/win_flex_bison-${FLEXBISON_VERSION}.zip",
+      "hash": "6b549d43e34ece0e8ed05af92daa31c4",
+      "hash_type": "MD5",
+      "file": "win_flex_bison-${FLEXBISON_VERSION}.zip"
+    },
+    {
+      "name": "FLEX",
+      "version": "2.6.4",
+      "uri": "https://github.com/westes/flex/releases/download/v${FLEX_VERSION}/flex-${FLEX_VERSION}.tar.gz",
+      "hash": "2882e3179748cc9f9c23ec593d6adc8d",
+      "hash_type": "MD5",
+      "file": "flex-${FLEX_VERSION}.tar.gz"
+    },
+    {
+      "name": "BZIP2",
+      "version": "1.0.8",
+      "uri": "http://http.debian.net/debian/pool/main/b/bzip2/bzip2_${BZIP2_VERSION}.orig.tar.gz",
+      "hash": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
+      "hash_type": "SHA256",
+      "file": "bzip2_${BZIP2_VERSION}.orig.tar.gz",
+      "license": "SPDX:bzip2-1.0.6"
+    },
+    {
+      "name": "FFI",
+      "version": "3.5.2",
+      "uri": "https://github.com/libffi/libffi/releases/download/v${FFI_VERSION}/libffi-${FFI_VERSION}.tar.gz",
+      "hash": "f3a3082a23b37c293a4fcd1053147b371f2ff91fa7ea1b2a52e335676bac82dc",
+      "hash_type": "SHA256",
+      "file": "libffi-${FFI_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "LZMA",
+      "version": "5.2.5",
+      "uri": "https://tukaani.org/xz/xz-${LZMA_VERSION}.tar.bz2",
+      "hash": "5117f930900b341493827d63aa910ff5e011e0b994197c3b71c08a20228a42df",
+      "hash_type": "SHA256",
+      "file": "xz-${LZMA_VERSION}.tar.bz2",
+      "license": "SPDX:0BSD"
+    },
+    {
+      "name": "SSL",
+      "version": "3.5.6",
+      "uri": "https://www.openssl.org/source/openssl-${SSL_VERSION}.tar.gz",
+      "hash": "deae7c80cba99c4b4f940ecadb3c3338b13cb77418409238e57d7f31f2a3b736",
+      "hash_type": "SHA256",
+      "file": "openssl-${SSL_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "SQLITE",
+      "version": "3.51.3",
+      "uri": "https://www.sqlite.org/2026/sqlite-autoconf-${SQLLITE_LONG_VERSION}.tar.gz",
+      "hash": "d917ad1cde07987643571f0f5b55dd954fa8dee3",
+      "hash_type": "SHA1",
+      "file": "sqlite-autoconf-${SQLLITE_LONG_VERSION}.tar.gz",
+      "license": "Public Domain"
+    },
+    {
+      "name": "SQLLITE_LONG",
+      "version": "3510300"
+    },
+    {
+      "name": "EMBREE",
+      "version": "4.4.1",
+      "uri": "https://github.com/RenderKit/embree/archive/v${EMBREE_VERSION}.zip",
+      "hash": "6e2eecafb312d8cf1f1ff555702637cf",
+      "hash_type": "MD5",
+      "file": "embree-v${EMBREE_VERSION}.zip",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "USD",
+      "version": "26.03",
+      "uri": "https://github.com/PixarAnimationStudios/OpenUSD/archive/v${USD_VERSION}.tar.gz",
+      "hash": "cc6d6bffdcdd038f60e2fe4726b08673",
+      "hash_type": "MD5",
+      "file": "usd-v${USD_VERSION}.tar.gz",
+      "license": "TOST-1.0"
+    },
+    {
+      "name": "MATERIALX",
+      "version": "1.39.4",
+      "uri": "https://github.com/AcademySoftwareFoundation/MaterialX/archive/refs/tags/v${MATERIALX_VERSION}.tar.gz",
+      "hash": "4704716b93e4c2d6b3693aa56a13b71b",
+      "hash_type": "MD5",
+      "file": "materialx-v${MATERIALX_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "OIDN",
+      "version": "2.5.0",
+      "uri": "https://github.com/RenderKit/oidn/releases/download/v${OIDN_VERSION}/oidn-${OIDN_VERSION}.src.tar.gz",
+      "hash": "ae984ce4cc4c81ec152ab81b241a8738",
+      "hash_type": "MD5",
+      "file": "oidn-${OIDN_VERSION}.src.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "NASM",
+      "version": "2.15.02",
+      "uri": "https://github.com/netwide-assembler/nasm/archive/nasm-${NASM_VERSION}.tar.gz",
+      "hash": "aded8b796c996a486a56e0515c83e414116decc3b184d88043480b32eb0a8589",
+      "hash_type": "SHA256",
+      "file": "nasm-${NASM_VERSION}.tar.gz"
+    },
+    {
+      "name": "XR_OPENXR_SDK",
+      "version": "1.1.53",
+      "uri": "https://github.com/KhronosGroup/OpenXR-SDK/archive/release-${XR_OPENXR_SDK_VERSION}.tar.gz",
+      "hash": "e2e1b25fd480947ddc2f2c68423d47e5",
+      "hash_type": "MD5",
+      "file": "OpenXR-SDK-${XR_OPENXR_SDK_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "WL_PROTOCOLS",
+      "version": "1.44",
+      "file": "wayland-protocols-${WL_PROTOCOLS_VERSION}.tar.xz",
+      "uri": "https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/${WL_PROTOCOLS_VERSION}/downloads/${WL_PROTOCOLS_FILE}",
+      "hash": "bbf053c2d62cf11e253cf2cc151c2df0",
+      "hash_type": "MD5",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "WAYLAND",
+      "version": "1.24.0",
+      "file": "wayland-${WAYLAND_VERSION}.tar.xz",
+      "uri": "https://gitlab.freedesktop.org/wayland/wayland/-/releases/${WAYLAND_VERSION}/downloads/wayland-${WAYLAND_VERSION}.tar.xz",
+      "hash": "fda0b2a73ea2716f61d75767e02008e1",
+      "hash_type": "MD5",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "WAYLAND_WESTON",
+      "version": "14.0.2",
+      "file": "weston-${WAYLAND_WESTON_VERSION}.tar.xz",
+      "uri": "https://gitlab.freedesktop.org/wayland/weston/-/releases/${WAYLAND_WESTON_VERSION}/downloads/weston-${WAYLAND_WESTON_VERSION}.tar.xz",
+      "hash": "4575a052e2ff3ea7819cfbf33868f8f5",
+      "hash_type": "MD5",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "ISPC",
+      "version": "v1.30.0",
+      "uri": "https://github.com/ispc/ispc/archive/${ISPC_VERSION}.tar.gz",
+      "hash": "97efadfb848ef585b8f02cebd9da93e7",
+      "hash_type": "MD5",
+      "file": "ispc-${ISPC_VERSION}.tar.gz"
+    },
+    {
+      "name": "GMP",
+      "version": "6.3.0",
+      "uri": "https://gmplib.org/download/gmp/gmp-${GMP_VERSION}.tar.xz",
+      "hash": "956dc04e864001a9c22429f761f2c283",
+      "hash_type": "MD5",
+      "file": "gmp-${GMP_VERSION}.tar.xz",
+      "license": "SPDX:GPL-2.0-or-later"
+    },
+    {
+      "name": "POTRACE",
+      "version": "1.16",
+      "uri": "http://potrace.sourceforge.net/download/${POTRACE_VERSION}/potrace-${POTRACE_VERSION}.tar.gz",
+      "hash": "5f0bd87ddd9a620b0c4e65652ef93d69",
+      "hash_type": "MD5",
+      "file": "potrace-${POTRACE_VERSION}.tar.gz",
+      "license": "SPDX:GPL-2.0-or-later"
+    },
+    {
+      "name": "HARU",
+      "version": "2.4.5",
+      "uri": "https://github.com/libharu/libharu/archive/refs/tags/v${HARU_VERSION}.tar.gz",
+      "hash": "d5633fb741079a7675bb3e9e8e8a58ce",
+      "hash_type": "MD5",
+      "file": "libharu-${HARU_VERSION}.tar.gz",
+      "license": "SPDX:Zlib"
+    },
+    {
+      "name": "ZSTD",
+      "version": "1.5.7",
+      "uri": "https://github.com/facebook/zstd/releases/download/v${ZSTD_VERSION}/zstd-${ZSTD_VERSION}.tar.gz",
+      "hash": "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3",
+      "hash_type": "SHA256",
+      "file": "zstd-${ZSTD_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "SSE2NEON",
+      "version": "227cc413fb2d50b2a10073087be96b59d5364aea",
+      "uri": "https://github.com/DLTcollab/sse2neon/archive/${SSE2NEON_VERSION}.tar.gz",
+      "hash": "3427a495743bb6fd1b5f9f806b80f57d67b1ac7ccf39a5f44aedd487fd7e6da1",
+      "hash_type": "SHA256",
+      "file": "sse2neon-${SSE2NEON_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "BROTLI",
+      "version": "1.0.9",
+      "uri": "https://github.com/google/brotli/archive/refs/tags/v${BROTLI_VERSION}.tar.gz",
+      "hash": "f9e8d81d0405ba66d181529af42a3354f838c939095ff99930da6aa9cdf6fe46",
+      "hash_type": "SHA256",
+      "file": "brotli-v${BROTLI_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "OPENPGL",
+      "version": "v0.7.1",
+      "uri": "https://github.com/OpenPathGuidingLibrary/openpgl/archive/refs/tags/${OPENPGL_VERSION}.tar.gz",
+      "hash": "d62d24241232a526491328f341df9add274fc84ae9818470d3edb5ae6141ac63",
+      "hash_type": "SHA256",
+      "file": "openpgl-${OPENPGL_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "OPENPGL_SHORT",
+      "version": "0.7.1"
+    },
+    {
+      "name": "DPCPP",
+      "version": "v6.3.0",
+      "uri": "https://github.com/intel/llvm/archive/${DPCPP_VERSION}.tar.gz",
+      "hash": "63fb431da91f29e1c4387b06707d3d9b2af2120e733d1a96357f043aa37591e8",
+      "hash_type": "SHA256",
+      "file": "DPCPP-${DPCPP_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "LEVEL_ZERO",
+      "version": "35c037cdf4aa9a2e6df34b6f1ce1bdc86ac5422f",
+      "uri": "https://github.com/oneapi-src/level-zero/archive/${LEVEL_ZERO_VERSION}.tar.gz",
+      "hash": "be1536362c5382b197febd06ac9093250e7f7028dcb4547972b1e08c2ace9b68",
+      "hash_type": "SHA256",
+      "file": "level-zero-${LEVEL_ZERO_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "VCINTRINSICS",
+      "version": "60cea7590bd022d95f5cf336ee765033bd114d69",
+      "uri": "https://github.com/intel/vc-intrinsics/archive/${VCINTRINSICS_VERSION}.tar.gz",
+      "hash": "1cfd91a9178f1f8f01abca5815831ca7aa91d6b5e88cb77b6c7c71d1ff6982f4",
+      "hash_type": "SHA256",
+      "file": "vc-intrinsics-${VCINTRINSICS_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "OPENCLHEADERS",
+      "version": "6eabe90aa7b6cff9c67800a2fe25a0cd88d8b749",
+      "uri": "https://github.com/KhronosGroup/OpenCL-Headers/archive/${OPENCLHEADERS_VERSION}.tar.gz",
+      "hash": "80fed3033366fc136e99da82b6d873511a6e68add58183cdccdcee61229276b2",
+      "hash_type": "SHA256",
+      "file": "opencl_headers-${OPENCLHEADERS_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "ICDLOADER",
+      "version": "ddf6c70230a79cdb8fcccfd3c775b09e6820f42e",
+      "uri": "https://github.com/KhronosGroup/OpenCL-ICD-Loader/archive/${ICDLOADER_VERSION}.tar.gz",
+      "hash": "4949458d59abc2b1940e4492b4e844e3f03a8cc95a444d0825a6cc7cd656698a",
+      "hash_type": "SHA256",
+      "file": "icdloader-${ICDLOADER_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "EMHASH",
+      "version": "3ba9abdfdc2e0430fcc2fd8993cad31945b6a02b",
+      "uri": "https://github.com/ktprime/emhash/archive/${EMHASH_VERSION}.tar.gz",
+      "hash": "f0feaa687b5d288317526a6b0c331b51eba2e2b13528d79e015d75abef5d4dfa",
+      "hash_type": "SHA256",
+      "file": "emhash-${EMHASH_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "DPCPP_SPIRV_HEADERS",
+      "version": "c9aad99f9276817f18f72a4696239237c83cb775",
+      "uri": "https://github.com/KhronosGroup/SPIRV-Headers/archive/${DPCPP_SPIRV_HEADERS_VERSION}.tar.gz",
+      "hash": "733993f563ab36b3f3f6ef155caf792e37c4768290fcc23456126241b2b53829",
+      "hash_type": "SHA256",
+      "file": "DPCPP-SPIR-V-Headers-${DPCPP_SPIRV_HEADERS_VERSION}.tar.gz",
+      "license": "SPDX:MIT-Khronos-old"
+    },
+    {
+      "name": "UNIFIED_MEMORY_FRAMEWORK",
+      "version": "v1.0.0-rc2",
+      "uri": "https://github.com/oneapi-src/unified-memory-framework/archive/${UNIFIED_MEMORY_FRAMEWORK_VERSION}.tar.gz",
+      "hash": "b8d683b117d9bd9fdf77b8ed5466f395ac85a03ef76b5cb38b1b529bffbd5620",
+      "hash_type": "SHA256",
+      "file": "unified-memory-framework-${UNIFIED_MEMORY_FRAMEWORK_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0 WITH LLVM-exception"
+    },
+    {
+      "name": "PARALLEL_HASHMAP",
+      "version": "8a889d3699b3c09ade435641fb034427f3fd12b6",
+      "uri": "https://github.com/greg7mdp/parallel-hashmap/archive/${PARALLEL_HASHMAP_VERSION}.tar.gz",
+      "hash": "da853a4a2cee32b1563391a3661cff3cf48af5e76e320c004d5520835eb9e5f6",
+      "hash_type": "SHA256",
+      "file": "parallel-hashmap-${PARALLEL_HASHMAP_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "IGC",
+      "version": "2.30.1",
+      "uri": "https://github.com/intel/intel-graphics-compiler/archive/refs/tags/v${IGC_VERSION}.tar.gz",
+      "hash": "4e5f46b20ec5c055f3cbfed16cfa9739b67f0d05786d736f3d10b09b11b171a3",
+      "hash_type": "SHA256",
+      "file": "intel-graphics-compiler-${IGC_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "IGC_LLVM",
+      "version": "llvmorg-16.0.6",
+      "uri": "https://github.com/llvm/llvm-project/archive/refs/tags/${IGC_LLVM_VERSION}.tar.gz",
+      "hash": "56b2f75fdaa95ad5e477a246d3f0d164964ab066b4619a01836ef08e475ec9d5",
+      "hash_type": "SHA256",
+      "file": "${IGC_LLVM_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0 WITH LLVM-exception"
+    },
+    {
+      "name": "IGC_OPENCL_CLANG",
+      "version": "v16.0.10",
+      "uri": "https://github.com/intel/opencl-clang/archive/${IGC_OPENCL_CLANG_VERSION}.tar.gz",
+      "hash": "24946cb5031d4a5fb8838d913d40724690b0fc455e0d21d00e6ada00824a4167",
+      "hash_type": "SHA256",
+      "file": "opencl-clang-${IGC_OPENCL_CLANG_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0 WITH LLVM-exception"
+    },
+    {
+      "name": "IGC_VCINTRINSICS",
+      "version": "0.25.0",
+      "uri": "https://github.com/intel/vc-intrinsics/archive/refs/tags/v${IGC_VCINTRINSICS_VERSION}.tar.gz",
+      "hash": "83d6e0528feb6a47f7818e7c1dd3305dd8a48fb1103d279571dad517a93a8d39",
+      "hash_type": "SHA256",
+      "file": "vc-intrinsics-${IGC_VCINTRINSICS_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "IGC_SPIRV_HEADERS",
+      "version": "9268f3057354a2cb65991ba5f38b16d81e803692",
+      "uri": "https://github.com/KhronosGroup/SPIRV-Headers/archive/${IGC_SPIRV_HEADERS_VERSION}.tar.gz",
+      "hash": "045027dfcc738b6d970c49b92bae30cdb22c30a9f3e8419c3d81921355004b94",
+      "hash_type": "SHA256",
+      "file": "SPIR-V-Headers-${IGC_SPIRV_HEADERS_VERSION}.tar.gz",
+      "license": "SPDX:MIT-Khronos-old"
+    },
+    {
+      "name": "IGC_SPIRV_TOOLS",
+      "version": "28a883ba4c67f58a9540fb0651c647bb02883622",
+      "uri": "https://github.com/KhronosGroup/SPIRV-Tools/archive/${IGC_SPIRV_TOOLS_VERSION}.tar.gz",
+      "hash": "27c81a2f90dffdb18026bb62f455284c364ab25431df117816d55b9d944f880b",
+      "hash_type": "SHA256",
+      "file": "SPIR-V-Tools-${IGC_SPIRV_TOOLS_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "IGC_SPIRV_TRANSLATOR",
+      "version": "v16.0.10",
+      "uri": "https://github.com/KhronosGroup/SPIRV-LLVM-Translator/archive/${IGC_SPIRV_TRANSLATOR_VERSION}.tar.gz",
+      "hash": "6fd18c8aca59ccbc6809a0e4d159d8f2af82f6a6a46e85988737c6b2aaf459a6",
+      "hash_type": "SHA256",
+      "file": "SPIR-V-Translator-${IGC_SPIRV_TRANSLATOR_VERSION}.tar.gz",
+      "license": "SPDX:NCSA"
+    },
+    {
+      "name": "GMMLIB",
+      "version": "intel-gmmlib-22.8.1",
+      "uri": "https://github.com/intel/gmmlib/archive/refs/tags/${GMMLIB_VERSION}.tar.gz",
+      "hash": "9b8eac1891650021ded26b72585e7a2c702a3ba47565c968feabd14ab38d18f7",
+      "hash_type": "SHA256",
+      "file": "${GMMLIB_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "OCLOC",
+      "version": "25.31.34666.3",
+      "uri": "https://github.com/intel/compute-runtime/archive/refs/tags/${OCLOC_VERSION}.tar.gz",
+      "hash": "c307ec9d0296bcfa0bc4f93a9f0955d9a8ca479a00a731fda5a61eee3ed76489",
+      "hash_type": "SHA256",
+      "file": "ocloc-${OCLOC_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "AOM",
+      "version": "3.13.1",
+      "uri": "https://storage.googleapis.com/aom-releases/libaom-${AOM_VERSION}.tar.gz",
+      "hash": "19e45a5a7192d690565229983dad900e76b513a02306c12053fb9a262cbeca7d",
+      "hash_type": "SHA256",
+      "file": "libaom-${AOM_VERSION}.tar.gz",
+      "license": "SPDX:BSD-2-Clause"
+    },
+    {
+      "name": "FRIBIDI",
+      "version": "v1.0.12",
+      "uri": "https://github.com/fribidi/fribidi/archive/refs/tags/${FRIBIDI_VERSION}.tar.gz",
+      "hash": "2e9e859876571f03567ac91e5ed3b5308791f31cda083408c2b60fa1fe00a39d",
+      "hash_type": "SHA256",
+      "file": "fribidi-${FRIBIDI_VERSION}.tar.gz",
+      "license": "SPDX:LGPL-2.1-or-later"
+    },
+    {
+      "name": "HARFBUZZ",
+      "version": "10.0.1",
+      "uri": "https://github.com/harfbuzz/harfbuzz/archive/refs/tags/${HARFBUZZ_VERSION}.tar.gz",
+      "hash": "e7358ea86fe10fb9261931af6f010d4358dac64f7074420ca9bc94aae2bdd542",
+      "hash_type": "SHA256",
+      "file": "harfbuzz-${HARFBUZZ_VERSION}.tar.gz"
+    },
+    {
+      "name": "SHADERC",
+      "version": "v2025.4",
+      "uri": "https://github.com/google/shaderc/archive/${SHADERC_VERSION}.tar.gz",
+      "hash": "02208e374e610808c4ca3b1e7627b82d",
+      "hash_type": "MD5",
+      "file": "shaderc-${SHADERC_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "SHADERC_GLSLANG",
+      "version": "d213562e35573012b6348b2d584457c3704ac09b",
+      "uri": "https://github.com/KhronosGroup/glslang/archive/${SHADERC_GLSLANG_VERSION}.tar.gz",
+      "hash": "ac98b61f77ffade6bf819e342dc40c4c",
+      "hash_type": "MD5",
+      "file": "glslang-${SHADERC_GLSLANG_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "VULKAN",
+      "version": "1.4.341"
+    },
+    {
+      "name": "VULKAN_HEADERS",
+      "version": "${VULKAN_VERSION}",
+      "uri": "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v${VULKAN_HEADERS_VERSION}.tar.gz",
+      "hash": "57f17871ef2c43fc9ac01708a4bd3c82",
+      "hash_type": "MD5",
+      "file": "Vulkan-Headers-${VULKAN_HEADERS_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "VULKAN_LOADER",
+      "version": "${VULKAN_VERSION}",
+      "uri": "https://github.com/KhronosGroup/Vulkan-Loader/archive/refs/tags/v${VULKAN_LOADER_VERSION}.tar.gz",
+      "hash": "30c6850af7ed0e4af5c57002253c0138",
+      "hash_type": "MD5",
+      "file": "Vulkan-Loader-${VULKAN_LOADER_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "VULKAN_UTILITY_LIBRARIES",
+      "version": "${VULKAN_VERSION}",
+      "uri": "https://github.com/KhronosGroup/Vulkan-Utility-Libraries/archive/refs/tags/v${VULKAN_UTILITY_LIBRARIES_VERSION}.tar.gz",
+      "hash": "7b0980463b271b6e78269b3828841bb6",
+      "hash_type": "MD5",
+      "file": "Vulkan-Utility-Libraries-${VULKAN_UTILITY_LIBRARIES_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "VULKAN_MEMORY_ALLOCATOR",
+      "version": "3.2.1",
+      "hash": "f32b8374858566854e5f77564ea2e16d",
+      "hash_type": "MD5",
+      "file": "Vulkan-Memory-Allocator-${VULKAN_MEMORY_ALLOCATOR_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "SPIRV_HEADERS",
+      "version": "${VULKAN_VERSION}",
+      "uri": "https://github.com/KhronosGroup/SPIRV-Headers/archive/refs/tags/vulkan-sdk-${SPIRV_HEADERS_VERSION}.0.tar.gz",
+      "hash": "38bcd69036ec1443ac19b417bef8685e",
+      "hash_type": "MD5",
+      "file": "SPIRV-Headers-${SPIRV_HEADERS_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "SPIRV_REFLECT",
+      "version": "${VULKAN_VERSION}",
+      "hash": "a604577ed56b6687a3bbfa88ab3a6712",
+      "hash_type": "MD5",
+      "file": "SPIRV-Reflect-${SPIRV_REFLECT_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "SPIRV_TOOLS",
+      "version": "v2026.1",
+      "uri": "https://github.com/KhronosGroup/SPIRV-Tools/archive/refs/tags/${SPIRV_TOOLS_VERSION}.tar.gz",
+      "hash": "35dc16cf2dc64be5b6bbbe86d210e6f4a82b070cffd751605a3365cd8bce2d7e",
+      "hash_type": "SHA256",
+      "file": "SPIR-V-Tools-${SPIRV_TOOLS_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "PYBIND11",
+      "version": "3.0.1",
+      "uri": "https://github.com/pybind/pybind11/archive/refs/tags/v${PYBIND11_VERSION}.tar.gz",
+      "hash": "81399a5277559163b3ee912b41de1b76",
+      "hash_type": "MD5",
+      "file": "pybind-v${PYBIND11_VERSION}.tar.gz",
+      "license": "SPDX:BSD-2-Clause"
+    },
+    {
+      "name": "HIPRT",
+      "version": "606b4886efabce918dd0634ef71c06615a47c83b",
+      "uri": "https://github.com/GPUOpen-LibrariesAndSDKs/HIPRT/archive/${HIPRT_VERSION}.tar.gz",
+      "hash": "4bb933c2cf284257625b782d571c02a0",
+      "hash_type": "MD5",
+      "file": "hiprt-${HIPRT_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "HIPRT_LIBRARY",
+      "version": "02005"
+    },
+    {
+      "name": "THORVG",
+      "version": "v1.0.3",
+      "uri": "https://github.com/thorvg/thorvg/releases/download/${THORVG_VERSION}/thorvg-${THORVG_SHORT_VERSION}.tar.xz",
+      "hash": "6cc2f5ce0225a71265a86f0b88a52c75",
+      "hash_type": "MD5",
+      "file": "thorvg-${THORVG_VERSION}.tar.gz",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "THORVG_SHORT",
+      "version": "1.0.3"
+    },
+    {
+      "name": "LIBHEIF",
+      "version": "1.20.2",
+      "uri": "https://github.com/strukturag/libheif/releases/download/v${LIBHEIF_VERSION}/libheif-${LIBHEIF_VERSION}.tar.gz",
+      "hash": "68ac9084243004e0ef3633f184eeae85d615fe7e4444373a0a21cebccae9d12a",
+      "hash_type": "SHA256",
+      "file": "libheif-${LIBHEIF_VERSION}.tar.gz",
+      "license": "SPDX:LGPL-3.0-or-later"
+    },
+    {
+      "name": "ABSEIL",
+      "version": "20250814.1",
+      "uri": "https://github.com/abseil/abseil-cpp/releases/download/${ABSEIL_VERSION}/abseil-cpp-${ABSEIL_VERSION}.tar.gz",
+      "hash": "1692f77d1739bacf3f94337188b78583cf09bab7e420d2dc6c5605a4f86785a1",
+      "hash_type": "SHA256",
+      "file": "abseil-cpp-${ABSEIL_VERSION}.tar.gz",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "EIGEN",
+      "version": "8a1083e9bf41b91fdea6546681f806154efdc25a",
+      "uri": "https://gitlab.com/libeigen/eigen/-/archive/${EIGEN_VERSION}/eigen-${EIGEN_VERSION}.tar.gz",
+      "hash": "cc28a84fdec496c6777596350ea805519bf10f717d21044ae6ba3dd562183a26",
+      "hash_type": "SHA256",
+      "file": "eigen-${EIGEN_VERSION}.tar.gz",
+      "license": "SPDX:MPL-2.0"
+    },
+    {
+      "name": "CERES",
+      "version": "0c70ed3a1a2d6ba47c06c7e8b3b040880bc474db",
+      "uri": "https://github.com/ceres-solver/ceres-solver/archive/${CERES_VERSION}.tar.gz",
+      "hash": "bf0bcc78fae884e59dd893693e52510da7cc6866a7444fdae9ba8f19eae266cd",
+      "hash_type": "SHA256",
+      "file": "ceres-${CERES_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    },
+    {
+      "name": "DRACO",
+      "version": "1.5.7",
+      "uri": "https://github.com/google/draco/archive/refs/tags/${DRACO_VERSION}.zip",
+      "hash": "27b72ba2d5ff3d0a9814ad40d4cb88f8dc89a35491c0866d952473f8f9416b77",
+      "hash_type": "SHA256",
+      "file": "draco-v${DRACO_VERSION}.zip",
+      "license": "SPDX:Apache-2.0"
+    },
+    {
+      "name": "MESHOPTIMIZER",
+      "version": "1.1",
+      "uri": "https://github.com/zeux/meshoptimizer/archive/refs/tags/v${MESHOPTIMIZER_VERSION}.zip",
+      "hash": "6aecc2d3b4328f1f5f4127fb16a144de80cc9eb35c32387807c8c04b0b6dbbf3",
+      "hash_type": "SHA256",
+      "file": "meshoptimizer-v${MESHOPTIMIZER_VERSION}.zip",
+      "license": "SPDX:MIT"
+    },
+    {
+      "name": "TRACY",
+      "version": "a64b9a20294d59421a2f57aeca3c6383d8c48169",
+      "uri": "https://github.com/wolfpld/tracy/archive/${TRACY_VERSION}.tar.gz",
+      "hash": "d316eea1b4bdc265725661c9d5ff67da",
+      "hash_type": "MD5",
+      "file": "tracy-${TRACY_VERSION}.tar.gz",
+      "license": "SPDX:BSD-3-Clause"
+    }
+  ]
+}
