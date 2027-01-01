@@ -44,3 +44,8 @@ Commit `d99384cb264336fa5d27109f336e65ac7c9ac2c4` adds an internal bake_tiles he
 ## UV03-C3-A/B color ownership audit
 
 Inspected BKE_multires_sculpt_layers.hh and intern/multires_sculpt_layers.cc. PolypaintBakePatch borrows a MultiresColorGrid descriptor or owns a 4x4 base patch. polypaint_swap_master swaps active grid pointer/count/level, not a reader lease. polypaint_grid_ensure_master returns mutable raw color storage; geometric High RC2 reader leases cannot be assumed to protect color. Do not send borrowed patches to asynchronous workers. Next: implement bounded owned color patch capture with sparse base fallback and explicit memory admission; preserve synchronous fallback. A zero-copy color lease requires a separate complete writer/lifetime audit including attribute switching, undo, topology and destruction. No source changes or tests in this audit.
+
+
+## UV03-C3-C/D/E implementation
+
+Owned patch API: 8e2984c18e110d8be46236ec4f9cb34953dcb30b, 3ab3f27c1d375a557f912ee06d71c2ec9fc9f774. Experimental UDIM integration: 5f33a37028d11a47cb22f9a2d20f36f4b9b84159, opt-in BLENDER_POLYPAINT_OWNED_SNAPSHOT_V01=1. Unified admission: 8ac5acc7e54654d9a1d56f0a155a48b51a0601e5. Capture budget before geometry allocation, charge actual vector capacity, reserve estimated permanent images and scratch, then charge owned color descriptors and payloads. Tile raster no longer recalculates a smaller budget from already committed memory. This is conservative logical admission, not a global memory reservation; allocator overhead, external concurrent allocations and actual peak RSS remain qualification items. No compilation or tests. Next C4: isolate pure raster inputs/outputs from Blender context and image publication.
