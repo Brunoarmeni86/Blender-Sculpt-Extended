@@ -5340,6 +5340,7 @@ struct MultiresBakePrepared {
   eBakeSpace space = R_BAKE_SPACE_OBJECT;
   bool use_low_resolution_mesh = false;
   bool consumed = false;
+  int pass_count = 1;
 };
 
 /* Pass-local image buffers and output extrema are never shared. Reference
@@ -6938,7 +6939,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
                              MultiresBakePrepared *prepare_only)
 {
   using namespace blender::render;
-  if (passes.is_empty() || passes.size() > 8 || (prepare_only && passes.size() != 1)) {
+  if (passes.is_empty() || passes.size() > 8) {
     return false;
   }
   MultiresBakeRender &first = passes[0];
@@ -7008,6 +7009,15 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
 
   BakeGeometrySettings geometry{first.multires_modifier->lvl, first.multires_modifier->totlvl, {}};
   BKE_multires_subdiv_settings_init(&geometry.subdivision, first.multires_modifier);
+  if (prepare_only) {
+    for (const MultiresBakeRender &pass : passes) {
+      if (pass.type != first.type || pass.displacement_space != first.displacement_space ||
+          pass.use_low_resolution_mesh != first.use_low_resolution_mesh ||
+          bake_uses_highres_reference(pass, geometry) != bake_uses_highres_reference(first, geometry)) {
+        return false;
+      }
+    }
+  }
   BakeStageTimer total_timer("multires_total");
   /* Match the modifier's L0 composition, but never write into the original
    * cage or merge a visible layer into native MDisps. Both CCG and the
@@ -7136,6 +7146,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
     {
       return false;
     }
+    prepare_only->pass_count = int(passes.size());
     prepare_only->geometry = geometry;
     prepare_only->type = first.type;
     prepare_only->space = first.displacement_space;
@@ -7294,7 +7305,7 @@ MultiresBakePrepared *RE_multires_bake_prepare(MultiresBakeRender &bake)
 
 bool RE_multires_bake_prepared(MultiresBakeRender &bake, MultiresBakePrepared &prepared)
 {
-  if (prepared.consumed || !prepared.level_mesh || bake.base_mesh || bake.multires_modifier ||
+  if (prepared.pass_count != 1 || prepared.consumed || !prepared.level_mesh || bake.base_mesh || bake.multires_modifier ||
       bake.shrinkwrap_depsgraph || bake.shrinkwrap_object || bake.shrinkwrap_modifier ||
       bake.type != prepared.type || bake.displacement_space != prepared.space ||
       bake.use_low_resolution_mesh != prepared.use_low_resolution_mesh)
