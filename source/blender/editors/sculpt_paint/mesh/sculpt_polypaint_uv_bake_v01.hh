@@ -382,6 +382,28 @@ struct RasterScratch {
   }
 };
 
+/* Context-free sampling adapter shared by synchronous and future staged jobs. */
+static bool raster_sample_owned(const RasterColor &color, const int ci,
+                                const int index, const uint16_t bit,
+                                const float u, const float v,
+                                const ColorPixelConsumer &consumer,
+                                float *const (&extra_data)[3],
+                                Array<uint16_t> (&extra_coverage)[3],
+                                const int output_count, const int sample_count)
+{
+  float values[4][4];
+  for (int k=0;k<output_count;++k) {
+    const auto &owned = color.patches[size_t(k)*color.corners+ci];
+    if (!bke::multires_layers::polypaint_owned_bake_patch_sample(owned,u,v,values[k])) return false;
+    for (float value : values[k]) if (!std::isfinite(value)) return false;
+  }
+  consumer.accumulate(index,bit,values[0]);
+  for (int k=1;k<output_count;++k) {
+    ColorPixelConsumer{extra_data[k-1],extra_coverage[k-1].data(),sample_count}.accumulate(index,bit,values[k]);
+  }
+  return true;
+}
+
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
                                   BakeControl *control = nullptr,
@@ -595,23 +617,10 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     return [&, ci, state](int index, uint16_t bit, float u, float v) {
       float rgba[4];
       bool missing = false;
-            if (color) {
-              float values[4][4];
-              for (int k = 0; k < output_count; ++k) {
-                const auto &owned = color->patches[size_t(k) * color->corners + ci];
-                if (!bke::multires_layers::polypaint_owned_bake_patch_sample(owned,u,v,values[k])) {
-                  return false;
-                }
-                for (float v : values[k]) if (!std::isfinite(v)) missing = true;
-                if (missing) return false;
-              }
-              if (missing) return false;
-              consumer.accumulate(index,bit,values[0]);
-              for (int k=1;k<output_count;++k) {
-                ColorPixelConsumer{extra_data[k-1],extra_coverage[k-1].data(),sample_count}.accumulate(index,bit,values[k]);
-              }
-              return true;
-            }
+      if (color) {
+        return raster_sample_owned(*color,ci,index,bit,u,v,consumer,extra_data,
+                                   extra_coverage,output_count,sample_count);
+      }
       if (grouped) {
         ColorPatchConsumer entries[4] = {{consumer, &state.patch}};
         for (int i=1;i<output_count;++i) {
