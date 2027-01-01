@@ -1,0 +1,1375 @@
+{
+  "date": "2027-01-01",
+  "status": "DOCUMENTARY_ONLY",
+  "source_release": "57164299d0893e30e6023f3180c2da5081a09178",
+  "intermediate_titan": "6f2df1fabe187d065cbfe6bdbc03db167ba5f340",
+  "build10": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+  "audit_base": "76293f651b019fcce51ebf982ea4ba004c8a81f7",
+  "comparisons": {
+    "build10_to_titan": {
+      "repository_full_name": "Brunoarmeni86/Blender-Sculpt-Extended",
+      "base": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+      "head": "57164299d0893e30e6023f3180c2da5081a09178",
+      "status": "ahead",
+      "ahead_by": 294,
+      "behind_by": 0,
+      "total_commits": 294,
+      "too_large": null,
+      "base_commit": {
+        "sha": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+        "url": "https://api.github.com/repos/Brunoarmeni86/Blender-Sculpt-Extended/commits/86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+        "html_url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/commit/86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d"
+      },
+      "merge_base_commit": {
+        "sha": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+        "url": "https://api.github.com/repos/Brunoarmeni86/Blender-Sculpt-Extended/commits/86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+        "html_url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/commit/86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d"
+      },
+      "files": [
+        {
+          "filename": "BAKEMASTER_FIX17_QUALIFICATION.md",
+          "status": "added",
+          "additions": 74,
+          "deletions": 0,
+          "changes": 74,
+          "previous_filename": null
+        },
+        {
+          "filename": "BSE_TITAN_RELEASE.md",
+          "status": "added",
+          "additions": 7,
+          "deletions": 0,
+          "changes": 7,
+          "previous_filename": null
+        },
+        {
+          "filename": "doc/sculpt_extended/TITAN_BAKE_UI01.md",
+          "status": "added",
+          "additions": 40,
+          "deletions": 0,
+          "changes": 40,
+          "previous_filename": null
+        },
+        {
+          "filename": "doc/sculpt_extended/TITAN_FIX09_CANCELLATION.md",
+          "status": "added",
+          "additions": 15,
+          "deletions": 0,
+          "changes": 15,
+          "previous_filename": null
+        },
+        {
+          "filename": "docs/BAKEMASTER01_FIX16_B2_GEOMETRY_IDENTITY_AUDIT.md",
+          "status": "added",
+          "additions": 25,
+          "deletions": 0,
+          "changes": 25,
+          "previous_filename": null
+        },
+        {
+          "filename": "docs/BAKEMASTER01_FIX16_B2_Q01_CUMULATIVE_GATE.md",
+          "status": "added",
+          "additions": 164,
+          "deletions": 0,
+          "changes": 164,
+          "previous_filename": null
+        },
+        {
+          "filename": "docs/BAKEMASTER01_FIX16_B2_Q01_ERROR_PROPAGATION.md",
+          "status": "added",
+          "additions": 21,
+          "deletions": 0,
+          "changes": 21,
+          "previous_filename": null
+        },
+        {
+          "filename": "docs/BAKEMASTER01_FIX16_B2_Q01_FINAL_STATIC_AUDIT.md",
+          "status": "added",
+          "additions": 23,
+          "deletions": 0,
+          "changes": 23,
+          "previous_filename": null
+        },
+        {
+          "filename": "docs/BAKEMASTER01_FIX16_B2_Q01_MATRIX.md",
+          "status": "added",
+          "additions": 30,
+          "deletions": 0,
+          "changes": 30,
+          "previous_filename": null
+        },
+        {
+          "filename": "docs/BAKEMASTER01_FIX16_B2_QUALIFICATION.md",
+          "status": "added",
+          "additions": 35,
+          "deletions": 0,
+          "changes": 35,
+          "previous_filename": null
+        },
+        {
+          "filename": "docs/BAKEMASTER01_FIX16_B2_STATIC_AUDIT_Q01.md",
+          "status": "added",
+          "additions": 23,
+          "deletions": 0,
+          "changes": 23,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/blenkernel/BKE_multires_sculpt_layers.hh",
+          "status": "modified",
+          "additions": 12,
+          "deletions": 0,
+          "changes": 12,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+          "status": "modified",
+          "additions": 34,
+          "deletions": 0,
+          "changes": 34,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/blenkernel/intern/subdiv_eval.cc",
+          "status": "modified",
+          "additions": 177,
+          "deletions": 12,
+          "changes": 189,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/blenkernel/intern/subdiv_mesh.cc",
+          "status": "modified",
+          "additions": 18,
+          "deletions": 2,
+          "changes": 20,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/editors/object/object_bake.cc",
+          "status": "modified",
+          "additions": 899,
+          "deletions": 51,
+          "changes": 950,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_bake_consumer.hh",
+          "status": "added",
+          "additions": 74,
+          "deletions": 0,
+          "changes": 74,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/editors/sculpt_paint/mesh/sculpt_polypaint_uv_bake_v01.hh",
+          "status": "modified",
+          "additions": 241,
+          "deletions": 38,
+          "changes": 279,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/makesrna/intern/rna_wm.cc",
+          "status": "modified",
+          "additions": 1,
+          "deletions": 0,
+          "changes": 1,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/render/CMakeLists.txt",
+          "status": "modified",
+          "additions": 10,
+          "deletions": 0,
+          "changes": 10,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/render/RE_multires_bake.h",
+          "status": "modified",
+          "additions": 19,
+          "deletions": 0,
+          "changes": 19,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/render/intern/multires_bake.cc",
+          "status": "modified",
+          "additions": 3671,
+          "deletions": 282,
+          "changes": 3953,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/render/intern/multires_bake_avx2.cc",
+          "status": "added",
+          "additions": 175,
+          "deletions": 0,
+          "changes": 175,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/windowmanager/intern/wm_event_system.cc",
+          "status": "modified",
+          "additions": 5,
+          "deletions": 0,
+          "changes": 5,
+          "previous_filename": null
+        }
+      ]
+    },
+    "intermediate_to_titan": {
+      "repository_full_name": "Brunoarmeni86/Blender-Sculpt-Extended",
+      "base": "6f2df1fabe187d065cbfe6bdbc03db167ba5f340",
+      "head": "57164299d0893e30e6023f3180c2da5081a09178",
+      "status": "ahead",
+      "ahead_by": 12,
+      "behind_by": 0,
+      "total_commits": 12,
+      "too_large": null,
+      "base_commit": {
+        "sha": "6f2df1fabe187d065cbfe6bdbc03db167ba5f340",
+        "url": "https://api.github.com/repos/Brunoarmeni86/Blender-Sculpt-Extended/commits/6f2df1fabe187d065cbfe6bdbc03db167ba5f340",
+        "html_url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/commit/6f2df1fabe187d065cbfe6bdbc03db167ba5f340"
+      },
+      "merge_base_commit": {
+        "sha": "6f2df1fabe187d065cbfe6bdbc03db167ba5f340",
+        "url": "https://api.github.com/repos/Brunoarmeni86/Blender-Sculpt-Extended/commits/6f2df1fabe187d065cbfe6bdbc03db167ba5f340",
+        "html_url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/commit/6f2df1fabe187d065cbfe6bdbc03db167ba5f340"
+      },
+      "files": [
+        {
+          "filename": "doc/sculpt_extended/TITAN_BAKE_UI01.md",
+          "status": "modified",
+          "additions": 7,
+          "deletions": 0,
+          "changes": 7,
+          "previous_filename": null
+        },
+        {
+          "filename": "doc/sculpt_extended/TITAN_FIX09_CANCELLATION.md",
+          "status": "added",
+          "additions": 15,
+          "deletions": 0,
+          "changes": 15,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/editors/object/object_bake.cc",
+          "status": "modified",
+          "additions": 208,
+          "deletions": 45,
+          "changes": 253,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/makesrna/intern/rna_wm.cc",
+          "status": "modified",
+          "additions": 1,
+          "deletions": 0,
+          "changes": 1,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/render/intern/multires_bake.cc",
+          "status": "modified",
+          "additions": 134,
+          "deletions": 18,
+          "changes": 152,
+          "previous_filename": null
+        },
+        {
+          "filename": "source/blender/windowmanager/intern/wm_event_system.cc",
+          "status": "modified",
+          "additions": 5,
+          "deletions": 0,
+          "changes": 5,
+          "previous_filename": null
+        }
+      ]
+    },
+    "release_branch": {
+      "repository_full_name": "Brunoarmeni86/Blender-Sculpt-Extended",
+      "base": "57164299d0893e30e6023f3180c2da5081a09178",
+      "head": "c350054453d8037a7730d2f73b09075b18624f85",
+      "status": "ahead",
+      "ahead_by": 2,
+      "behind_by": 0,
+      "total_commits": 2,
+      "too_large": null,
+      "base_commit": {
+        "sha": "57164299d0893e30e6023f3180c2da5081a09178",
+        "url": "https://api.github.com/repos/Brunoarmeni86/Blender-Sculpt-Extended/commits/57164299d0893e30e6023f3180c2da5081a09178",
+        "html_url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/commit/57164299d0893e30e6023f3180c2da5081a09178"
+      },
+      "merge_base_commit": {
+        "sha": "57164299d0893e30e6023f3180c2da5081a09178",
+        "url": "https://api.github.com/repos/Brunoarmeni86/Blender-Sculpt-Extended/commits/57164299d0893e30e6023f3180c2da5081a09178",
+        "html_url": "https://github.com/Brunoarmeni86/Blender-Sculpt-Extended/commit/57164299d0893e30e6023f3180c2da5081a09178"
+      },
+      "files": [
+        {
+          "filename": "doc/sculpt_extended/TITAN_FIX09_CANCELLATION.md",
+          "status": "modified",
+          "additions": 12,
+          "deletions": 0,
+          "changes": 12,
+          "previous_filename": null
+        }
+      ]
+    }
+  },
+  "source_blobs": [
+    {
+      "path": "source/blender/blenkernel/intern/multires.cc",
+      "titan": "5a54d900b08208c2a680d5a273b06c880210dfe4",
+      "prior_titan": "5a54d900b08208c2a680d5a273b06c880210dfe4",
+      "build10": "5a54d900b08208c2a680d5a273b06c880210dfe4"
+    },
+    {
+      "path": "source/blender/modifiers/intern/MOD_multires.cc",
+      "titan": "ea7e002482a93fea34ff4c97bb57304f3afd69f2",
+      "prior_titan": "ea7e002482a93fea34ff4c97bb57304f3afd69f2",
+      "build10": "ea7e002482a93fea34ff4c97bb57304f3afd69f2"
+    },
+    {
+      "path": "source/blender/blenkernel/intern/subdiv_eval.cc",
+      "titan": "a02f3ecaf524db708c71532b3648b7deb87417c3",
+      "prior_titan": "a02f3ecaf524db708c71532b3648b7deb87417c3",
+      "build10": "8efd5017063a052b83d869780b667e5aacc58ad7"
+    },
+    {
+      "path": "source/blender/blenkernel/intern/subdiv_mesh.cc",
+      "titan": "3cdc6256b2af18c00805b21e689871fed5287da3",
+      "prior_titan": "3cdc6256b2af18c00805b21e689871fed5287da3",
+      "build10": "e985eedf08947716ec87cda88697a49967905f3e"
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/CMakeLists.txt",
+      "titan": "ec624b2c1b6260ba7ed66e1e0e9375c2908d34a2",
+      "prior_titan": "ec624b2c1b6260ba7ed66e1e0e9375c2908d34a2",
+      "build10": "ec624b2c1b6260ba7ed66e1e0e9375c2908d34a2"
+    },
+    {
+      "path": "scripts/startup/sculpt_extended_integrated/__init__.py",
+      "titan": "a4cdde6da4bf1043207e9bcb6f108c92a0737573",
+      "prior_titan": "a4cdde6da4bf1043207e9bcb6f108c92a0737573",
+      "build10": "a4cdde6da4bf1043207e9bcb6f108c92a0737573"
+    },
+    {
+      "path": "source/blender/render/CMakeLists.txt",
+      "titan": "0324063cfa972b0eddd89272d730152b2ac98369",
+      "prior_titan": "0324063cfa972b0eddd89272d730152b2ac98369",
+      "build10": "971d78c6b71ab4023625f9c6b7e9d037616a1da6"
+    },
+    {
+      "path": "source/blender/blenkernel/intern/subdiv_ccg.cc",
+      "titan": "3a39d0ebdddb5b0481f12fce8c92758c0e1bb89a",
+      "prior_titan": "3a39d0ebdddb5b0481f12fce8c92758c0e1bb89a",
+      "build10": "3a39d0ebdddb5b0481f12fce8c92758c0e1bb89a"
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_reshape.cc",
+      "titan": "61ba14b0d5e6a70810a424b38e67358ee691a2b1"
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_reshape_smooth.cc",
+      "titan": "46cb1f60494fad81b3bfe41a5c31c9dfaca2c3ac"
+    },
+    {
+      "path": "source/blender/blenkernel/intern/pbvh.cc",
+      "titan": "2c7105c2d1e8543bb927c08eba6096d532378031"
+    },
+    {
+      "path": "source/blender/draw/intern/draw_pbvh.cc",
+      "titan": "b1cf4a7afe5ccdf5caf6506347a93ff44a2e6e6d"
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/brushes/physics_brush_v15.hh",
+      "titan": "06f5f72d27a5ff5cfe01e13e9aff03ed92cff46f"
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_undo.cc",
+      "titan": "3092910019aa8589a04523196090bedb8b2af02f"
+    },
+    {
+      "path": "source/blender/blenkernel/intern/multires_sculpt_layers.cc",
+      "titan": "41ab27333782598efb2b08c8e78295cfab499ae6"
+    },
+    {
+      "path": "source/blender/blenkernel/intern/subdiv_displacement_multires.cc",
+      "titan": "79d96d693ba03d671bdb50465939a0b53c42fc30"
+    }
+  ],
+  "selected_header_probes": [
+    {
+      "ref": "db19755b843515e3062fe37988a06c8fdefbf411",
+      "path": "source/blender/blenkernel/intern/multires_native_high_owner_v02.hh",
+      "sha": "4f42dc662bf40739d473997ffa63a1162555405b"
+    },
+    {
+      "ref": "d83e46390af35a7cc379815b9256644b3a9d645f",
+      "path": "source/blender/blenkernel/intern/multires_native_high_owner_v02.hh",
+      "sha": "50a96b07a01343a5d3bf961120b8f94d08e38123"
+    },
+    {
+      "ref": "57164299d0893e30e6023f3180c2da5081a09178",
+      "path": "source/blender/blenkernel/intern/multires_native_high_owner_v02.hh",
+      "error": "GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+    },
+    {
+      "ref": "d83e46390af35a7cc379815b9256644b3a9d645f",
+      "path": "source/blender/blenkernel/intern/multires_shared_page_v00.hh",
+      "sha": "ae0ea5e56043900125db07ff93fc0c1f769c8616"
+    },
+    {
+      "ref": "db19755b843515e3062fe37988a06c8fdefbf411",
+      "path": "source/blender/blenkernel/intern/multires_shared_page_v00.hh",
+      "sha": "21b1525d7b2e5009b34ae404a1e2821b963344f4"
+    },
+    {
+      "ref": "d83e46390af35a7cc379815b9256644b3a9d645f",
+      "path": "source/blender/blenkernel/intern/multires_resident_directory_v01.hh",
+      "sha": "5ead553521e27770d9277093f47a71455cb31099"
+    },
+    {
+      "ref": "db19755b843515e3062fe37988a06c8fdefbf411",
+      "path": "source/blender/blenkernel/intern/multires_high_snapshot_intern.hh",
+      "sha": "ceec5393a89e26c85e7b7df31a55189e4bcfa295"
+    },
+    {
+      "ref": "57164299d0893e30e6023f3180c2da5081a09178",
+      "path": "source/blender/blenkernel/BKE_multires_xperf_normal_tile.hh",
+      "sha": "16a7c9f83733a32049d84210a381d306635ce3be"
+    },
+    {
+      "ref": "57164299d0893e30e6023f3180c2da5081a09178",
+      "path": "source/blender/blenkernel/intern/multires_high_snapshot_intern.hh",
+      "error": "GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+    },
+    {
+      "ref": "57164299d0893e30e6023f3180c2da5081a09178",
+      "path": "source/blender/blenkernel/BKE_multires_immutable_page_store.hh",
+      "sha": "5192713e13842613c4afe6899a5c6c9e32409926"
+    },
+    {
+      "ref": "57164299d0893e30e6023f3180c2da5081a09178",
+      "path": "source/blender/blenkernel/intern/multires_resident_directory_v01.hh",
+      "error": "GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+    },
+    {
+      "ref": "57164299d0893e30e6023f3180c2da5081a09178",
+      "path": "source/blender/blenkernel/BKE_multires_xperf_journal.hh",
+      "sha": "b324fc6e5a2ec3a7177221d6c965474590b4e63a"
+    },
+    {
+      "ref": "57164299d0893e30e6023f3180c2da5081a09178",
+      "path": "source/blender/blenkernel/BKE_multires_multichannel_recovery_stage.hh",
+      "sha": "590adfa50f6a282d2678f835a1d46347e95ab1ff"
+    },
+    {
+      "ref": "57164299d0893e30e6023f3180c2da5081a09178",
+      "path": "source/blender/blenkernel/BKE_multires_local_publication_receipt.hh",
+      "sha": "b803ae7c6ab28f1c9a236a897545cc8be93a1f9d"
+    },
+    {
+      "ref": "d83e46390af35a7cc379815b9256644b3a9d645f",
+      "path": "source/blender/blenkernel/intern/multires_high_snapshot_intern.hh",
+      "error": "GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+    },
+    {
+      "ref": "db19755b843515e3062fe37988a06c8fdefbf411",
+      "path": "source/blender/blenkernel/intern/multires_resident_directory_v01.hh",
+      "sha": "5ead553521e27770d9277093f47a71455cb31099"
+    },
+    {
+      "ref": "57164299d0893e30e6023f3180c2da5081a09178",
+      "path": "source/blender/blenkernel/BKE_multires_sparse_prewrite.hh",
+      "sha": "57919df1b19d043806931b9dc3b427c295b2d7d7"
+    },
+    {
+      "ref": "57164299d0893e30e6023f3180c2da5081a09178",
+      "path": "source/blender/blenkernel/intern/multires_shared_page_v00.hh",
+      "error": "GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+    },
+    {
+      "ref": "57164299d0893e30e6023f3180c2da5081a09178",
+      "path": "source/blender/blenkernel/BKE_multires_mutation_batch.hh",
+      "sha": "f33044ea1cf798d8339e81534085f15dee71b6fb"
+    }
+  ],
+  "scoped_probes": [
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/sculpt_smooth.cc",
+      "titan": "6b8dee27f7baafbbdc9ecf4ae6584e039416353b",
+      "scp": "28fc1683c28e1eabee6973d392283a884c53f519",
+      "marker": "BLENDER_SCP_GRID_INTERIOR_V04",
+      "present_in_target": false
+    },
+    {
+      "path": "source/blender/editors/sculpt_paint/mesh/brushes/physics_brush_v15.hh",
+      "titan": "06f5f72d27a5ff5cfe01e13e9aff03ed92cff46f",
+      "v33": "187d25534ded3838cfaaec23a63da3a9150781fc",
+      "marker": "BLENDER_SCULPT_FOOTPRINT_V33",
+      "present_in_target": false
+    }
+  ],
+  "infra_workflow_runs": [
+    {
+      "id": 53118943178,
+      "name": "TITAN archive dedup and log compaction",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "02288a285ff9cb452a4a4dcfe21abbcce0ad58d8",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/53118943178",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 51131206846,
+      "name": "PERF54-M05-FINAL-SCALE",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "ab844db6820efb98acefc2942352537475ec49a1",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/51131206846",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 51162118837,
+      "name": "FINAL-QUAL-L5",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "008b051f015690d5fc76ce3ec08735b321a62e6d",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/51162118837",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 51795920559,
+      "name": "HIGH-COW01 F5-D3 cumulative qualification",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "60d6c170cba893c9d5ac4611f1e6d977db9c3df3",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/51795920559",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 51799670452,
+      "name": "HIGH-COW01 F5-D3 cumulative qualification",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "d2ad45fcd60324b8de551e7ea8208e7406d7647f",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/51799670452",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 51803725151,
+      "name": "HIGH-COW01 F5-D3 cumulative qualification",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "29a75af03dbbe183e157ed4ce032e6867b4fbdf0",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/51803725151",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 51807216189,
+      "name": "HIGH-COW01 F5-D3 cumulative qualification",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "21e71efbe3e99db5ff6a53fdf76116db12d8b0fa",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/51807216189",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 52962233637,
+      "name": "TITAN FIX07 four-profile qualification",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "98d98e8267632f82bfe4b2e744f5af8b917ff8eb",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/52962233637",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 52959276089,
+      "name": "BSE final portable candidate compile",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "ecdf1fab76e2e4f90a58e67f7a0c001259850a3f",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/52959276089",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 53006448663,
+      "name": "TITAN FINAL QUAL06 UDIM tile readback",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "4e7ff8dc75a5306d57511bd6d44e2a06ba014a6b",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/53006448663",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 53004103221,
+      "name": "BSE final portable candidate compile",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "0ecf448c6f55e1b1f495f42cfcb44c44a7c7539b",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/53004103221",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 53018241100,
+      "name": "BSE final portable candidate compile FIX09-E",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "8bcfac42095361cdbf1e45139e2121f403459327",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/53018241100",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 53019451468,
+      "name": "TITAN FIX09-E cumulative qualification",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "eb364cd1965b46e3acbd2ea3ff435565f4136856",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/53019451468",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 53020876746,
+      "name": "TITAN FIX09-F shutdown qualification",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "0c66192b1e572763f40deaf6e70c97f704729c26",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/53020876746",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    },
+    {
+      "id": 51997638907,
+      "name": "TITAN COMPAT01 hardware audit",
+      "conclusion": "success",
+      "status": "completed",
+      "infrastructure_sha": "39295dbcf5d69cef2498666a1bde9b8ea7f7da1a",
+      "url": "https://github.com/Brunoarmeni86/BSE-Build-Infrastructure/actions/runs/51997638907",
+      "scope": "API workflow conclusion only; see reports for scoped metrics"
+    }
+  ],
+  "existing_master_directory_inventory": [
+    {
+      "path": "doc/sculpt_extended/audit_master/00_PROJECT_INDEX.md",
+      "git_blob": "722476ab27fdd41f1d7ddffcdf133e0a2346433f"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/01_FEATURE_INVENTORY.md",
+      "git_blob": "08cc0a68630f6b02af54137a2319e1c224f407d5"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/02_NATIVE_CODE_MAP.md",
+      "git_blob": "a593078abdc630d5a27a1129c327ff82d20c93f8"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/03_ARCHITECTURE.md",
+      "git_blob": "9f90fcce61d5521bacb135314038bbdbed215130"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04A01_SCP_HISTORICAL_RECOVERY.md",
+      "git_blob": "852d8ed801b37d69dd4a2385f31001bb30b75175"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04A02_SPARSE_LINEAGE.md",
+      "git_blob": "98d25be3cdfce649e8f1104d5e4c776b31248d5e"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04A03_REGIONAL_EXTREME_CORE.md",
+      "git_blob": "01c3783490af3c0b111ba3c31a0f9c01d3684ec1"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04A04_SHARED_NATIVE_AND_XPERF.md",
+      "git_blob": "c4075c54504ad7d9702552012a8ea96c04ebaa90"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04A05_MASK_DIRECT_PREWRITE.md",
+      "git_blob": "8959271ff693414aa56d04aa57aaec66abbbe851"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04A06_PP01_PP08_NATIVE.md",
+      "git_blob": "3377b34fa17ba2425c2dcc021b7f8dac39e1cd40"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04A07_PP_DIRECT_NEIGHBORS_UNDO.md",
+      "git_blob": "be98f93070df741ea76b02f88ddfa831198f51cb"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04A08_SAMPLE_RUN_SHARED_FACTORS.md",
+      "git_blob": "4249479d832f718573046ff3709d39836f24edd7"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04A_SPARSE_CORE_RECOVERY.md",
+      "git_blob": "7445d33b3ad44a7bbc8c502b96d194767c2c45b9"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04B01_STANDARD_SCULPT_PBVH.md",
+      "git_blob": "d04c1e20eb2440e021212084baebca1e3d6a4f95"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04B02_HALO_ADAPTIVE_STROKE.md",
+      "git_blob": "17a3355367191b0b7a9aa68781f67bcb6890ac13"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04B03_COMPACT_AVOID_DUPLICATE.md",
+      "git_blob": "ce4ba959086b180bb76d3289da24552229679a8a"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04B04_UNDO_COMPRESSION_ANG01.md",
+      "git_blob": "6327563771ba7d15e6e3fc38c1183fe2b3c4f0cc"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04C01_LAYER_CACHE_GLOBAL_COMPOSE.md",
+      "git_blob": "ea660889ad12793243e24842f0ce3e90e5b3410b"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04C02_GLOBAL_FRAME_NATIVE.md",
+      "git_blob": "99fa85af6b5d183c23a54d00d6a69a110e85db95"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04C03_SUBDIVISION_V01_V05.md",
+      "git_blob": "f7d7a6465ac761e0a32f3fa155a01157d29935c9"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04C04_SUBDIVISION_V06_V10.md",
+      "git_blob": "117ccb8bba79e8adb779c9a2793c679ced7f502a"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/04_CPU_PERFORMANCE.md",
+      "git_blob": "094a2c92245974768efe233ca9d204c46a76ae9e"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05A01_MEMORY_ADMISSION.md",
+      "git_blob": "8c0f0a5d9d6d24045367920b4c3d5fa6b7899044"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05A01_MEMORY_ADMISSION_CACHE.md",
+      "git_blob": "c3adddb4d67d59aacf1f1512fb99564b16870a89"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05A02_CHANNEL_STORAGE_SHARED_IBO.md",
+      "git_blob": "90946be4664dd8659d60fe0e5e982977b957b8a2"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05A03_COW_PAYLOAD_LIFETIME.md",
+      "git_blob": "07862b4462e636ba20fd2967b71dfc589c99c5f6"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05A04_CCG_VIEW_RETIREMENT.md",
+      "git_blob": "f28fb56c403a52280966b60d4b5a0bce7cad6731"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05A05_NATIVE_DESTRUCTION_ORDER.md",
+      "git_blob": "5cb9915fd269b986cd02ed8770e7502275577998"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05A06_UNDO_MEMORY_ACCOUNTING.md",
+      "git_blob": "18e3bd826be6a91d85d73661327ed28857eb8d30"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05A07_OPENSUBDIV_CACHE_LIFETIME.md",
+      "git_blob": "a2627b8832b2e1460490b1d27127681a2d509b9e"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05A08_PBVH_REGIONAL_SCRATCH.md",
+      "git_blob": "9d69aecd88f6b0404e5cd683d27c7bf7ffcce2d4"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05A09_GPU_SHARED_INDEX_LIFETIME.md",
+      "git_blob": "48bf350326047481b9dd35a30930a92a1cd9813a"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05A10_DYNAMIC_RESOURCE_BUDGET.md",
+      "git_blob": "75b31c2624541ad2d333ef25e562b570f2a30a56"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05A11_EXTREME_PAGE_RESIDENCY.md",
+      "git_blob": "c447216715862e2e12bf226f268face41609dd6b"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/05_MEMORY_GPU.md",
+      "git_blob": "87b1a79a28c2ae256c47e8571a0422d562325547"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06A01_OWNER_TRANSACTION_CONTRACT.md",
+      "git_blob": "52b54d56dbd1c950ea89d282c8a59dffec95da1e"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06A02_MUTATION_EXCLUSION.md",
+      "git_blob": "652faf697def7e51c0cab3ffdaebe25f8debb384"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06A03_SPARSE_OWNED_EXCHANGE.md",
+      "git_blob": "8c4ec206169661d703efbed595136c86272fc601"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06A04_PUBLICATION_RECOVERY.md",
+      "git_blob": "0e37e9bab63051555cb73a5f8c3e36cddda34d73"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06A05_NATIVE_LAYER_UNDO.md",
+      "git_blob": "dd54f78370eee9bb07bbc8a2e7118ab05d5f4c80"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06A06_STRUCTURAL_MEMFILE_UNDO.md",
+      "git_blob": "ff1c082c2914f2cffd77599d2c20f5a1a6524b13"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06A07_CORRECTED_HIGH_AXIS_LOW.md",
+      "git_blob": "7dd816d8344a0bfa725a4cb62da1ae7d5e597901"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06A08_MULTIRES_SYMMETRY.md",
+      "git_blob": "9e5c80bcab1d3313f44f9061979e81b6bf7b55b1"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06A09_SEPARATE_EXTRACT.md",
+      "git_blob": "049e9ef7170870cdd6af2265ed38aada8d12b7d7"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06A10_SHAPE_KEYS_ANIMATION.md",
+      "git_blob": "6b53736b2970e2774228b582dbcc62a5a02a83dc"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06A11_PERSISTENCE.md",
+      "git_blob": "261d475765d0a15f65aa98812fa8d547746eb118"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06A12_CUMULATIVE_CORRECTNESS.md",
+      "git_blob": "8f4fedb9d0eb7410fff59a88e83d78d0e78511e6"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/06_CORRECTNESS_UNDO.md",
+      "git_blob": "107b30c76014da2143e6fa8bdede9f69f221482f"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/07A_BC2_PR29_RECONCILIATION.md",
+      "git_blob": "982ba4b3bfca659b1cebe15d19e2694e22932f31"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/07B_LATEST_BRANCH_RECONCILIATION.md",
+      "git_blob": "81d6e983ca85ef4c17824539855ea2b5a0b9f293"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/07C_ABS01_VALIDATION.md",
+      "git_blob": "ac8fb21c58e6f9d98d48d9ef2c7c0bf3adc63cf0"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/07D_QUANTITATIVE_EVIDENCE_LEDGER.md",
+      "git_blob": "7680ae1f4793ba189d2868ee83e681ee77fba418"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/07E_STANDARD_SCULPT_BENCHMARK_GAPS.md",
+      "git_blob": "456cd6e974a26f177f6cdd78498bb160dcffc268"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/07F_UNDO_COMMIT_BENCHMARKS.md",
+      "git_blob": "bbddac03197ccd70ac10ff665b4e91d361a77fce"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/07G_MASK_POLYPAINT_EVIDENCE.md",
+      "git_blob": "6ba53b72312b92851b826175b4d69f4aaa33b629"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/07H_ANGELO_CORE_PERF.md",
+      "git_blob": "8a627c60f2fa772f2345ec1895df1ea5dae7236f"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/07I_XPERF_EXTREME_EVIDENCE.md",
+      "git_blob": "62ccdbc536f42dcb20642c27d1a13064a902b7de"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/07_VALIDATION_BENCHMARKS.md",
+      "git_blob": "b818bf81101f93358e2d2ec89ab83d6925105696"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08A_BRANCH_PROVENANCE_BUILD10.md",
+      "git_blob": "be7c3813ab6e4f63b6604929377a70b9691cb763"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08B_CORE_BLOB_MATRIX.md",
+      "git_blob": "45df5fd45a34913ed618d747691dfe855f81cfae"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08C02_ABS01_STABLE_AUTHORITY.md",
+      "git_blob": "cfa0b4ba9463b0a4cd5b4438ae186bdda1767d11"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08C03_ABS01_NATIVE_BOUNDARIES.md",
+      "git_blob": "31af443692d6ca18d19fa284550cfcb07d88d087"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08C_CORE_ANCESTRY_RECONCILIATION.md",
+      "git_blob": "d7a1ade42e4b880a51ac0989b92d9d67cad0b0ee"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08D01_DNA_SPARSE_STORAGE.md",
+      "git_blob": "d761e8074781c1eae21dea68db834ae0b6d400ef"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08D02_REGIONAL_PREPARATION_PORT54.md",
+      "git_blob": "4c87f2a128fade4f2bc27f347d1fefd2f411890b"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08D03_PREWRITE_TRANSACTION_BUILD11_GATE.md",
+      "git_blob": "1598c0d929e70f87440cc54a49e1cb71d5425769"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08D04_NATIVE_SPARSE_COVERAGE.md",
+      "git_blob": "744a5a2e3c84a60bdafdd55729e97bd6f547c9d3"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08E01_STANDARD_SCULPT_DRAW.md",
+      "git_blob": "a8a469d50b34c6935bffcc9b6e5510e6411a8e06"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08E02_STARTUP_DIRTY_STROKE.md",
+      "git_blob": "784a4fe7d5e7a74374d40284d582bf2add3a8d63"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08E03_PBVH_DIRTY_DRAW_STAGING.md",
+      "git_blob": "b2d132a5c3cf5da37f321a23d28a9da68bfd9e0a"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08E04_PBVH_BOUNDS_SHARED_INDEX.md",
+      "git_blob": "f0f6a9bda1d31d503d8f94fed56541dce3ffb2b2"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08E05_BUILD10_PERF_CANDIDATES.md",
+      "git_blob": "faae68c63a4143072eb3226b471cd4319b472253"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08F02_POLYPAINT_NATIVE_CACHE.md",
+      "git_blob": "f6d85ade860b9cc825a110b0580cf9166485f679"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08F03_POLYPAINT_FLAG_DEPENDENCIES.md",
+      "git_blob": "1d8c15189ae9311b6ca00c600debcb6fa6e2fad1"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08F04_PAINT_FUSION_PUBLICATION.md",
+      "git_blob": "571e204b1f97cc36946fc75fd6b3e182cffc3825"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08F05_MASK_INDEPENDENT_LATTICE.md",
+      "git_blob": "fd432dcb3934c5a4866df42e40850cc949fa4301"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08F06_MASK_FACESET_UNDO_CONTRAST.md",
+      "git_blob": "52ce279dd4764b56dc34e711a0cbeeb075d21a4b"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08F07_MASK_UNDO_A1019.md",
+      "git_blob": "acd7a860b3c4dcae64b9fac7636bafbe9b9402ac"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08F08_HIDDEN_VISIBILITY_RC2.md",
+      "git_blob": "f7a477a04d4ed4afefa74b268bdc3dde0d9929b1"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08F09_FACESETS_QUAD_SHARED_SWEEP.md",
+      "git_blob": "41cd2af87ab2474cf1edb67cf73cd00b51c2b13e"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08F10_FACESETS_NATIVE_CONSOLIDATION.md",
+      "git_blob": "d129b2217331fa27a47346915a2a9516354e9ec2"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08G01_SYMMETRY_CORRECTION_CONTRACT.md",
+      "git_blob": "2e89fb0681c3515c453c5e2c2ad6db43ac408134"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08G02_NATIVE_PLANAR_SYMMETRY.md",
+      "git_blob": "5e4eaad19563cfebdca1535c489818960bf6c8ec"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08G03B_SYMMETRY_PUBLICATION_RECOVERY.md",
+      "git_blob": "9cbf21e47264e47839d2d0ad1c7d373dc5e7b62b"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08G03C_SYMMETRY_MEMFILE_TERMINAL.md",
+      "git_blob": "60b1e3196fa6c157e09277893ec8bc1b2ab1f90b"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08G03_SYMMETRY_NATIVE_BOUNDARY.md",
+      "git_blob": "47839af854597877feb4bdc7b43a900fb442e66f"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08G04B_SEPARATE_CHANNEL_OWNERSHIP.md",
+      "git_blob": "6e25a972d1238af75c734cb52312b6a15eb21995"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08G04_SEPARATE_NATIVE_OWNERSHIP.md",
+      "git_blob": "4bd6c1634dcc453f0ae2434b6520b760efc20efe"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08G05_HR_EXTRACT_V05.md",
+      "git_blob": "0b21de903af2cdad3edf5c5e328e6f68f5264c52"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08G06_MASK_GUIDED_REMESH.md",
+      "git_blob": "8d3de908ac615b9b64816241daf1f79050b19e0f"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08G07_GUIDEDQUAD_PROVENANCE.md",
+      "git_blob": "e5e7ecb8ad11a2fc676a769546e8374e8a217fcb"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08G07_GUIDEDQUAD_STANDALONE.md",
+      "git_blob": "13fcace11246f6af4e20b5c29512e899c172de1d"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08G08_STRUCTURAL_CONSOLIDATION.md",
+      "git_blob": "4e7cc80baa70171b9dc9512a0411e85c4843f501"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08H01_RNA_ANIMATION_ROUTING.md",
+      "git_blob": "4202d5403bb2e4ef13510d6ad74751fc92c10120"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08H02_STRENGTH_ANIMATION_IDENTITY.md",
+      "git_blob": "b69cd18ef37142f82ce5e336c4557a721648e2a4"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08H03_SHAPEKEY_REGIONAL_EVALUATOR.md",
+      "git_blob": "93899e806613b2f88af592f229d1629d4f6c3fc7"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08H04_SHAPEKEY_PUBLICATION_RNA_GUARDS.md",
+      "git_blob": "231b45f186b569b8834c0a8ac9531703e9ed0035"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08H05_SHAPEKEY_CONTEXT_TRANSACTION.md",
+      "git_blob": "59a2fd5f0e69ff17754125381e104ad68624c989"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08H06_DRAW_TRANSPORT_BACKENDS.md",
+      "git_blob": "9d9279e1e8fdebfb3eb3663ae97c51ba2e28ceac"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08H07_DRAW_TRANSPORT_MODAL_UNDO.md",
+      "git_blob": "ffc5a5b0524319b4b8e620e154ced0954eb4ac9b"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08H08_DRAW_TRANSPORT_RESTORE_AND_ABLATIONS.md",
+      "git_blob": "1799b3a9dfa6417a0847ea5d174e046ecf8b545a"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08I01_ANGELO_CORE_PERF_DONOR.md",
+      "git_blob": "e935cc084320be5308328f11eebecefa6d6e579d"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08I02_ANG01A_DEPSGRAPH_PARENT_PREPARATION.md",
+      "git_blob": "677656d342178959bbd650c142ecba8790f54560"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08I03_ANG03_VOXEL_MEMORY_BUDGET.md",
+      "git_blob": "0d0a080259ad4ef593466aedaae891d3780717dc"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08I04_XPERF_NATIVE_AUTHORITY.md",
+      "git_blob": "dc262d4d3e6e1f2272dc21d7df476ea1eac53631"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08I05A_EXTREME_NORMALS_RECOVERY.md",
+      "git_blob": "72001e4b5572901972a693e4f7dfbeb6933925ff"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08I05B_H_EXTREME_DESIGN_CONSOLIDATION.md",
+      "git_blob": "6f21d202eff42675bef979f3965eddc254778d8a"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08I05I_EXTREME_DONOR_RECONCILIATION.md",
+      "git_blob": "9561278c6d5b6eb1dd8ccc73e59049cc21d8e036"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08I06_STANDARD_SCULPT_HIGH_RES.md",
+      "git_blob": "d451ca2c15c4b8b29ece6fe1f76abca2e21ddf65"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08I07_GLOBAL_RAM_ALLOCATION_LIFETIMES.md",
+      "git_blob": "8c580b5c392a09e4d8ced0ad8877f32d9fbab21c"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08I08_BUILD11_CANDIDATE_REGISTER.md",
+      "git_blob": "b7bd5384ef93766b9b3e2c08dbb2223d2f1ec80c"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/08J_CROSS_SUBSYSTEM_DEPENDENCIES.md",
+      "git_blob": "54bc6d1a8ff56234c33970a034448b787adc2473"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "git_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/10A_FINAL_QUALIFICATION_CHECKPOINT.md",
+      "git_blob": "22e51466996ed02d6f8a3ba215a1c3a1f9091bf3"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/10B_LATEST_EVIDENCE_RECONCILIATION.md",
+      "git_blob": "0171191161c98f00dcfebb78a52cffaa24d68379"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/10_PROJECT_RESUME.md",
+      "git_blob": "44a7bd1babdfd6d0405a591e7e9574bd95d6d391"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/11_PORT54_CONTINUITY.md",
+      "git_blob": "6a3f377f1a19a9238e7dcb1d1ccc5263ae8ecf3e"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/12_DEVELOPER_ONBOARDING.md",
+      "git_blob": "e33ccf036711874e339045dcbddd824dbc107c64"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/13_BUILD_CI_REPRODUCIBILITY.md",
+      "git_blob": "5266d6e1e209436365fe59a0343ec3f66fd4d5b1"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/14_SOURCE_NAVIGATION_AND_EXTENSION.md",
+      "git_blob": "4c65b0a2ce3b9525ae42f408198cafb7f373c8ed"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/15_LICENSE_AND_PROVENANCE.md",
+      "git_blob": "b324470bb7d8c9ad03abdf229898c7e99aafbace"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/16_INDEPENDENT_HANDOVER_VALIDATION.md",
+      "git_blob": "9734a3cd1a0c2c4f931d64f9ed31bf26896f5c71"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/17A01_BAKING_MAPPING_MICROGEOMETRY.md",
+      "git_blob": "5cd06cf6ec14daae7ec3f96554a755dcbaed8f45"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/17A02_NATIVE_BAKE_CYCLES_FRAME.md",
+      "git_blob": "8cf2110b94ebcc97c34e49cfa1ce94becc2ba4f8"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/17A03_BAKE_DONOR_RECONCILIATION.md",
+      "git_blob": "8d589f0b2c20985d2f75e09bf2c64ac85cff644a"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/17A_CYCLES_RENDER_PERFORMANCE_AUDIT.md",
+      "git_blob": "e5f3c3847c409924f96ca06b75f3d6f1bc20067d"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/17E01_PHYSICS_V33_NATIVE_EVIDENCE.json",
+      "git_blob": "fb397226cc0fbb2fa5ad8e26095d6e4947353f78"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/17H01_HISTORICAL_BRANCH_DISCOVERY.md",
+      "git_blob": "dd1da2b7af3d653dcfc10ffc6a805340e77998c0"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/17H02_BRANCH_PINS_20261222.json",
+      "git_blob": "6a79ae7c39d75c5965fb7b003a7f32638f38077e"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/17H03_TAG_PINS_20261222.json",
+      "git_blob": "3dd350242b6d686035f4bc38491d72136b003522"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/17H04A_PRIORITY_HISTORY.json",
+      "git_blob": "038dfb393302c271b08d75549f198cfdd8aebfbb"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/17H04B_PRIORITY_HISTORY.json",
+      "git_blob": "e5e25d504d56f824c440eaa73d6920132313fe4a"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/17H05_NATIVE_CHANGE_EVIDENCE.json",
+      "git_blob": "1094e342ffe972d870934abb12683ecf7b535d0c"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/17_FULL_FORK_COVERAGE.md",
+      "git_blob": "7a5cb7a3884c780cc2462cb68f48cbe096a2c629"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/18A_SUBSYSTEM_BRANCH_ROUTING.json",
+      "git_blob": "2be0fa54a45642f48a443a73acfb175bd0aa27a9"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/18B_SOURCE_PRESERVATION_PROBES.json",
+      "git_blob": "539930df5a9bf020b36facedbf3a152742c47d8d"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/18C_SELECTED_NATIVE_PATCHES.json",
+      "git_blob": "0b1c7bade9d0987b5b0870bb8a76a982fcb9ea2c"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/18D_ORDERED_PRESERVATION_REGISTER.md",
+      "git_blob": "06680dad050d03936c95728147e1de13debd065c"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/18E_CALLSITE_PROBES.json",
+      "git_blob": "f7da5e11d87b303e42a020201568eabf4498a34e"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/18F_BAKE_OPERATOR_AND_AUTHORITY.md",
+      "git_blob": "ee703412ffc4ee1b2ca51d49c8e4b05608bdf7bc"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/18G_BAKEMASTER_RECOVERY_AND_PARALLEL_DESIGN.md",
+      "git_blob": "279b470ceee1b9e9ddeaeb3d1ae54db446149691"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/18H_BAKEMASTER_ADAPTIVE_EXECUTION_PLAN.md",
+      "git_blob": "b4f4a4a886fc2cd3ee2a0713421a14915b00c95e"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/19A_OWNERSHIP_PORT_PROBES.json",
+      "git_blob": "913e16d34efd37cfd7fae3a24232f5e0e264a6ce"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/19B_PBVH_DRAW_PORT_PROBES.json",
+      "git_blob": "8714d12398ac2b4cc4412e2eddb5fddced842e99"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/19C_VIEWPORT_ROUTE_EVIDENCE.json",
+      "git_blob": "72f9e12ec449cd8ab40fe982205600099c5e2063"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/19D_OBJECT_GPU_PORT_PROBES.json",
+      "git_blob": "19da3337dc39d6f15a676e51686576b16019f105"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/19E_GPU_BACKEND_OFFSET_PROBES.json",
+      "git_blob": "898dbb311c814596a76141ed138d98b66aeec514"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/19F_CORE_GEOMETRY_OBJECT_MODE_PROBES.json",
+      "git_blob": "97d6fd47b303f4fee2dcda75699eb15eb3f84bd9"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/19G_DNA_RNA_MODIFIER_PORT_PROBES.json",
+      "git_blob": "4c4fae7bc575ed8ebdfd8703f0a57176cbe727a2"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/19H_UNDO_PERSISTENCE_PORT_PROBES.json",
+      "git_blob": "4bf3af02d291227c0a1010f669c9ed69fe0cf800"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/20A_SCULPT_TOPOLOGY_PORT_CENSUS.json",
+      "git_blob": "730a9ecf024c744c8e774bc8290737a3648cb3de"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/20B_ANIMATION_MESH_DATA_CENSUS.json",
+      "git_blob": "98de872867a0c5f129e2224f26d2e895eb2839ad"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/20C_CYCLES_CORE_PORT_CENSUS.json",
+      "git_blob": "a49c8c0c4403958ef9c8aedbc0943af4c0969838"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/20D_CYCLES_DIFFERENCE_EVIDENCE.json",
+      "git_blob": "fe96ed4801103b784ed38721cf95732ca7fbe814"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/20E_CROSS_SUBSYSTEM_PRESERVATION.md",
+      "git_blob": "96af544a4cf8260bd8478efd21a95eca9b45e692"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/21_AUDIT_HANDOVER_CLOSURE.md",
+      "git_blob": "35d364ac02411ae211c85afc49edced9b561d55b"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/22_M05_MEM02_NATIVE_EVIDENCE.md",
+      "git_blob": "2ed7dca9893173c77afe7d35d995f132fb11cc61"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/23_FULL_TREE_DELTA_INDEX.json",
+      "git_blob": "064bae6c15edaccec0197a59f9eca42ca3953d5a"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/23_OTHER_FULL_TREE_DELTA.json",
+      "git_blob": "cfb68137bafc9a64e655f93f71385bbcd9b1ad57"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/23_SOURCE_FULL_TREE_DELTA.json",
+      "git_blob": "8190826f4f8ddfd3dc5eddb6b4d23c18b0395335"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/ANGELO_AUDIT02_OBJECT_VIEWPORT_20261222.md",
+      "git_blob": "fd4073dd96e3def0739d1408ef28a4d305a14d83"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/BSE_ARCHIVE_MANIFEST.json",
+      "git_blob": "2a9183b613d7594b33abef798f5baedaaa91e099"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/BSE_BENCHMARK_CATALOG.json",
+      "git_blob": "b8bc95c005b046cbe102a4af657748dc1ea02f5f"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/BSE_DEPENDENCY_MANIFEST.json",
+      "git_blob": "7221ee37676ce2899e9c9a9fa61c0e50448a7262"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/BSE_OPTIMIZATION_MATRIX.json",
+      "git_blob": "2075ab8592173f18888f21296eb1721cf96a79e4"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/BSE_REGRESSION_CATALOG.json",
+      "git_blob": "372ecd04fd37a3eb4d53982d8b992e30ed1ef8ef"
+    },
+    {
+      "path": "doc/sculpt_extended/audit_master/REUSE_CROSS_PROJECT.md",
+      "git_blob": "df12a30334d18036d0ad6f95be271614f9798f2e"
+    }
+  ],
+  "historical_report_refs": [
+    {
+      "path": "doc/sculpt_extended/PERF54_MEMORY_M04.md",
+      "ref": "d83e46390af35a7cc379815b9256644b3a9d645f",
+      "blob": "c04e3aed2634b790a62f521cb6fc33aabaa9449b"
+    },
+    {
+      "path": "doc/sculpt_extended/HIGH_COW01.md",
+      "ref": "db19755b843515e3062fe37988a06c8fdefbf411",
+      "blob": "087dd0a14f972db606380d3b81a943b8dda1dbb6"
+    },
+    {
+      "path": "doc/sculpt_extended/XPERF_XP02_N3AB_20261207.md",
+      "ref": "ff485d6fc555464dc001ba6de6895f940e00da96",
+      "blob": "fab09912fce38e17aac2c8af9868acaa12b463fc"
+    },
+    {
+      "path": "BAKEMASTER_FIX17_QUALIFICATION.md",
+      "ref": "57164299d0893e30e6023f3180c2da5081a09178",
+      "blob": "e3d86ab7ea8c0ee0df638c5500f474767cd6f927"
+    },
+    {
+      "path": "doc/sculpt_extended/TITAN_FIX09_CANCELLATION.md",
+      "ref": "c350054453d8037a7730d2f73b09075b18624f85",
+      "blob": "2b2222da0a866017b158efa6db56970db0467c01"
+    }
+  ],
+  "release_assets": {
+    "infra": {
+      "target": "8583e6f97fedeee4b0a51dea4fc3b79aede81924",
+      "source": "57164299d0893e30e6023f3180c2da5081a09178",
+      "zip_size": 422201230,
+      "sha256": "772302c0e449c75fed70e92cff9516616a558cfaa08bc9fb693a07550c41e15c"
+    },
+    "source_draft": {
+      "release_id": 498806403,
+      "target": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+      "zip_size": 416381878,
+      "sha256": "cb0bbd3f0c431f0e3c092f2305b606d7109175576c332a836f65263df265c1f3",
+      "draft": true
+    }
+  },
+  "limitations": [
+    "Source path/blob equality does not prove runtime route, compile option or native qualification.",
+    "404 at path is not proof of global feature absence.",
+    "Run conclusion is not numerical acceptance; raw files not re-executed or re-hashed.",
+    "No actual release ZIP download or new build/action/test; source and infra used read-only except separate audit branch publication.",
+    "Thalia commit search yielded no hits on either repository; alternate labels or disconnected history unresolved."
+  ]
+}
