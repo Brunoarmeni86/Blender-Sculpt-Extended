@@ -1,0 +1,202 @@
+{
+  "schema": "BSE_REGRESSION_CATALOG_v1",
+  "date": "2027-01-01",
+  "status": "PARTIAL",
+  "notes": [
+    "Historical failure is not proof of current TITAN or BUILD10 defect",
+    "Do not relax thresholds retroactively",
+    "No new execution; canonical O01–O14 preserved",
+    "Reconcile exact source, fixture, binary, comparator and effective flags before closure"
+  ],
+  "entries": [
+    {
+      "id": "O01",
+      "status": "FAIL_HISTORICAL",
+      "evidence": "AB02 continuation 1541 changed samples, max Euclidean .01086707; pin report and rerun restore-only then continuation on BUILD10",
+      "gate": "T05",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O02",
+      "status": "FAIL_HISTORICAL",
+      "evidence": "BC2 FIX08 double Mask inversion 216/124416 changed max2.98e-8; separate arithmetic involution from exact Undo, verify current contract without retroactive tolerance",
+      "gate": "T06",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O03",
+      "status": "FAIL_HISTORICAL",
+      "evidence": "VALID02 23 executed/0 numeric acceptance despite hard invariants; F18 six exit2; F21/F22 route-dependent residuals. Reproduce ordinary and corrected commit separately with independent persistent and surface oracle",
+      "gate": "T04/T05",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O04",
+      "status": "FAIL_HISTORICAL",
+      "evidence": "BC2 TEST09 Compact25 FAIL; recover raw report and distinguish rendering, geometry, activation and harness failure; A00–04 on current binary",
+      "gate": "T07",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O05",
+      "status": "INCOMPLETE",
+      "evidence": "BC2 Commit20 INCOMPLETE, ShapeKey10 REVIEW_REQUIRED/30 INCOMPLETE; current native transactions, animation, refusal and persistence",
+      "gate": "T04/T08",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O06",
+      "status": "VERIFICATION_RISK",
+      "evidence": "Four reported RNA startup errors despite build/smoke PASS; capture exact stderr and registration identifiers, current binary SHA",
+      "gate": "T01/T02",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O07",
+      "status": "VERIFICATION_RISK",
+      "evidence": "SEP02/SYM01/EXTRACT01/REMESH01–02 terminal history and recovery; inject allocation/publication/MemFile failure, compare source, history cursor and redo",
+      "gate": "T05",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O08",
+      "status": "VERIFICATION_RISK",
+      "evidence": "Independent Mask lattice/presence, hidden, FaceSet, paint and metadata exact roundtrip; unaffected channels",
+      "gate": "T06",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O09",
+      "status": "VERIFICATION_RISK",
+      "evidence": "Draw Transport stale binding/cancel and native restore lifetime; interactive confirm/cancel, topology/owner invalidation",
+      "gate": "T05",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O10",
+      "status": "INCOMPLETE",
+      "evidence": "Effective 15/17 expected startup controls, V03 precedence; actual receipts, explicit override, L4–L6 parity",
+      "gate": "T02/T03",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O11",
+      "status": "INCOMPLETE",
+      "evidence": "Native ordinary Mesh/Grids timing, unique allocation/commit/VRAM, 8GiB real hardware; same binary A/B, matched stock baseline separately",
+      "gate": "T07",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O12",
+      "status": "INCOMPLETE",
+      "evidence": "Full cumulative save/reopen, mixed operations and exact identities, binary/fixture hashes and archives",
+      "gate": "T08",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O13",
+      "status": "RESTRICTED_RESEARCH",
+      "evidence": "Corrected High/Axis/Low, local active-layer commit proof false, ABS01 authority0, Global Frame V02, live hybrid normals, EXTREME, pending brush flags. Preserve restrictions; no promotion required for stable release",
+      "gate": "scope",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "O14",
+      "status": "INCOMPLETE",
+      "evidence": "Actual upstream 5.4 pin/merge base, full donor diff beyond 300-file API cap",
+      "gate": "port only",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "09_OPEN_ISSUES_RELEASE_TRIAGE.md",
+      "source_blob": "61d5bef1dbd0017168b94585c289eaede3c47a50"
+    },
+    {
+      "id": "R15",
+      "component": "HIGH AB",
+      "run": 50898628771,
+      "status": "INCOMPLETE",
+      "evidence": "Both candidates exit 1; shared/retained fields empty; no differential regression proven",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "10_PROJECT_RESUME.md and BSE_OPTIMIZATION_MATRIX.json historical reconciliation"
+    },
+    {
+      "id": "R16",
+      "component": "M05 layer9 Undo fingerprint",
+      "run": 51156143287,
+      "status": "FAIL_HISTORICAL",
+      "evidence": "11/23 strict; 12 history mismatches; both flag states",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "10_PROJECT_RESUME.md and BSE_OPTIMIZATION_MATRIX.json historical reconciliation"
+    },
+    {
+      "id": "R17",
+      "component": "HIGH populated reuse",
+      "run": 51807216189,
+      "status": "NO_BENEFIT",
+      "evidence": "399 us ordinary vs 559 us reuse; 26 empty destinations",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "10_PROJECT_RESUME.md and BSE_OPTIMIZATION_MATRIX.json historical reconciliation"
+    },
+    {
+      "id": "R18",
+      "component": "FUSION05 FINAL",
+      "run": 52167965426,
+      "status": "FAIL_HISTORICAL",
+      "evidence": "20 numeric failures; 19 Vector L1, one Scalar L2",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "10_PROJECT_RESUME.md and BSE_OPTIMIZATION_MATRIX.json historical reconciliation"
+    },
+    {
+      "id": "R19",
+      "component": "Baking FIX08",
+      "run": 52183986173,
+      "status": "FAIL_HISTORICAL",
+      "evidence": "41 failed comparisons",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "10_PROJECT_RESUME.md and BSE_OPTIMIZATION_MATRIX.json historical reconciliation"
+    },
+    {
+      "id": "R20",
+      "component": "FUSION06 regional",
+      "run": 52372809611,
+      "status": "CANCELLED",
+      "evidence": "Fixture scripts reused; no completed qualification",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "10_PROJECT_RESUME.md and BSE_OPTIMIZATION_MATRIX.json historical reconciliation"
+    },
+    {
+      "id": "R21",
+      "component": "FIX16-B2",
+      "run": 52737946918,
+      "status": "PARTIAL",
+      "evidence": "Compile/startup PASS; parity and performance not established",
+      "current_release_status": "NOT_RECONCILED",
+      "source": "10_PROJECT_RESUME.md and BSE_OPTIMIZATION_MATRIX.json historical reconciliation"
+    }
+  ]
+}
