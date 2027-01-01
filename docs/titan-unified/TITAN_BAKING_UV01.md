@@ -96,3 +96,31 @@ H1-A cb3e3f6d37a9 adds direct BLI_set.hh and BKE_main.hh dependencies. DNA_image
 ## UV03-D6-H2 — concurrency and lifetime consolidation
 
 H1-C 43d626221988 replaces obsolete VArray::ForSpan with from_span. H2-A dfc86284ff01 excludes other running WM jobs; H2-B b9837f489cdb bridges global break on main thread; H2-C 17da1d0453b0 adds explicit Copying slot; H2-D f951ef60ceb1 retires owned source snapshots before notifications; H2-E 8549b5b19d60 separates publication eligibility from terminal success; H2-F b3716eed1ab7 stores 62-bit modal identity using two hidden RNA integers. Remaining limitations: native WM stop flag synchronization, single terminal diagnostic slot, modal destruction and undo lifecycle, mixed synchronous publication, and actual memory/cancellation qualification. No compilation or tests performed. H3 must compare patch coverage, sample coordinates, bilinear interpolation, overlap ordering, margins and tile boundaries against legacy and qualified references.
+
+
+## TITAN-BAKING-UV03-FINAL / UV04 — consolidated source checkpoint (2027-01-01)
+
+Status: SOURCE_IMPLEMENTED_IN_PART / QUALIFICATION_PENDING. No build, test, workflow dispatch or release performed. Source commits:
+- d780ef4224e5f58075957fabd226f86b000cbc07: indexed OffsetIndices traversal, standalone UV resolution matching Multipass (explicit valid UV, active UV, sole UV fallback), interactive automatic UDIM default only; double patch-local Newton evaluation and double subpixel coordinates; immediate failed-sample exit; finite final-pixel guard; additional cancellation polling; image-buffer release handles lock even if buffer is null; modal follows its token rather than the current scene; rejects overlapping active staged jobs.
+- b709980a062c80b0cdf1fe446fb81ee295763493: secondary Polypaint outputs 2–4 and per-output resolutions in the main map table; selected secondary settings visible; distinguish triangle preview from actual color-patch occupancy.
+- 618d595ca9caf61215465147a32f473a579e56a5: new synthetic UV03 Polypaint screen (not executed). Checks constant color base fallback, ungrouped/grouped/direct/regional equality on single tile, high-row tiled identities for borrowed and owned snapshots, explicit invalid UV refusal, no new images on refusal, active UV preservation. Does not read tiled pixels, exercise real master data, GUI or WM cancellation.
+
+Static API evidence: OffsetIndices has index_range() and operator[] but no range begin/end. AttributeReader<T> has operator* and bool; retain checked dereference. Native BKE_image_release_ibuf accepts null buffer and releases any nonnull lock. The shared sample owner is deterministic by face/corner/subpixel traversal, regional bands have disjoint rows; this is a design property, not runtime equivalence evidence. Patch inverse still uses 16 iterations and legacy acceptance thresholds, and folded/degenerate or very small positive-area patches need explicit qualification. A geometrically occupied tile with no raster subpixel coverage still cancels the group. The higher precision solve intentionally can change boundary coverage versus legacy; do not assume bitwise parity to TITAN.
+
+### UV04 single qualification session (manual only)
+
+Use isolated U10 candidate checkout/build/install under C:\BSE-Release, verified BUILD10/TITAN 1.0/fixture digests before and after, runner BRUNO-BSE-01, no changes to original checkout. Run existing UV01 smoke and new UV03 smoke, retain actual stdout/exit status. Existing historical FUSION05/FIX16 replay must remain hash-gated and off by default for experimental reuse. No default enablement of experimental async, reference reuse, fusion, regional or owned flags before qualified.
+
+| Lane | Evidence and gate |
+| --- | --- |
+| Compile/startup | exact candidate source and exe SHA; no warnings/errors hidden; RNA registration; existing UV01 and UV03 smoke |
+| UV/UDIM | named/active/sole/missing; 1001, 1002, 1011, high rows, crossed tile and edge-only contact; exact tile set, no source UV change, persistence after save/reopen |
+| Raster | constant and nonconstant analytic color, alpha 0/partial/1, seam, folded and tiny patches, AA 1–4, overlap first writer, margins 0/8/64; compare coverage and RGBA max/RMS with explicit tolerances, no NaN/Inf |
+| Historical reuse | FUSION05/FIX16 baseline/off/on, separate vs grouped geometry maps and same/different resolutions; timings and peak working set, reference ownership and fallback diagnostics |
+| Real color | verified sculpt master fixture, grouped/separate and borrowed/owned regional/off/direct/off modes; actual tiled pixels per UDIM; no source mutation; retain numerical evidence |
+| GUI | map checkboxes, per-map resolution, UV search, auto/manual UDIM, missing UV and empty selection; color settings independently; real viewport and image editor |
+| Lifecycle | experimental WM lane only after screening: Esc during discovery/raster/copy, native kill/join, modal destruction/scene change, repeated jobs, Undo/Redo, no stale IDs or interface lock; no nested async |
+| Memory | measured RAM/private bytes/VRAM, 64/512/2048 and admitted larger sizes, repeated jobs, refusal without partial outputs, source and scratch release, no hidden allocator assumptions |
+| Mixed jobs | new images rollback on failure, protected existing images unchanged; existing overwrite remains intentionally nontransactional; verify material nodes and image IDs |
+
+Open implementation/qualification boundaries: native WM stop synchronization, single terminal diagnostic slot, modal destruction/undo, transparent policy for no-subpixel occupied tiles, folded patches, precise color-patch tile preview, full mixed-job publication transaction and unified live progress. Historical optimization flags already present and gated; no speculative re-enable or claim of speedup. U10 remains suspended until explicitly authorized. Release promotion requires evidence, not this checkpoint.
