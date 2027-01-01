@@ -6126,7 +6126,10 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   /* Keep live reference preparation behind a single invocation-local boundary.
    * A detached provider must eventually supply the same reference and samples. */
   const auto ensure_reference = [&]() {
-    return ccg && prepare_bake_reference(a, geometry, *ccg, source_cage, level_mesh, reference);
+    if (ccg) {
+      return prepare_bake_reference(a, geometry, *ccg, source_cage, level_mesh, reference);
+    }
+    return reference.detached_ready(level_mesh, bake_uses_highres_reference(a, geometry));
   };
   const int side = multires_bake_quality_sample_side();
   if (side != 4) { return refuse("hq4_required"); }
@@ -6289,7 +6292,9 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
         return FusionPairStatus::Failed;
       }
       if (group[scalar_index].do_update) { *group[scalar_index].do_update = true; }
-      reference.clear(); /* Tiled path exits before the scoped cleanup guard. */
+      if (ccg) {
+        reference.clear(); /* Native tiled path exits before the scoped cleanup guard. */
+      }
     }
     for (int i = 0; i < count; ++i) {
       group[i].cleared_images->add(images[i]);
