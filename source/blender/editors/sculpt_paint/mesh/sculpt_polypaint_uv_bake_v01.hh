@@ -482,8 +482,18 @@ struct StagedRasterJob {
 
   void request_stop()
   {
-    { std::lock_guard<std::mutex> lock(slot_mutex); control.stop.store(true); }
+    { std::lock_guard<std::mutex> lock(slot_mutex);
+      if (control.phase.load()==BakeControl::Phase::Finished) return;
+      control.stop.store(true);
+    }
     slot_changed.notify_all();
+  }
+
+  /* Main-thread cancellation or failed-copy path. Never release scratch here:
+   * the WM producer may still be executing parallel raster tasks. */
+  void reject_copy()
+  {
+    request_stop();
   }
 
   /* Main-thread terminal transition, only after producer join and after
@@ -640,6 +650,15 @@ static void staged_raster_wm_start(void *data, wmJobWorkerStatus *status)
     status->progress=0.99f;
   }
   status->do_update=true;
+}
+
+/* WM canceled callback runs after the producer returns (or kill joins it).
+ * It must not publish images; the future owner wrapper performs rollback. */
+static void staged_raster_wm_canceled(void *data)
+{
+  auto &job = *static_cast<StagedRasterJob *>(data);
+  job.request_stop();
+  job.finish_after_join(false);
 }
 
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
