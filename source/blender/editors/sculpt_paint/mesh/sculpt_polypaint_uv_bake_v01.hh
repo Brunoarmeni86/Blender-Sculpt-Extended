@@ -683,6 +683,8 @@ struct StagedRasterWMJob {
 
 static uint64_t staged_job_identity=0; /* main-thread only */
 static StagedRasterWMJob *active_staged_job=nullptr; /* main-thread only */
+static uint64_t staged_terminal_identity=0;
+static bool staged_terminal_success=false;
 
 static void staged_raster_wm_free(void *data)
 {
@@ -693,7 +695,11 @@ static void staged_raster_wm_free(void *data)
     owner->raster.finish_after_join(false);
     owner->rollback_images();
   }
-  if (active_staged_job==owner) active_staged_job=nullptr;
+  if (active_staged_job==owner) {
+    staged_terminal_identity=owner->identity;
+    staged_terminal_success=owner->published;
+    active_staged_job=nullptr;
+  }
   delete owner;
   if (wm) {
     G.is_rendering=false;
@@ -1654,9 +1660,13 @@ static wmOperatorStatus modal(bContext *C, wmOperator *op, const wmEvent *event)
   if (!wm || !scene || !active_staged_job ||
       int(active_staged_job->identity & 0x7fffffff)!=RNA_int_get(op->ptr,"staged_job_token") ||
       !WM_jobs_test(wm,scene,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE)) {
-    return OPERATOR_FINISHED|OPERATOR_PASS_THROUGH;
+    const int token=RNA_int_get(op->ptr,"staged_job_token");
+    const bool success=staged_terminal_identity!=0 &&
+        int(staged_terminal_identity & 0x7fffffff)==token && staged_terminal_success;
+    return success ? OPERATOR_FINISHED|OPERATOR_PASS_THROUGH :
+                     OPERATOR_CANCELLED|OPERATOR_PASS_THROUGH;
   }
-  if (event->type==EVT_ESCKEY) {
+  if (event->type==EVT_ESCKEY && event->val==KM_PRESS) {
     active_staged_job->raster.request_stop();
     return OPERATOR_RUNNING_MODAL;
   }
