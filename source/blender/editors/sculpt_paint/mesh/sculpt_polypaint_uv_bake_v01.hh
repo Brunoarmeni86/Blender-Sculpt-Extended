@@ -508,10 +508,6 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     RasterScratch::reset(extra_coverage[i],i<output_count-1 ? pixels_num : 0);
     RasterScratch::reset(extra_pixels[i],!direct && i<output_count-1 ? int64_t(pixels_num)*4 : 0);
   }
-  if (direct && !create_output()) return OPERATOR_CANCELLED;
-  float *pixels = direct ? image_pixels : staging.data();
-  if (direct) std::fill_n(pixels, int64_t(pixels_num)*4, 0.0f);
-  const ColorPixelConsumer consumer{pixels, covered.data(), sample_count};
   Image *extra_images[3] = {};
   ImBuf *extra_ibufs[3] = {};
   void *extra_locks[3] = {};
@@ -524,6 +520,16 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
       extra_images[i]=nullptr;
     }
   };
+  struct TileRollback {
+    const decltype(discard_output) &primary;
+    const decltype(discard_extras) &extras;
+    bool committed = false;
+    ~TileRollback() { if (!committed) { extras(); primary(); } }
+  } rollback{discard_output,discard_extras};
+  if (direct && !create_output()) return OPERATOR_CANCELLED;
+  float *pixels = direct ? image_pixels : staging.data();
+  if (direct) std::fill_n(pixels, int64_t(pixels_num)*4, 0.0f);
+  const ColorPixelConsumer consumer{pixels, covered.data(), sample_count};
   const auto create_extra = [&](const int i) {
     char name[128];
     std::snprintf(name,sizeof(name),"PolypaintBake.%d.%s",tile,attributes[i+1]);
@@ -662,8 +668,11 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   if (abort_cancelled()) return OPERATOR_CANCELLED;
   for (int i=0;i<output_count-1;++i) {
     raster_release_written_image(extra_images[i],extra_ibufs[i],extra_locks[i]);
+    extra_ibufs[i]=nullptr;
   }
   raster_release_written_image(image,ibuf,lock);
+  ibuf=nullptr;
+  rollback.committed=true;
   if (destinations.is_empty()) {
     Image *published[4] = {};
     for (int i=0;i<output_count-1;++i) published[i]=extra_images[i];
@@ -937,7 +946,11 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
 static wmOperatorStatus exec(bContext *C, wmOperator *op)
 {
   BakeControl control;
-  const wmOperatorStatus status = execute_job(C, op, control);
+  wmOperatorStatus status = OPERATOR_CANCELLED;
+  try { status = execute_job(C, op, control); }
+  catch (const std::exception &) {
+    BKE_report(op->reports,RPT_ERROR,"Polypaint bake failed during allocation or processing");
+  }
   control.active_tile.store(0);
   control.phase.store(status == OPERATOR_FINISHED ? BakeControl::Phase::Finished :
                       control.cancelled() ? BakeControl::Phase::Cancelled : BakeControl::Phase::Failed);
