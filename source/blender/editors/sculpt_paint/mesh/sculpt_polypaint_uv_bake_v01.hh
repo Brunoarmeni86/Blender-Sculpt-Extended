@@ -124,6 +124,53 @@ static RasterSettings capture_raster_settings(wmOperator *op)
           enabled("BLENDER_POLYPAINT_REGIONAL_V01")};
 }
 
+/* Context-free regional dispatch. The caller owns all buffers until workers join. */
+template<typename UV, typename Cancel, typename RasterBand>
+static void raster_dispatch_bands(const OffsetIndices<int> faces,
+                                  const UV &uv,
+                                  const int size,
+                                  const int ty,
+                                  const bool regional,
+                                  const Cancel &cancelled,
+                                  const RasterBand &raster_band)
+{
+  if (regional) {
+    const int band_count = (size + 31) / 32;
+    std::vector<std::vector<int>> index(band_count);
+    int64_t entries = 0;
+    bool indexed = true;
+    for (const int fi : faces.index_range()) {
+      if (cancelled()) return;
+      float lo = 1.0f, hi = 0.0f;
+      for (const int ci : faces[fi]) {
+        lo = std::min(lo, uv[ci].y - ty);
+        hi = std::max(hi, uv[ci].y - ty);
+      }
+      if (hi < 0.0f || lo > 1.0f) continue;
+      const int first = std::max(0, int(std::floor(std::clamp(lo, 0.0f, 1.0f)*size))-2)/32;
+      const int last = std::min(size-1, int(std::ceil(std::clamp(hi, 0.0f, 1.0f)*size))+2)/32;
+      if (entries + last - first + 1 > 4000000) { indexed = false; break; }
+      for (int band = first; band <= last; ++band) index[band].push_back(fi);
+      entries += last - first + 1;
+    }
+    if (indexed) {
+      threading::parallel_for(IndexRange(band_count), 1, [&](const IndexRange bands) {
+        for (const int band : bands) {
+          raster_band(band * 32, std::min(size, (band + 1) * 32),
+                      Span<int>(index[band].data(), index[band].size()), true);
+        }
+      });
+    }
+    else {
+      index.clear();
+      raster_band(0, size, {}, false);
+    }
+  }
+  else {
+    raster_band(0, size, {}, false);
+  }
+}
+
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
                                   BakeControl *control = nullptr,
@@ -399,40 +446,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   }
   if (missing) failed.store(true, std::memory_order_relaxed);
   };
-  if (prepared && settings.regional) {
-    const int band_count = (size + 31) / 32;
-    std::vector<std::vector<int>> index(band_count);
-    int64_t entries = 0;
-    bool indexed = true;
-    for (const int fi : faces.index_range()) {
-      float lo = 1.0f, hi = 0.0f;
-      for (const int ci : faces[fi]) {
-        lo = std::min(lo, uv[ci].y - ty);
-        hi = std::max(hi, uv[ci].y - ty);
-      }
-      if (hi < 0.0f || lo > 1.0f) continue;
-      const int first = std::max(0, int(std::floor(std::clamp(lo, 0.0f, 1.0f)*size))-2)/32;
-      const int last = std::min(size-1, int(std::ceil(std::clamp(hi, 0.0f, 1.0f)*size))+2)/32;
-      if (entries + last - first + 1 > 4000000) { indexed = false; break; }
-      for (int band = first; band <= last; ++band) index[band].push_back(fi);
-      entries += last - first + 1;
-    }
-    if (indexed) {
-      threading::parallel_for(IndexRange(band_count), 1, [&](const IndexRange bands) {
-        for (const int band : bands) {
-          raster_band(band * 32, std::min(size, (band + 1) * 32),
-                      Span<int>(index[band].data(), index[band].size()), true);
-        }
-      });
-    }
-    else {
-      index.clear();
-      raster_band(0, size, {}, false);
-    }
-  }
-  else {
-    raster_band(0, size, {}, false);
-  }
+  raster_dispatch_bands(faces, uv, size, ty, prepared && settings.regional, cancelled, raster_band);
   const auto abort_cancelled = [&]() {
     if (!cancelled()) return false;
     discard_extras();
