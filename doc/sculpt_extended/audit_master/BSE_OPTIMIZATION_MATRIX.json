@@ -236,6 +236,130 @@
       "component": "TITAN FIX09-E simulated Escape",
       "status": "SOURCE_VERIFIED",
       "source": "57164299d0893e30e6023f3180c2da5081a09178"
+    },
+    {
+      "files": [
+        "source/blender/blenkernel/intern/multires.cc",
+        "source/blender/modifiers/intern/MOD_multires.cc"
+      ],
+      "functions": null,
+      "flags": "historical default OFF; exact name pending",
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/PERF54_MEMORY_M04.md",
+      "id": "OPT-014",
+      "component": "M05 idle release",
+      "status": "NOT_ADMITTED",
+      "source": "cf64d0dfe09a597ed5176801e2f1529146b8b2c8",
+      "metrics": {
+        "L5_settled_change_percent": -3.23,
+        "L6_settled_change_percent": 0.3
+      },
+      "run": 51131206846,
+      "limitation": "Cache counters zero; detach and eviction routes not separately attributed"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/PERF54_MEMORY_M04.md",
+      "id": "OPT-015",
+      "component": "Direct RAW/decode",
+      "status": "NOT_ADMITTED",
+      "run": 51098620527,
+      "limitation": "24 performance runs; no admission"
+    },
+    {
+      "files": [
+        "source/blender/blenkernel/intern/multires_sculpt_layers.cc"
+      ],
+      "functions": [
+        "copy_impl",
+        "copy_layer"
+      ],
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/PERF54_MEMORY_M04.md",
+      "id": "OPT-016",
+      "component": "Sparse null High pages",
+      "status": "SOURCE_REVIEW_HISTORICAL",
+      "source": "cf64d0dfe09a597ed5176801e2f1529146b8b2c8",
+      "limitation": "Restricted Separate and RC2 omission, not general evaluated-copy admission"
+    },
+    {
+      "files": null,
+      "functions": [
+        "object_sculpt_mode_exit"
+      ],
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/PERF54_MEMORY_M04.md",
+      "id": "OPT-017",
+      "component": "Sculpt session retirement",
+      "status": "SOURCE_REVIEW_HISTORICAL",
+      "source": "cf64d0dfe09a597ed5176801e2f1529146b8b2c8",
+      "limitation": "Geometry rebuild omission not proven safe; paint.cc retires PBVH and session storage"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/PERF54_MEMORY_M04.md",
+      "id": "OPT-018",
+      "component": "Persistent layer 9 history fingerprint",
+      "status": "FAIL_HISTORICAL",
+      "run": 51156143287,
+      "metrics": {
+        "strict_pass": 11,
+        "strict_total": 23,
+        "history_mismatches": 12
+      },
+      "limitation": "Both flag states; deferred materialization hypothesis unproven"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/PERF54_MEMORY_M04.md",
+      "id": "OPT-019",
+      "component": "L5 cumulative qualification",
+      "status": "EXECUTION_PASS_REVIEW_REQUIRED",
+      "run": 51162118837,
+      "source": "cf64d0dfe09a597ed5176801e2f1529146b8b2c8",
+      "metrics": {
+        "stages_pass": 12,
+        "stages_total": 12,
+        "baseline_private_bytes": 6724108288,
+        "peak_sampled_private_bytes": 11014864896,
+        "settled_private_bytes": 9416355840
+      },
+      "limitation": "No leak verdict or release admission; Shape Keys, Draw Transport, Strength/Commit, subdivision and live Separate remain open"
     }
   ]
 }
