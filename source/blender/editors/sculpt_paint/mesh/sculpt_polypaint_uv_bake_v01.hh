@@ -1677,6 +1677,7 @@ static wmOperatorStatus exec(bContext *C, wmOperator *op)
   if (status==OPERATOR_RUNNING_MODAL) {
     /* Store identity in operator RNA, not a borrowed job pointer. */
     RNA_int_set(op->ptr,"staged_job_token",int(staged_job_identity & 0x7fffffff));
+    RNA_int_set(op->ptr,"staged_job_epoch",int((staged_job_identity >> 31) & 0x7fffffff));
     WM_event_add_modal_handler(C,op);
     return status;
   }
@@ -1689,13 +1690,14 @@ static wmOperatorStatus modal(bContext *C, wmOperator *op, const wmEvent *event)
 {
   auto *wm=CTX_wm_manager(C);
   auto *scene=CTX_data_scene(C);
+  const uint64_t token=uint64_t(RNA_int_get(op->ptr,"staged_job_token")) |
+      (uint64_t(RNA_int_get(op->ptr,"staged_job_epoch")) << 31);
   if (!wm || !scene || !active_staged_job ||
-      int(active_staged_job->identity & 0x7fffffff)!=RNA_int_get(op->ptr,"staged_job_token") ||
+      active_staged_job->identity!=token ||
       !WM_jobs_test(wm,scene,WM_JOB_TYPE_OBJECT_BAKE_TEXTURE)) {
-    const int token=RNA_int_get(op->ptr,"staged_job_token");
     const bool success=staged_terminal_identity!=0 &&
-        int(staged_terminal_identity & 0x7fffffff)==token && staged_terminal_success;
-    if (staged_terminal_identity!=0 && int(staged_terminal_identity & 0x7fffffff)==token) {
+        staged_terminal_identity==token && staged_terminal_success;
+    if (staged_terminal_identity!=0 && staged_terminal_identity==token) {
       if (success) {
         BKE_reportf(op->reports,RPT_INFO,"Polypaint UDIM completed: %d tiles",staged_terminal_completed);
       }
@@ -1745,6 +1747,7 @@ static void SCULPT_OT_multires_polypaint_uv_bake_v01(wmOperatorType *ot)
   RNA_def_boolean(ot->srna,"auto_udim",false,"Automatic UDIM","Bake occupied UV tiles into native tiled images");
   RNA_def_boolean(ot->srna,"experimental_async",false,"Experimental Async UDIM","Use staged background rasterization for automatic UDIM only");
   RNA_def_property_flag(RNA_def_int(ot->srna,"staged_job_token",0,0,2147483647,"Job Token","Internal job identity",0,2147483647),PROP_HIDDEN|PROP_SKIP_SAVE);
+  RNA_def_property_flag(RNA_def_int(ot->srna,"staged_job_epoch",0,0,2147483647,"Job Epoch","Internal job identity high bits",0,2147483647),PROP_HIDDEN|PROP_SKIP_SAVE);
   RNA_def_int(ot->srna,"tile",1001,1001,2000,"UDIM Tile","One separate image per invocation",1001,1100);
   RNA_def_int(ot->srna,"samples",2,1,4,"Samples per Axis","1 to 4 samples per axis",1,4);
   RNA_def_int(ot->srna,"margin",8,0,64,"Margin","Pixel dilation within this tile",0,32);
