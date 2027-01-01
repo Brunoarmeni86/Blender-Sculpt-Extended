@@ -472,6 +472,13 @@ struct StagedRasterJob {
   size_t next_tile = 0;
   enum class Slot { Idle, Computing, Ready, Failed, Cancelled, Done };
   std::atomic<Slot> slot{Slot::Idle};
+  enum class Failure { None, Raster, Copy, Publication, Exception };
+  std::atomic<Failure> failure{Failure::None};
+  void record_failure(const Failure reason)
+  {
+    Failure expected=Failure::None;
+    failure.compare_exchange_strong(expected,reason);
+  }
   std::mutex slot_mutex;
   std::condition_variable slot_changed;
 
@@ -494,6 +501,7 @@ struct StagedRasterJob {
    * the WM producer may still be executing parallel raster tasks. */
   void reject_copy()
   {
+    if (!control.cancelled()) record_failure(Failure::Copy);
     request_stop();
   }
 
@@ -511,7 +519,8 @@ struct StagedRasterJob {
       return true;
     }
     control.active_tile.store(0);
-    const bool stopped=control.cancelled() || current==Slot::Cancelled;
+    const bool stopped=failure.load()==Failure::None &&
+        (control.cancelled() || current==Slot::Cancelled);
     slot.store(stopped ? Slot::Cancelled : Slot::Failed);
     control.phase.store(stopped ? BakeControl::Phase::Cancelled : BakeControl::Phase::Failed);
     return false;
@@ -553,7 +562,9 @@ struct StagedRasterJob {
     if (!slot.compare_exchange_strong(expected,Slot::Computing)) return false;
     const auto fail = [&]() {
       control.active_tile.store(0);
-      set_slot(cancelled() ? Slot::Cancelled : Slot::Failed);
+      const bool stopped=cancelled();
+      if (!stopped) record_failure(Failure::Raster);
+      set_slot(stopped ? Slot::Cancelled : Slot::Failed);
       return false;
     };
     if (cancelled()) return fail();
@@ -591,7 +602,7 @@ struct StagedRasterJob {
       if (result.status!=RasterFinalizeStatus::Success || cancelled() ||
           scratch.retained_bytes()>scratch_budget) return fail();
     }
-    catch (const std::exception &) { return fail(); }
+    catch (const std::exception &) { record_failure(Failure::Exception); return fail(); }
     set_slot(Slot::Ready);
     return true;
   }
@@ -750,6 +761,7 @@ static void staged_raster_wm_start(void *data, wmJobWorkerStatus *status)
     job.run_producer([&]() { return status->stop || G.is_break; },progress);
   }
   catch (const std::exception &) {
+    job.record_failure(StagedRasterJob::Failure::Exception);
     job.set_slot(StagedRasterJob::Slot::Failed);
   }
   if (job.slot.load()!=StagedRasterJob::Slot::Done || job.control.cancelled() ||
@@ -783,6 +795,7 @@ static void staged_raster_wm_completed(void *data)
       if (!valid || !BKE_image_get_tile(image,tile)) { valid=false; break; }
     }
   }
+  if (!valid && !job.control.cancelled()) job.record_failure(StagedRasterJob::Failure::Publication);
   if (!valid || !job.finish_after_join(true)) {
     job.finish_after_join(false);
     owner.rollback_images();
