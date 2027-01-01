@@ -1631,6 +1631,7 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
   const Span<float2> snapshot_uv(geometry.uv.data(), geometry.uv.size());
   const OffsetIndices<int> snapshot_faces(Span<int>(geometry.offsets.data(), geometry.offsets.size()));
   bool occupied[1000] = {};
+  uint64_t degenerate_patches = 0;
   /* Clip the actual corner patch footprint, not just its vertices.
    * The raster kernel uses the same center and edge midpoints. */
   for (const int fi : snapshot_faces.index_range()) {
@@ -1645,6 +1646,16 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
       const float2 b = (snapshot_uv[ci]+snapshot_uv[face.start()+(local+1)%face.size()])*0.5f;
       const float2 c = (snapshot_uv[ci]+snapshot_uv[face.start()+(local+face.size()-1)%face.size()])*0.5f;
       const float2 d = snapshot_uv[ci];
+      /* Reject only exactly collinear bilinear patches, not tiny valid islands.
+       * A bilinear map has zero Jacobian everywhere iff these three cross
+       * products vanish. Folded patches are not classified as degenerate. */
+      const double ux=double(b.x)-a.x, uy=double(b.y)-a.y;
+      const double vx=double(c.x)-a.x, vy=double(c.y)-a.y;
+      const double wx=double(d.x)-b.x-c.x+a.x, wy=double(d.y)-b.y-c.y+a.y;
+      if (ux*vy-uy*vx==0.0 && ux*wy-uy*wx==0.0 && wx*vy-wy*vx==0.0) {
+        ++degenerate_patches;
+        continue;
+      }
       const int xmin = std::max(0,int(std::floor(std::min({a.x,b.x,c.x,d.x}))));
       const int xmax = std::min(9,int(std::ceil(std::max({a.x,b.x,c.x,d.x})))-1);
       const int ymin = std::max(0,int(std::floor(std::min({a.y,b.y,c.y,d.y}))));
@@ -1684,6 +1695,10 @@ static wmOperatorStatus execute_job(bContext *C, wmOperator *op, BakeControl &co
         if (area!=0) occupied[x+10*y]=true;
       }
     }
+  }
+  if (degenerate_patches) {
+    BKE_reportf(op->reports,RPT_WARNING,"Skipped %llu zero-area UV corner patches",
+                static_cast<unsigned long long>(degenerate_patches));
   }
   std::vector<int> tiles;
   for (int i=0;i<1000;++i) if (occupied[i]) tiles.push_back(1001+i);
