@@ -5348,6 +5348,8 @@ struct MultiresBakePrepared {
     eBakeType type = R_BAKE_NORMALS;
     eBakeSpace space = R_BAKE_SPACE_OBJECT;
     bool low = false;
+    Vector<Image *> images;
+    Vector<unsigned int> image_uids;
   };
   PassContract contracts[8];
 
@@ -6134,7 +6136,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
                                         const render::BakeGeometrySettings &geometry,
                                         const SubdivCCG *ccg,
                                         const BakeSampledSurface &shared_samples,
-                                        const Mesh &source_cage,
+                                        const Mesh *source_cage,
                                         Mesh &level_mesh,
                                         render::BakeReferenceCache &reference,
                                         const int selected_tile = -1,
@@ -6153,7 +6155,7 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
    * A detached provider must eventually supply the same reference and samples. */
   const auto ensure_reference = [&]() {
     if (ccg) {
-      return prepare_bake_reference(a, geometry, *ccg, source_cage, level_mesh, reference);
+      return source_cage && prepare_bake_reference(a, geometry, *ccg, *source_cage, level_mesh, reference);
     }
     return reference.detached_ready(level_mesh, bake_uses_highres_reference(a, geometry));
   };
@@ -7212,8 +7214,14 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
     }
     prepare_only->pass_count = int(passes.size());
     for (int i = 0; i < passes.size(); ++i) {
-      prepare_only->contracts[i] = {passes[i].type, passes[i].displacement_space,
-                                    passes[i].use_low_resolution_mesh};
+      auto &contract = prepare_only->contracts[i];
+      contract.type = passes[i].type;
+      contract.space = passes[i].displacement_space;
+      contract.low = passes[i].use_low_resolution_mesh;
+      for (Image *image : passes[i].ob_image) {
+        contract.images.append(image);
+        contract.image_uids.append(image ? image->id.session_uid : 0);
+      }
     }
     prepare_only->geometry = geometry;
     prepare_only->type = first.type;
@@ -7295,7 +7303,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
       for (int64_t count = limit; count >= 2; --count) {
         const FusionPairStatus status = try_fusion_group(
             passes.slice(i, count), geometry, subdiv_ccg.get(), sampled_surface_view(*subdiv_ccg),
-            *source_cage, *bake_level_mesh, reference);
+            source_cage, *bake_level_mesh, reference);
         if (status == FusionPairStatus::Failed) { return false; }
         if (status == FusionPairStatus::Done) {
           if (last_normal_pass >= i && last_normal_pass < i + count && i + count < passes.size()) {
@@ -7419,6 +7427,12 @@ bool RE_multires_bake_prepared_group(MutableSpan<MultiresBakeRender> passes,
         multiresbake_test_break(pass)) {
       return false;
     }
+    if (pass.ob_image.size() != contract.images.size()) return false;
+    for (int64_t slot = 0; slot < pass.ob_image.size(); ++slot) {
+      Image *image = pass.ob_image[slot];
+      if (image != contract.images[slot] ||
+          (image && image->id.session_uid != contract.image_uids[slot])) return false;
+    }
     Set<Image *> local;
     for (Image *image : pass.ob_image) {
       if (image) local.add(image);
@@ -7443,6 +7457,10 @@ bool RE_multires_bake_prepared_group(MutableSpan<MultiresBakeRender> passes,
         !raster_prepared_pass(passes[i], prepared.geometry, prepared.samples.view(),
                               prepared.level_mesh.get(), *reference,
                               keep, last, true, [&]() { prepared.samples.clear(); })) {
+      ok = false;
+      break;
+    }
+    if (multiresbake_test_break(passes[i])) {
       ok = false;
       break;
     }
