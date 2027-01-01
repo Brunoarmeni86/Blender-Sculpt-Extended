@@ -31,6 +31,7 @@
 #include "BKE_image.hh"
 #include "BKE_main.hh"
 #include "WM_api.hh"
+#include "DNA_screen_types.h"
 #include "BKE_global.hh"
 #include "BKE_mesh.hh"
 #include "BKE_multires_sculpt_layers.hh"
