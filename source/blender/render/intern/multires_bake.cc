@@ -5730,7 +5730,10 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
       reference.arrays_need_tangents = tangent_data;
     }
   }
-  if (!keep_reference) {
+  /* Failed or cancelled raster work cannot feed a subsequent pass.
+   * Retire reference arrays before filtering, but retain the reference mesh
+   * until finish_images has completed its remaining consumers. */
+  if (!keep_reference || !raster_ok || multiresbake_test_break(bake)) {
     reference.clear_arrays();
   }
   if (memory_trace) {
@@ -5765,7 +5768,7 @@ static bool raster_prepared_pass(MultiresBakeRender &bake,
   }
 
   /* A failed raster/finish must never leave a ready cache for the next pass. */
-  if (!keep_reference || !raster_ok) {
+  if (!keep_reference || !raster_ok || multiresbake_test_break(bake)) {
     reference.clear();
   }
   return raster_ok;
