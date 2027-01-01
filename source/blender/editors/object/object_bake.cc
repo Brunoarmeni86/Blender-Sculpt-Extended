@@ -1450,7 +1450,11 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
     };
   ColorRequest requests[4];
   int count = 0;
+  enum class MixedPhase { Planning, Geometry, Color, Publication, Finished };
+  MixedPhase phase = MixedPhase::Planning;
+  int completed_color_maps = 0;
   const auto bake_color = [&]() -> bool {
+    phase = MixedPhase::Color;
     wmOperatorType *type = WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true);
     if (!type) return false;
     /* Synchronous child operators create only their own output images.
@@ -1514,7 +1518,11 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         }
       }
       WM_operator_properties_free(&props);
-      if (!(status & OPERATOR_FINISHED)) return false;
+      if (!(status & OPERATOR_FINISHED)) {
+        BKE_reportf(op->reports, RPT_ERROR, "Multipass phase %d failed after %d of %d color maps", int(phase), completed_color_maps, count);
+        return false;
+      }
+      completed_color_maps += group_count;
     }
     transaction.committed = true;
     return true;
@@ -1987,6 +1995,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       }
     }
   }
+  phase = MixedPhase::Geometry;
   const bool ok = RE_multires_bake_passes(passes.as_mutable_span());
   WM_event_add_notifier(C, NC_SCENE | ND_RENDER_RESULT, scene);
   if (!ok) {
@@ -2004,6 +2013,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         "Polypaint failed; existing geometric outputs may have been updated");
     return OPERATOR_CANCELLED;
   }
+  phase = MixedPhase::Publication;
   if (new_targets) {
     generated.publish();
     if (insert_nodes) {
