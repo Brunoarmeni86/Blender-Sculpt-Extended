@@ -6115,7 +6115,12 @@ static FusionPairStatus try_fusion_group(MutableSpan<MultiresBakeRender> group,
   BakedImBuf *outputs[capacity] = {};
   for (int i = 0; i < count; ++i) {
     auto &pass = group[i];
-    if (pass.stop || !ELEM(pass.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT, R_BAKE_DISPLACEMENT) ||
+    /* All consumers must satisfy the synchronous GUI contract, including
+     * recursive UDIM dispatch. A single opted-in pass is not sufficient. */
+    if ((!G.background && !pass.synchronous_editor_fusion &&
+         !bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_GUI_FUSION_V01", false)) ||
+        pass.stop || (!G.background && (pass.progress || pass.do_update)) ||
+        !ELEM(pass.type, R_BAKE_NORMALS, R_BAKE_VECTOR_DISPLACEMENT, R_BAKE_DISPLACEMENT) ||
         bake_uses_highres_reference(pass, geometry) != bake_uses_highres_reference(a, geometry) ||
         pass.ob_image.is_empty() || pass.ob_image.size() != a.ob_image.size()) {
       return refuse("mode_or_slots");
