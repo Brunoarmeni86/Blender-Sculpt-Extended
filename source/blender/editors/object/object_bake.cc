@@ -1419,15 +1419,17 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
 {
   const bool color_requested = RNA_boolean_get(op->ptr, "polypaint");
   const bool color_udim = RNA_boolean_get(op->ptr, "polypaint_auto_udim");
-  const auto bake_color = [&]() -> bool {
-    wmOperatorType *type = WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true);
-    if (!type) return false;
     struct ColorRequest {
       std::string attribute;
       int resolution, samples, margin, tile;
       std::string uv;
       bool consumed = false;
     };
+  ColorRequest requests[4];
+  int count = 0;
+  const auto bake_color = [&]() -> bool {
+    wmOperatorType *type = WM_operatortype_find("SCULPT_OT_multires_polypaint_uv_bake_v01", true);
+    if (!type) return false;
     /* Synchronous child operators create only their own output images.
      * Track new datablock identities, never names, across color groups. */
     struct ColorTransaction {
@@ -1441,28 +1443,6 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         }
       }
     } transaction{CTX_data_main(C), {}, false};
-    ColorRequest requests[4];
-    int count = 0;
-    for (int i=0;i<4;++i) {
-      const std::string suffix = i ? "_" + std::to_string(i+1) : "";
-      const std::string attribute = RNA_string_get(op->ptr, ("polypaint_attribute"+suffix).c_str());
-      if (!multipass_color_enabled(op,i+1)) continue;
-      if (i && attribute.empty()) return false;
-      const auto setting = [&](const char *name) {
-        const std::string base = std::string("polypaint_")+name;
-        const int override_value = i ? RNA_int_get(op->ptr,(base+suffix).c_str()) : -1;
-        return override_value < 0 ? RNA_int_get(op->ptr,base.c_str()) : std::max(override_value, std::strcmp(name,"resolution")==0 ? 64 : std::strcmp(name,"samples")==0 ? 1 : 0);
-      };
-      std::string uv = i ? RNA_string_get(op->ptr,("polypaint_uv_map"+suffix).c_str()) : "";
-      if (uv.empty()) uv=RNA_string_get(op->ptr,"polypaint_uv_map");
-      const Object *active = CTX_data_active_object(C);
-      if (!active || active->type != OB_MESH) return false;
-      if (uv.empty()) uv=RNA_string_get(op->ptr,"geometry_uv_map");
-      uv = multipass_resolve_uv(*id_cast<Mesh *>(active->data), std::move(uv));
-      if (uv.empty()) return false;
-      requests[count++] = {attribute,setting("resolution"),setting("samples"),setting("margin"),
-                           std::max(1001,setting("tile")),uv,false};
-    }
     for (int i=0;i<count;++i) {
       if (requests[i].consumed) continue;
       PointerRNA props = WM_operator_properties_create_ptr(type);
@@ -1599,6 +1579,29 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
         BKE_report(op->reports, RPT_ERROR, "Duplicate Polypaint attribute");
         return OPERATOR_CANCELLED;
       }
+    }
+  }
+  /* Freeze the color plan before geometry allocation or raster writes. */
+  if (color_requested) {
+    for (int i=0;i<4;++i) {
+      const std::string suffix = i ? "_" + std::to_string(i+1) : "";
+      const std::string attribute = RNA_string_get(op->ptr, ("polypaint_attribute"+suffix).c_str());
+      if (!multipass_color_enabled(op,i+1)) continue;
+      if (i && attribute.empty()) return OPERATOR_CANCELLED;
+      const auto setting = [&](const char *name) {
+        const std::string base = std::string("polypaint_")+name;
+        const int override_value = i ? RNA_int_get(op->ptr,(base+suffix).c_str()) : -1;
+        return override_value < 0 ? RNA_int_get(op->ptr,base.c_str()) : std::max(override_value, std::strcmp(name,"resolution")==0 ? 64 : std::strcmp(name,"samples")==0 ? 1 : 0);
+      };
+      std::string uv = i ? RNA_string_get(op->ptr,("polypaint_uv_map"+suffix).c_str()) : "";
+      if (uv.empty()) uv=RNA_string_get(op->ptr,"polypaint_uv_map");
+      const Object *active = CTX_data_active_object(C);
+      if (!active || active->type != OB_MESH) return OPERATOR_CANCELLED;
+      if (uv.empty()) uv=RNA_string_get(op->ptr,"geometry_uv_map");
+      uv = multipass_resolve_uv(*id_cast<Mesh *>(active->data), std::move(uv));
+      if (uv.empty()) return OPERATOR_CANCELLED;
+      requests[count++] = {attribute,setting("resolution"),setting("samples"),setting("margin"),
+                           std::max(1001,setting("tile")),uv,false};
     }
   }
   const Mesh &geometry_mesh = *id_cast<Mesh *>(object->data);
