@@ -606,7 +606,7 @@ struct StagedRasterJob {
       const ColorPixelConsumer consumer{scratch.staging.data(),scratch.covered.data(),
                                         settings.samples*settings.samples};
       const OffsetIndices<int> faces(Span<int>(geometry.offsets.data(),geometry.offsets.size()));
-      const auto uv = VArray<float2>::ForSpan(Span<float2>(geometry.uv.data(),geometry.uv.size()));
+      const auto uv = VArray<float2>::from_span(Span<float2>(geometry.uv.data(),geometry.uv.size()));
       std::atomic<bool> failed{false};
       raster_owned_tile(faces,uv,color,settings,tiles[next_tile],consumer,extra,scratch,failed,cancelled);
       result=raster_finish_tile(failed.load(),scratch,settings,consumer,scratch.staging.data(),
@@ -965,7 +965,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   const bke::AttributeAccessor attrs = mesh.attributes();
   VArray<float2> uv;
   if (geometry) {
-    uv=VArray<float2>::ForSpan(Span<float2>(geometry->uv.data(),geometry->uv.size()));
+    uv=VArray<float2>::from_span(Span<float2>(geometry->uv.data(),geometry->uv.size()));
   }
   else {
     const auto lookup=attrs.lookup<float2>(uv_name,bke::AttrDomain::Corner);
