@@ -685,6 +685,9 @@ static uint64_t staged_job_identity=0; /* main-thread only */
 static StagedRasterWMJob *active_staged_job=nullptr; /* main-thread only */
 static uint64_t staged_terminal_identity=0;
 static bool staged_terminal_success=false;
+static StagedRasterJob::Failure staged_terminal_failure=StagedRasterJob::Failure::None;
+static int staged_terminal_completed=0;
+static int staged_terminal_total=0;
 
 static void staged_raster_wm_free(void *data)
 {
@@ -698,6 +701,9 @@ static void staged_raster_wm_free(void *data)
   if (active_staged_job==owner) {
     staged_terminal_identity=owner->identity;
     staged_terminal_success=owner->published;
+    staged_terminal_failure=owner->raster.failure.load();
+    staged_terminal_completed=owner->raster.control.completed_tiles.load();
+    staged_terminal_total=owner->raster.control.total_tiles.load();
     active_staged_job=nullptr;
   }
   delete owner;
@@ -1663,6 +1669,22 @@ static wmOperatorStatus modal(bContext *C, wmOperator *op, const wmEvent *event)
     const int token=RNA_int_get(op->ptr,"staged_job_token");
     const bool success=staged_terminal_identity!=0 &&
         int(staged_terminal_identity & 0x7fffffff)==token && staged_terminal_success;
+    if (staged_terminal_identity!=0 && int(staged_terminal_identity & 0x7fffffff)==token) {
+      if (success) {
+        BKE_reportf(op->reports,RPT_INFO,"Polypaint UDIM completed: %d tiles",staged_terminal_completed);
+      }
+      else {
+        const char *reason="Cancelled";
+        switch (staged_terminal_failure) {
+          case StagedRasterJob::Failure::Raster: reason="Raster failed"; break;
+          case StagedRasterJob::Failure::Copy: reason="Image copy failed"; break;
+          case StagedRasterJob::Failure::Publication: reason="Publication failed"; break;
+          case StagedRasterJob::Failure::Exception: reason="Processing exception"; break;
+          case StagedRasterJob::Failure::None: break;
+        }
+        BKE_reportf(op->reports,RPT_WARNING,"Polypaint UDIM: %s (%d/%d tiles)",reason,staged_terminal_completed,staged_terminal_total);
+      }
+    }
     return success ? OPERATOR_FINISHED|OPERATOR_PASS_THROUGH :
                      OPERATOR_CANCELLED|OPERATOR_PASS_THROUGH;
   }
