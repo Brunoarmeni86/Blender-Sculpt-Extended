@@ -7165,6 +7165,31 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
     {
       return false;
     }
+    /* Conservative detached geometry admission. Count the owned level mesh,
+     * sampled surface and any distinct high reference before ownership transfer.
+     * This is a retained-memory estimate, not a physical reservation. */
+    if (passes.size() > 1) {
+      const auto mesh_charge = [](const Mesh &mesh) -> uint64_t {
+        return uint64_t(mesh.verts_num) * 96 + uint64_t(mesh.edges_num) * 48 +
+               uint64_t(mesh.faces_num) * 96 + uint64_t(mesh.corners_num) * 128;
+      };
+      uint64_t charge = mesh_charge(*bake_level_mesh) +
+          uint64_t(subdiv_ccg->positions.size()) * sizeof(float3) +
+          uint64_t(subdiv_ccg->normals.size()) * sizeof(float3);
+      if (prepare_only->reference.highres_bake_mesh) {
+        charge += mesh_charge(*prepare_only->reference.highres_bake_mesh);
+      }
+      uint64_t budget = 512ULL * 1024 * 1024;
+#ifdef _WIN32
+      MEMORYSTATUSEX memory{};
+      memory.dwLength = sizeof(memory);
+      if (!GlobalMemoryStatusEx(&memory)) return false;
+      const uint64_t available = uint64_t(memory.ullAvailPhys);
+      const uint64_t reserve = 2ULL * 1024 * 1024 * 1024;
+      budget = std::min(budget, available > reserve ? (available - reserve) / 8 : uint64_t(0));
+#endif
+      if (charge > budget) return false;
+    }
     prepare_only->pass_count = int(passes.size());
     prepare_only->geometry = geometry;
     prepare_only->type = first.type;
