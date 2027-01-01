@@ -40,7 +40,8 @@ struct PolypaintBakeOutputs {
 };
 
 /** Execute a synchronous color bake without publishing its new images. */
-bool polypaint_bake_unpublished(bContext *C, wmOperator *op, PolypaintBakeOutputs &outputs);
+bool polypaint_bake_unpublished(bContext *C, wmOperator *op, PolypaintBakeOutputs &outputs,
+                               const std::atomic<bool> *stop = nullptr);
 
 
 
