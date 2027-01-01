@@ -466,6 +466,2725 @@
       },
       "limitation": "LionSculpt ten legacy layers; not stock Blender comparison",
       "evidence": "10_PROJECT_RESUME.md at 49d84c98a17130a062ac9fd6dd7ad93852b482c5"
+    },
+    {
+      "optimization_id": "OPT-069",
+      "component": "FIX16 D1-C individual screening",
+      "run": 52742275876,
+      "status": "PASS_NUMERIC_SCOPED",
+      "metrics": {
+        "sessions": 33,
+        "comparisons": 360,
+        "exact": 360,
+        "coverage_mismatch": 0,
+        "session_records": [
+          {
+            "case": "seam",
+            "label": "A1",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 8.162671900000532,
+                "maps": {
+                  "Normal": {
+                    "sha256": "afe23eebac0f740331f34ebfde374e55a9b4258e03b01c3bb1e88480e7fae460",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "416c18a1649c28db8402ca3cf1067b41eee7f6072c89a7a0e03f0df171175364",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "af6c60bf9653ca6e31290a6912e223d55330c009fb43115ee1fef549ca161167",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "f20f1ea8b91a5a0d3a08eb279f8e662c24ffc01b12202b7a0d6f9e7cf19d55b5",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 8.19785899999988,
+                "maps": {
+                  "Normal": {
+                    "sha256": "7ce934e70f0b0afb76029b0ab3df8a0b8c5c888a7074063a40a3cdbfbdf8aeb4",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "5dc9227042d392fe0a7873a3360497e1a8b1d57e104ead4d0865c147c2feb5e5",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "6e1737ba4ba5853899e43d82c464c75252071cc9928a20c0acb533c592c3e785",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "bad775a7c4c3af946c796525d5ff7483fedb29e54edbf60a9e0f3828ffa1e36d",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 8.664312299999438,
+                "maps": {
+                  "Normal": {
+                    "sha256": "b547460eff087c450f40ce752e4ca690a6b7b29dfa2515451f8412487e27e703",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "e3f3fad9c290a7e3af8a67ee3e87cc1c3ca4a779f000eea56742f6c8ab181b9e",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "ea6a8f1efc1bf8fc4ad26743cef9a3f6f8b99cd4be2d6f59085f61b80ede70d3",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "121ebc66670f01aa6bac6dd5dd646ed84ef41629c2520b132d23549a01051f0c",
+                    "covered": 175376
+                  }
+                }
+              }
+            ],
+            "peak_rss": 366075904
+          },
+          {
+            "case": "seam",
+            "label": "F0",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 8.137923700000101,
+                "maps": {
+                  "Normal": {
+                    "sha256": "afe23eebac0f740331f34ebfde374e55a9b4258e03b01c3bb1e88480e7fae460",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "416c18a1649c28db8402ca3cf1067b41eee7f6072c89a7a0e03f0df171175364",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "af6c60bf9653ca6e31290a6912e223d55330c009fb43115ee1fef549ca161167",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "f20f1ea8b91a5a0d3a08eb279f8e662c24ffc01b12202b7a0d6f9e7cf19d55b5",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 8.159282600000552,
+                "maps": {
+                  "Normal": {
+                    "sha256": "7ce934e70f0b0afb76029b0ab3df8a0b8c5c888a7074063a40a3cdbfbdf8aeb4",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "5dc9227042d392fe0a7873a3360497e1a8b1d57e104ead4d0865c147c2feb5e5",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "6e1737ba4ba5853899e43d82c464c75252071cc9928a20c0acb533c592c3e785",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "bad775a7c4c3af946c796525d5ff7483fedb29e54edbf60a9e0f3828ffa1e36d",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 8.673166999999921,
+                "maps": {
+                  "Normal": {
+                    "sha256": "b547460eff087c450f40ce752e4ca690a6b7b29dfa2515451f8412487e27e703",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "e3f3fad9c290a7e3af8a67ee3e87cc1c3ca4a779f000eea56742f6c8ab181b9e",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "ea6a8f1efc1bf8fc4ad26743cef9a3f6f8b99cd4be2d6f59085f61b80ede70d3",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "121ebc66670f01aa6bac6dd5dd646ed84ef41629c2520b132d23549a01051f0c",
+                    "covered": 175376
+                  }
+                }
+              }
+            ],
+            "peak_rss": 368599040
+          },
+          {
+            "case": "seam",
+            "label": "F1",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 8.408377899999323,
+                "maps": {
+                  "Normal": {
+                    "sha256": "afe23eebac0f740331f34ebfde374e55a9b4258e03b01c3bb1e88480e7fae460",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "416c18a1649c28db8402ca3cf1067b41eee7f6072c89a7a0e03f0df171175364",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "af6c60bf9653ca6e31290a6912e223d55330c009fb43115ee1fef549ca161167",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "f20f1ea8b91a5a0d3a08eb279f8e662c24ffc01b12202b7a0d6f9e7cf19d55b5",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 8.374561399999948,
+                "maps": {
+                  "Normal": {
+                    "sha256": "7ce934e70f0b0afb76029b0ab3df8a0b8c5c888a7074063a40a3cdbfbdf8aeb4",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "5dc9227042d392fe0a7873a3360497e1a8b1d57e104ead4d0865c147c2feb5e5",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "6e1737ba4ba5853899e43d82c464c75252071cc9928a20c0acb533c592c3e785",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "bad775a7c4c3af946c796525d5ff7483fedb29e54edbf60a9e0f3828ffa1e36d",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 8.889222299999346,
+                "maps": {
+                  "Normal": {
+                    "sha256": "b547460eff087c450f40ce752e4ca690a6b7b29dfa2515451f8412487e27e703",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "e3f3fad9c290a7e3af8a67ee3e87cc1c3ca4a779f000eea56742f6c8ab181b9e",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "ea6a8f1efc1bf8fc4ad26743cef9a3f6f8b99cd4be2d6f59085f61b80ede70d3",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "121ebc66670f01aa6bac6dd5dd646ed84ef41629c2520b132d23549a01051f0c",
+                    "covered": 175376
+                  }
+                }
+              }
+            ],
+            "peak_rss": 363036672
+          },
+          {
+            "case": "seam",
+            "label": "F2",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 8.287277399999766,
+                "maps": {
+                  "Normal": {
+                    "sha256": "afe23eebac0f740331f34ebfde374e55a9b4258e03b01c3bb1e88480e7fae460",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "416c18a1649c28db8402ca3cf1067b41eee7f6072c89a7a0e03f0df171175364",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "af6c60bf9653ca6e31290a6912e223d55330c009fb43115ee1fef549ca161167",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "f20f1ea8b91a5a0d3a08eb279f8e662c24ffc01b12202b7a0d6f9e7cf19d55b5",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 8.296962899999926,
+                "maps": {
+                  "Normal": {
+                    "sha256": "7ce934e70f0b0afb76029b0ab3df8a0b8c5c888a7074063a40a3cdbfbdf8aeb4",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "5dc9227042d392fe0a7873a3360497e1a8b1d57e104ead4d0865c147c2feb5e5",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "6e1737ba4ba5853899e43d82c464c75252071cc9928a20c0acb533c592c3e785",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "bad775a7c4c3af946c796525d5ff7483fedb29e54edbf60a9e0f3828ffa1e36d",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 8.836824199999683,
+                "maps": {
+                  "Normal": {
+                    "sha256": "b547460eff087c450f40ce752e4ca690a6b7b29dfa2515451f8412487e27e703",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "e3f3fad9c290a7e3af8a67ee3e87cc1c3ca4a779f000eea56742f6c8ab181b9e",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "ea6a8f1efc1bf8fc4ad26743cef9a3f6f8b99cd4be2d6f59085f61b80ede70d3",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "121ebc66670f01aa6bac6dd5dd646ed84ef41629c2520b132d23549a01051f0c",
+                    "covered": 175376
+                  }
+                }
+              }
+            ],
+            "peak_rss": 373497856
+          },
+          {
+            "case": "seam",
+            "label": "F3",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 8.295587399999931,
+                "maps": {
+                  "Normal": {
+                    "sha256": "afe23eebac0f740331f34ebfde374e55a9b4258e03b01c3bb1e88480e7fae460",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "416c18a1649c28db8402ca3cf1067b41eee7f6072c89a7a0e03f0df171175364",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "af6c60bf9653ca6e31290a6912e223d55330c009fb43115ee1fef549ca161167",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "f20f1ea8b91a5a0d3a08eb279f8e662c24ffc01b12202b7a0d6f9e7cf19d55b5",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 8.29610010000033,
+                "maps": {
+                  "Normal": {
+                    "sha256": "7ce934e70f0b0afb76029b0ab3df8a0b8c5c888a7074063a40a3cdbfbdf8aeb4",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "5dc9227042d392fe0a7873a3360497e1a8b1d57e104ead4d0865c147c2feb5e5",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "6e1737ba4ba5853899e43d82c464c75252071cc9928a20c0acb533c592c3e785",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "bad775a7c4c3af946c796525d5ff7483fedb29e54edbf60a9e0f3828ffa1e36d",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 8.828335000000152,
+                "maps": {
+                  "Normal": {
+                    "sha256": "b547460eff087c450f40ce752e4ca690a6b7b29dfa2515451f8412487e27e703",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "e3f3fad9c290a7e3af8a67ee3e87cc1c3ca4a779f000eea56742f6c8ab181b9e",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "ea6a8f1efc1bf8fc4ad26743cef9a3f6f8b99cd4be2d6f59085f61b80ede70d3",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "121ebc66670f01aa6bac6dd5dd646ed84ef41629c2520b132d23549a01051f0c",
+                    "covered": 175376
+                  }
+                }
+              }
+            ],
+            "peak_rss": 370274304
+          },
+          {
+            "case": "seam",
+            "label": "F4",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 8.21246659999997,
+                "maps": {
+                  "Normal": {
+                    "sha256": "afe23eebac0f740331f34ebfde374e55a9b4258e03b01c3bb1e88480e7fae460",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "416c18a1649c28db8402ca3cf1067b41eee7f6072c89a7a0e03f0df171175364",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "af6c60bf9653ca6e31290a6912e223d55330c009fb43115ee1fef549ca161167",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "f20f1ea8b91a5a0d3a08eb279f8e662c24ffc01b12202b7a0d6f9e7cf19d55b5",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 8.26087330000064,
+                "maps": {
+                  "Normal": {
+                    "sha256": "7ce934e70f0b0afb76029b0ab3df8a0b8c5c888a7074063a40a3cdbfbdf8aeb4",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "5dc9227042d392fe0a7873a3360497e1a8b1d57e104ead4d0865c147c2feb5e5",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "6e1737ba4ba5853899e43d82c464c75252071cc9928a20c0acb533c592c3e785",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "bad775a7c4c3af946c796525d5ff7483fedb29e54edbf60a9e0f3828ffa1e36d",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 8.719972199999575,
+                "maps": {
+                  "Normal": {
+                    "sha256": "b547460eff087c450f40ce752e4ca690a6b7b29dfa2515451f8412487e27e703",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "e3f3fad9c290a7e3af8a67ee3e87cc1c3ca4a779f000eea56742f6c8ab181b9e",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "ea6a8f1efc1bf8fc4ad26743cef9a3f6f8b99cd4be2d6f59085f61b80ede70d3",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "121ebc66670f01aa6bac6dd5dd646ed84ef41629c2520b132d23549a01051f0c",
+                    "covered": 175376
+                  }
+                }
+              }
+            ],
+            "peak_rss": 371003392
+          },
+          {
+            "case": "seam",
+            "label": "F5",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 8.230090500000188,
+                "maps": {
+                  "Normal": {
+                    "sha256": "afe23eebac0f740331f34ebfde374e55a9b4258e03b01c3bb1e88480e7fae460",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "416c18a1649c28db8402ca3cf1067b41eee7f6072c89a7a0e03f0df171175364",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "af6c60bf9653ca6e31290a6912e223d55330c009fb43115ee1fef549ca161167",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "f20f1ea8b91a5a0d3a08eb279f8e662c24ffc01b12202b7a0d6f9e7cf19d55b5",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 8.225400199999967,
+                "maps": {
+                  "Normal": {
+                    "sha256": "7ce934e70f0b0afb76029b0ab3df8a0b8c5c888a7074063a40a3cdbfbdf8aeb4",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "5dc9227042d392fe0a7873a3360497e1a8b1d57e104ead4d0865c147c2feb5e5",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "6e1737ba4ba5853899e43d82c464c75252071cc9928a20c0acb533c592c3e785",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "bad775a7c4c3af946c796525d5ff7483fedb29e54edbf60a9e0f3828ffa1e36d",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 8.77689079999982,
+                "maps": {
+                  "Normal": {
+                    "sha256": "b547460eff087c450f40ce752e4ca690a6b7b29dfa2515451f8412487e27e703",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "e3f3fad9c290a7e3af8a67ee3e87cc1c3ca4a779f000eea56742f6c8ab181b9e",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "ea6a8f1efc1bf8fc4ad26743cef9a3f6f8b99cd4be2d6f59085f61b80ede70d3",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "121ebc66670f01aa6bac6dd5dd646ed84ef41629c2520b132d23549a01051f0c",
+                    "covered": 175376
+                  }
+                }
+              }
+            ],
+            "peak_rss": 370728960
+          },
+          {
+            "case": "seam",
+            "label": "F6",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 8.26140200000009,
+                "maps": {
+                  "Normal": {
+                    "sha256": "afe23eebac0f740331f34ebfde374e55a9b4258e03b01c3bb1e88480e7fae460",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "416c18a1649c28db8402ca3cf1067b41eee7f6072c89a7a0e03f0df171175364",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "af6c60bf9653ca6e31290a6912e223d55330c009fb43115ee1fef549ca161167",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "f20f1ea8b91a5a0d3a08eb279f8e662c24ffc01b12202b7a0d6f9e7cf19d55b5",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 8.231710600000042,
+                "maps": {
+                  "Normal": {
+                    "sha256": "7ce934e70f0b0afb76029b0ab3df8a0b8c5c888a7074063a40a3cdbfbdf8aeb4",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "5dc9227042d392fe0a7873a3360497e1a8b1d57e104ead4d0865c147c2feb5e5",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "6e1737ba4ba5853899e43d82c464c75252071cc9928a20c0acb533c592c3e785",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "bad775a7c4c3af946c796525d5ff7483fedb29e54edbf60a9e0f3828ffa1e36d",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 8.782088300000396,
+                "maps": {
+                  "Normal": {
+                    "sha256": "b547460eff087c450f40ce752e4ca690a6b7b29dfa2515451f8412487e27e703",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "e3f3fad9c290a7e3af8a67ee3e87cc1c3ca4a779f000eea56742f6c8ab181b9e",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "ea6a8f1efc1bf8fc4ad26743cef9a3f6f8b99cd4be2d6f59085f61b80ede70d3",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "121ebc66670f01aa6bac6dd5dd646ed84ef41629c2520b132d23549a01051f0c",
+                    "covered": 175376
+                  }
+                }
+              }
+            ],
+            "peak_rss": 370241536
+          },
+          {
+            "case": "seam",
+            "label": "F7",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 7.483774799999992,
+                "maps": {
+                  "Normal": {
+                    "sha256": "afe23eebac0f740331f34ebfde374e55a9b4258e03b01c3bb1e88480e7fae460",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "416c18a1649c28db8402ca3cf1067b41eee7f6072c89a7a0e03f0df171175364",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "af6c60bf9653ca6e31290a6912e223d55330c009fb43115ee1fef549ca161167",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "f20f1ea8b91a5a0d3a08eb279f8e662c24ffc01b12202b7a0d6f9e7cf19d55b5",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 7.51602450000064,
+                "maps": {
+                  "Normal": {
+                    "sha256": "7ce934e70f0b0afb76029b0ab3df8a0b8c5c888a7074063a40a3cdbfbdf8aeb4",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "5dc9227042d392fe0a7873a3360497e1a8b1d57e104ead4d0865c147c2feb5e5",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "6e1737ba4ba5853899e43d82c464c75252071cc9928a20c0acb533c592c3e785",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "bad775a7c4c3af946c796525d5ff7483fedb29e54edbf60a9e0f3828ffa1e36d",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 7.447896300000139,
+                "maps": {
+                  "Normal": {
+                    "sha256": "b547460eff087c450f40ce752e4ca690a6b7b29dfa2515451f8412487e27e703",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "e3f3fad9c290a7e3af8a67ee3e87cc1c3ca4a779f000eea56742f6c8ab181b9e",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "ea6a8f1efc1bf8fc4ad26743cef9a3f6f8b99cd4be2d6f59085f61b80ede70d3",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "121ebc66670f01aa6bac6dd5dd646ed84ef41629c2520b132d23549a01051f0c",
+                    "covered": 175376
+                  }
+                }
+              }
+            ],
+            "peak_rss": 369356800
+          },
+          {
+            "case": "seam",
+            "label": "X1",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 7.564949499999784,
+                "maps": {
+                  "Normal": {
+                    "sha256": "afe23eebac0f740331f34ebfde374e55a9b4258e03b01c3bb1e88480e7fae460",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "416c18a1649c28db8402ca3cf1067b41eee7f6072c89a7a0e03f0df171175364",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "af6c60bf9653ca6e31290a6912e223d55330c009fb43115ee1fef549ca161167",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "f20f1ea8b91a5a0d3a08eb279f8e662c24ffc01b12202b7a0d6f9e7cf19d55b5",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 7.599947900000188,
+                "maps": {
+                  "Normal": {
+                    "sha256": "7ce934e70f0b0afb76029b0ab3df8a0b8c5c888a7074063a40a3cdbfbdf8aeb4",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "5dc9227042d392fe0a7873a3360497e1a8b1d57e104ead4d0865c147c2feb5e5",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "6e1737ba4ba5853899e43d82c464c75252071cc9928a20c0acb533c592c3e785",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "bad775a7c4c3af946c796525d5ff7483fedb29e54edbf60a9e0f3828ffa1e36d",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 7.55972010000005,
+                "maps": {
+                  "Normal": {
+                    "sha256": "b547460eff087c450f40ce752e4ca690a6b7b29dfa2515451f8412487e27e703",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "e3f3fad9c290a7e3af8a67ee3e87cc1c3ca4a779f000eea56742f6c8ab181b9e",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "ea6a8f1efc1bf8fc4ad26743cef9a3f6f8b99cd4be2d6f59085f61b80ede70d3",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "121ebc66670f01aa6bac6dd5dd646ed84ef41629c2520b132d23549a01051f0c",
+                    "covered": 175376
+                  }
+                }
+              }
+            ],
+            "peak_rss": 366829568
+          },
+          {
+            "case": "seam",
+            "label": "A2",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 8.123969000000216,
+                "maps": {
+                  "Normal": {
+                    "sha256": "afe23eebac0f740331f34ebfde374e55a9b4258e03b01c3bb1e88480e7fae460",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "416c18a1649c28db8402ca3cf1067b41eee7f6072c89a7a0e03f0df171175364",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "af6c60bf9653ca6e31290a6912e223d55330c009fb43115ee1fef549ca161167",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "f20f1ea8b91a5a0d3a08eb279f8e662c24ffc01b12202b7a0d6f9e7cf19d55b5",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 8.148146300000008,
+                "maps": {
+                  "Normal": {
+                    "sha256": "7ce934e70f0b0afb76029b0ab3df8a0b8c5c888a7074063a40a3cdbfbdf8aeb4",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "5dc9227042d392fe0a7873a3360497e1a8b1d57e104ead4d0865c147c2feb5e5",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "6e1737ba4ba5853899e43d82c464c75252071cc9928a20c0acb533c592c3e785",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "bad775a7c4c3af946c796525d5ff7483fedb29e54edbf60a9e0f3828ffa1e36d",
+                    "covered": 175376
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 8.649886199999855,
+                "maps": {
+                  "Normal": {
+                    "sha256": "b547460eff087c450f40ce752e4ca690a6b7b29dfa2515451f8412487e27e703",
+                    "covered": 176124
+                  },
+                  "Tangent": {
+                    "sha256": "e3f3fad9c290a7e3af8a67ee3e87cc1c3ca4a779f000eea56742f6c8ab181b9e",
+                    "covered": 175376
+                  },
+                  "Vector": {
+                    "sha256": "ea6a8f1efc1bf8fc4ad26743cef9a3f6f8b99cd4be2d6f59085f61b80ede70d3",
+                    "covered": 175376
+                  },
+                  "Scalar": {
+                    "sha256": "121ebc66670f01aa6bac6dd5dd646ed84ef41629c2520b132d23549a01051f0c",
+                    "covered": 175376
+                  }
+                }
+              }
+            ],
+            "peak_rss": 373616640
+          },
+          {
+            "case": "overlap",
+            "label": "A1",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 13.821757800000341,
+                "maps": {
+                  "Normal": {
+                    "sha256": "ffbfaebdd63eaa0ea29f3faf03735358c14726ddcefcae55d7ade1239ec5477a",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "73cab5759f507d0ff78ae5e57849b619d411d40395e801e2555a0aad8b15dbb5",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e824330116ca165afcfb95b2f3d73a3ed18d058a52a7e2e5d547c17b82590c1c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "0a6226c1ee7d9b5dbf15b4328585da85ec355a8774f3a8d5137e452b217c6db1",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 13.986152200000106,
+                "maps": {
+                  "Normal": {
+                    "sha256": "95943fbfbd20716f244d3a07aeb3ae21a76f3503ee7be39f3a6d3b6c4a87a4a1",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "cf3f33ef724ccd6f7fa20307f47cabc47b985cc683c473f37cca1ce99f89a786",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e7b4ca2ffd65d81ad38067710585f06e00dccf0332f62dc6d71645f35f031df3",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "029981dc72d8bd9d49c84a8906b31d5ff04eda4f978e5b86729672ace1260f1d",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 14.51290279999921,
+                "maps": {
+                  "Normal": {
+                    "sha256": "650703d5100e535d5e4acb28d2e26e0bfaf5bcdc05a6b76878b549b29202b602",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "9e574d577d53ac05cf92d52511bf54081ddbc76052a883cc29c94a5937e916a3",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "0ef1dd2802e35dcb5803a993d120d7de4dcd1f70ae98871cf36adae8e0f930fd",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9de721cb45c39f8aaaa3eef2984ce5b81108ce1b89efc50803c58eeb2c4bd6ba",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 372551680
+          },
+          {
+            "case": "overlap",
+            "label": "F0",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 13.730864299999666,
+                "maps": {
+                  "Normal": {
+                    "sha256": "ffbfaebdd63eaa0ea29f3faf03735358c14726ddcefcae55d7ade1239ec5477a",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "73cab5759f507d0ff78ae5e57849b619d411d40395e801e2555a0aad8b15dbb5",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e824330116ca165afcfb95b2f3d73a3ed18d058a52a7e2e5d547c17b82590c1c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "0a6226c1ee7d9b5dbf15b4328585da85ec355a8774f3a8d5137e452b217c6db1",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 13.767670199999884,
+                "maps": {
+                  "Normal": {
+                    "sha256": "95943fbfbd20716f244d3a07aeb3ae21a76f3503ee7be39f3a6d3b6c4a87a4a1",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "cf3f33ef724ccd6f7fa20307f47cabc47b985cc683c473f37cca1ce99f89a786",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e7b4ca2ffd65d81ad38067710585f06e00dccf0332f62dc6d71645f35f031df3",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "029981dc72d8bd9d49c84a8906b31d5ff04eda4f978e5b86729672ace1260f1d",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 14.328345500000069,
+                "maps": {
+                  "Normal": {
+                    "sha256": "650703d5100e535d5e4acb28d2e26e0bfaf5bcdc05a6b76878b549b29202b602",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "9e574d577d53ac05cf92d52511bf54081ddbc76052a883cc29c94a5937e916a3",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "0ef1dd2802e35dcb5803a993d120d7de4dcd1f70ae98871cf36adae8e0f930fd",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9de721cb45c39f8aaaa3eef2984ce5b81108ce1b89efc50803c58eeb2c4bd6ba",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 373268480
+          },
+          {
+            "case": "overlap",
+            "label": "F1",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 14.034362800000054,
+                "maps": {
+                  "Normal": {
+                    "sha256": "ffbfaebdd63eaa0ea29f3faf03735358c14726ddcefcae55d7ade1239ec5477a",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "73cab5759f507d0ff78ae5e57849b619d411d40395e801e2555a0aad8b15dbb5",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e824330116ca165afcfb95b2f3d73a3ed18d058a52a7e2e5d547c17b82590c1c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "0a6226c1ee7d9b5dbf15b4328585da85ec355a8774f3a8d5137e452b217c6db1",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 13.982211700000335,
+                "maps": {
+                  "Normal": {
+                    "sha256": "95943fbfbd20716f244d3a07aeb3ae21a76f3503ee7be39f3a6d3b6c4a87a4a1",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "cf3f33ef724ccd6f7fa20307f47cabc47b985cc683c473f37cca1ce99f89a786",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e7b4ca2ffd65d81ad38067710585f06e00dccf0332f62dc6d71645f35f031df3",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "029981dc72d8bd9d49c84a8906b31d5ff04eda4f978e5b86729672ace1260f1d",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 14.573274200000014,
+                "maps": {
+                  "Normal": {
+                    "sha256": "650703d5100e535d5e4acb28d2e26e0bfaf5bcdc05a6b76878b549b29202b602",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "9e574d577d53ac05cf92d52511bf54081ddbc76052a883cc29c94a5937e916a3",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "0ef1dd2802e35dcb5803a993d120d7de4dcd1f70ae98871cf36adae8e0f930fd",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9de721cb45c39f8aaaa3eef2984ce5b81108ce1b89efc50803c58eeb2c4bd6ba",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 372420608
+          },
+          {
+            "case": "overlap",
+            "label": "F2",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 14.001659500000642,
+                "maps": {
+                  "Normal": {
+                    "sha256": "ffbfaebdd63eaa0ea29f3faf03735358c14726ddcefcae55d7ade1239ec5477a",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "73cab5759f507d0ff78ae5e57849b619d411d40395e801e2555a0aad8b15dbb5",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e824330116ca165afcfb95b2f3d73a3ed18d058a52a7e2e5d547c17b82590c1c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "0a6226c1ee7d9b5dbf15b4328585da85ec355a8774f3a8d5137e452b217c6db1",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 14.031344800000625,
+                "maps": {
+                  "Normal": {
+                    "sha256": "95943fbfbd20716f244d3a07aeb3ae21a76f3503ee7be39f3a6d3b6c4a87a4a1",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "cf3f33ef724ccd6f7fa20307f47cabc47b985cc683c473f37cca1ce99f89a786",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e7b4ca2ffd65d81ad38067710585f06e00dccf0332f62dc6d71645f35f031df3",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "029981dc72d8bd9d49c84a8906b31d5ff04eda4f978e5b86729672ace1260f1d",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 14.689626500000486,
+                "maps": {
+                  "Normal": {
+                    "sha256": "650703d5100e535d5e4acb28d2e26e0bfaf5bcdc05a6b76878b549b29202b602",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "9e574d577d53ac05cf92d52511bf54081ddbc76052a883cc29c94a5937e916a3",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "0ef1dd2802e35dcb5803a993d120d7de4dcd1f70ae98871cf36adae8e0f930fd",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9de721cb45c39f8aaaa3eef2984ce5b81108ce1b89efc50803c58eeb2c4bd6ba",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 370651136
+          },
+          {
+            "case": "overlap",
+            "label": "F3",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 13.91639480000049,
+                "maps": {
+                  "Normal": {
+                    "sha256": "ffbfaebdd63eaa0ea29f3faf03735358c14726ddcefcae55d7ade1239ec5477a",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "73cab5759f507d0ff78ae5e57849b619d411d40395e801e2555a0aad8b15dbb5",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e824330116ca165afcfb95b2f3d73a3ed18d058a52a7e2e5d547c17b82590c1c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "0a6226c1ee7d9b5dbf15b4328585da85ec355a8774f3a8d5137e452b217c6db1",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 13.953753799999504,
+                "maps": {
+                  "Normal": {
+                    "sha256": "95943fbfbd20716f244d3a07aeb3ae21a76f3503ee7be39f3a6d3b6c4a87a4a1",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "cf3f33ef724ccd6f7fa20307f47cabc47b985cc683c473f37cca1ce99f89a786",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e7b4ca2ffd65d81ad38067710585f06e00dccf0332f62dc6d71645f35f031df3",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "029981dc72d8bd9d49c84a8906b31d5ff04eda4f978e5b86729672ace1260f1d",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 14.592349299999114,
+                "maps": {
+                  "Normal": {
+                    "sha256": "650703d5100e535d5e4acb28d2e26e0bfaf5bcdc05a6b76878b549b29202b602",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "9e574d577d53ac05cf92d52511bf54081ddbc76052a883cc29c94a5937e916a3",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "0ef1dd2802e35dcb5803a993d120d7de4dcd1f70ae98871cf36adae8e0f930fd",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9de721cb45c39f8aaaa3eef2984ce5b81108ce1b89efc50803c58eeb2c4bd6ba",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 370642944
+          },
+          {
+            "case": "overlap",
+            "label": "F4",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 13.544160599999486,
+                "maps": {
+                  "Normal": {
+                    "sha256": "ffbfaebdd63eaa0ea29f3faf03735358c14726ddcefcae55d7ade1239ec5477a",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "73cab5759f507d0ff78ae5e57849b619d411d40395e801e2555a0aad8b15dbb5",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e824330116ca165afcfb95b2f3d73a3ed18d058a52a7e2e5d547c17b82590c1c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "0a6226c1ee7d9b5dbf15b4328585da85ec355a8774f3a8d5137e452b217c6db1",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 13.545536000000538,
+                "maps": {
+                  "Normal": {
+                    "sha256": "95943fbfbd20716f244d3a07aeb3ae21a76f3503ee7be39f3a6d3b6c4a87a4a1",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "cf3f33ef724ccd6f7fa20307f47cabc47b985cc683c473f37cca1ce99f89a786",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e7b4ca2ffd65d81ad38067710585f06e00dccf0332f62dc6d71645f35f031df3",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "029981dc72d8bd9d49c84a8906b31d5ff04eda4f978e5b86729672ace1260f1d",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 14.173474199999873,
+                "maps": {
+                  "Normal": {
+                    "sha256": "650703d5100e535d5e4acb28d2e26e0bfaf5bcdc05a6b76878b549b29202b602",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "9e574d577d53ac05cf92d52511bf54081ddbc76052a883cc29c94a5937e916a3",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "0ef1dd2802e35dcb5803a993d120d7de4dcd1f70ae98871cf36adae8e0f930fd",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9de721cb45c39f8aaaa3eef2984ce5b81108ce1b89efc50803c58eeb2c4bd6ba",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 372002816
+          },
+          {
+            "case": "overlap",
+            "label": "F5",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 13.878356000000167,
+                "maps": {
+                  "Normal": {
+                    "sha256": "ffbfaebdd63eaa0ea29f3faf03735358c14726ddcefcae55d7ade1239ec5477a",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "73cab5759f507d0ff78ae5e57849b619d411d40395e801e2555a0aad8b15dbb5",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e824330116ca165afcfb95b2f3d73a3ed18d058a52a7e2e5d547c17b82590c1c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "0a6226c1ee7d9b5dbf15b4328585da85ec355a8774f3a8d5137e452b217c6db1",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 13.866731099999924,
+                "maps": {
+                  "Normal": {
+                    "sha256": "95943fbfbd20716f244d3a07aeb3ae21a76f3503ee7be39f3a6d3b6c4a87a4a1",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "cf3f33ef724ccd6f7fa20307f47cabc47b985cc683c473f37cca1ce99f89a786",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e7b4ca2ffd65d81ad38067710585f06e00dccf0332f62dc6d71645f35f031df3",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "029981dc72d8bd9d49c84a8906b31d5ff04eda4f978e5b86729672ace1260f1d",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 14.5284685000006,
+                "maps": {
+                  "Normal": {
+                    "sha256": "650703d5100e535d5e4acb28d2e26e0bfaf5bcdc05a6b76878b549b29202b602",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "9e574d577d53ac05cf92d52511bf54081ddbc76052a883cc29c94a5937e916a3",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "0ef1dd2802e35dcb5803a993d120d7de4dcd1f70ae98871cf36adae8e0f930fd",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9de721cb45c39f8aaaa3eef2984ce5b81108ce1b89efc50803c58eeb2c4bd6ba",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 369328128
+          },
+          {
+            "case": "overlap",
+            "label": "F6",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 14.05929980000019,
+                "maps": {
+                  "Normal": {
+                    "sha256": "ffbfaebdd63eaa0ea29f3faf03735358c14726ddcefcae55d7ade1239ec5477a",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "73cab5759f507d0ff78ae5e57849b619d411d40395e801e2555a0aad8b15dbb5",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e824330116ca165afcfb95b2f3d73a3ed18d058a52a7e2e5d547c17b82590c1c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "0a6226c1ee7d9b5dbf15b4328585da85ec355a8774f3a8d5137e452b217c6db1",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 13.832640900000115,
+                "maps": {
+                  "Normal": {
+                    "sha256": "95943fbfbd20716f244d3a07aeb3ae21a76f3503ee7be39f3a6d3b6c4a87a4a1",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "cf3f33ef724ccd6f7fa20307f47cabc47b985cc683c473f37cca1ce99f89a786",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e7b4ca2ffd65d81ad38067710585f06e00dccf0332f62dc6d71645f35f031df3",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "029981dc72d8bd9d49c84a8906b31d5ff04eda4f978e5b86729672ace1260f1d",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 14.35460349999994,
+                "maps": {
+                  "Normal": {
+                    "sha256": "650703d5100e535d5e4acb28d2e26e0bfaf5bcdc05a6b76878b549b29202b602",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "9e574d577d53ac05cf92d52511bf54081ddbc76052a883cc29c94a5937e916a3",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "0ef1dd2802e35dcb5803a993d120d7de4dcd1f70ae98871cf36adae8e0f930fd",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9de721cb45c39f8aaaa3eef2984ce5b81108ce1b89efc50803c58eeb2c4bd6ba",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 367181824
+          },
+          {
+            "case": "overlap",
+            "label": "F7",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 13.118667200000345,
+                "maps": {
+                  "Normal": {
+                    "sha256": "ffbfaebdd63eaa0ea29f3faf03735358c14726ddcefcae55d7ade1239ec5477a",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "73cab5759f507d0ff78ae5e57849b619d411d40395e801e2555a0aad8b15dbb5",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e824330116ca165afcfb95b2f3d73a3ed18d058a52a7e2e5d547c17b82590c1c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "0a6226c1ee7d9b5dbf15b4328585da85ec355a8774f3a8d5137e452b217c6db1",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 13.319741400000567,
+                "maps": {
+                  "Normal": {
+                    "sha256": "95943fbfbd20716f244d3a07aeb3ae21a76f3503ee7be39f3a6d3b6c4a87a4a1",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "cf3f33ef724ccd6f7fa20307f47cabc47b985cc683c473f37cca1ce99f89a786",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e7b4ca2ffd65d81ad38067710585f06e00dccf0332f62dc6d71645f35f031df3",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "029981dc72d8bd9d49c84a8906b31d5ff04eda4f978e5b86729672ace1260f1d",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 13.280811900000117,
+                "maps": {
+                  "Normal": {
+                    "sha256": "650703d5100e535d5e4acb28d2e26e0bfaf5bcdc05a6b76878b549b29202b602",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "9e574d577d53ac05cf92d52511bf54081ddbc76052a883cc29c94a5937e916a3",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "0ef1dd2802e35dcb5803a993d120d7de4dcd1f70ae98871cf36adae8e0f930fd",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9de721cb45c39f8aaaa3eef2984ce5b81108ce1b89efc50803c58eeb2c4bd6ba",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 371761152
+          },
+          {
+            "case": "overlap",
+            "label": "X1",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 12.904580299999907,
+                "maps": {
+                  "Normal": {
+                    "sha256": "ffbfaebdd63eaa0ea29f3faf03735358c14726ddcefcae55d7ade1239ec5477a",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "73cab5759f507d0ff78ae5e57849b619d411d40395e801e2555a0aad8b15dbb5",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e824330116ca165afcfb95b2f3d73a3ed18d058a52a7e2e5d547c17b82590c1c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "0a6226c1ee7d9b5dbf15b4328585da85ec355a8774f3a8d5137e452b217c6db1",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 12.909744399999909,
+                "maps": {
+                  "Normal": {
+                    "sha256": "95943fbfbd20716f244d3a07aeb3ae21a76f3503ee7be39f3a6d3b6c4a87a4a1",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "cf3f33ef724ccd6f7fa20307f47cabc47b985cc683c473f37cca1ce99f89a786",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e7b4ca2ffd65d81ad38067710585f06e00dccf0332f62dc6d71645f35f031df3",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "029981dc72d8bd9d49c84a8906b31d5ff04eda4f978e5b86729672ace1260f1d",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 13.152911899999708,
+                "maps": {
+                  "Normal": {
+                    "sha256": "650703d5100e535d5e4acb28d2e26e0bfaf5bcdc05a6b76878b549b29202b602",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "9e574d577d53ac05cf92d52511bf54081ddbc76052a883cc29c94a5937e916a3",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "0ef1dd2802e35dcb5803a993d120d7de4dcd1f70ae98871cf36adae8e0f930fd",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9de721cb45c39f8aaaa3eef2984ce5b81108ce1b89efc50803c58eeb2c4bd6ba",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 372662272
+          },
+          {
+            "case": "overlap",
+            "label": "A2",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 13.992213699999411,
+                "maps": {
+                  "Normal": {
+                    "sha256": "ffbfaebdd63eaa0ea29f3faf03735358c14726ddcefcae55d7ade1239ec5477a",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "73cab5759f507d0ff78ae5e57849b619d411d40395e801e2555a0aad8b15dbb5",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e824330116ca165afcfb95b2f3d73a3ed18d058a52a7e2e5d547c17b82590c1c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "0a6226c1ee7d9b5dbf15b4328585da85ec355a8774f3a8d5137e452b217c6db1",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 13.967624300000352,
+                "maps": {
+                  "Normal": {
+                    "sha256": "95943fbfbd20716f244d3a07aeb3ae21a76f3503ee7be39f3a6d3b6c4a87a4a1",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "cf3f33ef724ccd6f7fa20307f47cabc47b985cc683c473f37cca1ce99f89a786",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "e7b4ca2ffd65d81ad38067710585f06e00dccf0332f62dc6d71645f35f031df3",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "029981dc72d8bd9d49c84a8906b31d5ff04eda4f978e5b86729672ace1260f1d",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 14.570832100000189,
+                "maps": {
+                  "Normal": {
+                    "sha256": "650703d5100e535d5e4acb28d2e26e0bfaf5bcdc05a6b76878b549b29202b602",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "9e574d577d53ac05cf92d52511bf54081ddbc76052a883cc29c94a5937e916a3",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "0ef1dd2802e35dcb5803a993d120d7de4dcd1f70ae98871cf36adae8e0f930fd",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9de721cb45c39f8aaaa3eef2984ce5b81108ce1b89efc50803c58eeb2c4bd6ba",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 371146752
+          },
+          {
+            "case": "mixed",
+            "label": "A1",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 10.456900600000154,
+                "maps": {
+                  "Normal": {
+                    "sha256": "c30c6983ade950916b495b01304dd356cfffe607068faf6318312df3251306e0",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "095be1b1d1ff4c5fd20331b04a9d443f1c05f24d3685c326f897c14e1b3dea1f",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "1eb1808042c0b3ce94f9e295f6950eb1ea0f58385c5b4253131954c8092b73ca",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "93f9b4909393160cbbcf3e1dac1196ea72dbd62f62134bf91c802dace120c1ec",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 10.781118799999604,
+                "maps": {
+                  "Normal": {
+                    "sha256": "4b90e9000bfe8e1effd6ec3d6b05d82038ba1bcedabf666b95fd8ceaa61bbc6c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "dfc470e272719d6ca021f842f0df75a433423d1cf893502f325d7b6ddceaf798",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "76bc47268928516c0e7589b2494af004e76a62071df9d8e551cdccf470b22b9c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9af375c33ea45d67a702dbf801cf59e645cc1785eaeabb7e193a5d11aa224e25",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 11.36760139999933,
+                "maps": {
+                  "Normal": {
+                    "sha256": "865e75fff973764385d3e8f01912fa2de4354ac2654ba62d0fa9b593eea8324c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "01b77c012f42f008361da89b163ea594d4f095b608a12df19919063d7c163645",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "9be52423e57978830c156142558947c15606ceb695ccf2056815a4c3ea748365",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "8c000a89d7b96d95e81d546d49b0fa2e99db51cd3dc724f486d043bf54fd821d",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 965152768
+          },
+          {
+            "case": "mixed",
+            "label": "F0",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 10.424053900000217,
+                "maps": {
+                  "Normal": {
+                    "sha256": "c30c6983ade950916b495b01304dd356cfffe607068faf6318312df3251306e0",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "095be1b1d1ff4c5fd20331b04a9d443f1c05f24d3685c326f897c14e1b3dea1f",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "1eb1808042c0b3ce94f9e295f6950eb1ea0f58385c5b4253131954c8092b73ca",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "93f9b4909393160cbbcf3e1dac1196ea72dbd62f62134bf91c802dace120c1ec",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 10.737712000000101,
+                "maps": {
+                  "Normal": {
+                    "sha256": "4b90e9000bfe8e1effd6ec3d6b05d82038ba1bcedabf666b95fd8ceaa61bbc6c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "dfc470e272719d6ca021f842f0df75a433423d1cf893502f325d7b6ddceaf798",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "76bc47268928516c0e7589b2494af004e76a62071df9d8e551cdccf470b22b9c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9af375c33ea45d67a702dbf801cf59e645cc1785eaeabb7e193a5d11aa224e25",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 11.368233599999257,
+                "maps": {
+                  "Normal": {
+                    "sha256": "865e75fff973764385d3e8f01912fa2de4354ac2654ba62d0fa9b593eea8324c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "01b77c012f42f008361da89b163ea594d4f095b608a12df19919063d7c163645",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "9be52423e57978830c156142558947c15606ceb695ccf2056815a4c3ea748365",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "8c000a89d7b96d95e81d546d49b0fa2e99db51cd3dc724f486d043bf54fd821d",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 968425472
+          },
+          {
+            "case": "mixed",
+            "label": "F1",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 11.373303399999713,
+                "maps": {
+                  "Normal": {
+                    "sha256": "c30c6983ade950916b495b01304dd356cfffe607068faf6318312df3251306e0",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "095be1b1d1ff4c5fd20331b04a9d443f1c05f24d3685c326f897c14e1b3dea1f",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "1eb1808042c0b3ce94f9e295f6950eb1ea0f58385c5b4253131954c8092b73ca",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "93f9b4909393160cbbcf3e1dac1196ea72dbd62f62134bf91c802dace120c1ec",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 11.099274700000024,
+                "maps": {
+                  "Normal": {
+                    "sha256": "4b90e9000bfe8e1effd6ec3d6b05d82038ba1bcedabf666b95fd8ceaa61bbc6c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "dfc470e272719d6ca021f842f0df75a433423d1cf893502f325d7b6ddceaf798",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "76bc47268928516c0e7589b2494af004e76a62071df9d8e551cdccf470b22b9c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9af375c33ea45d67a702dbf801cf59e645cc1785eaeabb7e193a5d11aa224e25",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 11.368704200000138,
+                "maps": {
+                  "Normal": {
+                    "sha256": "865e75fff973764385d3e8f01912fa2de4354ac2654ba62d0fa9b593eea8324c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "01b77c012f42f008361da89b163ea594d4f095b608a12df19919063d7c163645",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "9be52423e57978830c156142558947c15606ceb695ccf2056815a4c3ea748365",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "8c000a89d7b96d95e81d546d49b0fa2e99db51cd3dc724f486d043bf54fd821d",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 962838528
+          },
+          {
+            "case": "mixed",
+            "label": "F2",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 10.623297600000114,
+                "maps": {
+                  "Normal": {
+                    "sha256": "c30c6983ade950916b495b01304dd356cfffe607068faf6318312df3251306e0",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "095be1b1d1ff4c5fd20331b04a9d443f1c05f24d3685c326f897c14e1b3dea1f",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "1eb1808042c0b3ce94f9e295f6950eb1ea0f58385c5b4253131954c8092b73ca",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "93f9b4909393160cbbcf3e1dac1196ea72dbd62f62134bf91c802dace120c1ec",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 10.859544599999936,
+                "maps": {
+                  "Normal": {
+                    "sha256": "4b90e9000bfe8e1effd6ec3d6b05d82038ba1bcedabf666b95fd8ceaa61bbc6c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "dfc470e272719d6ca021f842f0df75a433423d1cf893502f325d7b6ddceaf798",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "76bc47268928516c0e7589b2494af004e76a62071df9d8e551cdccf470b22b9c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9af375c33ea45d67a702dbf801cf59e645cc1785eaeabb7e193a5d11aa224e25",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 11.563247600000068,
+                "maps": {
+                  "Normal": {
+                    "sha256": "865e75fff973764385d3e8f01912fa2de4354ac2654ba62d0fa9b593eea8324c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "01b77c012f42f008361da89b163ea594d4f095b608a12df19919063d7c163645",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "9be52423e57978830c156142558947c15606ceb695ccf2056815a4c3ea748365",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "8c000a89d7b96d95e81d546d49b0fa2e99db51cd3dc724f486d043bf54fd821d",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 976084992
+          },
+          {
+            "case": "mixed",
+            "label": "F3",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 10.515026000000034,
+                "maps": {
+                  "Normal": {
+                    "sha256": "c30c6983ade950916b495b01304dd356cfffe607068faf6318312df3251306e0",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "095be1b1d1ff4c5fd20331b04a9d443f1c05f24d3685c326f897c14e1b3dea1f",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "1eb1808042c0b3ce94f9e295f6950eb1ea0f58385c5b4253131954c8092b73ca",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "93f9b4909393160cbbcf3e1dac1196ea72dbd62f62134bf91c802dace120c1ec",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 10.873924100000295,
+                "maps": {
+                  "Normal": {
+                    "sha256": "4b90e9000bfe8e1effd6ec3d6b05d82038ba1bcedabf666b95fd8ceaa61bbc6c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "dfc470e272719d6ca021f842f0df75a433423d1cf893502f325d7b6ddceaf798",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "76bc47268928516c0e7589b2494af004e76a62071df9d8e551cdccf470b22b9c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9af375c33ea45d67a702dbf801cf59e645cc1785eaeabb7e193a5d11aa224e25",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 12.200566000000435,
+                "maps": {
+                  "Normal": {
+                    "sha256": "865e75fff973764385d3e8f01912fa2de4354ac2654ba62d0fa9b593eea8324c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "01b77c012f42f008361da89b163ea594d4f095b608a12df19919063d7c163645",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "9be52423e57978830c156142558947c15606ceb695ccf2056815a4c3ea748365",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "8c000a89d7b96d95e81d546d49b0fa2e99db51cd3dc724f486d043bf54fd821d",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 959102976
+          },
+          {
+            "case": "mixed",
+            "label": "F4",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 11.492588299999625,
+                "maps": {
+                  "Normal": {
+                    "sha256": "c30c6983ade950916b495b01304dd356cfffe607068faf6318312df3251306e0",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "095be1b1d1ff4c5fd20331b04a9d443f1c05f24d3685c326f897c14e1b3dea1f",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "1eb1808042c0b3ce94f9e295f6950eb1ea0f58385c5b4253131954c8092b73ca",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "93f9b4909393160cbbcf3e1dac1196ea72dbd62f62134bf91c802dace120c1ec",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 11.103741800000535,
+                "maps": {
+                  "Normal": {
+                    "sha256": "4b90e9000bfe8e1effd6ec3d6b05d82038ba1bcedabf666b95fd8ceaa61bbc6c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "dfc470e272719d6ca021f842f0df75a433423d1cf893502f325d7b6ddceaf798",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "76bc47268928516c0e7589b2494af004e76a62071df9d8e551cdccf470b22b9c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9af375c33ea45d67a702dbf801cf59e645cc1785eaeabb7e193a5d11aa224e25",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 11.770054699999491,
+                "maps": {
+                  "Normal": {
+                    "sha256": "865e75fff973764385d3e8f01912fa2de4354ac2654ba62d0fa9b593eea8324c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "01b77c012f42f008361da89b163ea594d4f095b608a12df19919063d7c163645",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "9be52423e57978830c156142558947c15606ceb695ccf2056815a4c3ea748365",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "8c000a89d7b96d95e81d546d49b0fa2e99db51cd3dc724f486d043bf54fd821d",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 961388544
+          },
+          {
+            "case": "mixed",
+            "label": "F5",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 10.631384700000126,
+                "maps": {
+                  "Normal": {
+                    "sha256": "c30c6983ade950916b495b01304dd356cfffe607068faf6318312df3251306e0",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "095be1b1d1ff4c5fd20331b04a9d443f1c05f24d3685c326f897c14e1b3dea1f",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "1eb1808042c0b3ce94f9e295f6950eb1ea0f58385c5b4253131954c8092b73ca",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "93f9b4909393160cbbcf3e1dac1196ea72dbd62f62134bf91c802dace120c1ec",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 10.972235599999294,
+                "maps": {
+                  "Normal": {
+                    "sha256": "4b90e9000bfe8e1effd6ec3d6b05d82038ba1bcedabf666b95fd8ceaa61bbc6c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "dfc470e272719d6ca021f842f0df75a433423d1cf893502f325d7b6ddceaf798",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "76bc47268928516c0e7589b2494af004e76a62071df9d8e551cdccf470b22b9c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9af375c33ea45d67a702dbf801cf59e645cc1785eaeabb7e193a5d11aa224e25",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 11.537924600000224,
+                "maps": {
+                  "Normal": {
+                    "sha256": "865e75fff973764385d3e8f01912fa2de4354ac2654ba62d0fa9b593eea8324c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "01b77c012f42f008361da89b163ea594d4f095b608a12df19919063d7c163645",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "9be52423e57978830c156142558947c15606ceb695ccf2056815a4c3ea748365",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "8c000a89d7b96d95e81d546d49b0fa2e99db51cd3dc724f486d043bf54fd821d",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 968396800
+          },
+          {
+            "case": "mixed",
+            "label": "F6",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 10.666558099999747,
+                "maps": {
+                  "Normal": {
+                    "sha256": "c30c6983ade950916b495b01304dd356cfffe607068faf6318312df3251306e0",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "095be1b1d1ff4c5fd20331b04a9d443f1c05f24d3685c326f897c14e1b3dea1f",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "1eb1808042c0b3ce94f9e295f6950eb1ea0f58385c5b4253131954c8092b73ca",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "93f9b4909393160cbbcf3e1dac1196ea72dbd62f62134bf91c802dace120c1ec",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 11.072873999999501,
+                "maps": {
+                  "Normal": {
+                    "sha256": "4b90e9000bfe8e1effd6ec3d6b05d82038ba1bcedabf666b95fd8ceaa61bbc6c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "dfc470e272719d6ca021f842f0df75a433423d1cf893502f325d7b6ddceaf798",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "76bc47268928516c0e7589b2494af004e76a62071df9d8e551cdccf470b22b9c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9af375c33ea45d67a702dbf801cf59e645cc1785eaeabb7e193a5d11aa224e25",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 11.659089300000232,
+                "maps": {
+                  "Normal": {
+                    "sha256": "865e75fff973764385d3e8f01912fa2de4354ac2654ba62d0fa9b593eea8324c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "01b77c012f42f008361da89b163ea594d4f095b608a12df19919063d7c163645",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "9be52423e57978830c156142558947c15606ceb695ccf2056815a4c3ea748365",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "8c000a89d7b96d95e81d546d49b0fa2e99db51cd3dc724f486d043bf54fd821d",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 958283776
+          },
+          {
+            "case": "mixed",
+            "label": "F7",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 9.776626699999724,
+                "maps": {
+                  "Normal": {
+                    "sha256": "c30c6983ade950916b495b01304dd356cfffe607068faf6318312df3251306e0",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "095be1b1d1ff4c5fd20331b04a9d443f1c05f24d3685c326f897c14e1b3dea1f",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "1eb1808042c0b3ce94f9e295f6950eb1ea0f58385c5b4253131954c8092b73ca",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "93f9b4909393160cbbcf3e1dac1196ea72dbd62f62134bf91c802dace120c1ec",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 10.056883999999627,
+                "maps": {
+                  "Normal": {
+                    "sha256": "4b90e9000bfe8e1effd6ec3d6b05d82038ba1bcedabf666b95fd8ceaa61bbc6c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "dfc470e272719d6ca021f842f0df75a433423d1cf893502f325d7b6ddceaf798",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "76bc47268928516c0e7589b2494af004e76a62071df9d8e551cdccf470b22b9c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9af375c33ea45d67a702dbf801cf59e645cc1785eaeabb7e193a5d11aa224e25",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 9.974013799999739,
+                "maps": {
+                  "Normal": {
+                    "sha256": "865e75fff973764385d3e8f01912fa2de4354ac2654ba62d0fa9b593eea8324c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "01b77c012f42f008361da89b163ea594d4f095b608a12df19919063d7c163645",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "9be52423e57978830c156142558947c15606ceb695ccf2056815a4c3ea748365",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "8c000a89d7b96d95e81d546d49b0fa2e99db51cd3dc724f486d043bf54fd821d",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 955764736
+          },
+          {
+            "case": "mixed",
+            "label": "X1",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 9.698453100000734,
+                "maps": {
+                  "Normal": {
+                    "sha256": "c30c6983ade950916b495b01304dd356cfffe607068faf6318312df3251306e0",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "095be1b1d1ff4c5fd20331b04a9d443f1c05f24d3685c326f897c14e1b3dea1f",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "1eb1808042c0b3ce94f9e295f6950eb1ea0f58385c5b4253131954c8092b73ca",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "93f9b4909393160cbbcf3e1dac1196ea72dbd62f62134bf91c802dace120c1ec",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 9.964116099999956,
+                "maps": {
+                  "Normal": {
+                    "sha256": "4b90e9000bfe8e1effd6ec3d6b05d82038ba1bcedabf666b95fd8ceaa61bbc6c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "dfc470e272719d6ca021f842f0df75a433423d1cf893502f325d7b6ddceaf798",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "76bc47268928516c0e7589b2494af004e76a62071df9d8e551cdccf470b22b9c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9af375c33ea45d67a702dbf801cf59e645cc1785eaeabb7e193a5d11aa224e25",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 10.832917699999598,
+                "maps": {
+                  "Normal": {
+                    "sha256": "865e75fff973764385d3e8f01912fa2de4354ac2654ba62d0fa9b593eea8324c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "01b77c012f42f008361da89b163ea594d4f095b608a12df19919063d7c163645",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "9be52423e57978830c156142558947c15606ceb695ccf2056815a4c3ea748365",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "8c000a89d7b96d95e81d546d49b0fa2e99db51cd3dc724f486d043bf54fd821d",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 957034496
+          },
+          {
+            "case": "mixed",
+            "label": "A2",
+            "activation": 6,
+            "route": "batch",
+            "size": 512,
+            "results": [
+              {
+                "level": 0,
+                "seconds": 11.497412100000474,
+                "maps": {
+                  "Normal": {
+                    "sha256": "c30c6983ade950916b495b01304dd356cfffe607068faf6318312df3251306e0",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "095be1b1d1ff4c5fd20331b04a9d443f1c05f24d3685c326f897c14e1b3dea1f",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "1eb1808042c0b3ce94f9e295f6950eb1ea0f58385c5b4253131954c8092b73ca",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "93f9b4909393160cbbcf3e1dac1196ea72dbd62f62134bf91c802dace120c1ec",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 1,
+                "seconds": 12.057763999999224,
+                "maps": {
+                  "Normal": {
+                    "sha256": "4b90e9000bfe8e1effd6ec3d6b05d82038ba1bcedabf666b95fd8ceaa61bbc6c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "dfc470e272719d6ca021f842f0df75a433423d1cf893502f325d7b6ddceaf798",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "76bc47268928516c0e7589b2494af004e76a62071df9d8e551cdccf470b22b9c",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "9af375c33ea45d67a702dbf801cf59e645cc1785eaeabb7e193a5d11aa224e25",
+                    "covered": 215292
+                  }
+                }
+              },
+              {
+                "level": 2,
+                "seconds": 12.31080750000001,
+                "maps": {
+                  "Normal": {
+                    "sha256": "865e75fff973764385d3e8f01912fa2de4354ac2654ba62d0fa9b593eea8324c",
+                    "covered": 217144
+                  },
+                  "Tangent": {
+                    "sha256": "01b77c012f42f008361da89b163ea594d4f095b608a12df19919063d7c163645",
+                    "covered": 215292
+                  },
+                  "Vector": {
+                    "sha256": "9be52423e57978830c156142558947c15606ceb695ccf2056815a4c3ea748365",
+                    "covered": 215292
+                  },
+                  "Scalar": {
+                    "sha256": "8c000a89d7b96d95e81d546d49b0fa2e99db51cd3dc724f486d043bf54fd821d",
+                    "covered": 215292
+                  }
+                }
+              }
+            ],
+            "peak_rss": 971767808
+          }
+        ],
+        "relative_timings": [
+          {
+            "case": "seam",
+            "label": "F0",
+            "seconds": 24.970373300000574,
+            "baseline_seconds": 24.973422349999964,
+            "change_percent": -0.012209179649702584
+          },
+          {
+            "case": "seam",
+            "label": "F1",
+            "seconds": 25.672161599998617,
+            "baseline_seconds": 24.973422349999964,
+            "change_percent": 2.7979314977574665
+          },
+          {
+            "case": "seam",
+            "label": "F2",
+            "seconds": 25.421064499999375,
+            "baseline_seconds": 24.973422349999964,
+            "change_percent": 1.7924741900639418
+          },
+          {
+            "case": "seam",
+            "label": "F3",
+            "seconds": 25.420022500000414,
+            "baseline_seconds": 24.973422349999964,
+            "change_percent": 1.7883017543266266
+          },
+          {
+            "case": "seam",
+            "label": "F4",
+            "seconds": 25.193312100000185,
+            "baseline_seconds": 24.973422349999964,
+            "change_percent": 0.8804950595816985
+          },
+          {
+            "case": "seam",
+            "label": "F5",
+            "seconds": 25.232381499999974,
+            "baseline_seconds": 24.973422349999964,
+            "change_percent": 1.0369389760471082
+          },
+          {
+            "case": "seam",
+            "label": "F6",
+            "seconds": 25.275200900000527,
+            "baseline_seconds": 24.973422349999964,
+            "change_percent": 1.2083988560765313
+          },
+          {
+            "case": "seam",
+            "label": "F7",
+            "seconds": 22.44769560000077,
+            "baseline_seconds": 24.973422349999964,
+            "change_percent": -10.113658891446242
+          },
+          {
+            "case": "seam",
+            "label": "X1",
+            "seconds": 22.724617500000022,
+            "baseline_seconds": 24.973422349999964,
+            "change_percent": -9.004792448880938
+          },
+          {
+            "case": "overlap",
+            "label": "F0",
+            "seconds": 41.82687999999962,
+            "baseline_seconds": 42.425741449999805,
+            "change_percent": -1.411552113251724
+          },
+          {
+            "case": "overlap",
+            "label": "F1",
+            "seconds": 42.5898487000004,
+            "baseline_seconds": 42.425741449999805,
+            "change_percent": 0.38681056451070894
+          },
+          {
+            "case": "overlap",
+            "label": "F2",
+            "seconds": 42.72263080000175,
+            "baseline_seconds": 42.425741449999805,
+            "change_percent": 0.6997858843594829
+          },
+          {
+            "case": "overlap",
+            "label": "F3",
+            "seconds": 42.46249789999911,
+            "baseline_seconds": 42.425741449999805,
+            "change_percent": 0.08663714231753605
+          },
+          {
+            "case": "overlap",
+            "label": "F4",
+            "seconds": 41.2631707999999,
+            "baseline_seconds": 42.425741449999805,
+            "change_percent": -2.7402482791491933
+          },
+          {
+            "case": "overlap",
+            "label": "F5",
+            "seconds": 42.27355560000069,
+            "baseline_seconds": 42.425741449999805,
+            "change_percent": -0.35871111452104865
+          },
+          {
+            "case": "overlap",
+            "label": "F6",
+            "seconds": 42.246544200000244,
+            "baseline_seconds": 42.425741449999805,
+            "change_percent": -0.4223785934554636
+          },
+          {
+            "case": "overlap",
+            "label": "F7",
+            "seconds": 39.71922050000103,
+            "baseline_seconds": 42.425741449999805,
+            "change_percent": -6.379431113039013
+          },
+          {
+            "case": "overlap",
+            "label": "X1",
+            "seconds": 38.967236599999524,
+            "baseline_seconds": 42.425741449999805,
+            "change_percent": -8.151901962812481
+          },
+          {
+            "case": "mixed",
+            "label": "F0",
+            "seconds": 32.529999499999576,
+            "baseline_seconds": 34.2358021999994,
+            "change_percent": -4.982511261266287
+          },
+          {
+            "case": "mixed",
+            "label": "F1",
+            "seconds": 33.841282299999875,
+            "baseline_seconds": 34.2358021999994,
+            "change_percent": -1.152360612714165
+          },
+          {
+            "case": "mixed",
+            "label": "F2",
+            "seconds": 33.04608980000012,
+            "baseline_seconds": 34.2358021999994,
+            "change_percent": -3.4750533755546154
+          },
+          {
+            "case": "mixed",
+            "label": "F3",
+            "seconds": 33.589516100000765,
+            "baseline_seconds": 34.2358021999994,
+            "change_percent": -1.887749252151727
+          },
+          {
+            "case": "mixed",
+            "label": "F4",
+            "seconds": 34.36638479999965,
+            "baseline_seconds": 34.2358021999994,
+            "change_percent": 0.38142117785764373
+          },
+          {
+            "case": "mixed",
+            "label": "F5",
+            "seconds": 33.141544899999644,
+            "baseline_seconds": 34.2358021999994,
+            "change_percent": -3.196236774611849
+          },
+          {
+            "case": "mixed",
+            "label": "F6",
+            "seconds": 33.39852139999948,
+            "baseline_seconds": 34.2358021999994,
+            "change_percent": -2.4456292716866224
+          },
+          {
+            "case": "mixed",
+            "label": "F7",
+            "seconds": 29.80752449999909,
+            "baseline_seconds": 34.2358021999994,
+            "change_percent": -12.934639808149107
+          },
+          {
+            "case": "mixed",
+            "label": "X1",
+            "seconds": 30.495486900000287,
+            "baseline_seconds": 34.2358021999994,
+            "change_percent": -10.92515746571049
+          }
+        ]
+      },
+      "evidence": {
+        "job": 163238221560,
+        "sessions_sha256": "4DF346C09FCF3F3E4DBFD3C61630F41E649B94F63B7A7C214E20B9D69553B1BC",
+        "numeric_sha256": "8DE291B7AA7D7F819A663B9727EA3ABC5F21AEF2E131558F7847007922788D91"
+      },
+      "limitation": "Single session per variant/case; baseline mean A1/A2, sum of three level timings; generic activation count not individual path proof; no final TITAN inclusion claim"
     }
   ]
 }
