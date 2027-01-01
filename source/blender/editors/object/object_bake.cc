@@ -1413,6 +1413,19 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       std::string uv;
       bool consumed = false;
     };
+    /* Synchronous child operators create only their own output images.
+     * Track new datablock identities, never names, across color groups. */
+    struct ColorTransaction {
+      Main *bmain;
+      Vector<Image *> created;
+      bool committed = false;
+      ~ColorTransaction()
+      {
+        if (!committed) {
+          for (Image *image : created) BKE_id_free(bmain, image);
+        }
+      }
+    } transaction{CTX_data_main(C), {}, false};
     ColorRequest requests[4];
     int count = 0;
     for (int i=0;i<4;++i) {
@@ -1453,10 +1466,16 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
       RNA_int_set(&props,"resolution",requests[i].resolution);
       RNA_int_set(&props,"samples",requests[i].samples);
       RNA_int_set(&props,"margin",requests[i].margin);
+      Set<Image *> before;
+      for (Image &image : transaction.bmain->images) before.add(&image);
       const wmOperatorStatus status = WM_operator_name_call_ptr(C, type, wm::OpCallContext::ExecDefault, &props, nullptr);
+      for (Image &image : transaction.bmain->images) {
+        if (!before.contains(&image)) transaction.created.append(&image);
+      }
       WM_operator_properties_free(&props);
       if (!(status & OPERATOR_FINISHED)) return false;
     }
+    transaction.committed = true;
     return true;
   };
   Scene *scene = CTX_data_scene(C);
