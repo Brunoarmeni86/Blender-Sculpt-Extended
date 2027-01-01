@@ -70,10 +70,34 @@ struct BakeControl {
   bool cancelled() const { return stop.load(std::memory_order_relaxed); }
 };
 
+struct RasterSettings {
+  int resolution;
+  int samples;
+  int margin;
+  bool direct;
+  bool prepared;
+  bool grouped;
+  bool regional;
+};
+
+static RasterSettings capture_raster_settings(wmOperator *op)
+{
+  const auto enabled = [](const char *name) {
+    const char *value = std::getenv(name);
+    return value && std::strcmp(value, "1") == 0;
+  };
+  return {RNA_int_get(op->ptr, "resolution"), RNA_int_get(op->ptr, "samples"),
+          RNA_int_get(op->ptr, "margin"), enabled("BLENDER_POLYPAINT_DIRECT_V01"),
+          enabled("BLENDER_POLYPAINT_PREPARED_V01"), enabled("BLENDER_POLYPAINT_GROUP_V01"),
+          enabled("BLENDER_POLYPAINT_REGIONAL_V01")};
+}
+
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
-                                  BakeControl *control = nullptr)
+                                  BakeControl *control = nullptr,
+                                  const RasterSettings *captured = nullptr)
 {
+  const RasterSettings settings = captured ? *captured : capture_raster_settings(op);
   const auto cancelled = [&]() { return control && control->cancelled(); };
   if (cancelled()) return OPERATOR_CANCELLED;
   Object *object = CTX_data_active_object(C);
@@ -141,10 +165,10 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
       return OPERATOR_CANCELLED;
     }
   }
-  const int size = RNA_int_get(op->ptr, "resolution");
+  const int size = settings.resolution;
   const int tx = (tile-1001)%10, ty = (tile-1001)/10;
   /* POLYPAINT_UV_AA_V02: ownership tracked per subpixel, including patch seams. */
-  const int samples = RNA_int_get(op->ptr, "samples");
+  const int samples = settings.samples;
   const int sample_count = samples * samples;
   const uint16_t full_mask = uint16_t((1u << sample_count) - 1u);
   /* Conservative peak estimate: accumulator, output, coverage, margin
@@ -171,8 +195,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     return OPERATOR_CANCELLED;
   }
   const int pixels_num = size*size;
-  const char *direct_flag = std::getenv("BLENDER_POLYPAINT_DIRECT_V01");
-  const bool direct = direct_flag && std::strcmp(direct_flag, "1") == 0;
+  const bool direct = settings.direct;
   Image *image = nullptr;
   ImBuf *ibuf = nullptr;
   void *lock = nullptr;
@@ -255,10 +278,8 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     }
   }
   const OffsetIndices<int> faces = mesh.faces();
-  const char *prepared_flag = std::getenv("BLENDER_POLYPAINT_PREPARED_V01");
-  const char *group_flag = std::getenv("BLENDER_POLYPAINT_GROUP_V01");
-  const bool grouped = output_count > 1 || (group_flag && std::strcmp(group_flag, "1") == 0);
-  const bool prepared = grouped || (prepared_flag && std::strcmp(prepared_flag, "1") == 0);
+  const bool grouped = output_count > 1 || settings.grouped;
+  const bool prepared = grouped || settings.prepared;
   std::mutex patch_prepare_mutex;
   std::atomic<bool> failed{false};
   const auto raster_band = [&](const int row_begin, const int row_end, const Span<int> indexed_faces, const bool indexed) {
@@ -336,8 +357,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
   }
   if (missing) failed.store(true, std::memory_order_relaxed);
   };
-  const char *regional = std::getenv("BLENDER_POLYPAINT_REGIONAL_V01");
-  if (prepared && regional && std::strcmp(regional, "1") == 0) {
+  if (prepared && settings.regional) {
     const int band_count = (size + 31) / 32;
     std::vector<std::vector<int>> index(band_count);
     int64_t entries = 0;
@@ -411,7 +431,7 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     if ((x && !covered[i-1]) || (x+1<size && !covered[i+1]) ||
         (y && !covered[i-size]) || (y+1<size && !covered[i+size])) frontier.push_back(i);
   }
-  for(int step=0;step<RNA_int_get(op->ptr,"margin") && !frontier.empty();step++) {
+  for(int step=0;step<settings.margin && !frontier.empty();step++) {
     if (abort_cancelled()) return OPERATOR_CANCELLED;
     std::vector<int> next;
     for(int i:frontier) {
@@ -472,7 +492,8 @@ static wmOperatorStatus bake_tiles(bContext *C,
     if (number <= previous || number > 2000) return OPERATOR_CANCELLED;
     previous = number;
   }
-  const int size = RNA_int_get(op->ptr, "resolution");
+  const RasterSettings settings = capture_raster_settings(op);
+  const int size = settings.resolution;
   if (size < 64 || size > 16384) return OPERATOR_CANCELLED;
   const uint64_t permanent = uint64_t(size) * size * 16 * output_count * tiles.size();
   const uint64_t scratch = uint64_t(size) * size * (64 + uint64_t(output_count-1)*32) +
@@ -536,7 +557,7 @@ static wmOperatorStatus bake_tiles(bContext *C,
   for (const int number : tiles) {
     if (control) control->active_tile.store(number);
     if (control && control->cancelled()) return OPERATOR_CANCELLED;
-    if (bake_tile(C, op, number, Span<Image *>(job.images, output_count), control) != OPERATOR_FINISHED) {
+    if (bake_tile(C, op, number, Span<Image *>(job.images, output_count), control, &settings) != OPERATOR_FINISHED) {
       return OPERATOR_CANCELLED;
     }
     if (control) control->completed_tiles.fetch_add(1, std::memory_order_relaxed);
