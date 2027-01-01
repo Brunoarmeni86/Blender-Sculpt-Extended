@@ -78,13 +78,25 @@ def stroke(offset):
         rv = bpy.context.region_data
         obj = bpy.context.object
         points = []
+        sculpt = bpy.context.tool_settings.sculpt
+        brush = sculpt.brush
+        assert brush is not None, "No active sculpt brush"
+        evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        diagnostics = dict(brush=brush.name, strength=brush.strength,
+                           mode=obj.mode, levels=active_multires().total_levels,
+                           sculpt_levels=active_multires().sculpt_levels, hits=[])
         for i in range(12):
-            co = Vector((offset - 0.18 + i * 0.032, 0.0, 1.0))
+            x = offset - 0.18 + i * 0.032
+            hit, co, normal, face = evaluated.ray_cast(Vector((x, 0.0, 4.0)), Vector((0.0, 0.0, -1.0)))
+            assert hit, ("NO_SURFACE_HIT", x)
+            diagnostics["hits"].append(dict(location=list(co), normal=list(normal), face=face))
             xy = location_3d_to_region_2d(region, rv, obj.matrix_world @ co)
             assert xy is not None
             points.append(dict(name="", location=co, mouse=xy, mouse_event=xy,
                                pressure=1.0, size=45.0, time=i*0.02,
                                is_start=i == 0, x_tilt=0.0, y_tilt=0.0))
+        diagnostics["mouse"] = [list(p["mouse"]) for p in points]
+        (OUT / ("stroke_input_" + str(offset) + ".json")).write_text(json.dumps(diagnostics))
         assert bpy.ops.sculpt.brush_stroke("EXEC_DEFAULT", True, stroke=points) == {"FINISHED"}
 
 
@@ -111,6 +123,8 @@ def run():
             assert bpy.ops.object.multires_subdivide(modifier=m.name) == {"FINISHED"}
         assert bpy.ops.sculpt.multires_layer_add() == {"FINISHED"}
         m.active_sculpt_layer_index = 0
+        m.sculpt_levels = m.total_levels
+        bpy.context.view_layer.update()
         rv = bpy.context.region_data
         rv.view_rotation = Quaternion((1,0,0,0))
         rv.view_location = (0,0,0)
