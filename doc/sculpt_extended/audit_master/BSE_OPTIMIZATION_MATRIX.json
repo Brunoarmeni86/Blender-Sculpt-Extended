@@ -360,6 +360,158 @@
         "settled_private_bytes": 9416355840
       },
       "limitation": "No leak verdict or release admission; Shape Keys, Draw Transport, Strength/Commit, subdivision and live Separate remain open"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md",
+      "id": "OPT-020",
+      "component": "F5 D3 ownership and lifetime",
+      "source": "c70bb56f855e9fa6b97b059275b878274966bae3",
+      "run": 51795920559,
+      "status": "PASS_NATIVE_NOT_ADMITTED",
+      "metrics": {
+        "tests": 95,
+        "reuse_admitted": 0,
+        "reuse_observations": 26
+      },
+      "limitation": "L5 geometry not measured"
+    },
+    {
+      "files": [
+        "source/blender/blenkernel/intern/multires_sculpt_layers.cc"
+      ],
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md",
+      "id": "OPT-021",
+      "component": "H02 rejection instrumentation",
+      "source": "3b3664bb7da14aeddb68d228b12f824b05869636",
+      "run": 51799670452,
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "tests": 95,
+        "empty_destination": 26
+      }
+    },
+    {
+      "files": null,
+      "functions": [
+        "copy_after_generic",
+        "MultiresNativeHighOwnerV02.RepeatedPopulatedDestinationReusePreservesIsolation"
+      ],
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md",
+      "id": "OPT-022",
+      "component": "H02 repeated populated destination reuse",
+      "source": "5aa5540ec099d5d9aaad0fa1222bf4b2ea189c5b",
+      "run": 51803725151,
+      "status": "PASS_NATIVE_SCOPED",
+      "metrics": {
+        "tests": 96,
+        "repeated_reuses": 8,
+        "aliases": 0
+      }
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md",
+      "id": "OPT-023",
+      "component": "H03 populated destination microbenchmark",
+      "source": "a8a7dfc5fabf209a32313d16a161852baea9ea3c",
+      "run": 51807216189,
+      "status": "NO_PERFORMANCE_BENEFIT_OBSERVED",
+      "metrics": {
+        "tests": 97,
+        "ordinary_us": 399,
+        "reuse_us": 559,
+        "grids": 128,
+        "samples": 256,
+        "copies": 12
+      },
+      "limitation": "Single run; full-page verification later commit 49f16cd32f987ec2469e305c7af4aa44ce196ee5 not qualified by this run"
+    },
+    {
+      "files": null,
+      "functions": [
+        "LegacyHighCopyReuse::prepare"
+      ],
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md",
+      "id": "OPT-024",
+      "component": "H04 UID based exclusive reuse",
+      "source": "d3d36fdcd02395c985fbdc04eaf844a7bf7b075f",
+      "test_commit": "e2dedc4bf6530b2db797f02198f290f0350c6b69",
+      "status": "IMPLEMENTED_QUALIFICATION_PENDING"
+    },
+    {
+      "files": null,
+      "functions": [
+        "clone_detached_high_reader",
+        "copy_after_generic"
+      ],
+      "flags": [
+        "BLENDER_MULTIRES_HIGH_SHARE_FINAL_A=1",
+        "H02 opt-in (exact name pending)"
+      ],
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md",
+      "id": "OPT-025",
+      "component": "H04 empty destination managed CoW fallback",
+      "source": "5f788f05e063276567ee391cf9109a5015de2c18",
+      "test_commit": "776640c0c311868bea5030fe1bb9f5f96bc82e20",
+      "status": "IMPLEMENTED_QUALIFICATION_PENDING"
+    },
+    {
+      "files": null,
+      "functions": [
+        "NativeLayerHighRuntime::writable_binding",
+        "NativeLayerHighRuntime::attached"
+      ],
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "experiment/high-cow01:doc/sculpt_extended/HIGH_COW01.md",
+      "id": "OPT-026",
+      "component": "H04 managed reader binding receipts",
+      "source": "a5a4d67303441a0a7529e50c159bc07a14858308",
+      "status": "IMPLEMENTED_QUALIFICATION_PENDING",
+      "limitation": "No adoption or mutation; H05-H11 evidence pending"
     }
   ]
 }
