@@ -1323,6 +1323,164 @@
         }
       },
       "limitation": "Pinned earlier TITAN candidate, not final release source; execution not verified"
+    },
+    {
+      "id": "OPT-071",
+      "component": "FUSION05 V02 multipass",
+      "commits": [
+        "70e6a31e"
+      ],
+      "status": "FAIL_NUMERIC_HISTORICAL",
+      "limitation": "Run 52167965426: 20 failures (19 Vector L1, 1 Scalar L2); sequential-to-V02 improvements 40.48%,34.21%,21.31%,20.14% at 512,2K,4K,8K; numeric 512 only",
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "Infrastructure documentation commits f6dbffc2444049667cf83f5690665b17e437a5d4 and a77336c039e9ded43b1017f34194a94f473aa0ca; historical checkpoint only"
+    },
+    {
+      "id": "OPT-072",
+      "component": "Adaptive route and scratch admission",
+      "commits": [
+        "f26740cd",
+        "31d3d279"
+      ],
+      "status": "IMPLEMENTED_AT_CHECKPOINT",
+      "limitation": "No native qualification at checkpoint",
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "Infrastructure documentation commits f6dbffc2444049667cf83f5690665b17e437a5d4 and a77336c039e9ded43b1017f34194a94f473aa0ca; historical checkpoint only"
+    },
+    {
+      "id": "OPT-073",
+      "component": "Compact UV owner",
+      "commits": [
+        "d8d80125"
+      ],
+      "status": "IMPLEMENTED_AT_CHECKPOINT",
+      "limitation": "Native qualification pending",
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "Infrastructure documentation commits f6dbffc2444049667cf83f5690665b17e437a5d4 and a77336c039e9ded43b1017f34194a94f473aa0ca; historical checkpoint only"
+    },
+    {
+      "id": "OPT-074",
+      "component": "Regional owner and parallel workers",
+      "commits": [
+        "3704b61f",
+        "63138822",
+        "812d2227",
+        "a31b8520"
+      ],
+      "status": "IMPLEMENTED_AT_CHECKPOINT",
+      "limitation": "Race freedom not established",
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "Infrastructure documentation commits f6dbffc2444049667cf83f5690665b17e437a5d4 and a77336c039e9ded43b1017f34194a94f473aa0ca; historical checkpoint only"
+    },
+    {
+      "id": "OPT-075",
+      "component": "Regional Scalar scratch",
+      "commits": [
+        "a1f0cd90",
+        "24de2cad",
+        "9b2a2691"
+      ],
+      "status": "IMPLEMENTED_AT_CHECKPOINT",
+      "limitation": "Covered extrema normalization remains opt-in",
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "Infrastructure documentation commits f6dbffc2444049667cf83f5690665b17e437a5d4 and a77336c039e9ded43b1017f34194a94f473aa0ca; historical checkpoint only"
+    },
+    {
+      "id": "OPT-076",
+      "component": "Adaptive worker admission",
+      "commits": [
+        "16585d67"
+      ],
+      "status": "IMPLEMENTED_AT_CHECKPOINT",
+      "limitation": "Budget excludes process-wide allocations and index capacity",
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "Infrastructure documentation commits f6dbffc2444049667cf83f5690665b17e437a5d4 and a77336c039e9ded43b1017f34194a94f473aa0ca; historical checkpoint only"
+    },
+    {
+      "id": "OPT-077",
+      "component": "UDIM tile streaming and deferred ownership",
+      "commits": [
+        "ca0ede8a",
+        "689954c1",
+        "76131755",
+        "a80faee7",
+        "ee907dbe",
+        "9f469070"
+      ],
+      "status": "IMPLEMENTED_AT_CHECKPOINT",
+      "limitation": "Partial publication non-atomic; no fallback after completed tile; cross-tile cache incomplete",
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "Infrastructure documentation commits f6dbffc2444049667cf83f5690665b17e437a5d4 and a77336c039e9ded43b1017f34194a94f473aa0ca; historical checkpoint only"
+    },
+    {
+      "id": "OPT-078",
+      "component": "Polypaint prepared/direct/regional",
+      "commits": [
+        "ca6d5dd9",
+        "be938928",
+        "aa740664",
+        "70e6a31e"
+      ],
+      "status": "IMPLEMENTED_AT_CHECKPOINT",
+      "limitation": "Borrowed grid lifetime and cleanup require native validation",
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "evidence": "Infrastructure documentation commits f6dbffc2444049667cf83f5690665b17e437a5d4 and a77336c039e9ded43b1017f34194a94f473aa0ca; historical checkpoint only"
     }
   ]
 }
