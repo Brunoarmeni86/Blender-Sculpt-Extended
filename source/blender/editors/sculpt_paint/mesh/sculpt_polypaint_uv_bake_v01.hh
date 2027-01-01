@@ -753,6 +753,39 @@ static void staged_raster_wm_start(void *data, wmJobWorkerStatus *status)
 
 /* WM canceled callback runs after the producer returns (or kill joins it).
  * It must not publish images; the future owner wrapper performs rollback. */
+/* Main-thread completion callback, after producer return. No context or
+ * operator pointer is retained across the asynchronous boundary. */
+static void staged_raster_wm_completed(void *data)
+{
+  auto &owner=*static_cast<StagedRasterWMJob *>(data);
+  auto &job=owner.raster;
+  if (owner.published) return;
+  if (G.is_break) job.request_stop();
+  const int outputs=job.color.outputs;
+  bool valid=owner.bmain && outputs>=1 && outputs<=4 &&
+      job.control.completed_tiles.load()==int(job.tiles.size());
+  for (int i=0;valid && i<outputs;++i) {
+    Image *image=owner.images[i];
+    valid=image && image->source==IMA_SRC_TILED;
+    for (const int tile : job.tiles) {
+      if (!valid || !BKE_image_get_tile(image,tile)) { valid=false; break; }
+    }
+  }
+  if (!valid || !job.finish_after_join(true)) {
+    job.finish_after_join(false);
+    return;
+  }
+  /* Commit all ownership changes before notifying observers. */
+  for (int i=0;i<outputs;++i) {
+    id_us_min(&owner.images[i]->id);
+    id_fake_user_set(&owner.images[i]->id);
+  }
+  owner.published=true;
+  for (int i=0;i<outputs;++i) {
+    WM_main_add_notifier(NC_IMAGE|NA_ADDED,owner.images[i]);
+  }
+}
+
 static void staged_raster_wm_canceled(void *data)
 {
   auto &job = static_cast<StagedRasterWMJob *>(data)->raster;
