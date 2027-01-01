@@ -2201,8 +2201,16 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
   color_size.prop(op->ptr, "polypaint_resolution", UI_ITEM_NONE, std::optional<StringRef>(""), ICON_NONE);
   if (RNA_boolean_get(op->ptr,"polypaint")) {
     ++selected_maps;
+    const char *enabled_properties[] = {"polypaint_enabled_2", "polypaint_enabled_3", "polypaint_enabled_4"};
+    const char *resolution_properties[] = {"polypaint_resolution_2", "polypaint_resolution_3", "polypaint_resolution_4"};
     for (int i=2;i<=4;++i) {
-      if (multipass_color_enabled(op,i)) ++selected_maps;
+      const bool enabled = multipass_color_enabled(op,i);
+      if (enabled) ++selected_maps;
+      ui::Layout &row = table.split(0.55f,true);
+      row.prop(op->ptr, enabled_properties[i-2], UI_ITEM_NONE, std::nullopt, ICON_NONE);
+      ui::Layout &size = row.row(true);
+      size.enabled_set(enabled);
+      size.prop(op->ptr, resolution_properties[i-2], UI_ITEM_NONE, std::optional<StringRef>(""), ICON_NONE);
     }
   }
   const std::string map_summary=std::to_string(selected_maps)+" selected output maps";
@@ -2233,6 +2241,7 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
     ui::Layout &color = layout.box();
     color.label("Polypaint Settings", ICON_INFO);
     color.prop(op->ptr, "polypaint_auto_udim", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    color.label("Tile preview uses cage triangles; color bake uses corner patches", ICON_INFO);
     color_selector(color, "polypaint_attribute");
     uv_selector(color, "polypaint_uv_map");
     if (mesh && object->mode == OB_MODE_OBJECT) {
@@ -2246,35 +2255,34 @@ static void multiresbake_multipass_ui(bContext *C, wmOperator *op)
     color.prop(op->ptr, "polypaint_samples", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     color.prop(op->ptr, "polypaint_margin", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     color.prop(op->ptr, "show_color_advanced", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-    if (RNA_boolean_get(op->ptr, "show_color_advanced")) {
-      color.prop(op->ptr,"polypaint_enabled_2",UI_ITEM_NONE,std::nullopt,ICON_NONE);
+    if (RNA_boolean_get(op->ptr, "show_color_advanced") ||
+        multipass_color_enabled(op,2) || multipass_color_enabled(op,3) ||
+        multipass_color_enabled(op,4)) {
       ui::Layout &color_2=color.column(true);
+      color_2.label("Color output 2", ICON_NONE);
       color_2.enabled_set(multipass_color_enabled(op,2));
       color_selector(color_2, "polypaint_attribute_2");
       uv_selector(color_2, "polypaint_uv_map_2");
-      color_2.prop(op->ptr, "polypaint_resolution_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       if (!RNA_boolean_get(op->ptr, "polypaint_auto_udim")) {
         color_2.prop(op->ptr, "polypaint_tile_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       }
       color_2.prop(op->ptr, "polypaint_samples_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color_2.prop(op->ptr, "polypaint_margin_2", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr,"polypaint_enabled_3",UI_ITEM_NONE,std::nullopt,ICON_NONE);
       ui::Layout &color_3=color.column(true);
+      color_3.label("Color output 3", ICON_NONE);
       color_3.enabled_set(multipass_color_enabled(op,3));
       color_selector(color_3, "polypaint_attribute_3");
       uv_selector(color_3, "polypaint_uv_map_3");
-      color_3.prop(op->ptr, "polypaint_resolution_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       if (!RNA_boolean_get(op->ptr, "polypaint_auto_udim")) {
         color_3.prop(op->ptr, "polypaint_tile_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       }
       color_3.prop(op->ptr, "polypaint_samples_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       color_3.prop(op->ptr, "polypaint_margin_3", UI_ITEM_NONE, std::nullopt, ICON_NONE);
-      color.prop(op->ptr,"polypaint_enabled_4",UI_ITEM_NONE,std::nullopt,ICON_NONE);
       ui::Layout &color_4=color.column(true);
+      color_4.label("Color output 4", ICON_NONE);
       color_4.enabled_set(multipass_color_enabled(op,4));
       color_selector(color_4, "polypaint_attribute_4");
       uv_selector(color_4, "polypaint_uv_map_4");
-      color_4.prop(op->ptr, "polypaint_resolution_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       if (!RNA_boolean_get(op->ptr, "polypaint_auto_udim")) {
         color_4.prop(op->ptr, "polypaint_tile_4", UI_ITEM_NONE, std::nullopt, ICON_NONE);
       }
