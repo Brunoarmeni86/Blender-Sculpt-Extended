@@ -1199,12 +1199,34 @@ struct MultipassNewImages {
   Main *bmain;
   Vector<Image *> images;
   bool published = false;
+  Vector<unsigned int> identities;
+
+  void track(Image *image)
+  {
+    images.append(image);
+    identities.append(image->id.session_uid);
+  }
+
+  bool owns_live(const int64_t index) const
+  {
+    if (!bmain || index >= identities.size() || identities[index] == 0) {
+      return false;
+    }
+    for (const Image &image : bmain->images) {
+      if (&image == images[index] && image.id.session_uid == identities[index]) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   ~MultipassNewImages()
   {
     if (!published) {
-      for (Image *image : images) {
-        BKE_id_free(bmain, image);
+      for (const int64_t i : images.index_range()) {
+        if (owns_live(i) && ID_REAL_USERS(&images[i]->id) == 1) {
+          BKE_id_free(bmain, images[i]);
+        }
       }
     }
   }
@@ -1321,6 +1343,7 @@ static bool multipass_prepared_enqueue(bContext *C,
   job->pass.num_total_objects = 1;
   job->pass.cleared_images = source.cleared_images ? &job->cleared_images : nullptr;
   std::swap(job->generated.images, generated.images);
+  std::swap(job->generated.identities, generated.identities);
 
   wmJob *wm_job = WM_jobs_get(wm,
                               CTX_wm_window(C),
@@ -1845,7 +1868,7 @@ static wmOperatorStatus multiresbake_multipass_exec(bContext *C, wmOperator *op)
                                           image_name.c_str(), 32, true, IMA_GENTYPE_BLANK,
                                           color, false, true, auto_udim);
       if (new_image) {
-        generated.images.append(new_image);
+        generated.track(new_image);
         if (auto_udim) {
           ImageTile *first = static_cast<ImageTile *>(new_image->tiles.first);
           if (!occupied_tiles.contains(1001)) {
