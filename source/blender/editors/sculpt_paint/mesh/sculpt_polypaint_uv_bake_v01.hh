@@ -26,6 +26,8 @@
 #include "BKE_attribute.hh"
 #include "BKE_image.hh"
 #include "BKE_main.hh"
+#include "WM_api.hh"
+#include "BKE_global.hh"
 #include "BKE_mesh.hh"
 #include "BKE_multires_sculpt_layers.hh"
 #include "BLI_array.hh"
@@ -602,6 +604,25 @@ struct StagedRasterJob {
     return true;
   }
 };
+
+/* WM owns the producer thread. No context, operator, image or mesh ID is
+ * accessed by this callback. Registration is deferred until the main-thread
+ * Ready-slot consumer and rollback callbacks exist. */
+static void staged_raster_wm_start(void *data, wmJobWorkerStatus *status)
+{
+  auto &job = *static_cast<StagedRasterJob *>(data);
+  try {
+    job.run_producer([&]() { return status->stop || G.is_break; });
+  }
+  catch (const std::exception &) {
+    job.set_slot(StagedRasterJob::Slot::Failed);
+  }
+  if (job.slot.load()!=StagedRasterJob::Slot::Done || job.control.cancelled() ||
+      status->stop || G.is_break) {
+    status->stop=true;
+  }
+  status->do_update=true;
+}
 
 static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
                                   const Span<Image *> destinations = {},
