@@ -483,6 +483,26 @@ struct StagedRasterJob {
     slot_changed.notify_all();
   }
 
+  /* Main-thread terminal transition, only after producer join and after
+   * all ready-buffer reads have ended. Done means copied, not published. */
+  bool finish_after_join(const bool published)
+  {
+    std::lock_guard<std::mutex> lock(slot_mutex);
+    const Slot current=slot.load();
+    if (control.phase.load()==BakeControl::Phase::Finished) return published;
+    if (published && current==Slot::Done && !control.cancelled() &&
+        next_tile==tiles.size()) {
+      control.active_tile.store(0);
+      control.phase.store(BakeControl::Phase::Finished);
+      return true;
+    }
+    control.active_tile.store(0);
+    const bool stopped=control.cancelled() || current==Slot::Cancelled;
+    slot.store(stopped ? Slot::Cancelled : Slot::Failed);
+    control.phase.store(stopped ? BakeControl::Phase::Cancelled : BakeControl::Phase::Failed);
+    return false;
+  }
+
   /* Called by the producer only. No Blender API is allowed here. */
   void run_producer()
   {
@@ -507,6 +527,7 @@ struct StagedRasterJob {
     if (!slot.compare_exchange_strong(expected,Slot::Computing)) return false;
     const auto cancelled = [&]() { return control.cancelled(); };
     const auto fail = [&]() {
+      control.active_tile.store(0);
       set_slot(cancelled() ? Slot::Cancelled : Slot::Failed);
       return false;
     };
@@ -563,7 +584,9 @@ struct StagedRasterJob {
     }
     ++next_tile;
     control.completed_tiles.fetch_add(1);
-    slot.store(next_tile==tiles.size() ? Slot::Done : Slot::Idle);
+    const bool done=next_tile==tiles.size();
+    if (done) control.phase.store(BakeControl::Phase::Publication);
+    slot.store(done ? Slot::Done : Slot::Idle);
     lock.unlock();
     slot_changed.notify_all();
     return true;
