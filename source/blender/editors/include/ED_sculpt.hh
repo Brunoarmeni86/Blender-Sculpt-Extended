@@ -38,6 +38,10 @@ struct PolypaintBakeOutputs {
   int count = 0;
 };
 
+/** Execute a synchronous color bake without publishing its new images. */
+bool polypaint_bake_unpublished(bContext *C, wmOperator *op, PolypaintBakeOutputs &outputs);
+
+
 
 /** Read-only opt-in test for retaining a completed Multires evaluation on file load. */
 bool object_sculpt_mode_restore_reuse_ready(Depsgraph &depsgraph, Scene &scene, Object &ob);
