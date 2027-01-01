@@ -1,0 +1,241 @@
+{
+  "schema": "BSE_OPTIMIZATION_MATRIX_v1",
+  "status": "PARTIAL",
+  "date": "2027-01-01",
+  "references": [
+    "08I08_BUILD11_CANDIDATE_REGISTER.md",
+    "10A_FINAL_QUALIFICATION_CHECKPOINT.md",
+    "10B_LATEST_EVIDENCE_RECONCILIATION.md"
+  ],
+  "qualification": "Historical documentary evidence, not new execution. Null means not established.",
+  "entries": [
+    {
+      "files": null,
+      "functions": null,
+      "flags": {
+        "TOPOLOGY_V03": 0,
+        "BASE_PHASE_V03": 0,
+        "BASE_CACHE_MB_V03": 0
+      },
+      "dependencies": null,
+      "build10": "preserve",
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "id": "OPT-001",
+      "component": "Subdivision 17 mechanisms",
+      "status": "PASS_SCOPED",
+      "source": "86b6f5c8fc13375db8c7e46ddaa4bc770cd5e36d",
+      "evidence": "10A_FINAL_QUALIFICATION_CHECKPOINT.md",
+      "metrics": {
+        "L5_seconds": 8.034,
+        "L6_seconds": 28.098,
+        "L5_off_seconds": 33.837,
+        "L6_off_seconds": 118.424
+      }
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": "present per register",
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "id": "OPT-002",
+      "component": "Combined V05",
+      "status": "PRESERVE_PROFILE"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "id": "OPT-003",
+      "component": "Grid Owner V06",
+      "status": "PASS_SCOPED",
+      "metrics": {
+        "exact": 528,
+        "total": 528
+      }
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "source": "2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb",
+      "run": 50950619742,
+      "id": "OPT-004",
+      "component": "SharedPage V00",
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "passed": 6
+      }
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "source": "2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb",
+      "run": 50950619742,
+      "id": "OPT-005",
+      "component": "ResidentDirectory V01/V02",
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "passed": 18
+      }
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "source": "2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb",
+      "run": 50950619742,
+      "id": "OPT-006",
+      "component": "HighOwner V02",
+      "status": "PASS_NATIVE",
+      "metrics": {
+        "passed": 23
+      }
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "source": "2a4b0c85b93e8a0087bcc0306bb5fe8e803074eb",
+      "run": 50950619742,
+      "id": "OPT-007",
+      "component": "Regional staging and CoW",
+      "status": "PASS_NATIVE_BENCHMARK",
+      "commits": [
+        "44a2f442f474",
+        "3ebf6d4ba832",
+        "bfafdfd27474",
+        "fcb15f6c500c",
+        "4bc449fdf619",
+        "49adf67e456a"
+      ],
+      "metrics": {
+        "pages": 300000,
+        "samples_per_page": 81,
+        "deep_copy_ms": 116.124,
+        "share_ms": 2.579,
+        "regional_ms": 1.22
+      }
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "id": "OPT-008",
+      "component": "HIGH interactive integration",
+      "status": "INCOMPLETE",
+      "run": 50898628771,
+      "reason": "Both lanes exit 1; live sharing not established"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "id": "OPT-009",
+      "component": "Undo AB02",
+      "status": "FAIL_HISTORICAL",
+      "metrics": {
+        "changed": 1541,
+        "max_delta": 0.01086707
+      }
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "id": "OPT-010",
+      "component": "Mesh Compact/Halo",
+      "status": "INCOMPLETE"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "id": "OPT-011",
+      "component": "Grids shared IBO",
+      "status": "INCOMPLETE"
+    },
+    {
+      "files": null,
+      "functions": null,
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": null,
+      "porting": null,
+      "id": "OPT-012",
+      "component": "Draw Transport",
+      "status": "INCOMPLETE"
+    },
+    {
+      "files": [
+        "source/blender/windowmanager/intern/wm_event_system.cc"
+      ],
+      "functions": [
+        "WM_event_add_simulate"
+      ],
+      "flags": null,
+      "dependencies": null,
+      "build10": null,
+      "build11": null,
+      "titan": "present at source pin",
+      "porting": null,
+      "id": "OPT-013",
+      "component": "TITAN FIX09-E simulated Escape",
+      "status": "SOURCE_VERIFIED",
+      "source": "57164299d0893e30e6023f3180c2da5081a09178"
+    }
+  ]
+}
