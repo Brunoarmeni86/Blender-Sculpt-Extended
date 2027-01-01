@@ -931,9 +931,18 @@ static wmOperatorStatus bake_tile(bContext *C, wmOperator *op, const int tile,
     if (active_uv) BLI_strncpy(uv_name, active_uv, sizeof(uv_name));
   }
   const bke::AttributeAccessor attrs = mesh.attributes();
-  const VArray<float2> uv = geometry ?
-      VArray<float2>::ForSpan(Span<float2>(geometry->uv.data(), geometry->uv.size())) :
-      *attrs.lookup<float2>(uv_name, bke::AttrDomain::Corner);
+  VArray<float2> uv;
+  if (geometry) {
+    uv=VArray<float2>::ForSpan(Span<float2>(geometry->uv.data(),geometry->uv.size()));
+  }
+  else {
+    const auto lookup=attrs.lookup<float2>(uv_name,bke::AttrDomain::Corner);
+    if (!lookup) {
+      BKE_report(op->reports,RPT_ERROR,"UV map not found; enter its exact name");
+      return OPERATOR_CANCELLED;
+    }
+    uv=*lookup;
+  }
   if (!uv || uv.size() != mesh.corners_num) {
     BKE_report(op->reports, RPT_ERROR, "UV map not found; enter its exact name");
     return OPERATOR_CANCELLED;
@@ -1192,6 +1201,23 @@ static bool capture_owned_color(bContext *C, wmOperator *op, const int output_co
       }
     }
     if (!mmd) return false;
+    char resolved[4][256]={};
+    int resolved_count=0;
+    for (const char *property : {"attribute","attribute_2","attribute_3","attribute_4"}) {
+      char name[256]={};
+      RNA_string_get(op->ptr,property,name);
+      if (!name[0] && resolved_count) continue;
+      if (!name[0]) BLI_strncpy(name,mmd->sculpt_color_attribute,sizeof(name));
+      if (!name[0] || resolved_count>=output_count) return false;
+      for (int i=0;i<resolved_count;++i) {
+        if (std::strcmp(resolved[i],name)==0) {
+          BKE_report(op->reports,RPT_ERROR,"Duplicate Polypaint attribute");
+          return false;
+        }
+      }
+      BLI_strncpy(resolved[resolved_count++],name,sizeof(resolved[0]));
+    }
+    if (resolved_count!=output_count || mesh.corners_num<=0) return false;
     color.corners = mesh.corners_num;
     color.outputs = output_count;
     const uint64_t count = uint64_t(color.corners) * output_count;
@@ -1200,24 +1226,16 @@ static bool capture_owned_color(bContext *C, wmOperator *op, const int output_co
     catch (const std::exception &) { return false; }
     if (color.patches.capacity() > remaining / sizeof(OwnedColorPatch)) return false;
     remaining -= color.patches.capacity() * sizeof(OwnedColorPatch);
-    int k = 0;
-    for (const char *property : {"attribute","attribute_2","attribute_3","attribute_4"}) {
-      char name[256] = {};
-      RNA_string_get(op->ptr,property,name);
-      if (!name[0] && k) continue;
-      if (!name[0]) BLI_strncpy(name,mmd->sculpt_color_attribute,sizeof(name));
-      if (!name[0] || k >= output_count) return false;
+    for (int k=0;k<resolved_count;++k) {
       for (int ci=0;ci<color.corners;++ci) {
         if (control && control->cancelled()) return false;
-        if (!bke::multires_layers::polypaint_owned_bake_patch_capture(*mmd,mesh,name,ci,remaining,
+        if (!bke::multires_layers::polypaint_owned_bake_patch_capture(*mmd,mesh,resolved[k],ci,remaining,
               color.patches[size_t(k)*color.corners+ci])) {
           BKE_report(op->reports,RPT_ERROR,"Owned color snapshot unavailable or exceeds budget");
           return false;
         }
       }
-      ++k;
     }
-    if (k != output_count) return false;
   return true;
 }
 
