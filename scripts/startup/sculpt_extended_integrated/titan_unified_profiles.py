@@ -1,4 +1,4 @@
-"""TITAN Unified opt-in CPU Polypaint profiles, derived from PP07 V11 / PP08 V12 launchers.
+"""TITAN Unified CPU Polypaint profiles, derived from PP07 V11 / PP08 V12 launchers.
 
 PP07_PARALLEL is the candidate startup default, pending runtime qualification.
 No GPU or physical solver activation. A named profile is
@@ -6,6 +6,7 @@ applied only when all explicitly supplied constituent flags agree. Native
 eligibility, ownership, budget and fallback checks remain authoritative.
 """
 PROFILE_ENV = "BLENDER_TITAN_UNIFIED_POLYPAINT_PROFILE"
+DEFAULT_PROFILE = "PP07_PARALLEL"
 _FIXED = (
     "BLENDER_SCULPT_POLYPAINT_V04",
     "BLENDER_SCULPT_POLYPAINT_BLUR_V01",
@@ -67,11 +68,22 @@ def desired_flags(mode):
         result["BLENDER_SCULPT_POLYPAINT_WORK_MB"] = "512"
     return result
 
-def apply_requested_profile(environ):
-    # Candidate production default; explicit empty value or OFF retains legacy behavior.
-    mode = environ.get(PROFILE_ENV, "PP07_PARALLEL")
-    if mode == "OFF":
-        return None, ()
+def resolve_requested_profile(environ):
+    """Select a startup profile without mutating raw replay environments."""
+    if PROFILE_ENV in environ:
+        mode = environ[PROFILE_ENV]
+        return (None, "disabled") if mode in ("", "OFF") else (mode, "explicit")
+    # Historical replay scripts set constituent and experimental flags directly.
+    # Even a compatible partial override must not acquire unrelated defaults.
+    if any(name.startswith(("BLENDER_PP", "BLENDER_SCULPT_POLYPAINT_"))
+           for name in environ):
+        return None, "raw_environment"
+    return DEFAULT_PROFILE, "candidate_default"
+
+
+def apply_requested_profile(environ, selection=None):
+    mode, _origin = (resolve_requested_profile(environ)
+                     if selection is None else selection)
     if not mode:
         return None, ()
     wanted = desired_flags(mode)

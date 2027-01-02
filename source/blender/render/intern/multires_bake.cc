@@ -920,7 +920,6 @@ static bool bake_vse_flag(const char *name)
   static const char *const defaults[] = {
       "BLENDER_MULTIRES_BAKE_RELEASE_SCRATCH_VSE03",
       "BLENDER_MULTIRES_BAKE_SERIAL_TANGENT_FIX04",
-      "BLENDER_MULTIRES_BAKE_FUSION_V02",
       "BLENDER_MULTIRES_BAKE_REGIONAL_FIX02",
       "BLENDER_MULTIRES_BAKE_STABLE_ORDER_FIX05",
       "BLENDER_MULTIRES_BAKE_REGIONAL_OWNER_V03",
@@ -7294,6 +7293,8 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
       }
     }
   }
+  /* FULL01: group fusion remains explicitly requested until numerical parity
+   * is qualified; ordinary passes retain their existing shared preparation. */
   const bool adaptive_fusion = bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_ADAPTIVE_V03", false);
   const bool fusion = adaptive_fusion || bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FUSION_V01", false);
   /* Fusion consumers share the same reference within a synchronous raster join.
@@ -7327,7 +7328,7 @@ static bool bake_passes_impl(MutableSpan<MultiresBakeRender> passes,
   for (int64_t i = 0; i < passes.size(); ++i) {
     if (multiresbake_test_break(passes[i])) return false;
     if (fusion_reference_admitted &&
-        (adaptive_fusion || bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FUSION_V02", true)) && subdiv_ccg) {
+        (adaptive_fusion || bake_vse_flag_literal("BLENDER_MULTIRES_BAKE_FUSION_V02", false)) && subdiv_ccg) {
       const int64_t limit = std::min<int64_t>(RasterizeTile::fusion_max_consumers, passes.size() - i);
       bool done = false;
       for (int64_t count = limit; count >= 2; --count) {
