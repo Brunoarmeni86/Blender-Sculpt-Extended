@@ -1957,6 +1957,23 @@ endif()
 # Setup link libraries
 
 add_dependencies(blender makesdna)
+
+# Runtime-loaded glTF bridges are not linked to the executable. Explicitly
+# build them with the blender target so a subsequent cmake --install works
+# even when the caller did not build ALL_BUILD.
+if(WITH_DRACO)
+  add_dependencies(blender bf_intern_draco_bridge)
+endif()
+if(WITH_MESHOPTIMIZER)
+  add_dependencies(blender bf_intern_meshopt_bridge)
+endif()
+
+# Include independently built executables/libraries required by installation.
+foreach(install_target blender-launcher blender-thumbnailer BlendThumb)
+  if(TARGET ${install_target})
+    add_dependencies(blender ${install_target})
+  endif()
+endforeach()
 target_link_libraries(blender PRIVATE ${LIB})
 unset(LIB)
 
