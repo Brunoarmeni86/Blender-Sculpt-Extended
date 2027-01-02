@@ -21,7 +21,9 @@ _BASELINE_FLAGS = (
 
 def activation_snapshot():
     """Read requested configuration without modifying environment or native state."""
-    mode = os.environ.get(titan_unified_profiles.PROFILE_ENV, "")
+    mode = os.environ.get(titan_unified_profiles.PROFILE_ENV, "PP07_PARALLEL")
+    if mode == "OFF":
+        mode = ""
     flags = {name: os.environ.get(name) for name in _BASELINE_FLAGS}
     conflicts = ()
     if mode:
