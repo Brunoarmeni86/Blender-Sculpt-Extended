@@ -569,7 +569,12 @@ class StrokePanel(BrushPanel):
         col.prop(brush, "stroke_method")
         # SCULPT_ADAPTIVE_STROKE_V1
         if mode == 'SCULPT':
-            col.prop(brush, "sculpt_stroke_engine")
+            col.prop(brush, "sculpt_stroke_engine", text="Stroke Engine")
+            if brush.sculpt_stroke_engine != 'ADAPTIVE':
+                if brush.sculpt_brush_type in {'DRAW', 'DRAW_SHARP', 'CLAY', 'CLAY_STRIPS'}:
+                    col.label(text="Select Adaptive for enhanced stroke controls", icon='INFO')
+            elif brush.stroke_method != 'SPACE' or brush.use_scene_spacing != 'VIEW':
+                col.label(text="Adaptive engine requires Space and View distance", icon='INFO')
             if brush.sculpt_stroke_engine == 'ADAPTIVE':
                 supported = (brush.sculpt_brush_type in {'DRAW', 'DRAW_SHARP', 'CLAY', 'CLAY_STRIPS'}
                              and brush.stroke_method == 'SPACE' and brush.use_scene_spacing == 'VIEW')
