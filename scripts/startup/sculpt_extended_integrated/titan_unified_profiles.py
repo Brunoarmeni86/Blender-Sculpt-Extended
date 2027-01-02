@@ -1,6 +1,7 @@
 """TITAN Unified opt-in CPU Polypaint profiles, derived from PP07 V11 / PP08 V12 launchers.
 
-No default change, no GPU or physical solver activation. A named profile is
+PP07_PARALLEL is the candidate startup default, pending runtime qualification.
+No GPU or physical solver activation. A named profile is
 applied only when all explicitly supplied constituent flags agree. Native
 eligibility, ownership, budget and fallback checks remain authoritative.
 """
@@ -67,7 +68,10 @@ def desired_flags(mode):
     return result
 
 def apply_requested_profile(environ):
-    mode = environ.get(PROFILE_ENV, "")
+    # Candidate production default; explicit empty value or OFF retains legacy behavior.
+    mode = environ.get(PROFILE_ENV, "PP07_PARALLEL")
+    if mode == "OFF":
+        return None, ()
     if not mode:
         return None, ()
     wanted = desired_flags(mode)
