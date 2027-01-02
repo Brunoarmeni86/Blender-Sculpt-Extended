@@ -877,6 +877,16 @@ def brush_settings(layout, context, brush, popover=False):
         capabilities = brush.sculpt_capabilities
         sculpt_brush_type = brush.sculpt_brush_type
 
+        # TITAN: expose the existing per-brush engine in the main brush settings.
+        if sculpt_brush_type in {'DRAW', 'DRAW_SHARP', 'CLAY', 'CLAY_STRIPS'}:
+            engine = layout.column()
+            engine.prop(brush, "sculpt_stroke_engine", text="Stroke Engine")
+            if brush.sculpt_stroke_engine == 'ADAPTIVE':
+                if brush.stroke_method != 'SPACE' or brush.use_scene_spacing != 'VIEW':
+                    engine.label(text="Requires Space and View distance", icon='INFO')
+                else:
+                    engine.label(text="Adaptive controls in Stroke settings")
+
         # normal_radius_factor
         if capabilities.has_normal_radius:
             layout.prop(brush, "normal_radius_factor", slider=True)
